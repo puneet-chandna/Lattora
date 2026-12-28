@@ -19,13 +19,13 @@ jobs:
       matrix:
         include:
           - target: linux-x86_64
-            os: ubuntu-22.04
+            os: nscloud-ubuntu-22.04-amd64-4x8
             machine: x86_64
           - target: linux-arm64
-            os: ubuntu-22.04-arm
+            os: nscloud-ubuntu-22.04-arm64-4x8
             machine: aarch64
           - target: macos-arm64
-            os: macos-15
+            os: nscloud-macos-sequoia-arm64-6x14
             machine: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -84,7 +84,10 @@ jobs:
               assert response.status==200, 'Release API TLS check failed'
           print('PASS: bundled Python can securely fetch release metadata')
           PYTHON
+      # Pull requests build and accept every archive but do not store it: about
+      # 350 MB per push exhausts the account's artifact storage quota.
       - name: Retain the archive and its native acceptance report
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: lattora-${{ matrix.target }}
@@ -95,7 +98,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - name: Retain verification and acceptance logs
-        if: always()
+        if: failure() || (always() && github.event_name != 'pull_request')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: lattora-logs-${{ matrix.target }}
