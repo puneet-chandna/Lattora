@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: If you use Lattora in your work, please cite it as below.
+title: "Lattora: reproducible VM placement experiments"
+type: software
+authors:
+  - family-names: Chandna
+    given-names: Puneet
+version: 2.1.0
+date-released: 2026-10-05
+license: MIT
+repository-code: https://github.com/puneet-chandna/Lattora
+url: https://lattora.puneetchandna.com/
