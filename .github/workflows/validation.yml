@@ -68,8 +68,8 @@ jobs:
           PY
 
   macos-validation:
-    # macos-15 is Apple Silicon; Intel macOS is outside the supported scope.
-    runs-on: macos-15
+    # Native Apple Silicon on Namespace; Intel macOS is outside the supported scope.
+    runs-on: nscloud-macos-sequoia-arm64-6x14
     timeout-minutes: 20
     env:
       JAVA_HOME: ''
@@ -86,7 +86,7 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           ./lattora.sh --setup
-          # Reclaim setup's disk cache on the 7 GB runner; retain the real
+          # Reclaim setup's disk cache on the runner; retain the real
           # application's 3 GiB minimum and every subsequent memory check.
           sudo /usr/sbin/purge
           ./lattora.sh --check --plain --output-dir .cloudsim/ci/check
