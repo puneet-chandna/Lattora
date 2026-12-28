@@ -28,7 +28,7 @@ jobs:
       source_ref: ${{ inputs.tag || github.ref }}
   assemble:
     needs: packages
-    runs-on: ubuntu-22.04
+    runs-on: nscloud-ubuntu-22.04-amd64-4x8
     outputs:
       tag: ${{ steps.identity.outputs.tag }}
     steps:
@@ -74,7 +74,7 @@ jobs:
   draft:
     if: github.event_name == 'push' || inputs.create_draft
     needs: assemble
-    runs-on: ubuntu-22.04
+    runs-on: nscloud-ubuntu-22.04-amd64-4x8
     permissions:
       contents: write
     steps:
