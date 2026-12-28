@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Compare the algorithms of one completed scenario run with each other and with proven optimums.
+
+The run is independently validated first and never modified. Gaps are reported only against an
+optimum proven here; an unproven one stays UNKNOWN. Results are descriptive for the configured
+workloads and are not a statistical superiority claim.
+"""
+import argparse
+import csv
+from itertools import combinations
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+import placement_reference
+import run_validation
+import scenario_runner
+import scenario_validator
+from stress_validator import digest, load, require
+
+COMPARISON_VERSION = 1
+REFERENCES = ('replication', 'status', 'proof', 'optimum_objective_score', 'lower_bound', 'states', 'state_limit', 'placement')
+CASES = ('replication', 'algorithm', 'status', 'objective_score', 'reference_status', 'optimum_objective_score', 'gap',
+         'optimal', 'evaluations', 'evaluations_to_best', 'feasible_candidates', 'allocation_wall_ns')
+ALGORITHMS = ('algorithm', 'cases', 'placed', 'no_placement', 'proven_placed', 'optimal', 'mean_gap', 'max_gap',
+              'evaluations_per_case', 'mean_evaluations_to_best', 'candidate_feasibility_rate', 'mean_allocation_wall_ns')
+PAIRS = ('algorithm_a', 'algorithm_b', 'workloads', 'a_better', 'equal', 'b_better', 'only_a_placed', 'only_b_placed',
+         'neither_placed')
+
+
+def _rows(path):
+    with path.open(encoding='utf-8', newline='') as stream:
+        yield from csv.DictReader(stream)
+
+
+def _mean(values):
+    values = list(values)
+    return sum(values) / len(values) if values else None
+
+
+def analyze(run, state_limit=placement_reference.DEFAULT_STATE_LIMIT):
+    """References, cases, algorithm totals and paired outcomes of one validated run."""
+    run = Path(run)
+    scenario_validator.validate(run)
+    resolved = load(run/'config/resolved.json')
+    placements, feasible, best_at = {}, {}, {}
+    for row in _rows(run/'raw/placements.csv'):
+        placements.setdefault((int(row['replication']), row['algorithm']), []).append(int(row['host_id']))
+    for row in _rows(run/'raw/evaluations.csv'):
+        key = int(row['replication']), row['algorithm']
+        feasible[key] = feasible.get(key, 0) + (row['feasible'] == 'true')
+        # The first evaluation that reached the final best score; later ties do not move it.
+        if row['best_objective_score'] and best_at.get(key, (None,))[0] != row['best_objective_score']:
+            best_at[key] = row['best_objective_score'], int(row['evaluation'])
+    references, models, optimums = [], {}, {}
+    for replication in range(resolved['replications']):
+        inputs = scenario_runner.generated_spec(resolved, replication)['inputs']
+        result, model = placement_reference.optimum(inputs, resolved['objective'], state_limit)
+        models[replication], optimums[replication] = model, result
+        references.append({'replication': replication, 'status': result['status'], 'proof': result['proof'],
+                           'optimum_objective_score': result['objective_score'], 'lower_bound': result['lower_bound'],
+                           'states': result['states'], 'state_limit': state_limit,
+                           'placement': None if result['placement'] is None else ' '.join(map(str, result['placement']))})
+    cases, scores = [], {}
+    for row in _rows(run/'raw/cases.csv'):
+        key = replication, algorithm = int(row['replication']), row['algorithm']
+        reference = optimums[replication]
+        placed, search = row['status'] == 'RUN_OK', algorithm in scenario_runner.SEARCH_ALGORITHMS
+        proven = reference['status'] == 'PROVEN'
+        gap = None
+        if placed:
+            scores[key] = models[replication].scaled(placements[key])
+            require(reference['status'] != 'INFEASIBLE', 'A placed case contradicts the infeasibility proof')
+            if proven:
+                require(scores[key] >= reference['scaled'], 'A placed case beats the proven optimum; the reference is wrong')
+                if scores[key] == reference['scaled']:
+                    gap = 0.0
+                elif reference['scaled']:  # A relative gap above a zero optimum (hosts declared at 0 W) is undefined.
+                    gap = scores[key] / reference['scaled'] - 1
+        cases.append({'replication': replication, 'algorithm': algorithm, 'status': row['status'],
+                      'objective_score': models[replication].score(scores[key]) if placed else None,
+                      'reference_status': reference['status'], 'optimum_objective_score': reference['objective_score'],
+                      'gap': gap, 'optimal': str(scores[key] == reference['scaled']).lower() if placed and proven else None,
+                      'evaluations': int(row['evaluations']), 'evaluations_to_best': best_at[key][1] if key in best_at else None,
+                      'feasible_candidates': feasible.get(key, 0) if search else None,
+                      'allocation_wall_ns': int(row['allocation_wall_ns'])})
+    totals = []
+    for algorithm in resolved['algorithms']:
+        group = [case for case in cases if case['algorithm'] == algorithm]
+        gaps = [case['gap'] for case in group if case['gap'] is not None]
+        candidates = [case for case in group if case['feasible_candidates'] is not None]
+        placed = sum(case['status'] == 'RUN_OK' for case in group)
+        totals.append({'algorithm': algorithm, 'cases': len(group), 'placed': placed, 'no_placement': len(group) - placed,
+                       'proven_placed': sum(case['optimal'] is not None for case in group), 'optimal': sum(case['optimal'] == 'true' for case in group),
+                       'mean_gap': _mean(gaps), 'max_gap': max(gaps, default=None),
+                       'evaluations_per_case': group[0]['evaluations'],
+                       'mean_evaluations_to_best': _mean(case['evaluations_to_best'] for case in group
+                                                         if case['evaluations_to_best'] is not None),
+                       'candidate_feasibility_rate': sum(case['feasible_candidates'] for case in candidates)
+                       / sum(case['evaluations'] for case in candidates) if candidates else None,
+                       'mean_allocation_wall_ns': _mean(case['allocation_wall_ns'] for case in group)})
+    pairs = []
+    for a, b in combinations(resolved['algorithms'], 2):
+        outcome = dict.fromkeys(PAIRS[3:], 0)
+        for replication in range(resolved['replications']):
+            left, right = scores.get((replication, a)), scores.get((replication, b))
+            if left is None or right is None:
+                name = 'neither_placed' if left is right else 'only_b_placed' if left is None else 'only_a_placed'
+            else:
+                name = 'equal' if left == right else 'a_better' if left < right else 'b_better'
+            outcome[name] += 1
+        pairs.append({'algorithm_a': a, 'algorithm_b': b, 'workloads': resolved['replications'], **outcome})
+    return {'resolved': resolved, 'references': references, 'cases': cases, 'algorithms': totals, 'pairs': pairs}
+
+
+def _versus(pairs, a, b):
+    """The pair's outcome seen from a, whichever way it was stored."""
+    for pair in pairs:
+        if (pair['algorithm_a'], pair['algorithm_b']) == (a, b):
+            return pair
+        if (pair['algorithm_a'], pair['algorithm_b']) == (b, a):
+            return {**pair, 'a_better': pair['b_better'], 'b_better': pair['a_better'],
+                    'only_a_placed': pair['only_b_placed'], 'only_b_placed': pair['only_a_placed']}
+    return None
+
+
+def _sentence(pairs, a, b):
+    pair = _versus(pairs, a, b)
+    text = f'{a} against {b}: better in {pair["a_better"]}, equal in {pair["equal"]}, worse in {pair["b_better"]} of {pair["workloads"]} workloads'
+    extra = [f'only {name} placed every VM in {pair[key]}' for name, key in ((a, 'only_a_placed'), (b, 'only_b_placed')) if pair[key]]
+    if pair['neither_placed']:
+        extra.append(f'neither did in {pair["neither_placed"]}')
+    return text + ('; ' + ', '.join(extra) if extra else '') + '.'
+
+
+def findings(result):
+    """Plain statements, each a restatement of the tables. A simple rule may come out ahead."""
+    names = result['resolved']['algorithms']
+    rules = [name for name in names if name in placement_reference.CONSTRUCTIVE]
+    searches = [name for name in names if name in ('HO', 'GA')]
+    lines = []
+    for search in searches:
+        unbeaten = []
+        for rule in rules:
+            pair = _versus(result['pairs'], search, rule)
+            if not pair['a_better'] and not pair['only_a_placed']:
+                unbeaten.append(rule)
+        if unbeaten:
+            lines.append(f'{search} never improved on {" or ".join(unbeaten)}, at one evaluation per workload.')
+        elif rules:
+            lines.append(f'{search} improved on every simple rule in at least one workload.')
+        if 'RandomSearch' in names:
+            lines.append('Same budget and repair, no learning: ' + _sentence(result['pairs'], search, 'RandomSearch'))
+    if {'Greedy', 'GreedyDecreasing'} <= set(names):
+        lines.append('Effect of VM order: ' + _sentence(result['pairs'], 'GreedyDecreasing', 'Greedy'))
+    if {'RandomSearch', 'RandomRepair'} <= set(names):
+        lines.append('Effect of the repair rule: ' + _sentence(result['pairs'], 'RandomSearch', 'RandomRepair'))
+    return lines
+
+
+def _table(header, rows):
+    return ['| ' + ' | '.join(header) + ' |', '|' + ' --- |' * len(header)] + ['| ' + ' | '.join(row) + ' |' for row in rows]
+
+
+def report(result, run_id):
+    resolved, references = result['resolved'], result['references']
+    proven = sum(reference['status'] == 'PROVEN' for reference in references)
+    percent = lambda value: '-' if value is None else f'{100 * value:.2f}%'
+    number = lambda value, digits: '-' if value is None else f'{value:,.{digits}f}'
+    lines = [f'# Placement comparison: {resolved["name"]}', '',
+             f'Run `{run_id}` · objective `{resolved["objective"]["kind"]}` · {resolved["replications"]} paired workloads '
+             f'({resolved["vms"]["count"]} VMs, {sum(host["count"] for host in resolved["hosts"])} hosts) · master seed {resolved["master_seed"]}', '',
+             f'Best possible placement proven for **{proven} of {len(references)}** workloads. '
+             + ('Gaps use only those.' if proven else 'No gap is reported, because no optimum is known.'), '',
+             '## Findings', '', *['- ' + line for line in findings(result)], '', '## Algorithms', '',
+             *_table(('Algorithm', 'Placed', 'Optimal', 'Mean gap', 'Worst gap', 'Evaluations', 'Until best', 'Feasible candidates', 'Time ms'),
+                     [(row['algorithm'], f'{row["placed"]}/{row["cases"]}', f'{row["optimal"]}/{row["proven_placed"]}',
+                       percent(row['mean_gap']), percent(row['max_gap']), f'{row["evaluations_per_case"]:,}',
+                       number(row['mean_evaluations_to_best'], 1), percent(row['candidate_feasibility_rate']),
+                       number(row['mean_allocation_wall_ns'] / 1e6, 2)) for row in result['algorithms']]), '',
+             'Gap is how far the objective score is above the proven optimum. "Optimal" means exactly equal, out of the placed '
+             'workloads with a proven optimum. One evaluation does not cost the same time in every algorithm, so both are shown; '
+             'time includes writing the evaluation trace.', '', '## Pairs', '',
+             *_table(('A', 'B', 'A better', 'Equal', 'B better', 'Only A placed', 'Only B placed', 'Neither'),
+                     [(row['algorithm_a'], row['algorithm_b'], *(str(row[key]) for key in PAIRS[3:])) for row in result['pairs']]), '',
+             '## Limits', '',
+             'Descriptive counts for this synthetic static model and these workloads. They are not a significance test, '
+             'do not transfer to other workloads or budgets, and are not evidence of real datacenter savings.', '']
+    return '\n'.join(lines)
+
+
+def write(result, run, output):
+    """Derived files only, in a new directory outside the evidence, bound to the run by hash."""
+    run_id = load(run/'run.json')['run_id']
+    for name, header, rows in (('references.csv', REFERENCES, result['references']), ('cases.csv', CASES, result['cases']),
+                               ('algorithms.csv', ALGORITHMS, result['algorithms']), ('pairs.csv', PAIRS, result['pairs'])):
+        with (output/name).open('w', encoding='utf-8', newline='') as stream:
+            writer = csv.DictWriter(stream, fieldnames=header, lineterminator='\n')
+            writer.writeheader()
+            writer.writerows(rows)
+    (output/'report.md').write_text(report(result, run_id), encoding='utf-8')
+    names = ('references.csv', 'cases.csv', 'algorithms.csv', 'pairs.csv', 'report.md')
+    manifest = {'comparison_version': COMPARISON_VERSION, 'run_id': run_id, 'run_directory': str(run),
+                'run_manifest_sha256': digest(run/'run.json'), 'state_limit': result['references'][0]['state_limit'],
+                'algorithm_definitions': scenario_runner.algorithm_definitions(result['resolved']),
+                'files': {name: digest(output/name) for name in names}}
+    (output/'comparison.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+
+
+def positive(value):
+    if not value.isascii() or not value.isdigit() or not 0 < int(value) <= 10_000_000:
+        raise argparse.ArgumentTypeError('state limit must be an integer from 1 to 10000000')
+    return int(value)
+
+
+def main(argv=None, *, default_output=None):
+    parser = argparse.ArgumentParser(prog='lattora compare', description=__doc__, allow_abbrev=False)
+    parser.add_argument('directory', type=Path, help='completed scenario experiment or its run directory')
+    parser.add_argument('--output-dir', type=Path, help='parent for the new comparison directory')
+    parser.add_argument('--state-limit', type=positive, default=placement_reference.DEFAULT_STATE_LIMIT,
+                        help='placement states explored per workload before its optimum is reported as unknown (default: %(default)s)')
+    args = parser.parse_args(argv)
+    targets = run_validation.validation_targets(args.directory)
+    require(len(targets) == 1 and targets[0][1] == 'scenario', 'Comparison needs a scenario experiment; use lattora run --profile scenario.')
+    run = targets[0][0].resolve()
+    parent = (args.output_dir or default_output or scenario_runner.ROOT/'results').resolve()
+    require(not parent.is_relative_to(args.directory.resolve()), 'Comparison output must be outside the selected experiment')
+    result = analyze(run, args.state_limit)
+    parent.mkdir(parents=True, exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix='compare-', dir=parent))
+    write(result, run, output)
+    print((output/'report.md').read_text(encoding='utf-8'))
+    print(f'Comparison written to: {output}')
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError) as error:
+        print(f'Comparison failed: {error}', file=sys.stderr)
+        sys.exit(1)

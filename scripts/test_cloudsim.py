@@ -223,7 +223,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(data['resolved_config']['workload']['length_seconds'], [60])
         self.assertEqual(data['effective_config']['config.name'], 'known-answer-tight')
         self.assertEqual(data['effective_config']['experiment.kind'], 'static_scenario')
-        self.assertEqual(data['effective_config']['scenario.schema.version'], '2')
+        self.assertEqual(data['effective_config']['scenario.schema.version'], '3')
         self.assertEqual(data['effective_config']['objective.kind'], 'power')
         self.assertEqual(data['effective_config']['objective.version'], '1')
         self.assertEqual(data['effective_config']['objective.normalization.power_max_w_sum'], '400')

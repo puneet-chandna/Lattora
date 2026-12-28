@@ -91,19 +91,19 @@ class ConfigurationRules(unittest.TestCase):
     def test_algorithm_and_optimizer_rules(self):
         for label, change, message in [
             ('empty algorithms', lambda c: mutate(c, algorithms=[]),
-             'algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit'),
+             'algorithms must be a non-empty array without duplicates, drawn from ' + ','.join(runner.ALGORITHMS)),
             ('duplicate algorithms', lambda c: mutate(c, algorithms=['HO', 'HO']),
-             'algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit'),
+             'algorithms must be a non-empty array without duplicates, drawn from ' + ','.join(runner.ALGORITHMS)),
             ('unknown algorithm', lambda c: mutate(c, algorithms=['X']),
-             'algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit'),
+             'algorithms must be a non-empty array without duplicates, drawn from ' + ','.join(runner.ALGORITHMS)),
             ('algorithms not a list', lambda c: mutate(c, algorithms='HO'),
-             'algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit'),
+             'algorithms must be a non-empty array without duplicates, drawn from ' + ','.join(runner.ALGORITHMS)),
             ('optimizer required', lambda c: c.pop('optimizer'),
-             'optimizer is required when HO or GA is configured'),
+             'optimizer is required when a search algorithm is configured'),
             ('optimizer not an object', lambda c: mutate(c, optimizer=10),
-             'optimizer is required when HO or GA is configured'),
+             'optimizer is required when a search algorithm is configured'),
             ('optimizer unused', lambda c: mutate(c, algorithms=['FirstFit', 'BestFit']),
-             'optimizer is unused: algorithms exclude HO and GA'),
+             'optimizer is unused: no search algorithm is configured'),
             ('population odd', lambda c: c['optimizer'].update(population=3),
              'optimizer.population must be an even integer of at least 2'),
             ('population one', lambda c: c['optimizer'].update(population=1),
@@ -433,14 +433,15 @@ class ResolutionAndGeneration(unittest.TestCase):
         self.assertEqual(runner.resolve_config(ordered)['algorithms'], ['HO', 'GA', 'FirstFit', 'BestFit'])
         head = runner.request_json(runner.preset_config('known-answer-feasible'))
         self.assertEqual(head['algorithms'], ['HO', 'GA', 'FirstFit', 'BestFit'])
-        self.assertEqual(runner.request_json({'config_version': 1})['algorithms'], list(runner.ALGORITHMS))
+        self.assertEqual(runner.request_json({'config_version': 1})['algorithms'], list(runner.DEFAULT_ALGORITHMS))
         self.assertIn('algorithms', runner.preset_config('known-answer-tight'),
                       'presets already declare their algorithms')
 
     def test_presets_are_complete_and_private(self):
         self.assertEqual(list(runner.PRESETS),
                          ['known-answer-feasible', 'known-answer-tight', 'known-answer-tradeoff',
-                          'known-answer-infeasible', 'heterogeneous-hosts', 'resource-pressure'])
+                          'known-answer-infeasible', 'heterogeneous-hosts', 'resource-pressure',
+                          'order-sensitive', 'provable-optimum'])
         for name in runner.PRESETS:
             with self.subTest(preset=name):
                 config = runner.preset_config(name)
@@ -448,7 +449,8 @@ class ResolutionAndGeneration(unittest.TestCase):
                 self.assertEqual(config['name'], name)
                 self.assertIs(type(config['master_seed']), int)
                 self.assertIs(type(config['replications']), int)
-                expected_algorithms = ['HO', 'GA'] if name == 'known-answer-tradeoff' else ['HO', 'GA', 'FirstFit', 'BestFit']
+                expected_algorithms = {'known-answer-tradeoff': ['HO', 'GA'], 'order-sensitive': list(runner.ALGORITHMS),
+                                       'provable-optimum': list(runner.ALGORITHMS)}.get(name, list(runner.DEFAULT_ALGORITHMS))
                 self.assertEqual(config['algorithms'], expected_algorithms)
                 self.assertEqual(config['optimizer'], {'population': 10, 'iterations': 4})
                 self.assertEqual(runner.validate_config(config)['name'], name)
@@ -475,7 +477,9 @@ class ResolutionAndGeneration(unittest.TestCase):
                                                  'replication 0 total ram_mib demand 8192 exceeds total host ram_mib '
                                                  'capacity 4096')],
                     'heterogeneous-hosts': [(0, 'CONSTRUCTIBLE', None), (1, 'CONSTRUCTIBLE', None)],
-                    'resource-pressure': [(0, 'CONSTRUCTIBLE', None)]}
+                    'resource-pressure': [(0, 'CONSTRUCTIBLE', None)],
+                    'order-sensitive': [(0, 'CONSTRUCTIBLE', None)],
+                    'provable-optimum': [(index, 'CONSTRUCTIBLE', None) for index in range(10)]}
         for name, records in expected.items():
             with self.subTest(preset=name):
                 resolved = self.resolved(name)
@@ -580,7 +584,7 @@ class EffectiveAndPlannedWork(unittest.TestCase):
             'objective.normalization.utilization': 'reserved_peak_fraction', 'objective.sla.model':
                 'unsupported_constant_full', 'objective.version': '1', 'objective.weights.power': '1.0',
             'objective.weights.utilization': '0.0', 'optimizer.iterations': '4', 'optimizer.population': '10',
-            'profile': 'scenario', 'replication.count': '1', 'scenario.schema.version': '2',
+            'profile': 'scenario', 'replication.count': '1', 'scenario.schema.version': '3',
             'utilization.model': 'constant_full', 'utilization.value': '1.0', 'vm.count': '2',
             'workload.length.seconds': '60,60'})
         self.assertTrue(all(isinstance(value, str) for value in values.values()))
@@ -608,16 +612,17 @@ class EffectiveAndPlannedWork(unittest.TestCase):
         self.assertEqual(runner.MODEL_LIMITS, MODEL_LIMITS)
         self.assertEqual(runner.EVIDENCE_LIMIT, EVIDENCE_LIMIT)
         self.assertEqual(runner.ALLOCATION_TIMING, ALLOCATION_TIMING)
-        self.assertEqual(runner.PROTOCOL, 'static_scenario_v2')
+        self.assertEqual(runner.PROTOCOL, 'static_scenario_v3')
         self.assertEqual(runner.PHASE, 'scenario')
-        self.assertEqual(runner.SCENARIO_SCHEMA_VERSION, 2)
+        self.assertEqual(runner.SCENARIO_SCHEMA_VERSION, 3)
         self.assertEqual(runner.CONFIG_VERSION, 1)
         self.assertEqual(runner.OBJECTIVE_VERSION, 1)
         self.assertEqual(runner.POWER_NORMALIZATION, 'sum_host_max_w')
         self.assertEqual(runner.UTILIZATION_NORMALIZATION, 'reserved_peak_fraction')
         self.assertEqual(runner.SLA_MODEL, 'unsupported_constant_full')
-        self.assertEqual(runner.ALGORITHMS, ('HO', 'GA', 'FirstFit', 'BestFit'))
-        self.assertEqual(runner.SEARCH_ALGORITHMS, ('HO', 'GA'))
+        self.assertEqual(','.join(runner.ALGORITHMS), 'HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair')
+        self.assertEqual(runner.DEFAULT_ALGORITHMS, ('HO', 'GA', 'FirstFit', 'BestFit'))
+        self.assertEqual(runner.SEARCH_ALGORITHMS, ('HO', 'GA', 'RandomSearch', 'RandomRepair'))
         self.assertEqual(runner.LIMITS, {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_VMS': 100000,
                                          'MAX_REPLICATIONS': 10000, 'MAX_DECLARED_VALUES': 4096, 'MIN_SECONDS': 1,
                                          'MAX_SECONDS': 1440})
@@ -639,7 +644,7 @@ class RetainedArtifacts(unittest.TestCase):
         recorded = hashlib.sha256(request).hexdigest()
         plan = runner.planned_work(resolved)
         expected = plan['expected_cases'] if complete else 1
-        manifest = {'experiment_kind': 'static_scenario', 'scenario_schema_version': 2, 'protocol': runner.PROTOCOL,
+        manifest = {'experiment_kind': 'static_scenario', 'scenario_schema_version': 3, 'protocol': runner.PROTOCOL,
                     'profile': 'scenario', 'run_id': 'scenario-test', 'config_name': resolved['name'],
                     'config_sha256': recorded, 'state': 'COMPLETE' if complete else 'FAILED',
                     'error': None if complete else {'code': 'SCENARIO_INFEASIBLE', 'message': 'replication 0'},
@@ -648,7 +653,7 @@ class RetainedArtifacts(unittest.TestCase):
                     'objective': resolved['objective'],
                     'feasibility': runner.feasibilities(resolved), 'expected_cases': plan['expected_cases'],
                     'attempted_cases': expected, 'successful_cases': expected if complete else 0,
-                    'failed_cases': 0 if complete else 1, 'unattempted_cases': plan['expected_cases'] - expected,
+                    'no_placement_cases': 0, 'failed_cases': 0 if complete else 1, 'unattempted_cases': plan['expected_cases'] - expected,
                     'expected_evaluations': plan['expected_evaluations'],
                     'completed_evaluations': plan['expected_evaluations'] if complete else 0,
                     'expected_simulations': plan['expected_cases'],
@@ -838,13 +843,13 @@ class ProgressAndPreview(unittest.TestCase):
         run = parent/'scenario-test'
         run.mkdir(parents=True)
         (run/'progress.json').write_text(json.dumps(
-            {'experiment_kind': 'static_scenario', 'scenario_schema_version': 2, 'run_id': 'scenario-test',
-             'state': 'RUNNING', 'expected_cases': 4, 'attempted_cases': 2, 'successful_cases': 1, 'failed_cases': 0,
-             'unattempted_cases': 2, 'expected_evaluations': 262, 'completed_evaluations': 130, 'error': None,
+            {'experiment_kind': 'static_scenario', 'scenario_schema_version': 3, 'run_id': 'scenario-test',
+             'state': 'RUNNING', 'expected_cases': 4, 'attempted_cases': 3, 'successful_cases': 1, 'no_placement_cases': 1, 'failed_cases': 0,
+             'unattempted_cases': 1, 'expected_evaluations': 262, 'completed_evaluations': 130, 'error': None,
              'current_case': {'phase': 'scenario', 'scenario': 'known-answer-tight', 'replication': 0, 'algorithm': 'GA',
                               'population': 10, 'iterations': 4, 'evaluation': 0}}))
         snapshot = runner.progress(parent, self.resolved, None)
-        self.assertEqual(snapshot['done'], 1)
+        self.assertEqual(snapshot['done'], 2, 'a case without a placement is finished work')
         self.assertEqual(snapshot['total'], 4)
         self.assertEqual((snapshot['evaluations'], snapshot['evaluations_total']), (130, 262))
         self.assertEqual(snapshot['algorithm'], 'GA')
@@ -859,7 +864,7 @@ class ProgressAndPreview(unittest.TestCase):
         self.assertIn('Progress unavailable', snapshot['detail'])
         broken = self.base/'broken'/'artifacts'
         (broken/'scenario-test').mkdir(parents=True)
-        (broken/'scenario-test'/'progress.json').write_text('{"successful_cases":99,"completed_evaluations":0,"expected_evaluations":1}')
+        (broken/'scenario-test'/'progress.json').write_text('{"successful_cases":3,"no_placement_cases":2,"completed_evaluations":0,"expected_evaluations":1}')
         self.assertIn('Progress unavailable', runner.progress(broken, self.resolved, None)['detail'])
 
 

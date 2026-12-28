@@ -28,16 +28,31 @@ from statistics_validator import JavaRandom, seed
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_VERSION = 1
 PHASE = 'scenario'
-SCENARIO_SCHEMA_VERSION = 2
-PROTOCOL = 'static_scenario_v2'
+SCENARIO_SCHEMA_VERSION = 3
+PROTOCOL = 'static_scenario_v3'
 OBJECTIVE_VERSION = 1
 POWER_NORMALIZATION = 'sum_host_max_w'
 UTILIZATION_NORMALIZATION = 'reserved_peak_fraction'
 SLA_MODEL = 'unsupported_constant_full'
 SLA_UNSUPPORTED = ('objective.kind sla is unsupported: constant full utilization predicts zero SLA violations for '
                    'every feasible placement; use power, utilization or weighted until a contention model is supported')
-ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit')
-SEARCH_ALGORITHMS = ('HO', 'GA')
+ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing', 'RandomSearch', 'RandomRepair')
+# Used when a document omits algorithms; the added baselines and controls are opt-in.
+DEFAULT_ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit')
+SEARCH_ALGORITHMS = ('HO', 'GA', 'RandomSearch', 'RandomRepair')
+_UNIFORM = 'uniform random genes in VM id order'
+_CHEAPEST = 'least added objective cost, lowest host id on ties'
+# Method, start and repair of every competitor; the engine records the same texts.
+ALGORITHM_DEFINITIONS = {
+    'HO': ('population search (Hippopotamus Optimization)', _UNIFORM, _CHEAPEST),
+    'GA': ('population search (genetic algorithm)', _UNIFORM, _CHEAPEST),
+    'FirstFit': ('constructive rule: first feasible host', 'VM id order', 'none'),
+    'BestFit': ('constructive rule: least mean residual capacity', 'VM id order', 'none'),
+    'Greedy': ('constructive rule: least added objective cost', 'VM id order', 'none'),
+    'GreedyDecreasing': ('constructive rule: least added objective cost',
+                         'total MIPS then RAM, largest first, VM id on ties', 'none'),
+    'RandomSearch': ('independent random candidates, best kept', _UNIFORM, _CHEAPEST),
+    'RandomRepair': ('independent random candidates, best kept', _UNIFORM, 'uniform random feasible host')}
 CONFIG_NAME = '[a-z][a-z0-9._-]{0,63}'
 LIMITS = {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_VMS': 100000, 'MAX_REPLICATIONS': 10000,
           'MAX_DECLARED_VALUES': 4096, 'MIN_SECONDS': 1, 'MAX_SECONDS': 1440}
@@ -126,9 +141,28 @@ PRESSURE = {'config_version': 1, 'name': 'resource-pressure', 'master_seed': 123
             'vms': {'count': 36, 'pes': [2], 'mips_per_pe': [2000], 'ram_mib': [8192], 'bw_mbps': [1000],
                     'storage_mib': [20000]},
             'workload': {'length_seconds': {'min': 60, 'max': 120}, 'utilization': 1.0, 'release_seconds': 0.0}}
+# VMs arrive as 4, 4, 6, 6 GiB on two 10 GiB hosts: taken in order, the small VMs share a host and one large VM no
+# longer fits. Largest first pairs them correctly, so only the order separates a placement from no placement.
+ORDER = {'config_version': 1, 'name': 'order-sensitive', 'master_seed': 31, 'replications': 1,
+         'algorithms': list(ALGORITHMS), 'optimizer': {'population': 10, 'iterations': 4},
+         'hosts': [{'count': 2, 'pes': 8, 'mips_per_pe': 3000, 'ram_mib': 10240, 'bw_mbps': 4000,
+                    'storage_mib': 40000, 'idle_w': 100, 'max_w': 200}],
+         'vms': {'count': 4, 'pes': [1], 'mips_per_pe': [2000], 'ram_mib': [4096, 6144], 'bw_mbps': [1000],
+                 'storage_mib': [10000]},
+         'workload': {'length_seconds': {'min': 30, 'max': 30}, 'utilization': 1.0, 'release_seconds': 0.0}}
+# Four hosts and eight VMs: small enough to prove the optimum by enumerating all 65,536 assignments per replication.
+PROVABLE = {'config_version': 1, 'name': 'provable-optimum', 'master_seed': 123456, 'replications': 10,
+            'algorithms': list(ALGORITHMS), 'optimizer': {'population': 10, 'iterations': 4},
+            'hosts': [{'count': 2, 'pes': 16, 'mips_per_pe': 3000, 'ram_mib': 32768, 'bw_mbps': 10000,
+                       'storage_mib': 1000000, 'idle_w': 175, 'max_w': 250},
+                      {'count': 2, 'pes': 8, 'mips_per_pe': 3000, 'ram_mib': 16384, 'bw_mbps': 10000,
+                       'storage_mib': 1000000, 'idle_w': 70, 'max_w': 160}],
+            'vms': {'count': 8, 'pes': [1, 2, 4], 'mips_per_pe': [1000, 2000, 3000], 'ram_mib': [2048, 4096, 8192],
+                    'bw_mbps': [1000], 'storage_mib': [10000]},
+            'workload': {'length_seconds': {'min': 30, 'max': 120}, 'utilization': 1.0, 'release_seconds': 0.0}}
 PRESETS = {'known-answer-feasible': FEASIBLE, 'known-answer-tight': TIGHT, 'known-answer-tradeoff': TRADEOFF,
            'known-answer-infeasible': INFEASIBLE, 'heterogeneous-hosts': HETEROGENEOUS,
-           'resource-pressure': PRESSURE}
+           'resource-pressure': PRESSURE, 'order-sensitive': ORDER, 'provable-optimum': PROVABLE}
 
 
 class ConfigError(ValueError):
@@ -150,7 +184,7 @@ def request_json(config):
     """Defaults applied but left unresolved: the document written for a bundled preset."""
     document = deepcopy(config)
     if 'algorithms' not in document:
-        document['algorithms'] = list(ALGORITHMS)
+        document['algorithms'] = list(DEFAULT_ALGORITHMS)
     return document
 
 
@@ -361,7 +395,7 @@ def _search(algorithms):
 def _algorithms(value):
     message = 'algorithms must be a non-empty array without duplicates, drawn from ' + ','.join(ALGORITHMS)
     if value is None:
-        return list(ALGORITHMS)
+        return list(DEFAULT_ALGORITHMS)
     if not isinstance(value, list) or not value:
         raise ConfigError(message)
     selected = set()
@@ -420,10 +454,10 @@ def _objective(value):
 def _optimizer(value, algorithms):
     if not _search(algorithms):
         if value is not None:
-            raise ConfigError('optimizer is unused: algorithms exclude HO and GA')
+            raise ConfigError('optimizer is unused: no search algorithm is configured')
         return None
     if not isinstance(value, dict):
-        raise ConfigError('optimizer is required when HO or GA is configured')
+        raise ConfigError('optimizer is required when a search algorithm is configured')
     declared = _unknown(value, OPTIMIZER_KEYS, 'optimizer')
     population = declared.get('population')
     if not _integer(population, 2, INT_MAX) or int(population) % 2:
@@ -713,6 +747,14 @@ def planned_work(resolved):
             'expected_evaluations': resolved['replications'] * (search * budget + baseline)}
 
 
+def algorithm_definitions(resolved):
+    """Definition and evaluation budget of every configured competitor, as recorded in run.json."""
+    budget = planned_work(resolved)['evaluation_budget']
+    return {algorithm: {**dict(zip(('method', 'start', 'repair'), ALGORITHM_DEFINITIONS[algorithm])),
+                        'evaluations_per_case': budget if algorithm in SEARCH_ALGORITHMS else 1}
+            for algorithm in resolved['algorithms']}
+
+
 def effective(resolved, config_sha256):
     """The flat, sorted-by-renderer effective map recorded in effective.properties."""
     plan = planned_work(resolved)
@@ -888,9 +930,11 @@ def progress(parent, resolved, deadline):
         if len(paths) != 1:
             raise ValueError('progress unavailable')
         data = json.loads(paths[0].read_text())
-        done = data['successful_cases']
-        if type(done) is not int or not 0 <= done <= total:
+        # A case that ends without a placement is finished work too.
+        counts = data['successful_cases'], data['no_placement_cases']
+        if any(type(count) is not int or count < 0 for count in counts) or sum(counts) > total:
             raise ValueError('invalid progress')
+        done = sum(counts)
         active = data.get('current_case')
         if active is not None and not isinstance(active, dict):
             raise ValueError('invalid active case')
@@ -930,12 +974,17 @@ def completed_run(parent, digest, resolved):
             or data.get('config_name') != resolved['name'] or data.get('master_seed') != resolved['master_seed']):
         raise ValueError('Scenario artifact is incomplete, unsuccessful or mismatched')
     plan = planned_work(resolved)
+    # An algorithm that finds no feasible placement is a recorded result; the validator re-derives the split.
+    placed = data.get('successful_cases')
+    if type(placed) is not int or not 0 <= placed <= plan['expected_cases']:
+        raise ValueError('Incorrect scenario completion counters')
     for name, value in [('expected_cases', plan['expected_cases']), ('attempted_cases', plan['expected_cases']),
-                        ('successful_cases', plan['expected_cases']), ('failed_cases', 0), ('unattempted_cases', 0),
+                        ('successful_cases', placed), ('no_placement_cases', plan['expected_cases'] - placed),
+                        ('failed_cases', 0), ('unattempted_cases', 0),
                         ('expected_evaluations', plan['expected_evaluations']),
                         ('completed_evaluations', plan['expected_evaluations']),
                         ('expected_simulations', plan['expected_cases']),
-                        ('completed_simulations', plan['expected_cases']), ('search_simulations', 0)]:
+                        ('completed_simulations', placed), ('search_simulations', 0)]:
         if type(data.get(name)) is not int or data[name] != value:
             raise ValueError('Incorrect scenario completion counters')
     if data.get('objective') != resolved.get('objective'):

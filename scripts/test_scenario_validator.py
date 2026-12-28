@@ -1,4 +1,4 @@
-"""Scenario schema-2 validator contracts: a synthesized complete run validates; every tamper is caught."""
+"""Scenario schema-3 validator contracts: a synthesized complete run validates; every tamper is caught."""
 import csv
 import hashlib
 import json
@@ -6,6 +6,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import placement_comparison
+import placement_reference
 import scenario_runner as runner
 import scenario_validator as validator
 from statistics_validator import seed
@@ -14,7 +16,7 @@ ID='scenario_schema_version,run_id,phase,scenario,replication,algorithm,populati
 CASE=ID+',scenario_seed,workload_seed,optimizer_seed,scenario_sha256,status,error_code,error_message,vm_count,host_count,evaluations,objective_kind,objective_version,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,observed_utilization,observed_energy_j,observed_energy_kwh,observed_sla_violations,observed_sla_rate,observed_completed_cloudlets,observed_failed_cloudlets,observed_censored_cloudlets,observed_horizon_s,release_s,simulations,search_simulations,allocation_wall_ns'
 PLACE=ID+',vm_id,host_id'
 TRACE=ID+',evaluation,iteration,stage,candidate_index,feasible,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,accepted,best_objective_score,best_power_w'
-SUMMARY='scenario_schema_version,run_id,phase,scenario,algorithm,n,objective_kind,objective_version,objective_mean,predicted_power_mean_w,predicted_reserved_peak_utilization_mean,normalized_power_mean,normalized_utilization_mean,observed_utilization_mean,observed_energy_mean_j,observed_sla_mean,allocation_mean_ns'
+SUMMARY='scenario_schema_version,run_id,phase,scenario,algorithm,n,no_placement,objective_kind,objective_version,objective_mean,predicted_power_mean_w,predicted_reserved_peak_utilization_mean,normalized_power_mean,normalized_utilization_mean,observed_utilization_mean,observed_energy_mean_j,observed_sla_mean,allocation_mean_ns'
 
 
 class ScenarioValidatorTest(unittest.TestCase):
@@ -35,11 +37,14 @@ class ScenarioValidatorTest(unittest.TestCase):
                             if path.is_file() and path.name not in ('run.json','progress.json')}
         (self.directory/'run.json').write_text(json.dumps(manifest)+'\n')
 
-    def build(self):
-        """A complete single-replication known-answer-tight campaign derived only from the configuration model."""
-        resolved=runner.resolve_config(runner.request_json(runner.PRESETS['known-answer-tight']))
+    def build(self,preset='known-answer-tight',searched=(0,1)):
+        """A complete single-replication campaign derived only from the configuration model.
+
+        Every search is given the same feasible placement for all of its candidates.
+        """
+        resolved=runner.resolve_config(runner.request_json(runner.PRESETS[preset]))
         self.resolved=resolved
-        request=json.dumps(runner.PRESETS['known-answer-tight'],indent=2).encode()
+        request=json.dumps(runner.PRESETS[preset],indent=2).encode()
         digest=hashlib.sha256(request).hexdigest()
         self.directory.mkdir(parents=True,exist_ok=True)
         (self.directory/'config').mkdir(exist_ok=True)
@@ -53,17 +58,24 @@ class ScenarioValidatorTest(unittest.TestCase):
         spec=runner.generated_spec(resolved,0)
         (self.directory/'scenarios/replication-0.json').write_text(json.dumps(spec)+'\n')
         hosts=spec['inputs']['hosts']; vms=spec['inputs']['vms']
-        placements=[0,1]
-        metrics=validator.placement_metrics(spec,placements,resolved['objective'])
-
         seeds=spec['inputs']['seeds']
         optimizer=resolved['optimizer']
         objective=resolved['objective']
-        cases=[]; places=[]; traces=[]; summaries=[]
+        cases=[]; places=[]; traces=[]; summaries=[]; unplaced=0
         for algorithm in resolved['algorithms']:
             search=algorithm in runner.SEARCH_ALGORITHMS
-            identity=[2,'scenario-fixture','scenario',resolved['name'],0,algorithm,
+            identity=[3,'scenario-fixture','scenario',resolved['name'],0,algorithm,
                       optimizer['population'] if search else '', optimizer['iterations'] if search else '']
+            placements=(list(searched) if search else
+                        placement_reference.constructive_placement(algorithm,spec['inputs'],objective))
+            if placements is None:
+                unplaced+=1
+                cases.append(identity+[str(seeds['scenarioSeed']),str(seeds['workloadSeed']),'',spec['scenario_sha256'],
+                            'NO_PLACEMENT','ALGORITHM_NO_FEASIBLE_PLACEMENT','No feasible final placement',len(vms),len(hosts),1,
+                            objective['kind'],1]+['']*len(validator.OUTCOME_FIELDS)+[0,0,1000])
+                summaries.append([3,'scenario-fixture','scenario',resolved['name'],algorithm,0,1,objective['kind'],1]+['']*9)
+                continue
+            metrics=validator.placement_metrics(spec,placements,objective)
             cases.append(identity+[str(seeds['scenarioSeed']),str(seeds['workloadSeed']),
                         str(seed(resolved['master_seed'],'scenario',resolved['name'],0,'optimizer',algorithm)) if search else '', spec['scenario_sha256'],
                         'RUN_OK','','',len(vms),len(hosts),
@@ -71,17 +83,16 @@ class ScenarioValidatorTest(unittest.TestCase):
                         objective['kind'],1,metrics['objective'],metrics['power'],metrics['reserved_peak_utilization'],
                         metrics['normalized_power'],metrics['normalized_utilization'],metrics['observed_utilization'],
                         metrics['energy'],metrics['energy']/3600000,0,0,len(vms),0,0,metrics['horizon'],.125,1,0,1000])
-            places.append(identity+[0,placements[0]])
-            places.append(identity+[1,placements[1]])
+            places.extend(identity+[vm,host] for vm,host in enumerate(placements))
             if search:
                 for evaluation,(iteration,stage,member) in enumerate(
-                        validator.trace_order(algorithm,optimizer['population'],optimizer['iterations']),1):
+                        validator.candidate_order(algorithm,optimizer['population'],optimizer['iterations']),1):
                     traces.append(identity+[evaluation,iteration,stage,member,'true',metrics['objective'],
                                             metrics['power'],metrics['reserved_peak_utilization'],
                                             metrics['normalized_power'],metrics['normalized_utilization'],
-                                            'true' if stage in ('INITIAL','CHILD') else 'false',
+                                            'true' if stage in ('INITIAL','CHILD') or stage=='RANDOM' and evaluation==1 else 'false',
                                             metrics['objective'],metrics['power']])
-            summaries.append([2,'scenario-fixture','scenario',resolved['name'],algorithm,1,objective['kind'],1,
+            summaries.append([3,'scenario-fixture','scenario',resolved['name'],algorithm,1,0,objective['kind'],1,
                               metrics['objective'],metrics['power'],metrics['reserved_peak_utilization'],
                               metrics['normalized_power'],metrics['normalized_utilization'],
                               metrics['observed_utilization'],metrics['energy'],0,1000])
@@ -92,11 +103,11 @@ class ScenarioValidatorTest(unittest.TestCase):
 
         plan=runner.planned_work(resolved)
         counters=dict(expected_cases=plan['expected_cases'],attempted_cases=plan['expected_cases'],
-                     successful_cases=plan['expected_cases'],failed_cases=0,unattempted_cases=0,
+                     successful_cases=plan['expected_cases']-unplaced,no_placement_cases=unplaced,failed_cases=0,unattempted_cases=0,
                      expected_evaluations=plan['expected_evaluations'],completed_evaluations=plan['expected_evaluations'],
-                     expected_simulations=plan['expected_cases'],completed_simulations=plan['expected_cases'],
+                     expected_simulations=plan['expected_cases'],completed_simulations=plan['expected_cases']-unplaced,
                      search_simulations=0)
-        manifest=dict(experiment_kind='static_scenario',scenario_schema_version=2,protocol=runner.PROTOCOL,
+        manifest=dict(experiment_kind='static_scenario',scenario_schema_version=3,protocol=runner.PROTOCOL,
                       profile='scenario',run_id='scenario-fixture',config_name=resolved['name'],config_sha256=digest,
                       objective=objective,state='COMPLETE',started_at='2026-10-01T00:00:00Z',
                       finished_at='2026-10-01T00:00:01Z',master_seed=resolved['master_seed'],
@@ -105,7 +116,8 @@ class ScenarioValidatorTest(unittest.TestCase):
                       artifact_sha256=None,git_revision='unknown',git_dirty=True,java_version='21',cloudsim_version='8.5.7',
                       os='Linux',arch='amd64',max_heap_bytes=33554432,execution_workers=1,
                       evidence_limit=validator.EVIDENCE_LIMIT,allocation_timing=validator.ALLOCATION_TIMING,
-                      model_limits=validator.MODEL_LIMITS,**counters)
+                      model_limits=validator.MODEL_LIMITS,
+                      algorithm_definitions=runner.algorithm_definitions(resolved),**counters)
         (self.directory/'run.json').write_text(json.dumps(manifest)+'\n')
         progress={key:manifest[key] for key in ['experiment_kind','scenario_schema_version','run_id','state','error']+list(counters)}
         progress['current_case']=None
@@ -126,6 +138,95 @@ class ScenarioValidatorTest(unittest.TestCase):
 
     def test_synthesized_fixture_validates(self):
         validator.validate(self.directory)
+
+    def order_sensitive(self):
+        # 4,4,6,6 GiB on two 10 GiB hosts: only the decreasing rule and the searches place every VM.
+        self.build('order-sensitive',(0,1,0,1))
+        with (self.directory/'raw/cases.csv').open(newline='') as stream:
+            return {row['algorithm']:row['status'] for row in csv.DictReader(stream)}
+
+    def test_cases_without_a_placement_are_valid_results(self):
+        statuses=self.order_sensitive()
+        self.assertEqual(statuses,{**dict.fromkeys(('HO','GA','GreedyDecreasing','RandomSearch','RandomRepair'),'RUN_OK'),
+                                   **dict.fromkeys(('FirstFit','BestFit','Greedy'),'NO_PLACEMENT')})
+        validator.validate(self.directory)
+
+    def test_misreported_missing_placements_are_rejected(self):
+        def set_first_fit(column,value):
+            def change(rows): next(row for row in rows if row[5]=='FirstFit')[rows[0].index(column)]=value
+            return change
+        for column,value in [('status','RUN_OK'),('error_code',''),('error_message','other'),('objective_score','0.5'),
+                             ('observed_energy_j','1.0'),('simulations','1'),('evaluations','2')]:
+            self.order_sensitive()
+            self.mutate_csv('raw/cases.csv',set_first_fit(column,value))
+            with self.subTest(column=column),self.assertRaises(ValueError): validator.validate(self.directory)
+        for column in ('no_placement','objective_mean'):
+            self.order_sensitive()
+            def change(rows): next(row for row in rows if row[4]=='FirstFit')[rows[0].index(column)]='0'
+            self.mutate_csv('analysis/summary.csv',change)
+            with self.subTest(summary=column),self.assertRaises(ValueError): validator.validate(self.directory)
+        self.order_sensitive()
+        self.mutate_json('run.json',lambda data:data.update(successful_cases=8,no_placement_cases=0))
+        with self.assertRaises(ValueError): validator.validate(self.directory)
+
+    def test_a_search_cannot_hide_a_feasible_candidate_as_no_placement(self):
+        self.order_sensitive()
+        def hide(rows):
+            row=next(row for row in rows if row[5]=='HO'); header=rows[0]
+            row[header.index('status'):header.index('status')+3]=['NO_PLACEMENT','ALGORITHM_NO_FEASIBLE_PLACEMENT','No feasible final placement']
+            for field in validator.OUTCOME_FIELDS: row[header.index(field)]=''
+            row[header.index('simulations')]='0'
+        self.mutate_csv('raw/cases.csv',hide)
+        self.mutate_csv('raw/placements.csv',lambda rows:rows.__setitem__(slice(None),[row for row in rows if row[5]!='HO']))
+        with self.assertRaisesRegex(ValueError,'Case status disagrees'): validator.validate(self.directory)
+
+    def test_a_rule_must_match_its_declared_placement(self):
+        # Swapping equal hosts keeps every metric, so only re-deriving the rule can notice it.
+        def swap(rows):
+            for row in rows[1:]:
+                if row[5]=='GreedyDecreasing': row[-1]=str(1-int(row[-1]))
+        self.order_sensitive(); self.mutate_csv('raw/placements.csv',swap)
+        with self.assertRaisesRegex(ValueError,'declared rule'): validator.validate(self.directory)
+
+    def test_random_controls_keep_one_incumbent(self):
+        self.order_sensitive()
+        def accept(rows):
+            row=[row for row in rows if row[5]=='RandomSearch'][1]; row[rows[0].index('accepted')]='true'
+        self.mutate_csv('raw/evaluations.csv',accept)
+        with self.assertRaisesRegex(ValueError,'slot acceptance'): validator.validate(self.directory)
+
+    def test_altered_algorithm_definitions_are_rejected(self):
+        self.mutate_json('run.json',lambda data:data['algorithm_definitions'].__setitem__('HO','another rule'))
+        with self.assertRaises(ValueError): validator.validate(self.directory)
+
+    def test_comparison_shows_missing_placements_ties_and_proven_gaps(self):
+        self.order_sensitive()
+        before={path:path.read_bytes() for path in self.directory.rglob('*') if path.is_file()}
+        result=placement_comparison.analyze(self.directory)
+        self.assertEqual([(row['status'],row['proof']) for row in result['references']],[('PROVEN','branch_and_bound+enumeration')])
+        by_name={row['algorithm']:row for row in result['algorithms']}
+        self.assertEqual((by_name['FirstFit']['placed'],by_name['FirstFit']['no_placement'],by_name['FirstFit']['mean_gap']),(0,1,None))
+        self.assertEqual((by_name['HO']['optimal'],by_name['HO']['mean_gap'],by_name['HO']['mean_evaluations_to_best']),(1,0.0,1))
+        self.assertEqual(by_name['HO']['candidate_feasibility_rate'],1.0)
+        pair=next(row for row in result['pairs'] if (row['algorithm_a'],row['algorithm_b'])==('HO','GreedyDecreasing'))
+        self.assertEqual((pair['a_better'],pair['equal'],pair['b_better']),(0,1,0))
+        text=placement_comparison.report(result,'scenario-fixture')
+        self.assertIn('HO never improved on GreedyDecreasing',text)
+        self.assertIn('only GreedyDecreasing placed every VM in 1',text)
+        output=Path(self.temp.name)/'compared'; output.mkdir()
+        placement_comparison.write(result,self.directory,output)
+        manifest=json.loads((output/'comparison.json').read_text())
+        self.assertEqual(manifest['run_manifest_sha256'],hashlib.sha256((self.directory/'run.json').read_bytes()).hexdigest())
+        self.assertEqual({name:hashlib.sha256((output/name).read_bytes()).hexdigest() for name in manifest['files']},manifest['files'])
+        self.assertEqual(before,{path:path.read_bytes() for path in self.directory.rglob('*') if path.is_file()})
+
+    def test_comparison_reports_no_gap_without_a_proof(self):
+        self.order_sensitive()
+        result=placement_comparison.analyze(self.directory,state_limit=1)
+        self.assertEqual(result['references'][0]['status'],'UNKNOWN')
+        self.assertIsNone(result['references'][0]['optimum_objective_score'])
+        self.assertTrue(all(row['gap'] is None and row['optimal'] is None for row in result['cases']))
+        self.assertIn('No gap is reported',placement_comparison.report(result,'scenario-fixture'))
 
     def test_tampered_file_hash_is_rejected(self):
         path=self.directory/'raw/cases.csv'

@@ -45,7 +45,8 @@ def power(mapping):
                for h, (pes, idle, full) in enumerate(HOSTS) if h in mapping)
 
 
-def repair(genes):
+def repair(genes, choose=None):
+    """choose(count) replaces the cheapest-host fallback by an index into the feasible hosts."""
     if not all(map(math.isfinite, genes)):
         return None
     mapping = []
@@ -54,8 +55,12 @@ def repair(genes):
         choices = [h for h in range(3) if feasible(mapping + [h])]
         if not choices:
             return None
-        selected = decoded if decoded in choices else min(
-            choices, key=lambda h: (power(mapping + [h]) - power(mapping), h))
+        if decoded in choices:
+            selected = decoded
+        elif choose is not None:
+            selected = choices[choose(len(choices))]
+        else:
+            selected = min(choices, key=lambda h: (power(mapping + [h]) - power(mapping), h))
         mapping.append(selected)
     return mapping
 
@@ -78,7 +83,7 @@ def reference(algorithm, n, iterations, offset):
     def evaluate(values, t, phase, member, dominant=-1, incumbent=None, eligible=True):
         finite = all(map(math.isfinite, values))
         bounded = [min(1, max(0, g)) for g in values] if finite else values
-        mapping = repair(bounded)
+        mapping = repair(bounded, tape.integer if algorithm == 'RandomRepair' else None)
         fitness = power(mapping) if mapping is not None else math.inf
         candidate = dict(x=bounded, mapping=mapping, fitness=fitness, id=len(rows))
         accepted = eligible and (incumbent is None or fitness < incumbent['fitness'])
@@ -91,6 +96,11 @@ def reference(algorithm, n, iterations, offset):
     def accept(candidate, incumbent):
         return candidate if candidate['fitness'] < incumbent['fitness'] else incumbent
 
+    if algorithm in ('RandomSearch', 'RandomRepair'):
+        incumbent = dict(fitness=math.inf)
+        for index in range(budget):
+            incumbent = accept(evaluate(vector(), 0, 'RANDOM', index, incumbent=incumbent), incumbent)
+        return rows, incumbent, (tape.u_index, tape.g_index), coverage
     population = [evaluate(vector(), 0, 'INITIAL', i) for i in range(n)]
     if algorithm == 'GA':
         generation = 0
@@ -207,8 +217,9 @@ def self_check():
     assert not math.isfinite(defense_equation([0], [0], [1], 4, 1.5, 2, 0, [0])[0])
     g = 2*(5/12)-1
     assert not math.isfinite(defense_equation([.5], [0], [1], 2, 2*math.cos(2*math.pi*g), 2, g)[0])
+    assert repair([0, 0, 0, 0], lambda count: count-1) == [0, 0, 2, 2]
     coverage = set()
-    for algo in ('HO', 'GA'):
+    for algo in ('HO', 'GA', 'RandomSearch', 'RandomRepair'):
         for offset in (0, 17, 49):
             rows, best, _, covered = reference(algo, 4, 4, offset)
             coverage.update(covered)

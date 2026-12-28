@@ -88,7 +88,7 @@ class SearchTest {
             assertTrue(process.waitFor(60,java.util.concurrent.TimeUnit.SECONDS),"bounded streaming check timed out");
             var output=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
             assertEquals(0,process.exitValue(),output);
-            assertTrue(output.contains("bounded streaming PASS: 600004 scalar evaluations"),output);
+            assertTrue(output.contains("bounded streaming PASS: 1200008 scalar evaluations"),output);
         } finally { process.destroyForcibly(); }
     }
     public static void main(String[] args) throws IOException {

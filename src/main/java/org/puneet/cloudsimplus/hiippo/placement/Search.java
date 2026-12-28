@@ -6,7 +6,13 @@ import java.util.*;
 
 /** Protocol v2 pure bounded search. Draw order is checked by scripts/optimizer_oracle.py. */
 public final class Search {
-    public enum Algorithm { HO, GA }
+    /** RandomSearch and RandomRepair are search controls: independent uniform candidates with no learning between them. */
+    public enum Algorithm { HO, GA, RandomSearch, RandomRepair }
+    /** True when the algorithm spends the declared search budget instead of building one placement. */
+    public static boolean searches(String algorithm) {
+        for(var candidate:Algorithm.values()) if(candidate.name().equals(algorithm)) return true;
+        return false;
+    }
     public record Solution(List<Double> genes,PlacementPlan plan,PlacementObjective.Score score,long creation) {
         public Solution { genes=List.copyOf(genes); }
         /** Predicted steady power in watts; kept for protocol-v2 evidence and the independent oracle. */
@@ -71,6 +77,7 @@ public final class Search {
     private final long powerNormalizer;
     private final List<Trace> trace;
     private final EvaluationSink sink;
+    private boolean randomRepair;
     private int evaluations;
     private Double bestWatts;
     private Double bestObjectiveScore;
@@ -101,6 +108,7 @@ public final class Search {
     }
     private StreamResult execute(Algorithm algorithm,int n,int t) throws IOException {
         Objects.requireNonNull(algorithm);
+        if(algorithm==Algorithm.RandomSearch || algorithm==Algorithm.RandomRepair) return independent(algorithm);
         var population=new ArrayList<Candidate>();
         for(int i=0;i<n;i++) population.add(evaluate(uniform(),0,"INITIAL",i,-1,null,true));
         if(algorithm==Algorithm.HO) ho(population,t); else ga(population);
@@ -113,6 +121,10 @@ public final class Search {
         return repair(inputs,genes,Objective.power());
     }
     public static Optional<PlacementPlan> repair(ScenarioSpec.Inputs inputs,double[] genes,Objective objective) {
+        return repair(inputs,genes,objective,null);
+    }
+    /** A non-null {@code hostChoice} replaces the cheapest-host fallback by a uniform draw among the feasible hosts. */
+    private static Optional<PlacementPlan> repair(ScenarioSpec.Inputs inputs,double[] genes,Objective objective,Random hostChoice) {
         if(genes.length!=inputs.vms().size()) throw new IllegalArgumentException("Gene count mismatch");
         for(double g:genes) if(!Double.isFinite(g)) return Optional.empty();
         var ledger=new PlacementLedger(inputs); var ids=new ArrayList<Integer>(); int hosts=inputs.hosts().size();
@@ -121,10 +133,9 @@ public final class Search {
             int host=Math.min(hosts-1,(int)Math.floor(Math.clamp(genes[vm],0,1)*hosts));
             if(!ledger.canPlace(vm,host)) {
                 host=-1; double least=Double.POSITIVE_INFINITY;
-                for(int h=0;h<hosts;h++) if(ledger.canPlace(vm,h)) {
-                    double cost=objective.kind()==Objective.Kind.POWER
-                        ?ledger.incrementalWatts(vm,h)
-                        :PlacementObjective.incremental(inputs,ledger,vm,h,objective);
+                if(hostChoice!=null) host=randomHost(ledger,vm,hosts,hostChoice);
+                else for(int h=0;h<hosts;h++) if(ledger.canPlace(vm,h)) {
+                    double cost=PlacementObjective.repairCost(inputs,ledger,vm,h,objective);
                     if(cost<least) { host=h; least=cost; }
                 }
             }
@@ -132,6 +143,11 @@ public final class Search {
             ledger.place(vm,host); ids.add(host);
         }
         return Optional.of(new PlacementPlan(ids));
+    }
+    private static int randomHost(PlacementLedger ledger,int vm,int hosts,Random random) {
+        int[] feasible=new int[hosts]; int count=0;
+        for(int h=0;h<hosts;h++) if(ledger.canPlace(vm,h)) feasible[count++]=h;
+        return count==0?-1:feasible[random.nextInt(count)];
     }
     private static List<Double> box(double[] genes) { return Arrays.stream(genes).boxed().toList(); }
     private double[] uniform() {
@@ -142,7 +158,7 @@ public final class Search {
         if(evaluations>=budget) throw new IllegalStateException("Budget exhausted");
         double[] x=proposal.clone(); boolean finite=true;
         for(int j=0;j<x.length;j++) { if(!Double.isFinite(x[j])) finite=false; else x[j]=Math.clamp(x[j],0,1); }
-        var plan=finite?repair(inputs,x,objective):Optional.<PlacementPlan>empty();
+        var plan=finite?repair(inputs,x,objective,randomRepair?random:null):Optional.<PlacementPlan>empty();
         var score=plan.map(p->PlacementObjective.score(inputs,p,objective)).orElse(null);
         var candidate=new Candidate(x,plan.orElse(null),score,evaluations++);
         boolean accepted=eligible && (incumbent==null || objective(candidate)<objective(incumbent));
@@ -163,6 +179,14 @@ public final class Search {
     private Candidate update(double[] x,int t,String phase,int i,long dominant,Candidate old) throws IOException {
         var proposal=evaluate(x,t,phase,i,dominant,old,true);
         return objective(proposal)<objective(old)?proposal:old;
+    }
+    /** Keeps only the incumbent, so memory does not grow with the budget; the earliest candidate wins a tie. */
+    private StreamResult independent(Algorithm algorithm) throws IOException {
+        randomRepair=algorithm==Algorithm.RandomRepair;
+        var incumbent=new Candidate(new double[0],null,null,-1);
+        while(evaluations<budget) incumbent=update(uniform(),0,"RANDOM",evaluations,-1,incumbent);
+        return new StreamResult(incumbent.plan==null?Optional.empty()
+            :Optional.of(new Solution(box(incumbent.genes),incumbent.plan,incumbent.score,incumbent.creation)),evaluations);
     }
     private Candidate tournament(List<Candidate> p) {
         Candidate best=p.get(random.nextInt(p.size()));

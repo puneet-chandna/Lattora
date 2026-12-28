@@ -112,6 +112,7 @@ Use `lattora run --help` for all experiment options.
 | `lattora run --profile PROFILE` | Run Smoke, Explore, Research, Stress or Scenario |
 | `lattora run --profile scenario --config FILE` | Run a configured static scenario from a versioned document |
 | `lattora validate DIRECTORY` | Independently validate retained results |
+| `lattora compare DIRECTORY` | Compare a scenario run's algorithms with simple rules, random search and proven optimums |
 | `lattora doctor` | Check installation, runtimes, memory and data paths |
 | `lattora --version` | Print the installed version |
 | `lattora update --check` | Check for a newer stable release |

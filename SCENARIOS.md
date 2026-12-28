@@ -1,6 +1,6 @@
 # Configured static scenarios
 
-`lattora run --profile scenario --config FILE.json` runs a static HO/GA/FirstFit/BestFit
+`lattora run --profile scenario --config FILE.json` runs a static placement
 campaign over a versioned configuration document instead of the frozen profiles or the
 stress dimensions. A configuration declares host classes, VM demand distributions, the
 workload length distribution, algorithms, replications, seeds and optimizer effort.
@@ -8,7 +8,7 @@ workload length distribution, algorithms, replications, seeds and optimizer effo
 Configured campaigns are descriptive: they measure placements, the selected objective's
 predicted components and simulated observed outcomes on the configured instance. They do
 not change, extend or re-interpret the [frozen research protocol](docs/research-protocol-v2.md);
-they record their own protocol identity (`static_scenario_v2`, `scenario_schema_version=2`,
+they record their own protocol identity (`static_scenario_v3`, `scenario_schema_version=3`,
 `objective_version=1`).
 
 ```sh
@@ -17,6 +17,7 @@ lattora run --profile scenario --preset known-answer-tradeoff
 lattora run --profile scenario --config scenario.json --output-dir ./my-results
 lattora run --profile scenario --preset heterogeneous-hosts --dry-run
 lattora validate "/path/to/retained/scenario-<uuid>" --plain
+lattora compare "/path/to/retained/scenario-<uuid>"
 ```
 
 `--preset NAME` writes the named bundled configuration and runs it through the same
@@ -58,11 +59,11 @@ optional; unknown and duplicate keys are rejected.
 | `name` | – | yes | `[a-z][a-z0-9._-]{0,63}`; also the scenario identity in every recorded row |
 | `master_seed` | – | yes | signed 64-bit integer |
 | `replications` | – | yes | 1..10000; each replication has its own draws |
-| `algorithms` | – | optional | non-empty, no duplicates, from `HO`,`GA`,`FirstFit`,`BestFit`; default all four, always recorded in canonical order |
+| `algorithms` | – | optional | non-empty, no duplicates, from the eight [algorithms](#algorithms-and-controls); default `HO`,`GA`,`FirstFit`,`BestFit`; always recorded in canonical order |
 | `objective` | – | optional | `{"kind":"power"}` (default), `{"kind":"utilization"}` or `{"kind":"weighted","weights":{"power":0.4,"utilization":0.6}}`; see [objectives](#objectives-and-normalization) |
 | `objective.weights.power`, `objective.weights.utilization` | – | iff `objective.kind` is `weighted` | finite numbers from 0.0 to 1.0 whose exact decimal sum is 1.0; `sla` weights are rejected |
-| `optimizer.population` | candidates | iff `HO`/`GA` | even integer ≥ 2 |
-| `optimizer.iterations` | iterations | iff `HO`/`GA` | integer ≥ 1; `population + 3*population*iterations` ≤ 2147483647 |
+| `optimizer.population` | candidates | iff a search algorithm is configured | even integer ≥ 2 |
+| `optimizer.iterations` | iterations | iff a search algorithm is configured | integer ≥ 1; `population + 3*population*iterations` ≤ 2147483647 |
 | `hosts` | array of classes | yes | at most 16 classes, 1..100000 hosts in total, emitted in file order with sequential ids |
 | `hosts[i].count` | hosts | yes | 1..100000 |
 | `hosts[i].pes` | PEs | yes | 1..2147483647; `pes * mips_per_pe` must fit a signed 64-bit integer |
@@ -123,6 +124,70 @@ apart from `run_id` and measured wall-clock columns.
 * `hosts[i].mips_per_pe` only gates VM admission (`vms.mips_per_pe` may not exceed the
   host's); the cloudlet's execution rate is the VM's own per-PE MIPS.
 
+## Algorithms and controls
+
+Eight algorithms run through the same engine, evidence and validation path. `HO`, `GA`,
+`FirstFit` and `BestFit` are the default; add the others by name in `algorithms`.
+
+| Name | How it places | VM order | Repair when the wanted host is full | Evaluations per case |
+| --- | --- | --- | --- | --- |
+| `HO` | Hippopotamus Optimization population search | VM id | cheapest feasible host | `N + 3NT` |
+| `GA` | genetic algorithm population search | VM id | cheapest feasible host | `N + 3NT` |
+| `FirstFit` | first host that fits | VM id | none | 1 |
+| `BestFit` | host with the least mean residual capacity | VM id | none | 1 |
+| `Greedy` | host that adds the least objective cost | VM id | none | 1 |
+| `GreedyDecreasing` | as `Greedy` | total MIPS, then RAM, largest first; VM id on ties | none | 1 |
+| `RandomSearch` | independent random candidates, best kept | VM id | cheapest feasible host | `N + 3NT` |
+| `RandomRepair` | independent random candidates, best kept | VM id | random feasible host | `N + 3NT` |
+
+`N` is `optimizer.population` and `T` is `optimizer.iterations`. A search candidate names a
+wanted host for every VM, starting from uniform random draws; repair picks another host only
+where the wanted one is full. Equal hosts are resolved to
+the lowest id. Every run records these definitions and its budgets in
+`run.json` under `algorithm_definitions`, so a result says what was actually compared.
+
+The pairs isolate one difference at a time:
+
+* `HO` or `GA` against `RandomSearch`: same budget and repair, but no learning between
+  candidates. What remains is the value of the search itself.
+* `RandomSearch` against `RandomRepair`: same budget and candidate distribution (each has its
+  own optimizer seed), different repair.
+* `Greedy` against `GreedyDecreasing`: same rule, different VM order.
+
+### Cases without a placement
+
+An algorithm can fail to place every VM although a placement exists. That case is recorded
+with `status = NO_PLACEMENT`, `error_code = ALGORITHM_NO_FEASIBLE_PLACEMENT`, empty outcome
+columns and no simulation, and the campaign continues. `no_placement_cases` in `run.json`
+and `no_placement` in `analysis/summary.csv` count them, and means cover placed cases only.
+The validator re-derives each constructive rule, so a recorded failure of `FirstFit`,
+`BestFit`, `Greedy` or `GreedyDecreasing` is checked and not merely believed. The frozen
+profiles still stop on such a case.
+
+## Comparing algorithms with proven optimums
+
+`lattora compare DIRECTORY` validates one completed scenario run, then writes a new
+`compare-*` directory in the results library (or `--output-dir`) and leaves the run
+untouched:
+
+| File | Content |
+| --- | --- |
+| `report.md` | findings, algorithm and pair tables, limits; also printed |
+| `references.csv` | per replication: `PROVEN`, `UNKNOWN` or `INFEASIBLE`, the proof method, the optimum and explored states |
+| `cases.csv` | per case: score, gap, evaluations until the best score, feasible candidates, time |
+| `algorithms.csv`, `pairs.csv` | totals per algorithm; better, equal, worse and unplaced counts per pair on identical workloads |
+| `comparison.json` | source run id and manifest hash, state limit, algorithm definitions, file hashes |
+
+The optimum comes from an exact branch and bound in `scripts/placement_reference.py`, which
+uses integer arithmetic and no engine result. Instances with at most 100,000 possible
+assignments are also checked by plain enumeration. The search stops after `--state-limit`
+states (default 20000) and then reports `UNKNOWN`; instances above 20,000 host-VM pairs are
+`UNKNOWN` without an attempt. **A gap is reported only against a proven optimum.** The
+report also says when a simple rule was never beaten.
+
+Counts are descriptive for the configured workloads. They are not a significance test, and
+the recorded time includes writing the evaluation trace.
+
 ## Objectives and normalization
 
 The objective is part of the configuration, is versioned in the resolved document and the
@@ -151,8 +216,9 @@ objective_score   = w_power * normalized_power + w_utilization * peak_utilizatio
 normalizer is the sum of every host's `max_w`, so the predicted power is in `(0, 1]` and
 a placement that concentrates load on a small host can score worse than one that spreads
 it over a large host. Search compares `objective_score`, then predicted power, then genes,
-then candidate creation order. The fixed `FirstFit`/`BestFit` baselines remain
-objective-agnostic planners but are scored under the configured objective.
+then candidate creation order. `FirstFit` and `BestFit` remain
+objective-agnostic planners but are scored under the configured objective; the two greedy
+rules minimize the cost they add under it.
 
 SLA optimization is recognized in the schema but rejected before execution with
 `objective.kind sla is unsupported: constant full utilization predicts zero SLA violations
@@ -326,6 +392,45 @@ replications; `resource-pressure` fills one class to 90% of its RAM.
 }
 ```
 
+`order-sensitive` and `provable-optimum` run all eight algorithms and are meant for
+`lattora compare`. In `order-sensitive`, VMs arrive as 4, 4, 6 and 6 GiB on two 10 GiB
+hosts. Taken in id order the two small VMs share a host and one large VM no longer fits,
+so `FirstFit`, `BestFit` and `Greedy` end as `NO_PLACEMENT`; largest first fits exactly.
+
+```json
+{
+  "config_version": 1,
+  "name": "order-sensitive",
+  "master_seed": 31,
+  "replications": 1,
+  "algorithms": ["HO", "GA", "FirstFit", "BestFit", "Greedy", "GreedyDecreasing", "RandomSearch", "RandomRepair"],
+  "optimizer": {"population": 10, "iterations": 4},
+  "hosts": [{"count": 2, "pes": 8, "mips_per_pe": 3000, "ram_mib": 10240, "bw_mbps": 4000, "storage_mib": 40000, "idle_w": 100, "max_w": 200}],
+  "vms": {"count": 4, "pes": [1], "mips_per_pe": [2000], "ram_mib": [4096, 6144], "bw_mbps": [1000], "storage_mib": [10000]},
+  "workload": {"length_seconds": {"min": 30, "max": 30}, "utilization": 1.0, "release_seconds": 0.0}
+}
+```
+
+`provable-optimum` keeps every replication at four hosts and eight VMs, so each of its ten
+optimums is proven and also enumerated over all 65,536 assignments.
+
+```json
+{
+  "config_version": 1,
+  "name": "provable-optimum",
+  "master_seed": 123456,
+  "replications": 10,
+  "algorithms": ["HO", "GA", "FirstFit", "BestFit", "Greedy", "GreedyDecreasing", "RandomSearch", "RandomRepair"],
+  "optimizer": {"population": 10, "iterations": 4},
+  "hosts": [
+    {"count": 2, "pes": 16, "mips_per_pe": 3000, "ram_mib": 32768, "bw_mbps": 10000, "storage_mib": 1000000, "idle_w": 175, "max_w": 250},
+    {"count": 2, "pes": 8, "mips_per_pe": 3000, "ram_mib": 16384, "bw_mbps": 10000, "storage_mib": 1000000, "idle_w": 70, "max_w": 160}
+  ],
+  "vms": {"count": 8, "pes": [1, 2, 4], "mips_per_pe": [1000, 2000, 3000], "ram_mib": [2048, 4096, 8192], "bw_mbps": [1000], "storage_mib": [10000]},
+  "workload": {"length_seconds": {"min": 30, "max": 120}, "utilization": 1.0, "release_seconds": 0.0}
+}
+```
+
 ## Known answers
 
 Values below are reproduced by the pinned seed 123456 and are pinned again by the Java
@@ -342,6 +447,8 @@ power objective the score equals `normalized_power`.
 | `known-answer-infeasible` | `INFEASIBLE_PROVED` | 1 attempted, 3 unattempted | run `FAILED`, `error.code = SCENARIO_INFEASIBLE`, reason `replication 0 total ram_mib demand 8192 exceeds total host ram_mib capacity 4096`, no `analysis/` |
 | `heterogeneous-hosts` | `CONSTRUCTIBLE` (both replications) | 8 | 18 hosts in 3 classes, 48 VMs, `horizon_s` 119-120, `sla_rate = 0.0`, distinct per-algorithm objective scores under the default power objective |
 | `resource-pressure` | `CONSTRUCTIBLE` | 4 | 10 hosts, 36 VMs, `predicted_power_w = 1800.0`, `predicted_reserved_peak_utilization = 0.333333...`, `normalized_power = 0.72`, `horizon_s = 120.0`, 4 VMs per used host and 90% of total RAM reserved |
+| `order-sensitive` | `CONSTRUCTIBLE` | 8 | `FirstFit`, `BestFit`, `Greedy`: `NO_PLACEMENT`; every other algorithm reaches the proven optimum, one 4 GiB and one 6 GiB VM per host |
+| `provable-optimum` | `CONSTRUCTIBLE` (all ten) | 80 | all ten optimums `PROVEN`; no constructive rule reaches one, GA reaches 5 and HO 1 at N10/T4 |
 
 ## Recorded request, resolution and hashes
 
@@ -354,17 +461,17 @@ A run directory `scenario-<uuid>` contains:
 | `effective.properties` | sorted `key=value` lines of the flat effective configuration, including `config.sha256` (SHA-256 of the requested bytes) |
 | `raw/cases.csv`, `raw/placements.csv`, `raw/evaluations.csv` | the case matrix, final placements and (for search algorithms only) scalar optimizer traces |
 | `scenarios/replication-<r>.json` | regenerated inputs, reference seconds, censor, canonical text and `scenario_sha256` for that replication |
-| `analysis/summary.csv` | per-algorithm means over successful cases |
+| `analysis/summary.csv` | per-algorithm means over placed cases, with the count of cases without a placement |
 | `run.json`, `progress.json` | manifest with provenance, `resolved_config`, `effective_config`, `feasibility`, counters and hash-bound `files`; atomic progress snapshot |
 
-`run.json` records `protocol=static_scenario_v2`, `scenario_schema_version=2`,
-`config_name`, `config_sha256`, `expected_cases`, `expected_evaluations`, case counters,
+`run.json` records `protocol=static_scenario_v3`, `scenario_schema_version=3`,
+`config_name`, `config_sha256`, `algorithm_definitions`, `expected_cases`, `expected_evaluations`, case counters,
 `model_limits`, `evidence_limit` and `allocation_timing`. `files` lists every hash-bound
 artifact; the run is reproducible from `config/requested.json` alone.
 
 Validation (`lattora validate`, `scripts/scenario_validator.py`) re-derives the resolved
 document, the effective map, each replication's specification and hash, the feasibility
-classes, placements, objective version/weights, every predicted component and normalization,
+classes, placements, the constructive rules, objective version/weights, every predicted component and normalization,
 the observed energy/SLA/horizon/counters, scalar trace order and the eligible-best chain,
 and compares them with the recorded bytes and hashes. It prints
-`VALID static_scenario scenario_schema_version=2` or `INVALID: ...`.
+`VALID static_scenario scenario_schema_version=3` or `INVALID: ...`.

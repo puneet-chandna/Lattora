@@ -37,6 +37,10 @@ public final class PlacementObjective {
         for(var host:inputs.hosts()) total=Math.addExact(total,host.maxW());
         return total;
     }
+    /** Cost ranking shared by optimizer repair and the greedy baselines; watts stay unnormalized for the power objective. */
+    static double repairCost(ScenarioSpec.Inputs inputs,PlacementLedger ledger,int vm,int host,Objective objective) {
+        return objective.kind()==Objective.Kind.POWER?ledger.incrementalWatts(vm,host):incremental(inputs,ledger,vm,host,objective);
+    }
     /**
      * Deterministic repair fallback: the incremental objective contribution of admitting
      * {@code vm} on {@code host}. It is a placement heuristic only, never simulated evidence.

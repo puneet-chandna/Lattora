@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Independent, streaming static scenario-schema-2 verification (stdlib only).
+"""Independent, streaming static scenario-schema-3 verification (stdlib only).
 
 Nothing recorded is trusted: the request digest, the resolved document, the
 effective map, per-replication generation, feasibility classes, the case matrix
 and its seeds, the final placements with the host-relative power/energy model,
 the selected objective and its declared normalization, scalar trace order and
-the eligible-best chains, the summary means and every counter are re-derived
-from the request bytes and the configuration model. Predicted objective
+the eligible-best chains, the constructive baselines' exact placements (or lack
+of one), the summary means and every counter are re-derived from the request bytes and the configuration model. Predicted objective
 components are checked separately from post-simulation observed outcomes.
 Scalar traces establish budgets/order/eligible-best consistency, not optimizer
 replay; coherently changed discarded-candidate scalars may remain undetectable.
@@ -22,12 +22,13 @@ import re
 import sys
 from pathlib import Path
 
+import placement_reference
 import scenario_runner
 from statistics_validator import close, finite, require, seed
 from stress_validator import digest, integer, load, rows, take, trace_order
 
-SCENARIO_SCHEMA_VERSION = 2
-PROTOCOL = 'static_scenario_v2'
+SCENARIO_SCHEMA_VERSION = 3
+PROTOCOL = 'static_scenario_v3'
 PHASE = 'scenario'
 OBJECTIVE_VERSION = 1
 POWER_NORMALIZATION = 'sum_host_max_w'
@@ -35,12 +36,13 @@ UTILIZATION_NORMALIZATION = 'reserved_peak_fraction'
 SLA_MODEL = 'unsupported_constant_full'
 # The engine's minimum event interval fixes the observed common workload release.
 RELEASE_SECONDS = 0.125
-PHASES = ('INITIAL', 'CHILD', 'RIVER_MALE', 'RIVER_FEMALE', 'PREDATOR', 'DEFENSE', 'ESCAPE')
+PHASES = ('INITIAL', 'CHILD', 'RIVER_MALE', 'RIVER_FEMALE', 'PREDATOR', 'DEFENSE', 'ESCAPE', 'RANDOM')
 ID = 'scenario_schema_version,run_id,phase,scenario,replication,algorithm,population,iterations'
 CASE = ID + ',scenario_seed,workload_seed,optimizer_seed,scenario_sha256,status,error_code,error_message,vm_count,host_count,evaluations,objective_kind,objective_version,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,observed_utilization,observed_energy_j,observed_energy_kwh,observed_sla_violations,observed_sla_rate,observed_completed_cloudlets,observed_failed_cloudlets,observed_censored_cloudlets,observed_horizon_s,release_s,simulations,search_simulations,allocation_wall_ns'
 PLACE = ID + ',vm_id,host_id'
+OUTCOME_FIELDS = CASE.split(',')[CASE.split(',').index('objective_score'):CASE.split(',').index('simulations')]
 TRACE = ID + ',evaluation,iteration,stage,candidate_index,feasible,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,accepted,best_objective_score,best_power_w'
-SUMMARY = 'scenario_schema_version,run_id,phase,scenario,algorithm,n,objective_kind,objective_version,objective_mean,predicted_power_mean_w,predicted_reserved_peak_utilization_mean,normalized_power_mean,normalized_utilization_mean,observed_utilization_mean,observed_energy_mean_j,observed_sla_mean,allocation_mean_ns'
+SUMMARY = 'scenario_schema_version,run_id,phase,scenario,algorithm,n,no_placement,objective_kind,objective_version,objective_mean,predicted_power_mean_w,predicted_reserved_peak_utilization_mean,normalized_power_mean,normalized_utilization_mean,observed_utilization_mean,observed_energy_mean_j,observed_sla_mean,allocation_mean_ns'
 EVIDENCE_LIMIT = ('Scalar traces check order, budgets and eligible-best consistency; they cannot '
                   'independently replay discarded candidates or guarantee detection of coherent non-best scalar tampering.')
 ALLOCATION_TIMING = ('End-to-end search including synchronous buffered scalar trace writing; '
@@ -93,6 +95,13 @@ def placement_metrics(spec, placements, objective):
             'observed_utilization': observed_utilization}
 
 
+def candidate_order(algorithm, population, iterations):
+    """Every scalar row's (iteration, stage, member); random controls draw independent candidates."""
+    if algorithm in ('RandomSearch', 'RandomRepair'):
+        return ((0, 'RANDOM', index) for index in range(population + 3 * population * iterations))
+    return trace_order(algorithm, population, iterations)
+
+
 def identity(row, expected):
     require([row[key] for key in ID.split(',')] == expected, 'Wrong/duplicate/reordered case identity')
 
@@ -137,7 +146,7 @@ def _validate(directory):
             == (PROTOCOL, SCENARIO_SCHEMA_VERSION, PHASE), 'Scenario protocol drifted from the configuration model')
     m = load(directory / 'run.json')
     require(m.get('experiment_kind') == 'static_scenario' and m.get('scenario_schema_version') == SCENARIO_SCHEMA_VERSION
-            and not ({'schema_version', 'stress_schema_version'} & m.keys()), 'Requires isolated scenario schema 2')
+            and not ({'schema_version', 'stress_schema_version'} & m.keys()), 'Requires isolated scenario schema 3')
     require(m.get('protocol') == PROTOCOL and m.get('profile') == PHASE, 'Wrong scenario protocol or profile')
     require(m['state'] == 'COMPLETE' and m['error'] is None, 'Requires COMPLETE successful scenario run')
     run_id = m['run_id']
@@ -166,13 +175,17 @@ def _validate(directory):
             'Altered effective.properties')
     require(type(plan['expected_cases']) is int and type(plan['expected_evaluations']) is int
             and plan['expected_cases'] > 0, 'Invalid planned work')
+    placed_cases = m['successful_cases']
+    require(type(placed_cases) is int and 0 <= placed_cases <= plan['expected_cases'], 'Wrong successful_cases')
     counters = dict(expected_cases=plan['expected_cases'], attempted_cases=plan['expected_cases'],
-                    successful_cases=plan['expected_cases'], failed_cases=0, unattempted_cases=0,
+                    successful_cases=placed_cases, no_placement_cases=plan['expected_cases'] - placed_cases, failed_cases=0, unattempted_cases=0,
                     expected_evaluations=plan['expected_evaluations'], completed_evaluations=plan['expected_evaluations'],
-                    expected_simulations=plan['expected_cases'], completed_simulations=plan['expected_cases'],
+                    expected_simulations=plan['expected_cases'], completed_simulations=placed_cases,
                     search_simulations=0)
     for key, value in counters.items():
         require(type(m[key]) is int and m[key] == value, f'Wrong {key}')
+    require(m['algorithm_definitions'] == scenario_runner.algorithm_definitions(resolved),
+            'Wrong algorithm definitions')
     require(m['expected_cases'] == replications * len(algorithms), 'Wrong expected case count')
     require(m['feasibility'] == scenario_runner.feasibilities(resolved), 'Recorded feasibility differs from the derived classification')
     require(m['evidence_limit'] == EVIDENCE_LIMIT and m['allocation_timing'] == ALLOCATION_TIMING
@@ -206,6 +219,7 @@ def _validate(directory):
     require({str(found.relative_to(directory)) for found in directory.rglob('*') if found.is_file()} == listed,
             'Unlisted evidence files in the run directory')
     summaries = {algorithm: [0] + [0.0] * 9 for algorithm in algorithms}
+    recorded_placed = 0
     case_rows = rows(directory / 'raw/cases.csv', CASE)
     placement_rows = rows(directory / 'raw/placements.csv', PLACE)
     trace_rows = rows(directory / 'raw/evaluations.csv', TRACE)
@@ -226,12 +240,15 @@ def _validate(directory):
             v, h = len(spec['inputs']['vms']), len(spec['inputs']['hosts'])
             for algorithm in algorithms:
                 search = algorithm in scenario_runner.SEARCH_ALGORITHMS
-                expected_id = ['2', run_id, PHASE, name, str(replication), algorithm,
+                expected_id = ['3', run_id, PHASE, name, str(replication), algorithm,
                                str(resolved['optimizer']['population']) if search else '',
                                str(resolved['optimizer']['iterations']) if search else '']
                 row = take(case_rows, 'case')
                 identity(row, expected_id)
-                require(row['status'] == 'RUN_OK' and row['error_code'] == row['error_message'] == '', 'Invalid case status')
+                placed = row['status'] == 'RUN_OK'
+                require((row['status'], row['error_code'], row['error_message']) == (
+                    ('RUN_OK', '', '') if placed else
+                    ('NO_PLACEMENT', 'ALGORITHM_NO_FEASIBLE_PLACEMENT', 'No feasible final placement')), 'Invalid case status')
                 require(row['scenario_seed'] == str(seeds['scenarioSeed']) and row['workload_seed'] == str(seeds['workloadSeed'])
                         and row['optimizer_seed'] == (str(seed(master, PHASE, name, replication, 'optimizer', algorithm))
                                                       if search else '')
@@ -240,18 +257,27 @@ def _validate(directory):
                         == OBJECTIVE_VERSION, 'Wrong recorded objective')
                 for field, value in [('vm_count', v), ('host_count', h),
                                      ('evaluations', plan['evaluation_budget'] if search else 1),
-                                     ('observed_sla_violations', 0), ('observed_completed_cloudlets', v),
-                                     ('observed_failed_cloudlets', 0), ('observed_censored_cloudlets', 0),
-                                     ('simulations', 1), ('search_simulations', 0)]:
+                                     ('simulations', 1 if placed else 0), ('search_simulations', 0)]:
                     require(integer(row[field], field) == value, f'Wrong {field}')
-                final = []
-                for vm in range(v):
-                    placement = take(placement_rows, 'placement')
-                    identity(placement, expected_id)
-                    require(integer(placement['vm_id'], 'vm_id') == vm, 'Wrong/duplicate/reordered VM placement')
-                    final.append(integer(placement['host_id'], 'host_id'))
-                metrics = placement_metrics(spec, final, objective)
-                for field, value in [('objective_score', metrics['objective']),
+                final = metrics = None
+                if placed:
+                    for field, value in [('observed_sla_violations', 0), ('observed_completed_cloudlets', v),
+                                         ('observed_failed_cloudlets', 0), ('observed_censored_cloudlets', 0)]:
+                        require(integer(row[field], field) == value, f'Wrong {field}')
+                    final = []
+                    for vm in range(v):
+                        placement = take(placement_rows, 'placement')
+                        identity(placement, expected_id)
+                        require(integer(placement['vm_id'], 'vm_id') == vm, 'Wrong/duplicate/reordered VM placement')
+                        final.append(integer(placement['host_id'], 'host_id'))
+                    metrics = placement_metrics(spec, final, objective)
+                else:
+                    require(all(row[field] == '' for field in OUTCOME_FIELDS), 'Unplaced case has outcome values')
+                if algorithm in placement_reference.CONSTRUCTIVE:
+                    require(placement_reference.constructive_placement(algorithm, spec['inputs'], objective) == final,
+                            f'{algorithm} placement differs from its declared rule')
+                for field, value in [] if not placed else [
+                                     ('objective_score', metrics['objective']),
                                      ('predicted_power_w', metrics['power']),
                                      ('predicted_reserved_peak_utilization', metrics['reserved_peak_utilization']),
                                      ('normalized_power', metrics['normalized_power']),
@@ -268,7 +294,7 @@ def _validate(directory):
                     best_objective = best_power = None
                     incumbents = [None] * resolved['optimizer']['population']
                     for evaluation, (iteration, stage, member) in enumerate(
-                            trace_order(algorithm, resolved['optimizer']['population'], resolved['optimizer']['iterations']), 1):
+                            candidate_order(algorithm, resolved['optimizer']['population'], resolved['optimizer']['iterations']), 1):
                         trace = take(trace_rows, 'evaluation')
                         identity(trace, expected_id)
                         require(stage in PHASES and (integer(trace['evaluation'], 'evaluation'),
@@ -279,16 +305,18 @@ def _validate(directory):
                         score = None if components is None else components[0]
                         power = None if components is None else components[1]
                         accepted = trace['accepted'] == 'true'
+                        # Random controls keep one incumbent; population searches keep one per member.
+                        slot = 0 if stage == 'RANDOM' else member
                         if stage in ('INITIAL', 'CHILD'):
                             require(accepted, 'Population insertion must be accepted')
                         elif stage == 'PREDATOR':
                             require(not accepted, 'Predator cannot be eligible')
                         else:
                             require(accepted == (score is not None
-                                                 and (incumbents[member] is None or score < incumbents[member])),
+                                                 and (incumbents[slot] is None or score < incumbents[slot])),
                                     'Wrong slot acceptance')
-                        if stage == 'INITIAL' or accepted and algorithm == 'HO':
-                            incumbents[member] = score
+                        if stage == 'INITIAL' or accepted and stage != 'CHILD':
+                            incumbents[slot] = score
                         if accepted and score is not None:
                             best_objective = score if best_objective is None else min(best_objective, score)
                             best_power = power if best_power is None else min(best_power, power)
@@ -298,8 +326,12 @@ def _validate(directory):
                         else:
                             close(trace['best_objective_score'], best_objective, 'eligible-best objective chain')
                             close(trace['best_power_w'], best_power, 'eligible-best power chain')
-                    require(best_objective is not None, 'Missing feasible eligible best')
-                    close(row['objective_score'], best_objective, 'Final eligible trace best')
+                    require((best_objective is not None) == placed, 'Case status disagrees with its scalar trace')
+                    if placed:
+                        close(row['objective_score'], best_objective, 'Final eligible trace best')
+                if not placed:
+                    continue
+                recorded_placed += 1
                 totals = summaries[algorithm]
                 totals[0] += 1
                 for index, key in enumerate(('objective', 'power', 'reserved_peak_utilization', 'normalized_power',
@@ -309,6 +341,7 @@ def _validate(directory):
                 totals[9] += nanos
         for iterator, label in [(case_rows, 'cases'), (placement_rows, 'placements'), (trace_rows, 'evaluations')]:
             require(next(iterator, None) is None, f'Extra/duplicate {label}')
+        require(recorded_placed == placed_cases, 'Placed case count disagrees with its rows')
     finally:
         for iterator in [case_rows, placement_rows, trace_rows]:
             iterator.close()
@@ -317,8 +350,8 @@ def _validate(directory):
         for algorithm in algorithms:
             row = take(summary_rows, 'summary')
             totals = summaries[algorithm]
-            require([row[key] for key in ['scenario_schema_version', 'run_id', 'phase', 'scenario', 'algorithm', 'n']]
-                    == ['2', run_id, PHASE, name, algorithm, str(replications)], 'Wrong summary identity/count/order')
+            require([row[key] for key in ['scenario_schema_version', 'run_id', 'phase', 'scenario', 'algorithm', 'n', 'no_placement']]
+                    == ['3', run_id, PHASE, name, algorithm, str(totals[0]), str(replications - totals[0])], 'Wrong summary identity/count/order')
             require(row['objective_kind'] == objective['kind']
                     and integer(row['objective_version'], 'objective_version') == OBJECTIVE_VERSION,
                     'Wrong summary objective')
@@ -326,7 +359,10 @@ def _validate(directory):
                                      'predicted_reserved_peak_utilization_mean', 'normalized_power_mean',
                                      'normalized_utilization_mean', 'observed_utilization_mean',
                                      'observed_energy_mean_j', 'observed_sla_mean', 'allocation_mean_ns'], totals[1:]):
-                close(row[field], total / replications, field)
+                if totals[0]:
+                    close(row[field], total / totals[0], field)
+                else:
+                    require(row[field] == '', 'Summary mean without a placed case')
         require(next(summary_rows, None) is None, 'Extra summary')
     finally:
         summary_rows.close()
@@ -341,7 +377,7 @@ def main():
     except ValueError as error:
         print(f'INVALID: {error}', file=sys.stderr)
         return 1
-    print('VALID static_scenario scenario_schema_version=2; ' + EVIDENCE_LIMIT)
+    print('VALID static_scenario scenario_schema_version=3; ' + EVIDENCE_LIMIT)
     return 0
 
 
