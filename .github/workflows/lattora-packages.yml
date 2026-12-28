@@ -1,7 +1,23 @@
 name: Native Lattora archives
 
 on:
+  # Packaging only: other changes are covered by the validation workflow, and every
+  # release builds and accepts all three archives through workflow_call.
   pull_request:
+    paths:
+      - .github/workflows/lattora-packages.yml
+      - packaging/**
+      - pom.xml
+      - mvnw
+      - .mvn/**
+      - lattora.sh
+      - scripts/accept_lattora.py
+      - scripts/build_lattora.py
+      - scripts/cloudsim_build.py
+      - scripts/cloudsim_runtime.py
+      - scripts/lattora_context.py
+      - scripts/lattora_install.py
+      - scripts/requirements-tui.txt
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -12,6 +28,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: packages-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   native:
     strategy:
@@ -19,13 +39,13 @@ jobs:
       matrix:
         include:
           - target: linux-x86_64
-            os: nscloud-ubuntu-22.04-amd64-4x8
+            os: ubuntu-22.04
             machine: x86_64
           - target: linux-arm64
-            os: nscloud-ubuntu-22.04-arm64-4x8
+            os: ubuntu-22.04-arm
             machine: aarch64
           - target: macos-arm64
-            os: nscloud-macos-sequoia-arm64-6x14
+            os: macos-15
             machine: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -96,6 +116,7 @@ jobs:
             target/distribution/${{ matrix.target }}.json
             target/distribution/acceptance-${{ matrix.target }}.json
           compression-level: 0
+          retention-days: 7
           if-no-files-found: error
       - name: Retain verification and acceptance logs
         if: failure() || (always() && github.event_name != 'pull_request')
@@ -107,4 +128,5 @@ jobs:
             target/distribution/acceptance-*/
             target/surefire-reports/
             target/failsafe-reports/
+          retention-days: 7
           if-no-files-found: warn

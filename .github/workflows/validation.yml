@@ -14,23 +14,46 @@ concurrency:
 jobs:
   pull-request:
     if: github.event_name == 'pull_request'
-    runs-on: namespace-profile-puneet-chandna
-    timeout-minutes: 20
+    # Standard GitHub-hosted runners are free for this public repository.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # The merge commit and its base, to list what the pull request changes.
+      - name: Decide whether anything but documentation changed
+        id: changes
+        shell: bash
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          test -n "$changed"
+          printf '%s\n' "$changed"
+          # Anything unknown counts as code, so a new kind of file is tested by default.
+          if printf '%s\n' "$changed" | grep -qvE '^(docs/.*|media/.*|[^/]*\.md|CITATION\.cff|LICENSE)$'; then
+            echo 'code=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'code=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check that documented presets match the shipped ones
+        run: python3 -B -m unittest discover -s scripts -p 'test_scenario_runner.py'
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        if: steps.changes.outputs.code == 'true'
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: steps.changes.outputs.code == 'true'
         with:
           python-version: '3.14'
       - name: Build and verify the packaged artifact
+        if: steps.changes.outputs.code == 'true'
         run: ./mvnw -B clean verify
       - name: Check Python runner and independent validators
+        if: steps.changes.outputs.code == 'true'
         env:
           # setup-java adds -ntp; verified-build tests require explicit Maven args.
           MAVEN_ARGS: ''
@@ -38,6 +61,7 @@ jobs:
           python3 -m pip install -r scripts/requirements-tui.txt
           python3 -B -m unittest discover -s scripts -p 'test_*.py'
       - name: Retain and independently validate four-case smoke
+        if: steps.changes.outputs.code == 'true'
         shell: bash
         run: |
           java -Xmx4g -jar target/lattora-*.jar --profile smoke --output-dir target/ci-smoke
@@ -46,6 +70,7 @@ jobs:
           python3 scripts/statistics_validator.py "${runs[0]}"
           python3 -c 'import hashlib,json,pathlib; jar=next(pathlib.Path("target").glob("lattora-*.jar")); run=next(pathlib.Path("target/ci-smoke").iterdir()); assert json.loads((run/"run.json").read_text())["artifact_sha256"]==hashlib.sha256(jar.read_bytes()).hexdigest()'
       - name: Run and independently validate the objective tradeoff
+        if: steps.changes.outputs.code == 'true'
         shell: bash
         env:
           MAVEN_ARGS: ''
@@ -68,9 +93,14 @@ jobs:
           PY
 
   macos-validation:
-    # Native Apple Silicon on Namespace; Intel macOS is outside the supported scope.
-    runs-on: nscloud-macos-sequoia-arm64-6x14
-    timeout-minutes: 20
+    # Starts only after Linux passes, so a broken change does not also use a macOS runner.
+    needs: pull-request
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch'
+      || (needs.pull-request.result == 'success' && needs.pull-request.outputs.code == 'true'))
+    # macos-15 is Apple Silicon; Intel macOS is outside the supported scope.
+    runs-on: macos-15
+    timeout-minutes: 45
     env:
       JAVA_HOME: ''
       MAVEN_ARGS: ''
@@ -137,7 +167,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [namespace-profile-puneet-chandna, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
