@@ -42,9 +42,10 @@ class ScenarioValidatorTest(unittest.TestCase):
 
         Every search is given the same feasible placement for all of its candidates.
         """
-        resolved=runner.resolve_config(runner.request_json(runner.PRESETS[preset]))
+        document=runner.PRESETS[preset] if isinstance(preset,str) else preset
+        resolved=runner.resolve_config(runner.request_json(document))
         self.resolved=resolved
-        request=json.dumps(runner.PRESETS[preset],indent=2).encode()
+        request=json.dumps(document,indent=2).encode()
         digest=hashlib.sha256(request).hexdigest()
         self.directory.mkdir(parents=True,exist_ok=True)
         (self.directory/'config').mkdir(exist_ok=True)
@@ -59,7 +60,7 @@ class ScenarioValidatorTest(unittest.TestCase):
         (self.directory/'scenarios/replication-0.json').write_text(json.dumps(spec)+'\n')
         hosts=spec['inputs']['hosts']; vms=spec['inputs']['vms']
         seeds=spec['inputs']['seeds']
-        optimizer=resolved['optimizer']
+        optimizer=resolved.get('optimizer')
         objective=resolved['objective']
         cases=[]; places=[]; traces=[]; summaries=[]; unplaced=0
         for algorithm in resolved['algorithms']:
@@ -150,6 +151,24 @@ class ScenarioValidatorTest(unittest.TestCase):
         self.assertEqual(statuses,{**dict.fromkeys(('HO','GA','GreedyDecreasing','RandomSearch','RandomRepair','RuleStartHO'),'RUN_OK'),
                                    **dict.fromkeys(('FirstFit','BestFit','Greedy'),'NO_PLACEMENT')})
         validator.validate(self.directory)
+
+    def test_an_unproved_workload_completes_and_never_looks_like_success(self):
+        # Three 6 GiB VMs on two 10 GiB hosts: the total fits, but no placement exists.
+        config=runner.preset_config('order-sensitive')
+        config.update(algorithms=['FirstFit','GreedyDecreasing']); del config['optimizer']
+        config['vms'].update(count=3,ram_mib=[6144]); self.build(config)
+        manifest=json.loads((self.directory/'run.json').read_text())
+        self.assertEqual((manifest['feasibility'][0]['kind'],manifest['successful_cases'],manifest['no_placement_cases']),('UNPROVED',0,2))
+        validator.validate(self.directory)
+        report=placement_comparison.report(placement_comparison.analyze(self.directory),'scenario-fixture')
+        self.assertIn('No algorithm placed every VM in 1 of 1 workloads.** Proven to have no placement at all: 1.',report)
+        self.mutate_json('run.json',lambda data:data['feasibility'][0].update(kind='CONSTRUCTIBLE',reason=None,witness='first_fit'))
+        with self.assertRaisesRegex(ValueError,'feasibility differs'): validator.validate(self.directory)
+
+    def test_the_recorded_witness_must_be_the_first_rule_that_works(self):
+        for witness in ('first_fit',None):
+            self.build(); self.mutate_json('run.json',lambda data:data['feasibility'][0].update(witness=witness))
+            with self.subTest(witness=witness),self.assertRaisesRegex(ValueError,'feasibility differs'): validator.validate(self.directory)
 
     def test_misreported_missing_placements_are_rejected(self):
         def set_first_fit(column,value):

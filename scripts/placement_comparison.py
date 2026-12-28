@@ -161,6 +161,17 @@ def findings(result):
     return lines
 
 
+def _unsolved(result):
+    """Say plainly when no algorithm placed a workload; an empty table row is easy to misread as success."""
+    placed = {case['replication'] for case in result['cases'] if case['status'] == 'RUN_OK'}
+    missing = [reference for reference in result['references'] if reference['replication'] not in placed]
+    if not missing:
+        return []
+    proven = sum(reference['status'] == 'INFEASIBLE' for reference in missing)
+    return [f'**No algorithm placed every VM in {len(missing)} of {len(result["references"])} workloads.** '
+            + (f'Proven to have no placement at all: {proven}.' if proven else ''), '']
+
+
 def _table(header, rows):
     return ['| ' + ' | '.join(header) + ' |', '|' + ' --- |' * len(header)] + ['| ' + ' | '.join(row) + ' |' for row in rows]
 
@@ -175,7 +186,7 @@ def report(result, run_id):
              f'({resolved["vms"]["count"]} VMs, {sum(host["count"] for host in resolved["hosts"])} hosts) · master seed {resolved["master_seed"]}', '',
              f'Best possible placement proven for **{proven} of {len(references)}** workloads. '
              + ('Gaps use only those.' if proven else 'No gap is reported, because no optimum is known.'), '',
-             '## Findings', '', *['- ' + line for line in findings(result)], '', '## Algorithms', '',
+             *(_unsolved(result)), '## Findings', '', *['- ' + line for line in findings(result)], '', '## Algorithms', '',
              *_table(('Algorithm', 'Placed', 'Optimal', 'Mean gap', 'Worst gap', 'Evaluations', 'Until best', 'Feasible candidates', 'Time ms'),
                      [(row['algorithm'], f'{row["placed"]}/{row["cases"]}', f'{row["optimal"]}/{row["proven_placed"]}',
                        percent(row['mean_gap']), percent(row['max_gap']), f'{row["evaluations_per_case"]:,}',

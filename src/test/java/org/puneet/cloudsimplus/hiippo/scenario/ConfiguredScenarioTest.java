@@ -88,15 +88,43 @@ class ConfiguredScenarioTest {
         assertEquals("INFEASIBLE_PROVED",slow.kind());
         assertEquals("replication 0 total mips_per_pe demand 3000 exceeds total host mips_per_pe capacity 1000",slow.reason());
 
-        var unproved=inputs(List.of(host(1,2,3000),host(1,4,3000)),vms(3,List.of(2),List.of(3000L),List.of(1024L)),List.of(60));
-        var gap=Feasibility.classify(unproved,3);
-        assertEquals("UNPROVED",gap.kind());
-        assertEquals("replication 3 witness placement rejected: host 0 pes demand 4 exceeds capacity 2",gap.reason());
-        assertFalse(Witness.constructs(unproved));
-        assertEquals("Witness capacity exceeded on host 0",assertThrows(IllegalArgumentException.class,()->Witness.validate(unproved)).getMessage());
+        // Round robin overfills the small host; first fit does not. The frozen profiles still require round robin.
+        var uneven=inputs(List.of(host(1,2,3000),host(1,4,3000)),vms(3,List.of(2),List.of(3000L),List.of(1024L)),List.of(60));
+        assertEquals(new Feasibility.Result("CONSTRUCTIBLE",null,"first_fit"),Feasibility.classify(uneven,3));
+        assertFalse(Witness.constructs(uneven));
+        assertEquals("Witness capacity exceeded on host 0",assertThrows(IllegalArgumentException.class,()->Witness.validate(uneven)).getMessage());
+
+        // Three VMs of 6 on two hosts of 10: the totals fit, but no placement exists.
+        var unproved=inputs(List.of(host(2,8,3000,10)),vms(3,List.of(1),List.of(3000L),List.of(6L)),List.of(60));
+        assertEquals(new Feasibility.Result("UNPROVED","replication 3 none of the 7 witness rules placed every VM; "
+            +"round_robin: host 0 ram_mib demand 12 exceeds capacity 10",null),Feasibility.classify(unproved,3));
 
         var narrow=inputs(List.of(host(1,2,2000),host(1,4,2000)),vms(2,List.of(1),List.of(3000L),List.of(1024L)),List.of(60));
         assertEquals("Witness per-PE MIPS exceeded",assertThrows(IllegalArgumentException.class,()->Witness.validate(narrow)).getMessage());
+    }
+    private static ScenarioSpec.Inputs listed(long[][] hosts,long[][] vms) {
+        var seeds=new ScenarioSpec.SeedMetadata(1,"scenario","listed",0,1,2);
+        var hostSpecs=new ArrayList<ScenarioSpec.HostSpec>(); var vmSpecs=new ArrayList<ScenarioSpec.VmSpec>(); var cloudlets=new ArrayList<ScenarioSpec.CloudletSpec>();
+        for(var h:hosts) hostSpecs.add(new ScenarioSpec.HostSpec(hostSpecs.size(),(int)h[0],h[1],h[2],10000,1000000,100,200));
+        for(var v:vms) {
+            int id=vmSpecs.size(); vmSpecs.add(new ScenarioSpec.VmSpec(id,(int)v[0],v[1],v[2],1000,10000));
+            cloudlets.add(new ScenarioSpec.CloudletSpec(id,id,(int)v[0],v[1]));
+        }
+        return new ScenarioSpec.Inputs(seeds,hostSpecs,vmSpecs,cloudlets);
+    }
+    /** The same cases and answers are pinned in scripts/test_scenario_runner.py. Hosts and VMs are {pes, MIPS per PE, RAM}. */
+    @Test void witnessRulesAreTriedInOrderAndMatchTheIndependentModel() {
+        long[][] twoFast={{8,3000,10},{8,3000,10}};
+        assertEquals(new Witness.Placement("round_robin",List.of(0,1,0)),Witness.find(listed(twoFast,new long[][]{{1,1000,4},{1,1000,4},{1,1000,4}})));
+        assertEquals(new Witness.Placement("first_fit",List.of(0,0,1,1)),Witness.find(listed(twoFast,new long[][]{{1,1000,4},{1,1000,6},{1,1000,4},{1,1000,6}})));
+        // Only host 0 is fast enough for the last two VMs, so the slow VMs must not take it.
+        assertEquals(new Witness.Placement("first_fit_decreasing_pes",List.of(1,1,0,0)),
+            Witness.find(listed(new long[][]{{2,3000,10},{2,1000,10}},new long[][]{{1,1000,1},{1,1000,1},{1,3000,1},{1,3000,1}})));
+        assertEquals(new Witness.Placement("first_fit_decreasing_ram_mib",List.of(0,1,1,0)),
+            Witness.find(listed(twoFast,new long[][]{{1,1000,2},{1,1000,4},{1,1000,5},{1,1000,7}})));
+        // 4+2+3 on each host fits exactly, but no rule finds it.
+        assertNull(Witness.find(listed(new long[][]{{8,3000,9},{8,3000,9}},
+            new long[][]{{1,2000,4},{1,2000,4},{1,2000,2},{1,2000,3},{1,2000,2},{1,2000,3}})));
     }
     @Test void scenarioPhaseIdentityIsAcceptedAndRejected() {
         for(String name:List.of("a","known-answer-tight","heterogeneous-hosts","resource-pressure","a.b_c-d9"))

@@ -187,7 +187,7 @@ Measured on synthetic workloads only; method, seeds, every change tried and all 
 
 ### Cases without a placement
 
-An algorithm can fail to place every VM although a placement exists. That case is recorded
+An algorithm can fail to place every VM, whether or not a placement exists. That case is recorded
 with `status = NO_PLACEMENT`, `error_code = ALGORITHM_NO_FEASIBLE_PLACEMENT`, empty outcome
 columns and no simulation, and the campaign continues. `no_placement_cases` in `run.json`
 and `no_placement` in `analysis/summary.csv` count them, and means cover placed cases only.
@@ -289,14 +289,23 @@ independent validator:
 
 | Class | Meaning | Effect |
 | --- | --- | --- |
-| `CONSTRUCTIBLE` | A constructive witness placed every VM: VM `i` on host `i mod hostCount`, with the same five-dimensional admission and per-PE rules as the planners. | The replication runs. |
-| `UNPROVED` | The summed demand fits, but the witness placement was rejected. This is an explicit gap between the necessary condition and a proof, never a silent success. | The replication is attempted and fails with `SCENARIO_REJECTED`, naming the first VM the witness could not place; the first rejected host and dimension are recorded in `feasibility[].reason`. |
+| `CONSTRUCTIBLE` | A fixed witness rule placed every VM, so a placement exists. | The replication runs. The rule is recorded in `feasibility[].witness`. |
+| `UNPROVED` | The summed demand fits, but no witness rule placed every VM. A placement may or may not exist. | The replication runs. `feasibility[].reason` says where round robin failed, and every algorithm that finds nothing is recorded as `NO_PLACEMENT`. |
 | `INFEASIBLE_PROVED` | A necessary condition already fails: total VM demand exceeds total host capacity in `pes`, `mips`, `ram_mib`, `bw_mbps`, `storage_mib` order, or a VM's per-PE MIPS exceeds the largest host class value. | The run stops before simulating that replication with `SCENARIO_INFEASIBLE` and the proof sentence. |
 
-Because the witness is a fixed round-robin placement, a declared `vms.mips_per_pe` value
-above the **slowest** host class cannot be placed, even when a smarter placement exists;
-such a document is `UNPROVED`. Keep every declared VM per-PE value at or below the
-slowest class, or make all classes at least as fast as the fastest declared demand.
+Only a proof stops a replication. The witness rules are tried in this order and the first
+one that places every VM is recorded. They use the same admission checks as the planners
+and never influence an algorithm.
+
+| `witness` | Rule |
+| --- | --- |
+| `round_robin` | VM `i` on host `i mod hostCount` |
+| `first_fit` | VMs and hosts in id order, first host that fits |
+| `first_fit_decreasing_pes`, `_mips`, `_ram_mib`, `_bw_mbps`, `_storage_mib` | largest VM first in that dimension, slowest hosts first, so fast hosts stay free for the VMs that need them |
+
+A completed run can therefore contain no placement at all. `no_placement_cases` in
+`run.json`, the runner's last line, the Results tab and `lattora compare` all say so.
+`lattora compare` can also prove that a small `UNPROVED` workload has no placement.
 
 ## Bundled presets
 

@@ -234,6 +234,17 @@ class PackagedCliIT {
             assertEquals(6,manifest.get("successful_cases").getAsInt()); assertEquals(3,manifest.get("no_placement_cases").getAsInt());
             validate(directory,"scenario_validator.py");
         }
+        // No placement exists and no proof is recorded: the campaign completes without a single placed case.
+        Files.writeString(temp.resolve("none.json"),Files.readString(temp.resolve("order.json")).replace("order-sensitive","none")
+            .replace("\"count\":4","\"count\":3").replace("[4096,6144]","[6144]"));
+        assertEquals(0,run("--profile","scenario","--config","none.json","--output-dir","none results"));
+        try(var dirs=Files.list(temp.resolve("none results"))) {
+            var directory=dirs.findFirst().orElseThrow();
+            var manifest=JsonParser.parseString(Files.readString(directory.resolve("run.json"))).getAsJsonObject();
+            assertEquals("UNPROVED",manifest.getAsJsonArray("feasibility").get(0).getAsJsonObject().get("kind").getAsString());
+            assertEquals(0,manifest.get("successful_cases").getAsInt()); assertEquals(9,manifest.get("no_placement_cases").getAsInt());
+            validate(directory,"scenario_validator.py");
+        }
         Files.writeString(temp.resolve("unknown.json"),Files.readString(temp.resolve("tight.json")).replace("\"replications\":1,","\"replications\":1,\"bogus\":2,"));
         Files.writeString(temp.resolve("utilization.json"),Files.readString(temp.resolve("tight.json")).replace("\"utilization\":1.0","\"utilization\":0.5"));
         Files.writeString(temp.resolve("version.json"),Files.readString(temp.resolve("tight.json")).replace("\"config_version\":1","\"config_version\":2"));

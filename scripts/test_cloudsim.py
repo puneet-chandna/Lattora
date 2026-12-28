@@ -219,7 +219,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(data['profile'], 'scenario')
         self.assertEqual(data['planned_work'], {'expected_cases': 4, 'evaluation_budget': 130,
                                                 'expected_evaluations': 262})
-        self.assertEqual(data['feasibility'], [{'replication': 0, 'kind': 'CONSTRUCTIBLE', 'reason': None}])
+        self.assertEqual(data['feasibility'], [{'replication': 0, 'kind': 'CONSTRUCTIBLE', 'reason': None, 'witness': 'round_robin'}])
         self.assertEqual(data['resolved_config']['workload']['length_seconds'], [60])
         self.assertEqual(data['effective_config']['config.name'], 'known-answer-tight')
         self.assertEqual(data['effective_config']['experiment.kind'], 'static_scenario')

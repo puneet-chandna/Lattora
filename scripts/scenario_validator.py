@@ -245,9 +245,8 @@ def _validate(directory):
             classification = scenario_runner.feasibility(spec['inputs'], replication)
             require(classification['kind'] != 'INFEASIBLE_PROVED', 'Completed run records an infeasibility proof')
             if classification['kind'] == 'CONSTRUCTIBLE':
-                # A rejected constructive witness must not be silently reclassified as a successful run.
-                placement_metrics(spec, [index % len(spec['inputs']['hosts']) for index in range(len(spec['inputs']['vms']))],
-                                  objective)
+                # The witness must pass the same admission checks as every recorded placement.
+                placement_metrics(spec, scenario_runner.witness(spec['inputs'])[1], objective)
             seeds = spec['inputs']['seeds']
             v, h = len(spec['inputs']['vms']), len(spec['inputs']['hosts'])
             for algorithm in algorithms:

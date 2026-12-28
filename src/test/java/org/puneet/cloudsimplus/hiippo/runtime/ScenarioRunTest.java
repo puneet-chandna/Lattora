@@ -334,6 +334,53 @@ class ScenarioRunTest {
             assertEquals(!placed,row.get("objective_mean").isEmpty());
         }
     }
+    /** Six VMs of 4, 4, 2, 3, 2 and 3 GiB on two 9 GiB hosts: 4+2+3 on each host is the only way to split them. */
+    static final String GAP="""
+        { "config_version": 1, "name": "gap", "master_seed": 56, "replications": 1,
+          "algorithms": ["FirstFit","GreedyDecreasing","RandomSearch"], "optimizer": {"population": 10, "iterations": 4},
+          "hosts": [{"count":2,"pes":8,"mips_per_pe":3000,"ram_mib":9216,"bw_mbps":4000,"storage_mib":40000,"idle_w":100,"max_w":200}],
+          "vms": {"count":6,"pes":[1],"mips_per_pe":[2000],"ram_mib":[2048,3072,4096],"bw_mbps":[500],"storage_mib":[5000]},
+          "workload": {"length_seconds":[30],"utilization":1.0,"release_seconds":0.0} }
+        """;
+    private static List<String> statuses(Path directory) throws Exception {
+        return rows(directory,"raw/cases.csv",CASE).stream().map(row->row.get("status")).toList();
+    }
+    @Test void onlyAProofStopsAReplicationAndTheWorkingWitnessIsRecorded() throws Exception {
+        // One fast and one slow host: round robin sends a fast VM to the slow host, largest-first rules do not.
+        var fast=TIGHT.replace("known-answer-tight","one-fast-host").replace("\"count\":2,\"pes\":2,\"mips_per_pe\":3000,\"ram_mib\":8192",
+            "\"count\":1,\"pes\":2,\"mips_per_pe\":1000,\"ram_mib\":8192,\"bw_mbps\":2000,\"storage_mib\":20000,\"idle_w\":100,\"max_w\":200},"
+            +"{\"count\":1,\"pes\":4,\"mips_per_pe\":3000,\"ram_mib\":16384");
+        fast=fast.replace("\"pes\":[2]","\"pes\":[1]").replace("\"bw_mbps\":[2000],\"storage_mib\":[20000]","\"bw_mbps\":[1000],\"storage_mib\":[10000]");
+        var solved=run(config("one-fast-host",fast),temp.resolve("out-fast"));
+        assertEquals("{\"replication\":0,\"kind\":\"CONSTRUCTIBLE\",\"reason\":null,\"witness\":\"first_fit\"}",
+            json(solved.resolve("run.json")).getAsJsonArray("feasibility").get(0).toString());
+        assertEquals(List.of("RUN_OK","RUN_OK","RUN_OK","RUN_OK"),statuses(solved));
+
+        // No witness rule solves this one, but a search does.
+        var gap=run(config("gap",GAP),temp.resolve("out-gap"));
+        assertEquals("UNPROVED",json(gap.resolve("run.json")).getAsJsonArray("feasibility").get(0).getAsJsonObject().get("kind").getAsString());
+        assertEquals(List.of("NO_PLACEMENT","NO_PLACEMENT","RUN_OK"),statuses(gap));
+
+        // 4, 4 and 4 GiB on two 7 GiB hosts has no placement, although the total fits. The run completes and says so.
+        var none=GAP.replace("\"gap\"","\"none\"").replace("9216","7168").replace("\"count\":6","\"count\":3").replace("[2048,3072,4096]","[4096]");
+        for(String workers:List.of("1","3")) {
+            var previous=System.getProperty("cloudsim.workers");
+            try {
+                System.setProperty("cloudsim.workers",workers);
+                var unsolved=run(config("none",none),temp.resolve("out-none-"+workers));
+                var manifest=json(unsolved.resolve("run.json"));
+                assertEquals("COMPLETE",manifest.get("state").getAsString());
+                assertEquals("replication 0 none of the 7 witness rules placed every VM; round_robin: host 0 ram_mib demand 8192 exceeds capacity 7168",
+                    manifest.getAsJsonArray("feasibility").get(0).getAsJsonObject().get("reason").getAsString());
+                assertEquals(0,manifest.get("successful_cases").getAsInt()); assertEquals(3,manifest.get("no_placement_cases").getAsInt());
+                assertEquals(0,manifest.get("completed_simulations").getAsInt());
+                assertEquals(List.of("NO_PLACEMENT","NO_PLACEMENT","NO_PLACEMENT"),statuses(unsolved));
+                assertEquals(0,rows(unsolved,"raw/placements.csv",PLACE).size());
+            } finally {
+                if(previous==null) System.clearProperty("cloudsim.workers"); else System.setProperty("cloudsim.workers",previous);
+            }
+        }
+    }
     @Test void parallelWorkersPublishTheSameScientificRowsAsSerialExecution() throws Exception {
         var previous=System.getProperty("cloudsim.workers");
         try {
