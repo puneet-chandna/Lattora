@@ -4,6 +4,7 @@ import com.google.gson.JsonSyntaxException;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import org.puneet.cloudsimplus.hiippo.placement.Objective;
+import org.puneet.cloudsimplus.hiippo.placement.Search;
 import org.puneet.cloudsimplus.hiippo.scenario.*;
 import java.io.IOException;
 import java.io.StringReader;
@@ -23,11 +24,24 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
                              GenerationSpec generationSpec,Request request,
                              String configSha256,String canonicalJson) implements StaticCampaign {
     public static final int CONFIG_VERSION=1;
-    public static final int SCHEMA_VERSION=2;
+    public static final int SCHEMA_VERSION=3;
     public static final String PHASE="scenario";
-    public static final String PROTOCOL="static_scenario_v2";
+    public static final String PROTOCOL="static_scenario_v3";
     public static final String CONFIG_NAME="[a-z][a-z0-9._-]{0,63}";
-    public static final List<String> CANONICAL_ALGORITHMS=List.of("HO","GA","FirstFit","BestFit");
+    public static final List<String> CANONICAL_ALGORITHMS=List.of("HO","GA","FirstFit","BestFit","Greedy","GreedyDecreasing","RandomSearch","RandomRepair");
+    /** Used when a document omits {@code algorithms}; the added baselines and controls are opt-in. */
+    public static final List<String> DEFAULT_ALGORITHMS=List.of("HO","GA","FirstFit","BestFit");
+    private static final String UNIFORM="uniform random genes in VM id order", CHEAPEST="least added objective cost, lowest host id on ties";
+    /** What each competitor does, recorded for every configured algorithm so budgets and repair rules can be compared. */
+    public static final Map<String,List<String>> ALGORITHM_DEFINITIONS=Map.of(
+        "HO",List.of("population search (Hippopotamus Optimization)",UNIFORM,CHEAPEST),
+        "GA",List.of("population search (genetic algorithm)",UNIFORM,CHEAPEST),
+        "FirstFit",List.of("constructive rule: first feasible host","VM id order","none"),
+        "BestFit",List.of("constructive rule: least mean residual capacity","VM id order","none"),
+        "Greedy",List.of("constructive rule: least added objective cost","VM id order","none"),
+        "GreedyDecreasing",List.of("constructive rule: least added objective cost","total MIPS then RAM, largest first, VM id on ties","none"),
+        "RandomSearch",List.of("independent random candidates, best kept",UNIFORM,CHEAPEST),
+        "RandomRepair",List.of("independent random candidates, best kept",UNIFORM,"uniform random feasible host"));
     public static final String MODEL_LIMITS="Only constant full utilization (1.0), one cloudlet per VM, VmSchedulerSpaceShared, "
         +"CloudletSchedulerSpaceShared, no migrations, no overcommit, a single simultaneous release and a linear idle-to-max power "
         +"curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation "
@@ -141,7 +155,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         }
         if(optimizer!=null) {
             int search=0, baseline=0;
-            for(String algorithm:algorithms) if(algorithm.equals("HO")||algorithm.equals("GA")) search++; else baseline++;
+            for(String algorithm:algorithms) if(Search.searches(algorithm)) search++; else baseline++;
             long budget=(long)optimizer.population()+3L*optimizer.population()*optimizer.iterations();
             if((long)replications*(search*budget+baseline)>Integer.MAX_VALUE)
                 throw new IllegalArgumentException("total expected evaluations must not exceed "+Integer.MAX_VALUE);
@@ -181,7 +195,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         return value.compareTo(BigDecimal.ZERO)>=0 && value.compareTo(BigDecimal.ONE)<=0;
     }
     private static List<String> algorithms(Object value) {
-        if(value==null) return CANONICAL_ALGORITHMS;
+        if(value==null) return DEFAULT_ALGORITHMS;
         if(!(value instanceof List<?> declared) || declared.isEmpty())
             throw new IllegalArgumentException("algorithms must be a non-empty array without duplicates, drawn from "+String.join(",",CANONICAL_ALGORITHMS));
         var selected=new TreeSet<Integer>();
@@ -194,13 +208,13 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         for(int index:selected) ordered.add(CANONICAL_ALGORITHMS.get(index));
         return List.copyOf(ordered);
     }
-    private static boolean search(List<String> algorithms) { return algorithms.contains("HO") || algorithms.contains("GA"); }
+    private static boolean search(List<String> algorithms) { return algorithms.stream().anyMatch(Search::searches); }
     private static SearchEffort optimizer(Object value,List<String> algorithms) {
         if(!search(algorithms)) {
-            if(value!=null) throw new IllegalArgumentException("optimizer is unused: algorithms exclude HO and GA");
+            if(value!=null) throw new IllegalArgumentException("optimizer is unused: no search algorithm is configured");
             return null;
         }
-        if(!(value instanceof Map<?,?>)) throw new IllegalArgumentException("optimizer is required when HO or GA is configured");
+        if(!(value instanceof Map<?,?>)) throw new IllegalArgumentException("optimizer is required when a search algorithm is configured");
         @SuppressWarnings("unchecked") var document=unknown((Map<String,Object>)value,OPTIMIZER_KEYS,"optimizer");
         int population=Integer.MIN_VALUE, iterations=Integer.MIN_VALUE;
         Object rawPopulation=document.get("population");
@@ -359,6 +373,18 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     @Override public Objective objective() { return objective; }
     @Override public Integer searchPopulation() { return optimizer==null?null:optimizer.population(); }
     @Override public Integer searchIterations() { return optimizer==null?null:optimizer.iterations(); }
+    @Override public boolean recordsNoPlacement() { return true; }
+    /** Definition and evaluation budget of every configured competitor, in canonical order. */
+    public Map<String,Object> algorithmDefinitions() {
+        var definitions=new LinkedHashMap<String,Object>();
+        for(String algorithm:algorithms) {
+            var text=ALGORITHM_DEFINITIONS.get(algorithm); var record=new LinkedHashMap<String,Object>();
+            record.put("method",text.get(0)); record.put("start",text.get(1)); record.put("repair",text.get(2));
+            record.put("evaluations_per_case",search(algorithm)?evaluationBudget():1);
+            definitions.put(algorithm,record);
+        }
+        return definitions;
+    }
     public Integer population() { return searchPopulation(); }
     public Integer iterations() { return searchIterations(); }
     public int vmCount() { return generationSpec.vms().count(); }

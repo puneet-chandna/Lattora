@@ -94,12 +94,12 @@ class ExistingValidationTests(unittest.TestCase):
         recorded = hashlib.sha256(request).hexdigest()
         run = self.root/'production'/'artifacts'/'scenario-fixture'
         plan = scenario.planned_work(resolved)
-        manifest = dict(experiment_kind='static_scenario', scenario_schema_version=2,
+        manifest = dict(experiment_kind='static_scenario', scenario_schema_version=3,
                         protocol=scenario.PROTOCOL, profile='scenario', config_name=resolved['name'],
                         config_sha256=recorded, state='COMPLETE', error=None, artifact_sha256=digest,
                         master_seed=resolved['master_seed'], objective=resolved['objective'],
                         expected_cases=plan['expected_cases'], attempted_cases=plan['expected_cases'],
-                        successful_cases=plan['expected_cases'], failed_cases=0, unattempted_cases=0,
+                        successful_cases=plan['expected_cases'], no_placement_cases=0, failed_cases=0, unattempted_cases=0,
                         expected_evaluations=plan['expected_evaluations'],
                         completed_evaluations=plan['expected_evaluations'],
                         expected_simulations=plan['expected_cases'],

@@ -17,7 +17,7 @@ class ScenarioRunTest {
     private static final String CASE=ID+",scenario_seed,workload_seed,optimizer_seed,scenario_sha256,status,error_code,error_message,vm_count,host_count,evaluations,objective_kind,objective_version,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,observed_utilization,observed_energy_j,observed_energy_kwh,observed_sla_violations,observed_sla_rate,observed_completed_cloudlets,observed_failed_cloudlets,observed_censored_cloudlets,observed_horizon_s,release_s,simulations,search_simulations,allocation_wall_ns";
     private static final String PLACE=ID+",vm_id,host_id";
     private static final String TRACE=ID+",evaluation,iteration,stage,candidate_index,feasible,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,accepted,best_objective_score,best_power_w";
-    private static final String SUMMARY="scenario_schema_version,run_id,phase,scenario,algorithm,n,objective_kind,objective_version,objective_mean,predicted_power_mean_w,predicted_reserved_peak_utilization_mean,normalized_power_mean,normalized_utilization_mean,observed_utilization_mean,observed_energy_mean_j,observed_sla_mean,allocation_mean_ns";
+    private static final String SUMMARY="scenario_schema_version,run_id,phase,scenario,algorithm,n,no_placement,objective_kind,objective_version,objective_mean,predicted_power_mean_w,predicted_reserved_peak_utilization_mean,normalized_power_mean,normalized_utilization_mean,observed_utilization_mean,observed_energy_mean_j,observed_sla_mean,allocation_mean_ns";
     static final String FEASIBLE="""
         { "config_version": 1, "name": "known-answer-feasible", "master_seed": 123456, "replications": 1,
           "algorithms": ["HO","GA","FirstFit","BestFit"],
@@ -97,8 +97,8 @@ class ScenarioRunTest {
             var manifest=json(dir.resolve("run.json"));
             assertEquals("COMPLETE",manifest.get("state").getAsString());
             assertEquals("static_scenario",manifest.get("experiment_kind").getAsString());
-            assertEquals(2,manifest.get("scenario_schema_version").getAsInt());
-            assertEquals("static_scenario_v2",manifest.get("protocol").getAsString());
+            assertEquals(3,manifest.get("scenario_schema_version").getAsInt());
+            assertEquals("static_scenario_v3",manifest.get("protocol").getAsString());
             assertEquals("scenario",manifest.get("profile").getAsString());
             assertEquals(name,manifest.get("config_name").getAsString());
             assertEquals(ScenarioConfig.load(config).configSha256(),manifest.get("config_sha256").getAsString());
@@ -193,14 +193,14 @@ class ScenarioRunTest {
             assertEquals(2,cases.size());
             var plans=new TreeMap<String,List<Integer>>();
             for(var placement:rows(dir,"raw/placements.csv",PLACE)) {
-                assertEquals("0",placement.get("replication")); assertEquals("2",placement.get("scenario_schema_version"));
+                assertEquals("0",placement.get("replication")); assertEquals("3",placement.get("scenario_schema_version"));
                 plans.computeIfAbsent(placement.get("algorithm"),key->new ArrayList<>()).add(Integer.parseInt(placement.get("host_id")));
             }
             assertEquals(new TreeSet<>(Set.of("HO","GA")),plans.keySet());
             for(var entry:plans.entrySet()) assertEquals(variant.hosts(),entry.getValue(),entry.getKey());
             for(var row:cases) {
                 assertEquals("RUN_OK",row.get("status")); assertEquals(variant.name(),row.get("scenario"));
-                assertEquals("2",row.get("scenario_schema_version")); assertEquals("1",row.get("objective_version"));
+                assertEquals("3",row.get("scenario_schema_version")); assertEquals("1",row.get("objective_version"));
                 assertEquals(variant.power(),Double.parseDouble(row.get("predicted_power_w")),1e-9);
                 assertEquals(variant.peak(),Double.parseDouble(row.get("predicted_reserved_peak_utilization")),1e-12);
                 double normalized=variant.power()/220.0;
@@ -292,6 +292,47 @@ class ScenarioRunTest {
         assertEquals("HO",cases.getFirst().get("algorithm"));
         assertFalse(Files.exists(dir.resolve("config/requested.json.tmp")));
         assertFalse(Files.exists(dir.resolve("run.json.tmp")));
+    }
+    @Test void algorithmsWithoutAPlacementAreReportedAndTheCampaignCompletes() throws Exception {
+        // Two 10 GiB hosts and VMs of 4, 4, 6 and 6 GiB: only the order separates a placement from none.
+        var config=config("order-sensitive","""
+            { "config_version": 1, "name": "order-sensitive", "master_seed": 31, "replications": 1,
+              "algorithms": ["HO","GA","FirstFit","BestFit","Greedy","GreedyDecreasing","RandomSearch","RandomRepair"],
+              "optimizer": {"population": 10, "iterations": 4},
+              "hosts": [{"count": 2, "pes": 8, "mips_per_pe": 3000, "ram_mib": 10240, "bw_mbps": 4000, "storage_mib": 40000, "idle_w": 100, "max_w": 200}],
+              "vms": {"count": 4, "pes": [1], "mips_per_pe": [2000], "ram_mib": [4096, 6144], "bw_mbps": [1000], "storage_mib": [10000]},
+              "workload": {"length_seconds": {"min": 30, "max": 30}, "utilization": 1.0, "release_seconds": 0.0} }
+            """);
+        var dir=run(config,temp.resolve("out-order"));
+        var manifest=json(dir.resolve("run.json"));
+        assertEquals("COMPLETE",manifest.get("state").getAsString()); assertTrue(manifest.get("error").isJsonNull());
+        var counters=new LinkedHashMap<String,Integer>();
+        for(String name:List.of("expected_cases","attempted_cases","successful_cases","no_placement_cases","failed_cases","unattempted_cases",
+            "completed_evaluations","completed_simulations")) counters.put(name,manifest.get(name).getAsInt());
+        assertEquals(Map.of("expected_cases",8,"attempted_cases",8,"successful_cases",5,"no_placement_cases",3,"failed_cases",0,"unattempted_cases",0,
+            "completed_evaluations",4*130+4,"completed_simulations",5),counters);
+        assertEquals(8,manifest.getAsJsonObject("algorithm_definitions").size());
+        var cases=rows(dir,"raw/cases.csv",CASE);
+        assertEquals(List.of("FirstFit","BestFit","Greedy"),cases.stream().filter(r->r.get("status").equals("NO_PLACEMENT")).map(r->r.get("algorithm")).toList());
+        for(var row:cases) {
+            boolean placed=row.get("status").equals("RUN_OK");
+            assertEquals(placed?"":"ALGORITHM_NO_FEASIBLE_PLACEMENT",row.get("error_code"));
+            assertEquals(placed?"1":"0",row.get("simulations")); assertEquals(!placed,row.get("objective_score").isEmpty());
+            assertEquals(!placed,row.get("observed_energy_j").isEmpty());
+        }
+        assertEquals(5*4,rows(dir,"raw/placements.csv",PLACE).size());
+        // Largest first: both 6 GiB VMs are placed before the 4 GiB ones, on separate hosts.
+        assertEquals(List.of("0","1","0","1"),rows(dir,"raw/placements.csv",PLACE).stream().filter(r->r.get("algorithm").equals("GreedyDecreasing"))
+            .map(r->r.get("host_id")).toList());
+        for(String control:List.of("RandomSearch","RandomRepair")) {
+            var trace=rows(dir,"raw/evaluations.csv",TRACE).stream().filter(r->r.get("algorithm").equals(control)).toList();
+            assertEquals(130,trace.size()); assertTrue(trace.stream().allMatch(r->r.get("stage").equals("RANDOM")));
+        }
+        for(var row:rows(dir,"analysis/summary.csv",SUMMARY)) {
+            boolean placed=!Set.of("FirstFit","BestFit","Greedy").contains(row.get("algorithm"));
+            assertEquals(placed?"1":"0",row.get("n")); assertEquals(placed?"0":"1",row.get("no_placement"));
+            assertEquals(!placed,row.get("objective_mean").isEmpty());
+        }
     }
     @Test void parallelWorkersPublishTheSameScientificRowsAsSerialExecution() throws Exception {
         var previous=System.getProperty("cloudsim.workers");

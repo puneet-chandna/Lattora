@@ -69,18 +69,22 @@ class ResultSummaryTests(unittest.TestCase):
         """A minimal complete scenario campaign mirroring the stress fixture shape."""
         self.manifest.update(experiment_kind='static_scenario',profile='scenario')
         self.manifest.pop('stress_schema_version')
-        self.manifest.update(scenario_schema_version=2,protocol='static_scenario_v2',
+        self.manifest.update(scenario_schema_version=3,protocol='static_scenario_v3',
                              objective={'kind':'power','version':1})
         self.manifest['effective_config']={'vm.count':'2','host.count':'2','host.classes':'1',
                                             'replication.count':'1','algorithms':'HO,GA,FirstFit,BestFit',
                                             'master.seed':'123456','objective.kind':'power','objective.version':'1'}
-        self.manifest.update(expected_cases=4,successful_cases=4,completed_evaluations=262,expected_evaluations=262)
+        self.manifest.update(expected_cases=4,successful_cases=4,no_placement_cases=0,completed_evaluations=262,expected_evaluations=262)
         for row in self.rows:
             row['phase']='scenario';row['predicted_power_w']=row.pop('objective_w')
+            for name in ('energy_j','sla_rate','completed_cloudlets','failed_cloudlets','censored_cloudlets'):
+                row['observed_'+name]=row.pop(name)
             row['objective_kind']='power';row['objective_version']=1
         self.write_csv('raw/cases.csv',self.rows)
         for mean in self.means:
             mean['phase']='scenario';mean['predicted_power_mean_w']=mean.pop('objective_mean_w')
+            mean['observed_energy_mean_j']=mean.pop('energy_mean_j');mean['observed_sla_mean']=mean.pop('sla_mean')
+            mean['no_placement']=0
         self.write_csv('analysis/summary.csv',self.means)
         self.write_manifest()
         self.meta['profile']='scenario'
@@ -94,6 +98,26 @@ class ResultSummaryTests(unittest.TestCase):
         self.assertIn('262 evaluations',str(result['overview']))
         check=next(c for c in result['checks'] if 'Hypothesis' in c['label'])
         self.assertEqual(check['status'],'NOT_APPLICABLE')
+
+    def test_scenario_fixture_uses_the_recorded_column_names(self):
+        import scenario_validator
+        self.scenario()
+        self.assertLessEqual(set(self.rows[0]),set(scenario_validator.CASE.split(',')))
+        self.assertLessEqual(set(self.means[0]),set(scenario_validator.SUMMARY.split(',')))
+
+    def test_scenario_algorithm_without_a_placement_is_shown_without_means(self):
+        self.scenario()
+        row,mean=self.rows[2],self.means[2]
+        row['status']='NO_PLACEMENT'
+        for name in ('observed_energy_j','observed_sla_rate','predicted_power_w','observed_completed_cloudlets',
+                     'observed_failed_cloudlets','observed_censored_cloudlets'): row[name]=''
+        mean.update(n=0,no_placement=1)
+        for name in ('observed_energy_mean_j','observed_sla_mean','predicted_power_mean_w','allocation_mean_ns'): mean[name]=''
+        self.write_csv('raw/cases.csv',self.rows);self.write_csv('analysis/summary.csv',self.means)
+        self.manifest.update(successful_cases=3,no_placement_cases=1);self.write_manifest()
+        result=self.summary();self.assertIsNone(result['error'])
+        self.assertNotIn('nan',str(result['algorithms']).lower())
+        self.assertIn('FirstFit',str(result['algorithms'])+str(result['notes']))
 
     def test_scenario_with_stress_schema_keys_is_rejected(self):
         self.scenario();self.manifest['stress_schema_version']=1;self.write_manifest()

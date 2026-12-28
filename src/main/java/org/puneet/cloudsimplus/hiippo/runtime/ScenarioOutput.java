@@ -17,7 +17,7 @@ public final class ScenarioOutput implements CampaignEvidence {
     private static final String CASE=ID+",scenario_seed,workload_seed,optimizer_seed,scenario_sha256,status,error_code,error_message,vm_count,host_count,evaluations,objective_kind,objective_version,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,observed_utilization,observed_energy_j,observed_energy_kwh,observed_sla_violations,observed_sla_rate,observed_completed_cloudlets,observed_failed_cloudlets,observed_censored_cloudlets,observed_horizon_s,release_s,simulations,search_simulations,allocation_wall_ns";
     private static final String PLACE=ID+",vm_id,host_id";
     private static final String TRACE=ID+",evaluation,iteration,stage,candidate_index,feasible,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,accepted,best_objective_score,best_power_w";
-    private static final String SUMMARY="scenario_schema_version,run_id,phase,scenario,algorithm,n,objective_kind,objective_version,objective_mean,predicted_power_mean_w,predicted_reserved_peak_utilization_mean,normalized_power_mean,normalized_utilization_mean,observed_utilization_mean,observed_energy_mean_j,observed_sla_mean,allocation_mean_ns";
+    private static final String SUMMARY="scenario_schema_version,run_id,phase,scenario,algorithm,n,no_placement,objective_kind,objective_version,objective_mean,predicted_power_mean_w,predicted_reserved_peak_utilization_mean,normalized_power_mean,normalized_utilization_mean,observed_utilization_mean,observed_energy_mean_j,observed_sla_mean,allocation_mean_ns";
     private final ScenarioConfig config;
     private final Path directory;
     private final Map<String,Object> manifest=new LinkedHashMap<>();
@@ -25,13 +25,16 @@ public final class ScenarioOutput implements CampaignEvidence {
     private final Map<String,double[]> summaries=new LinkedHashMap<>();
     private CSVPrinter cases,placements,evaluations;
     private Profile.CaseKey current;
-    private int attempted,successful,failed,caseEvaluations;
+    private int attempted,successful,unplaced,failed,caseEvaluations;
     private long completedEvaluations,completedSimulations,lastProgress;
     private Double best,bestPower;
     private String computingPhase;
     private Search.Evaluation computingEvaluation;
     private int workers;
-    private ScenarioOutput(ScenarioConfig config,Path directory) { this.config=config; this.directory=directory; }
+    private ScenarioOutput(ScenarioConfig config,Path directory) { this.config=config; this.directory=directory;
+        // Every configured algorithm keeps a summary row, including one that never places its VMs.
+        for(String algorithm:config.algorithms()) summaries.put(algorithm,new double[11]);
+    }
     public Path directory() { return directory; }
     public int workers() { return workers; }
     public static ScenarioOutput create(ScenarioConfig config,Path outputRoot) throws Exception {
@@ -62,6 +65,7 @@ public final class ScenarioOutput implements CampaignEvidence {
             m.put("execution_workers",workers);
             m.put("resolved_config",JsonParser.parseString(config.canonicalJson()));
             m.put("effective_config",config.effective());
+            m.put("algorithm_definitions",config.algorithmDefinitions());
             m.put("feasibility",feasibility(config));
             m.put("expected_cases",config.expectedCases()); m.put("expected_evaluations",config.expectedEvaluations());
             m.put("expected_simulations",config.expectedCases()); m.put("search_simulations",0);
@@ -174,12 +178,25 @@ public final class ScenarioOutput implements CampaignEvidence {
             metrics.energyJ(),metrics.energyKwh(),metrics.slaViolations(),metrics.slaRate(),metrics.completed(),metrics.failed(),
             metrics.censored(),metrics.horizonSeconds(),metrics.releaseSeconds(),1,0,nanos));
         cases.printRecord(row); flush();
-        var totals=summaries.computeIfAbsent(current.algorithm(),k->new double[10]); totals[0]++; totals[1]+=score.objective();
+        var totals=summaries.get(current.algorithm()); totals[0]++; totals[1]+=score.objective();
         totals[2]+=score.powerW(); totals[3]+=score.reservedPeakUtilization(); totals[4]+=score.normalizedPower();
         totals[5]+=score.normalizedUtilization(); totals[6]+=metrics.observedUtilization(); totals[7]+=metrics.energyJ();
         totals[8]+=metrics.slaRate(); totals[9]+=nanos;
         if(current.population()==null) completedEvaluations++;
         successful++; completedSimulations++; current=null; publish();
+    }
+    /** The algorithm spent its budget without one feasible placement: a result of that algorithm, not a campaign failure. */
+    @Override public void noPlacement(ScenarioSpec spec,int count,long nanos) throws IOException {
+        if(current==null || count!=(current.population()==null?1:config.evaluationBudget()) || caseEvaluations!=(current.population()==null?0:count)
+            || best!=null || nanos<0) throw new IllegalArgumentException("Invalid unplaced scenario result");
+        var row=caseRow(spec,"NO_PLACEMENT","ALGORITHM_NO_FEASIBLE_PLACEMENT","No feasible final placement");
+        row.addAll(Arrays.asList(count,config.objective().kindName(),ScenarioConfig.OBJECTIVE_VERSION));
+        while(row.size()<CASE.split(",").length-3) row.add(null);
+        row.addAll(List.of(0,0,nanos));
+        cases.printRecord(row); flush();
+        summaries.get(current.algorithm())[10]++;
+        if(current.population()==null) completedEvaluations++;
+        unplaced++; current=null; publish();
     }
     public void failed(ScenarioSpec spec,String code,String message) throws IOException {
         if(current==null) throw new IllegalStateException("No active case");
@@ -193,13 +210,15 @@ public final class ScenarioOutput implements CampaignEvidence {
         try { flush(); hashRaw(); } finally { publish(); }
     }
     public void complete() throws IOException {
-        if(successful!=config.expectedCases() || failed!=0 || current!=null) throw new IllegalStateException("Incomplete scenario matrix");
+        if(successful+unplaced!=config.expectedCases() || failed!=0 || current!=null) throw new IllegalStateException("Incomplete scenario matrix");
         Files.createDirectory(directory.resolve("analysis"));
         try(var summary=writer("analysis/summary.csv",SUMMARY)) {
             for(var entry:summaries.entrySet()) {
-                var t=entry.getValue(); summary.printRecord(ScenarioConfig.SCHEMA_VERSION,manifest.get("run_id"),ScenarioConfig.PHASE,config.name(),
-                    entry.getKey(),(int)t[0],config.objective().kindName(),ScenarioConfig.OBJECTIVE_VERSION,
-                    t[1]/t[0],t[2]/t[0],t[3]/t[0],t[4]/t[0],t[5]/t[0],t[6]/t[0],t[7]/t[0],t[8]/t[0],t[9]/t[0]);
+                // Means cover placed cases only; an algorithm without one keeps empty means.
+                var t=entry.getValue(); var row=new ArrayList<Object>(Arrays.asList(ScenarioConfig.SCHEMA_VERSION,manifest.get("run_id"),
+                    ScenarioConfig.PHASE,config.name(),entry.getKey(),(int)t[0],(int)t[10],config.objective().kindName(),ScenarioConfig.OBJECTIVE_VERSION));
+                for(int column=1;column<=9;column++) row.add(t[0]==0?null:t[column]/t[0]);
+                summary.printRecord(row);
             }
         }
         flush(); hashRaw(); hash("analysis/summary.csv");
@@ -210,12 +229,12 @@ public final class ScenarioOutput implements CampaignEvidence {
     }
     private void flush() throws IOException { if(evaluations!=null)evaluations.flush(); if(placements!=null)placements.flush(); if(cases!=null)cases.flush(); }
     private void publish() throws IOException {
-        manifest.put("attempted_cases",attempted); manifest.put("successful_cases",successful); manifest.put("failed_cases",failed);
+        manifest.put("attempted_cases",attempted); manifest.put("successful_cases",successful); manifest.put("no_placement_cases",unplaced); manifest.put("failed_cases",failed);
         manifest.put("unattempted_cases",config.expectedCases()-attempted); manifest.put("completed_evaluations",completedEvaluations);
         manifest.put("completed_simulations",completedSimulations);
         atomic("run.json",manifest);
         var progress=new LinkedHashMap<String,Object>();
-        for(String key:List.of("experiment_kind","scenario_schema_version","run_id","state","expected_cases","attempted_cases","successful_cases","failed_cases","unattempted_cases","expected_evaluations","completed_evaluations","expected_simulations","completed_simulations","search_simulations","error")) progress.put(key,manifest.get(key));
+        for(String key:List.of("experiment_kind","scenario_schema_version","run_id","state","expected_cases","attempted_cases","successful_cases","no_placement_cases","failed_cases","unattempted_cases","expected_evaluations","completed_evaluations","expected_simulations","completed_simulations","search_simulations","error")) progress.put(key,manifest.get(key));
         Map<String,Object> active=null;
         if(current!=null) {
             active=new LinkedHashMap<>(); active.put("phase",current.phase()); active.put("scenario",current.scenario()); active.put("replication",current.replication());

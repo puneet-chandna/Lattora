@@ -29,7 +29,7 @@ public final class StaticCampaignRunner {
                         }
                         code="RUN_ERROR";
                         var result=evaluate(campaign,spec,key,output::evaluation,phase->{});
-                        code="OUTPUT_ERROR"; output.success(spec,result.plan(),result.score(),result.evaluations(),result.metrics(),result.nanos());
+                        code="OUTPUT_ERROR"; publish(output,spec,result);
                     } catch(Exception e) {
                         code=rejectedCode(e,code);
                         try { output.failed(spec,code,e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
@@ -50,7 +50,12 @@ public final class StaticCampaignRunner {
         return new Profile.CaseKey(campaign.phase(),campaign.scenarioName(),replication,algorithm,
             search?campaign.searchPopulation():null,search?campaign.searchIterations():null);
     }
+    /** {@code plan}, {@code score} and {@code metrics} are null together when the algorithm found no feasible placement. */
     record CaseResult(PlacementPlan plan,PlacementObjective.Score score,int evaluations,NativeMetrics.Result metrics,long nanos) {}
+    private static void publish(CampaignEvidence output,ScenarioSpec spec,CaseResult result) throws java.io.IOException {
+        if(result.plan()==null) output.noPlacement(spec,result.evaluations(),result.nanos());
+        else output.success(spec,result.plan(),result.score(),result.evaluations(),result.metrics(),result.nanos());
+    }
     @FunctionalInterface interface CaseRunner {
         CaseResult run(StaticCampaign campaign,ScenarioSpec spec,Profile.CaseKey key,Search.EvaluationSink sink,Consumer<String> phase) throws Exception;
     }
@@ -79,11 +84,21 @@ public final class StaticCampaignRunner {
                 long seed=Seeds.derive(campaign.masterSeed(),key.phase(),key.scenario(),key.replication(),"optimizer",key.algorithm());
                 var search=Search.runStreaming(spec.inputs(),Search.Algorithm.valueOf(key.algorithm()),key.population(),key.iterations(),seed,campaign.objective(),sink);
                 code="ALGORITHM_NO_FEASIBLE_PLACEMENT";
+                if(search.best().isEmpty() && campaign.recordsNoPlacement())
+                    return new CaseResult(null,null,search.evaluations(),null,System.nanoTime()-start);
                 var best=search.best().orElseThrow(()->new IllegalStateException("No feasible final placement"));
                 plan=best.plan(); score=best.score(); evaluations=search.evaluations();
             } else {
-                var planned=key.algorithm().equals("FirstFit")?BaselinePlanner.firstFit(spec.inputs()):BaselinePlanner.bestFit(spec.inputs());
+                var planned=switch(key.algorithm()) {
+                    case "FirstFit" -> BaselinePlanner.firstFit(spec.inputs());
+                    case "BestFit" -> BaselinePlanner.bestFit(spec.inputs());
+                    case "Greedy" -> BaselinePlanner.greedy(spec.inputs(),campaign.objective(),false);
+                    case "GreedyDecreasing" -> BaselinePlanner.greedy(spec.inputs(),campaign.objective(),true);
+                    default -> throw new IllegalArgumentException("Unknown algorithm "+key.algorithm());
+                };
                 code="ALGORITHM_NO_FEASIBLE_PLACEMENT";
+                if(planned.isEmpty() && campaign.recordsNoPlacement())
+                    return new CaseResult(null,null,1,null,System.nanoTime()-start);
                 var best=planned.orElseThrow(()->new IllegalStateException("No feasible final placement"));
                 plan=best.plan(); score=PlacementObjective.score(spec.inputs(),plan,campaign.objective()); evaluations=best.evaluations();
             }
@@ -141,7 +156,7 @@ public final class StaticCampaignRunner {
                             });
                             var live=work.progress().get(); output.liveProgress(live.phase(),live.evaluation());
                             EvaluationSpool.replay(work.spool(),output::evaluation); replayed=true;
-                            output.success(work.spec(),result.plan(),result.score(),result.evaluations(),result.metrics(),result.nanos());
+                            publish(output,work.spec(),result);
                             Files.deleteIfExists(work.spool());
                         } catch(Exception e) {
                             executor.close();

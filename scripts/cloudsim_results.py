@@ -10,6 +10,10 @@ import re
 import statistics
 
 PROFILES=('smoke','explore','research','stress','scenario')
+# Configured scenarios separate predicted from observed columns; the display uses the shared names.
+SCENARIO_CASE_FIELDS={'observed_energy_j':'energy_j','observed_sla_rate':'sla_rate',
+                      'observed_failed_cloudlets':'failed_cloudlets','observed_censored_cloudlets':'censored_cloudlets'}
+SCENARIO_MEAN_FIELDS={'observed_energy_mean_j':'energy_mean_j','observed_sla_mean':'sla_mean'}
 
 
 def _require(condition,message):
@@ -46,6 +50,9 @@ def _csv(root,run,manifest,name):
     rows=list(csv.DictReader(io.StringIO(data.decode('utf-8')),strict=True))
     _require(all(None not in row and None not in row.values() for row in rows),'Malformed result CSV: '+name)
     return rows
+
+
+def _renamed(rows,names): return [{names.get(key,key):value for key,value in row.items()} for row in rows]
 
 
 def _elapsed(metadata):
@@ -113,8 +120,8 @@ def build_result_summary(metadata):
         stress=profile=='stress'
         scenario=profile=='scenario'
         if scenario:
-            _require(manifest.get('scenario_schema_version')==2 and manifest.get('experiment_kind')=='static_scenario'
-                     and manifest.get('protocol')=='static_scenario_v2'
+            _require(manifest.get('scenario_schema_version')==3 and manifest.get('experiment_kind')=='static_scenario'
+                     and manifest.get('protocol')=='static_scenario_v3'
                      and manifest.get('objective',{}).get('kind') in ('power','utilization','weighted')
                      and manifest.get('objective',{}).get('version')==1
                      and 'stress_schema_version' not in manifest and 'schema_version' not in manifest,
@@ -127,18 +134,23 @@ def build_result_summary(metadata):
         if scenario:
             _require(all(r['objective_kind']==manifest['objective']['kind'] and _integer(r['objective_version'])==1
                          for r in raw),'Result objective disagrees with its manifest')
+        if scenario: raw=_renamed(raw,SCENARIO_CASE_FIELDS)
         if profile=='research': raw+=_csv(root,run,manifest,'raw/sensitivity_results.csv')
         expected=_integer(manifest['expected_cases'])
-        _require(len(raw)==expected==_integer(manifest['successful_cases']) and _integer(manifest['failed_cases'])==0,
+        unplaced=_integer(manifest['no_placement_cases']) if scenario else 0
+        _require(len(raw)==expected==_integer(manifest['successful_cases'])+unplaced and _integer(manifest['failed_cases'])==0,
                  'Result case counts disagree')
-        _require(all(r['status']=='RUN_OK' and r['run_id']==manifest['run_id'] for r in raw),'Result case identities or statuses disagree')
-        for row in raw:
+        _require(all(r['status'] in (('RUN_OK','NO_PLACEMENT') if scenario else ('RUN_OK',)) and r['run_id']==manifest['run_id'] for r in raw)
+                 and sum(r['status']=='NO_PLACEMENT' for r in raw)==unplaced,'Result case identities or statuses disagree')
+        placed=[r for r in raw if r['status']=='RUN_OK']
+        for row in placed:
             for field in ('energy_j','sla_rate','allocation_wall_ns'):
                 value=_number(row[field]);_require(value>=0,'Negative result metric')
             _require(_number(row['energy_j'])>0 and _number(row['sla_rate'])<=1,'Invalid energy or SLA metric')
         data=raw if stress or scenario else [r for r in raw if r['phase']=='main']
         if stress or scenario:
             means=_csv(root,run,manifest,'analysis/summary.csv')
+            if scenario: means=_renamed(means,SCENARIO_MEAN_FIELDS)
         elif profile=='smoke':
             means=[]
             for scenario_name,algorithm in dict.fromkeys((r['scenario'],r['algorithm']) for r in data):
@@ -152,7 +164,11 @@ def build_result_summary(metadata):
                  'Result summary groups disagree')
         algorithms=[]
         for mean in means:
-            group=[r for r in data if (r['scenario'],r['algorithm'])==(mean['scenario'],mean['algorithm'])]
+            group=[r for r in data if (r['scenario'],r['algorithm'])==(mean['scenario'],mean['algorithm']) and r['status']=='RUN_OK']
+            if scenario and not group:
+                _require(mean['run_id']==manifest['run_id'] and _integer(mean['n'])==0 and mean['energy_mean_j']=='','Result summary identity or sample count disagrees')
+                algorithms.append({'algorithm':mean['algorithm'],'scenario':mean['scenario'],'cases':0,'energy_j':None,'sla':None,
+                                   'runtime_ms':None,'objective_w':None}); continue
             _require(mean['run_id']==manifest['run_id'] and _integer(mean['n'])==len(group),'Result summary identity or sample count disagrees')
             for source,target in [('energy_j','energy_mean_j'),('sla_rate','sla_mean'),('allocation_wall_ns','allocation_mean_ns')]:
                 _require(math.isclose(_number(mean[target]),statistics.fmean(_number(r[source]) for r in group),rel_tol=2e-12,abs_tol=1e-10),
@@ -190,8 +206,8 @@ def build_result_summary(metadata):
                      'Result evaluation counts disagree')
             counts+=f' · {evaluations:,} evaluations'
         result['overview'].append(('Completed',counts))
-        if all('failed_cloudlets' in r and 'censored_cloudlets' in r for r in raw):
-            failures=sum(_integer(r['failed_cloudlets'])+_integer(r['censored_cloudlets']) for r in raw)
+        if all('failed_cloudlets' in r and 'censored_cloudlets' in r for r in placed):
+            failures=sum(_integer(r['failed_cloudlets'])+_integer(r['censored_cloudlets']) for r in placed)
             result['overview'].append(('Cloudlets',f'{failures:,} failed or censored'))
         timing=_elapsed(metadata)
         if timing:
@@ -223,10 +239,16 @@ def build_result_summary(metadata):
             result['checks'].append({'label':'Hypothesis tests','status':'RECORDED_PASS',
                                      'detail':f'Recorded BCa/wild-bootstrap/Holm analysis: {claims} CLAIM / {18-claims} NO_CLAIM.'})
         if stress or scenario:
-            lowest=min(r['energy_j'] for r in algorithms)
-            names=', '.join(r['algorithm'] for r in algorithms if math.isclose(r['energy_j'],lowest,rel_tol=2e-12))
-            result['notes'].insert(0,f'Lowest observed mean energy: {names} · {lowest/1000:,.2f} kJ.')
-            if all(r['sla']==0 for r in algorithms): result['notes'].append('Zero SLA is expected for this strict static workload without contention.')
+            # Means over different workloads are not comparable, so only algorithms that placed every case are ranked.
+            complete=algorithms if not unplaced else [r for r in algorithms if r['cases']==_integer(config['replication.count'])]
+            if complete:
+                lowest=min(r['energy_j'] for r in complete)
+                names=', '.join(r['algorithm'] for r in complete if math.isclose(r['energy_j'],lowest,rel_tol=2e-12))
+                result['notes'].insert(0,f'Lowest observed mean energy: {names} · {lowest/1000:,.2f} kJ.')
+            for row in algorithms if unplaced else []:
+                missing=_integer(config['replication.count'])-row['cases']
+                if missing: result['notes'].insert(0,f'{row["algorithm"]} found no feasible placement in {missing} of {config["replication.count"]} replications.')
+            if all(r['sla'] in (0,None) for r in algorithms): result['notes'].append('Zero SLA is expected for this strict static workload without contention.')
             result['notes'].append('Case time includes scalar trace writing; parallel cases overlap.')
         if metadata.get('diagnostic'): result['notes'].append('Diagnostic provenance: this is not clean-source research evidence.')
         result['algorithms']=algorithms

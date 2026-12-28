@@ -58,7 +58,7 @@ def _safe_tree(root):
 def _kind(run):
     data = load(run/'run.json')
     if 'scenario_schema_version' in data:
-        require(type(data['scenario_schema_version']) is int and data['scenario_schema_version']==2
+        require(type(data['scenario_schema_version']) is int and data['scenario_schema_version']==3
                 and data.get('experiment_kind')=='static_scenario' and data.get('profile')=='scenario'
                 and not {'schema_version','stress_schema_version'} & data.keys(), 'Unsupported scenario schema')
         kind = 'scenario'

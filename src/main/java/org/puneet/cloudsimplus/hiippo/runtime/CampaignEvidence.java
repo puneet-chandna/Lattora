@@ -16,6 +16,10 @@ public interface CampaignEvidence extends AutoCloseable {
     void evaluation(Search.Evaluation value) throws IOException;
     void liveProgress(String phase,Search.Evaluation evaluation) throws IOException;
     void success(ScenarioSpec spec,PlacementPlan plan,PlacementObjective.Score score,int evaluations,NativeMetrics.Result metrics,long nanos) throws IOException;
+    /** One attempted case whose algorithm found no feasible placement; only campaigns that declare it receive it. */
+    default void noPlacement(ScenarioSpec spec,int evaluations,long nanos) throws IOException {
+        throw new IllegalStateException("This campaign does not record unplaced cases");
+    }
     void failed(ScenarioSpec spec,String code,String message) throws IOException;
     void fail(String code,String message) throws IOException;
     void complete() throws IOException;

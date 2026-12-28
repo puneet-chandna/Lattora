@@ -52,12 +52,15 @@ lattora run --profile scenario --preset known-answer-tight
 lattora run --profile scenario --preset known-answer-tradeoff
 lattora run --profile scenario --config scenario.json --output-dir "./my results"
 lattora run --profile scenario --preset heterogeneous-hosts --dry-run
+lattora run --profile scenario --preset provable-optimum
+lattora compare "/path/to/retained/scenario-<uuid>"
 ```
 
-Six presets ship with the app: four minimal known-answer instances
+Eight presets ship with the app: four minimal known-answer instances
 (`known-answer-feasible`, `known-answer-tight`, `known-answer-tradeoff`,
-`known-answer-infeasible`) and two families (`heterogeneous-hosts`,
-`resource-pressure`). They state what a configuration can express and what the engine
+`known-answer-infeasible`), two families (`heterogeneous-hosts`,
+`resource-pressure`) and two comparison sets that run all eight algorithms
+(`order-sensitive`, `provable-optimum`). They state what a configuration can express and what the engine
 answers with. The tradeoff preset is the hand-checkable case where changing only the
 objective changes the selected placement.
 
@@ -69,6 +72,14 @@ objective changes the selected placement.
 | `known-answer-infeasible` | `INFEASIBLE_PROVED` | `SCENARIO_INFEASIBLE`: `ram_mib` demand 8192 exceeds capacity 4096 |
 | `heterogeneous-hosts` | `CONSTRUCTIBLE` | 18 hosts in 3 classes, 48 VMs, 2 replications |
 | `resource-pressure` | `CONSTRUCTIBLE` | 10 hosts, 36 VMs, `predicted_power_w = 1800.0` |
+| `order-sensitive` | `CONSTRUCTIBLE` | `FirstFit`, `BestFit` and `Greedy` find no placement; largest first does |
+| `provable-optimum` | `CONSTRUCTIBLE` | 10 small workloads whose best placement is proven |
+
+`lattora compare` shows how far each algorithm is from the best possible placement, but only
+where that optimum is proven; otherwise it says unknown. It also pairs the algorithms on
+identical workloads, with evaluation counts, time, ties and failed placements. The
+extra algorithms are controls: a greedy rule in two VM orders, and random search with the
+same budget and two repair rules. A simple rule may come out ahead, and the report says so.
 
 Each replication is classified before it runs: `CONSTRUCTIBLE` (a constructive witness
 placed every VM), `UNPROVED` (the summed demand fits but the witness was rejected; the

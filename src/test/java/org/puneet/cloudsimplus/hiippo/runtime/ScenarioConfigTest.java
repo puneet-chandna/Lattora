@@ -69,12 +69,12 @@ class ScenarioConfigTest {
         rejects("master_seed must be a signed 64-bit integer",d->d.remove("master_seed"));
         rejects("replications must be an integer from 1 to 10000",d->d.put("replications",0));
         rejects("replications must be an integer from 1 to 10000",d->d.put("replications",10001));
-        rejects("algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit",d->algorithms(d));
-        rejects("algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit",d->algorithms(d,"HO","HO"));
-        rejects("algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit",d->algorithms(d,"Random"));
-        rejects("optimizer is required when HO or GA is configured",d->d.remove("optimizer"));
-        rejects("optimizer is required when HO or GA is configured",d->d.put("optimizer",5));
-        rejects("optimizer is unused: algorithms exclude HO and GA",d->algorithms(d,"FirstFit","BestFit"));
+        rejects("algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair",d->algorithms(d));
+        rejects("algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair",d->algorithms(d,"HO","HO"));
+        rejects("algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair",d->algorithms(d,"Random"));
+        rejects("optimizer is required when a search algorithm is configured",d->d.remove("optimizer"));
+        rejects("optimizer is required when a search algorithm is configured",d->d.put("optimizer",5));
+        rejects("optimizer is unused: no search algorithm is configured",d->algorithms(d,"FirstFit","BestFit"));
         rejects("optimizer.population must be an even integer of at least 2",d->map(d,"optimizer").put("population",3));
         rejects("optimizer.population must be an even integer of at least 2",d->map(d,"optimizer").put("population",0));
         rejects("optimizer.iterations must be an integer of at least 1",d->map(d,"optimizer").put("iterations",0));
@@ -171,7 +171,7 @@ class ScenarioConfigTest {
     @Test void effectiveMapAndCanonicalKeyOrderAreComplete() {
         var config=resolve(tight());
         var expected=new TreeMap<String,String>();
-        expected.put("profile","scenario"); expected.put("experiment.kind","static_scenario"); expected.put("scenario.schema.version","2");
+        expected.put("profile","scenario"); expected.put("experiment.kind","static_scenario"); expected.put("scenario.schema.version","3");
         expected.put("experiment.phase","scenario"); expected.put("config.name","known-answer-tight"); expected.put("config.sha256",config.configSha256());
         expected.put("master.seed","123456"); expected.put("replication.count","1"); expected.put("algorithms","HO,GA,FirstFit,BestFit");
         expected.put("objective.kind","power"); expected.put("objective.version","1");
