@@ -364,8 +364,10 @@ class Searches:
         self.credit += self.income
         genes = len(search_round.vms)
         steps = self.budget * (genes + 8)       # 8 stands for the fixed cost of one evaluation
-        if search_round.algorithm == 'HO':      # Half of the members average up to all members in every iteration.
-            steps += self.iterations * self.population ** 2 * genes // 40
+        # In HO half of the members average up to all members in every iteration. RuleStartHO also compares every
+        # candidate with all members.
+        if search_round.algorithm in ('HO', 'RuleStartHO'):
+            steps += self.iterations * self.population ** 2 * genes // (40 if search_round.algorithm == 'HO' else 20)
         if self.replay:
             return True
         if steps > self.credit:

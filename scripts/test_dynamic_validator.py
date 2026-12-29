@@ -326,10 +326,10 @@ class SearchRunTest(TamperTest):
 
     def test_the_step_limit_counts_the_whole_population_of_ho(self):
         # Every member of HO averages over the population, so 10000 members need about a minute even for one iteration.
-        resolved = {'replications': 1, 'horizon_ms': 70000, 'replan_every_ms': 60000, 'replanners': ['None', 'HO', 'GA'],
+        resolved = {'replications': 1, 'horizon_ms': 70000, 'replan_every_ms': 60000, 'replanners': ['None', 'HO', 'GA', 'RuleStartHO'],
                     'optimizer': {'population': 10000, 'iterations': 1}}
         with patch.object(validator, 'STEP_LIMIT', 20_000_000):
-            for name, repeated in (('GA', True), ('HO', False)):
+            for name, repeated in (('GA', True), ('HO', False), ('RuleStartHO', False)):
                 with self.subTest(name=name):
                     search_round = SimpleNamespace(algorithm=name, vms=[None] * 30)
                     self.assertEqual(validator.Searches(resolved, {}, False).affordable(search_round), repeated)

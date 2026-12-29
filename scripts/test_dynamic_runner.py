@@ -155,12 +155,12 @@ class DynamicRunnerTest(unittest.TestCase):
             with self.subTest(preset=name):
                 args = runner.parse_args(['--preset', name])
                 self.assertEqual(args.resolved, model.resolve(json.loads(args.request)))
-                self.assertEqual(args.planned_work['expected_cases'], 15 if name == 'day-planners' else 6)
+                self.assertEqual(args.planned_work['expected_cases'], 18 if name == 'day-planners' else 6)
                 self.assertGreater(args.planned_work['planning_rounds']['Drain'], 50)
                 self.assertEqual(args.planned_work['planning_rounds']['None'], 0)
-                # 3 searches of 30 + 3 * 30 * 40 evaluations in 95 rounds of 3 replications.
+                # 4 searches of 30 + 3 * 30 * 40 evaluations in 95 rounds of 3 replications.
                 self.assertEqual((args.planned_work['evaluations_per_search'], args.planned_work['max_search_evaluations']),
-                                 (3630, 3103650) if name == 'day-planners' else (0, 0))
+                                 (3630, 4138200) if name == 'day-planners' else (0, 0))
         off, idle = (model.resolve(runner.preset_config(name)) for name in ('day-hosts-off', 'day-hosts-idle'))
         self.assertEqual(model.generate_trace(off, 1), model.generate_trace(idle, 1), 'both days must have the same VMs')
         runner.preset_config('slow-moves')['generate'].clear()
