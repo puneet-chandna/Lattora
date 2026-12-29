@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import dynamic_model as model
@@ -322,6 +323,17 @@ class SearchRunTest(TamperTest):
         self.assertEqual(repeated, len(seen))
         self.assertGreater(checked, 0)
         self.assertEqual(set(model.SEARCHES), {name for name, _ in seen})
+
+    def test_the_step_limit_counts_the_whole_population_of_ho(self):
+        # Every member of HO averages over the population, so 10000 members need about a minute even for one iteration.
+        resolved = {'replications': 1, 'horizon_ms': 70000, 'replan_every_ms': 60000, 'replanners': ['None', 'HO', 'GA'],
+                    'optimizer': {'population': 10000, 'iterations': 1}}
+        with patch.object(validator, 'STEP_LIMIT', 20_000_000):
+            for name, repeated in (('GA', True), ('HO', False)):
+                with self.subTest(name=name):
+                    search_round = SimpleNamespace(algorithm=name, vms=[None] * 30)
+                    self.assertEqual(validator.Searches(resolved, {}, False).affordable(search_round), repeated)
+                    self.assertTrue(validator.Searches(resolved, {}, True).affordable(search_round))
 
     def test_an_open_round_is_checked_and_the_others_are_still_repeated(self):
         with patch.dict(search_replay.SEARCHES, HO=undecided):

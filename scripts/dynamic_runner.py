@@ -25,7 +25,7 @@ import scenario_runner as scenario
 ROOT = Path(__file__).resolve().parents[1]
 PHASE = 'dynamic'
 TIME_LIMIT_SCOPE = 'production + validation; excludes build/tests'
-SHOWN_COMPARISONS = 10
+SHOWN_COMPARISONS = 20
 
 SERVER = {'count': 12, 'pes': 32, 'mips_per_pe': 2500, 'ram_mib': 262144, 'bw_mbps': 25000, 'storage_mib': 8000000,
           'idle_w': 180, 'max_w': 420, 'migration_mib_per_s': 1000}
@@ -74,11 +74,16 @@ def check_traces(resolved, folder):
 def planned_work(resolved, vms):
     """What one run will do; VMs, hosts and rounds are those of a single case."""
     rounds = (resolved['horizon_ms'] - 1) // resolved['replan_every_ms'] if 'replan_every_ms' in resolved else 0
+    searches = sum(name in model.SEARCHES for name in resolved['replanners'])
+    evaluations = model.search_budget(resolved['optimizer']) if searches else 0
     return {'expected_cases': resolved['replications'] * len(resolved['replanners']),
             'replications': resolved['replications'], 'replanners': resolved['replanners'], 'vms': vms,
             'hosts': sum(host['count'] for host in resolved['hosts']), 'unused_hosts': resolved['unused_hosts'],
             'horizon_ms': resolved['horizon_ms'],
-            'planning_rounds': {name: 0 if name == 'None' else rounds for name in resolved['replanners']}}
+            'planning_rounds': {name: 0 if name == 'None' else rounds for name in resolved['replanners']},
+            'replan_every_ms': resolved.get('replan_every_ms'), 'evaluations_per_search': evaluations,
+            # A round without a VM or a second host to choose needs no search.
+            'max_search_evaluations': evaluations * searches * rounds * resolved['replications']}
 
 
 def effective(resolved, config_sha256):
@@ -142,8 +147,12 @@ def progress(parent, plan, deadline):
             raise ValueError('invalid progress')
         detail = f'{done} of {total} cases finished'
         if active is not None:
+            unit, size = ('h', 3600000) if active['horizon_ms'] >= 3600000 else ('s', 1000)
             detail = (f'{active["replanner"]}, replication {active["replication"]}: simulated '
-                      f'{active["time_ms"]/3600000:.1f} of {active["horizon_ms"]/3600000:.1f} h')
+                      f'{active["time_ms"]/size:.1f} of {active["horizon_ms"]/size:.1f} {unit}')
+            rounds = plan['planning_rounds'][active['replanner']]
+            if rounds:
+                detail += f', planning round {min(rounds, active["time_ms"] // plan["replan_every_ms"])} of {rounds}'
         return {**result, 'done': done, 'detail': detail, 'algorithm': (active or {}).get('replanner'),
                 'replication': (active or {}).get('replication')}
     except (OSError, ValueError, KeyError, TypeError):
@@ -194,19 +203,27 @@ def sla_range(row):
     return f'{low} %' if low == high else f'{low} to {high} %'
 
 
-def finished_vms(path):
-    """A fingerprint of the finished VMs of every case; the file is read one row at a time."""
+def vm_outcomes(path):
+    """A fingerprint of how every VM of every case ended; the file is read one row at a time."""
     found = {}
     with Path(path).open(newline='', encoding='utf-8') as file:
         for row in csv.DictReader(file):
             case = found.setdefault((row['replication'], row['replanner']), hashlib.sha256())
-            if row['status'] == 'FINISHED':
-                case.update((row['vm_id'] + ',').encode())
+            case.update(f'{row["vm_id"]} {row["status"]},'.encode())
     return {key: value.hexdigest() for key, value in found.items()}
 
 
-def comparisons(cases, finished):
-    """One sentence per replication and re-planner against `None`; a saving only for equal finished VMs."""
+def share(energy, base):
+    """A difference in energy in words; both are in mJ."""
+    difference = base - energy
+    if difference == 0:
+        return 'the same energy'
+    percent = f' ({100 * abs(difference) / base:.2f} %)' if base else ''
+    return f'{abs(difference) / 1e6:,.2f} kJ{percent} {"less" if difference > 0 else "more"} energy'
+
+
+def comparisons(cases, outcomes):
+    """One sentence per replication and re-planner against `None`; a saving only if every VM ended the same way."""
     base = {case['replication']: case for case in cases if case['replanner'] == 'None'}
     lines = []
     for case in cases:
@@ -215,22 +232,34 @@ def comparisons(cases, finished):
             continue
         other = base[replication]
         start = f'Replication {replication}, {name} against None: '
-        if finished.get((replication, name)) != finished.get((replication, 'None')):
-            lines.append(start + f'the work differs (not the same VMs finished: {case["finished"]} and '
-                                 f'{other["finished"]}), so no saving is given.')
+        if outcomes[replication, name] != outcomes[replication, 'None']:
+            counts = ' and '.join('/'.join(row[key] for key in ('finished', 'rejected', 'unfinished')) for row in (case, other))
+            lines.append(start + f'the work differs (finished/rejected/unfinished VMs: {counts}, or not the same ones), '
+                                 'so no saving is given.')
             continue
-        difference = int(other['energy_mj']) - int(case['energy_mj'])
-        if difference == 0:
-            text = 'the same energy'
-        else:
-            share = f' ({100 * abs(difference) / int(other["energy_mj"]):.2f} %)' if int(other['energy_mj']) else ''
-            text = f'{abs(difference) / 1e6:,.2f} kJ{share} {"less" if difference > 0 else "more"} energy'
         # VMs that are still running at the end may have got further in one of the two cases.
         work, other_work = int(case['work_done_mips_ms']), int(other['work_done_mips_ms'])
-        share = 100 * abs(work - other_work) / max(work, other_work, 1)
-        extra = '' if work == other_work else (f', {"under 0.01" if share < 0.01 else format(share, ".2f")} % '
+        part = 100 * abs(work - other_work) / max(work, other_work, 1)
+        extra = '' if work == other_work else (f', {"under 0.01" if part < 0.01 else format(part, ".2f")} % '
                                                f'{"more" if work > other_work else "less"} work done')
-        lines.append(start + text + f' (same VMs finished{extra}).')
+        lines.append(start + share(int(case['energy_mj']), int(other['energy_mj'])) + f' (same outcome for every VM{extra}).')
+    return lines
+
+
+def summary(cases, outcomes):
+    """One sentence per re-planner over all replications in which every VM ended as under `None`."""
+    energy = {(case['replication'], case['replanner']): int(case['energy_mj']) for case in cases}
+    replications = list(dict.fromkeys(replication for replication, _ in energy))
+    if len(replications) == 1:
+        return []
+    lines = []
+    for name in dict.fromkeys(name for _, name in energy if name != 'None'):
+        equal = [at for at in replications if outcomes[at, name] == outcomes[at, 'None']]
+        where = f'all {len(equal)} replications' if len(equal) == len(replications) else \
+            f'the {len(equal)} of {len(replications)} replications with the same outcome for every VM'
+        lines.append(f'{name} against None, no saving: the work differs in every replication.' if not equal else
+                     f'{name} against None, {where}: '
+                     + share(sum(energy[at, name] for at in equal), sum(energy[at, 'None'] for at in equal)) + '.')
     return lines
 
 
@@ -238,11 +267,12 @@ def results(run):
     """The short result of one validated run: totals per re-planner and the comparisons with `None`."""
     with (run/'raw/cases.csv').open(newline='', encoding='utf-8') as file:
         cases = list(csv.DictReader(file))
-    lines = comparisons(cases, finished_vms(run/'raw/vms.csv'))
+    outcomes = vm_outcomes(run/'raw/vms.csv')
+    lines = comparisons(cases, outcomes)
     if len(lines) > SHOWN_COMPARISONS:
         lines[SHOWN_COMPARISONS:] = [f'{len(lines) - SHOWN_COMPARISONS} more comparisons are not shown; '
                                      'raw/cases.csv and raw/vms.csv have every replication.']
-    return {'totals': totals(cases), 'comparisons': lines}
+    return {'totals': totals(cases), 'comparisons': [*summary(cases, outcomes), *lines]}
 
 
 def table(result):

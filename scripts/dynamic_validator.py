@@ -48,7 +48,7 @@ PROGRESS_KEYS = ('experiment_kind', 'dynamic_schema_version', 'run_id', 'state',
                  'completed_cases')
 VmRow = namedtuple('VmRow', HEADERS['raw/vms.csv'].split(',')[2:])
 MoveRow = namedtuple('MoveRow', HEADERS['raw/moves.csv'].split(',')[2:])
-# Search steps repeated without --replay. A step took 0.7 to 2.1 microseconds here, so this is at most about 40 seconds.
+# Search steps repeated without --replay. A step took 0.4 to 2.1 microseconds here, so this is at most about 40 seconds.
 STEP_LIMIT = 20_000_000
 TOO_LARGE = 'above the step limit, --replay repeats them'
 RELEASE, PLACE, MOVE_START = range(3)       # order of reservation changes on one host at one instant
@@ -350,6 +350,7 @@ class Searches:
         self.files, self.replay = files, replay
         self.repeated, self.checked = 0, Counter()
         self.repeated_cases = self.open_cases = 0
+        self.population, self.iterations = (resolved.get('optimizer', {}).get(key, 0) for key in ('population', 'iterations'))
         self.budget = model.search_budget(resolved['optimizer']) if 'optimizer' in resolved else 0
         rounds = resolved['replications'] * model.round_limit(resolved) * sum(
             name in model.SEARCHES for name in resolved['replanners']) if self.budget else 0
@@ -360,7 +361,10 @@ class Searches:
 
     def affordable(self, search_round):
         self.credit += self.income
-        steps = self.budget * (len(search_round.vms) + 8)       # 8 stands for the fixed cost of one evaluation
+        genes = len(search_round.vms)
+        steps = self.budget * (genes + 8)       # 8 stands for the fixed cost of one evaluation
+        if search_round.algorithm == 'HO':      # Half of the members average up to all members in every iteration.
+            steps += self.iterations * self.population ** 2 * genes // 40
         if self.replay:
             return True
         if steps > self.credit:
