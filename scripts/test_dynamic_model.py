@@ -719,7 +719,7 @@ class ConfigurationTest(unittest.TestCase):
                              ('max_moves_per_round', 1001), ('move_price_j_per_gib', 1000000001),
                              ('migration_slowdown_percent', 91), ('hosts', []), ('hosts', [HOST] * 17), ('hosts', {}),
                              ('hosts', [dict(HOST, count=600)] * 2), ('trace', {}), ('trace', 'vms.csv'), ('trace.other', {'other': 1}),
-                             ('trace', {'file': ''}), ('surprise', 1)]:
+                             ('trace', {'file': ''}), ('trace', {'file': '\ud800'}), ('surprise', 1)]:
             with self.subTest(field=field, value=value):
                 self.refused(field, {**config(moves={}), field.split('.')[0]: value})
 
