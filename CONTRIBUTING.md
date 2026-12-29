@@ -3,7 +3,8 @@
 Read the [frozen configuration](src/main/resources/protocol.properties),
 [`RunConfig.effective()`](src/main/java/org/puneet/cloudsimplus/hiippo/runtime/RunConfig.java),
 [search implementation](src/main/java/org/puneet/cloudsimplus/hiippo/placement/Search.java)
-and independent [optimizer oracle](scripts/optimizer_oracle.py) and
+and independent [optimizer oracle](scripts/optimizer_oracle.py),
+[search replay](scripts/search_replay.py) and
 [output validator](scripts/statistics_validator.py) before changing behavior.
 Report defects with source/JAR version, command, JDK/OS, exit code and retained
 run manifest/logs. Do not treat pre-v2 results or partial datasets as evidence.

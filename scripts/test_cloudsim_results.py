@@ -99,6 +99,11 @@ class ResultSummaryTests(unittest.TestCase):
         check=next(c for c in result['checks'] if 'Hypothesis' in c['label'])
         self.assertEqual(check['status'],'NOT_APPLICABLE')
 
+    def test_scenario_summary_repeats_whether_the_searches_were_replayed(self):
+        self.scenario();self.assertNotIn('REPLAYED',str(self.summary()['checks']))
+        self.meta['production']['replay']='CHECKED, NOT REPLAYED: too large'
+        self.assertIn('CHECKED, NOT REPLAYED: too large.',self.summary()['checks'][0]['detail'])
+
     def test_scenario_fixture_uses_the_recorded_column_names(self):
         import scenario_validator
         self.scenario()

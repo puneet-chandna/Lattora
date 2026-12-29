@@ -1,7 +1,7 @@
 """Revalidate retained runs without changing their scientific evidence.
 
 Campaign validation checks every required block and the retained JAR identity.
-This is not authentication of the producer, or independent optimizer replay.
+This is not authentication of the producer. Only scenario runs can have their searches replayed.
 """
 import io
 import math
@@ -182,21 +182,24 @@ def validation_targets(directory: Path) -> list[tuple[Path,str]]:
     return _inspect(directory)[0]
 
 
-def validate_existing(directory: Path, control: shared.ProcessControl, log_root: Path) -> dict:
+def validate_existing(directory: Path, control: shared.ProcessControl, log_root: Path, replay: bool = False) -> dict:
     root=Path(directory).resolve(); logs=Path(log_root).resolve()
     require(not logs.is_relative_to(root), 'Validation logs must be outside selected evidence')
     targets,jar,digest=_inspect(directory)
+    require(not replay or any(kind=='scenario' for _,kind in targets), '--replay needs a scenario run')
+    limitations='Independent validators retain their documented evidence limits; this is not optimizer replay.'
     logs.mkdir(parents=True,exist_ok=True)
     for index,(run,kind) in enumerate(targets,1):
-        command=[sys.executable,'-B',str(ROOT/'scripts'/f'{kind}_validator.py'),str(run)]
+        command=[sys.executable,'-B',str(ROOT/'scripts'/f'{kind}_validator.py'),str(run),*(['--replay'] if replay else [])]
         log=logs/f'validation-{index}.log'
         code=control.run(command,log,'validation',cwd=ROOT)
         require(code==0, f'Independent validation failed with exit {code}; see {log}')
         if jar: require(shared.sha256(jar)==digest, 'Retained JAR changed during validation')
+        if kind=='scenario': limitations=scenario.replay_status(log)
     # Recheck completeness and binding after validators, without rewriting input.
     require(_inspect(directory)==(targets,jar,digest), 'Evidence changed during validation')
     return {'scope':'campaign' if jar else 'individual_run','validation':'PASS',
             'validated_runs':[str(path) for path,_ in targets],
             'artifact_binding':'retained JAR SHA-256 verified (identity, not authenticity)' if jar
                                else 'unavailable: individual run has no campaign-supplied retained JAR',
-            'limitations':'Independent validators retain their documented evidence limits; this is not optimizer replay.'}
+            'limitations':limitations}

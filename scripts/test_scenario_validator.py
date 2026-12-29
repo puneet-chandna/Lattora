@@ -5,11 +5,13 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import placement_comparison
 import placement_reference
 import scenario_runner as runner
 import scenario_validator as validator
+import search_replay
 from statistics_validator import seed
 
 ID='scenario_schema_version,run_id,phase,scenario,replication,algorithm,population,iterations'
@@ -22,6 +24,8 @@ SUMMARY='scenario_schema_version,run_id,phase,scenario,algorithm,n,no_placement,
 class ScenarioValidatorTest(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        # These traces are written by hand, so no search produced them; a zero limit leaves the consistency checks alone.
+        limit=patch.object(search_replay,'STEP_LIMIT',0); limit.start(); self.addCleanup(limit.stop)
         self.directory=Path(self.temp.name)/'scenario-fixture'
         self.build()
 
@@ -37,10 +41,11 @@ class ScenarioValidatorTest(unittest.TestCase):
                             if path.is_file() and path.name not in ('run.json','progress.json')}
         (self.directory/'run.json').write_text(json.dumps(manifest)+'\n')
 
-    def build(self,preset='known-answer-tight',searched=(0,1)):
+    def build(self,preset='known-answer-tight',searched=(0,1),replayed=None):
         """A complete single-replication campaign derived only from the configuration model.
 
-        Every search is given the same feasible placement for all of its candidates.
+        Every search is given the same feasible placement for all of its candidates, unless
+        replayed(algorithm, resolved, spec) supplies its final plan and its evaluation rows.
         """
         document=runner.PRESETS[preset] if isinstance(preset,str) else preset
         resolved=runner.resolve_config(runner.request_json(document))
@@ -67,8 +72,10 @@ class ScenarioValidatorTest(unittest.TestCase):
             search=algorithm in runner.SEARCH_ALGORITHMS
             identity=[3,'scenario-fixture','scenario',resolved['name'],0,algorithm,
                       optimizer['population'] if search else '', optimizer['iterations'] if search else '']
-            placements=(list(searched) if search else
-                        placement_reference.constructive_placement(algorithm,spec['inputs'],objective,runner.unused_idle(resolved)))
+            evaluated=None
+            if search and replayed: placements,evaluated=replayed(algorithm,resolved,spec)
+            else: placements=(list(searched) if search else
+                              placement_reference.constructive_placement(algorithm,spec['inputs'],objective,runner.unused_idle(resolved)))
             if placements is None:
                 unplaced+=1
                 cases.append(identity+[str(seeds['scenarioSeed']),str(seeds['workloadSeed']),'',spec['scenario_sha256'],
@@ -85,7 +92,8 @@ class ScenarioValidatorTest(unittest.TestCase):
                         metrics['normalized_power'],metrics['normalized_utilization'],metrics['observed_utilization'],
                         metrics['energy'],metrics['energy']/3600000,0,0,len(vms),0,0,metrics['horizon'],.125,1,0,1000])
             places.extend(identity+[vm,host] for vm,host in enumerate(placements))
-            if search:
+            if evaluated: traces.extend(identity+[row[field] for field in TRACE.split(',')[8:]] for row in evaluated)
+            elif search:
                 for evaluation,(iteration,stage,member) in enumerate(
                         validator.candidate_order(algorithm,optimizer['population'],optimizer['iterations']),1):
                     traces.append(identity+[evaluation,iteration,stage,member,'true',metrics['objective'],
@@ -138,7 +146,11 @@ class ScenarioValidatorTest(unittest.TestCase):
         file.write_text(json.dumps(data)+'\n'); self.rehash()
 
     def test_synthesized_fixture_validates(self):
-        validator.validate(self.directory)
+        self.assertRegex(validator.validate(self.directory),'^CHECKED, NOT REPLAYED')
+
+    def test_a_consistent_trace_that_no_search_produced_fails_the_replay(self):
+        self.order_sensitive()
+        with self.assertRaisesRegex(ValueError,'not produced by its recorded seed'): validator.validate(self.directory,replay=True)
 
     def order_sensitive(self):
         # 4,4,6,6 GiB on two 10 GiB hosts: only the decreasing rule and the searches place every VM.

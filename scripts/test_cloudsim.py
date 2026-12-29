@@ -113,6 +113,7 @@ class LauncherTests(unittest.TestCase):
                    ['--profile', 'research', '--profile=smoke'], ['--plain', '--plain', '--check'],
                    ['--pro', 'smoke'], ['--wat'], ['--build', '--dry-run'],
                    ['--check', '--skip-build'], ['--validate', str(self.base), '--heap-mib', '512'],
+                   ['--check', '--replay'], ['--profile', 'smoke', '--replay'],
                    ['--profile', 'stress', '--config', 'missing'], ['--profile', 'smoke', '--seed', '2'],
                    ['--profile', 'scenario'], ['--profile', 'scenario', '--preset', 'micro'],
                    ['--profile', 'scenario', '--preset', 'known-answer-tight', '--vms', '4'],

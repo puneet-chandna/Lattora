@@ -119,6 +119,7 @@ def build_result_summary(metadata):
                  'Result artifact does not match its campaign')
         stress=profile=='stress'
         scenario=profile=='scenario'
+        if scenario and production.get('replay'): result['checks'][0]['detail']+=' '+str(production['replay'])+'.'
         if scenario:
             _require(manifest.get('scenario_schema_version')==3 and manifest.get('experiment_kind')=='static_scenario'
                      and manifest.get('protocol')=='static_scenario_v3'

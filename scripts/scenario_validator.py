@@ -8,8 +8,10 @@ the selected objective and its declared normalization, scalar trace order and
 the eligible-best chains, the rule-started members, the constructive baselines' exact placements (or lack
 of one), the summary means and every counter are re-derived from the request bytes and the configuration model. Predicted objective
 components are checked separately from post-simulation observed outcomes.
-Scalar traces establish budgets/order/eligible-best consistency, not optimizer
-replay; coherently changed discarded-candidate scalars may remain undetectable.
+Scalar traces alone establish budgets/order/eligible-best consistency; coherently changed
+discarded-candidate scalars pass those checks. search_replay therefore repeats every search
+from its seed and compares each evaluation exactly. Runs above its size limit are only
+checked unless --replay is given; the output always says which of the two happened.
 Provenance metadata records artifact identity, not artifact authenticity.
 Numerical tolerance: abs=1e-10, rel=2e-12, as in frozen schema-2 verification.
 """
@@ -24,6 +26,7 @@ from pathlib import Path
 
 import placement_reference
 import scenario_runner
+import search_replay
 from statistics_validator import close, finite, require, seed
 from stress_validator import digest, integer, load, rows, take, trace_order
 
@@ -151,10 +154,13 @@ def trace_components(trace, objective, normalizer):
     return score, power, peak, normalized_power, normalized_utilization
 
 
-def validate(directory):
-    """Raise ValueError unless the exact complete matrix and durable evidence validate."""
+def validate(directory, replay=False):
+    """Raise ValueError unless the exact complete matrix and durable evidence validate; return the replay status line.
+
+    replay=True also replays runs above the default size limit.
+    """
     try:
-        _validate(Path(directory))
+        return search_replay.replay_run(directory, _validate(Path(directory)), force=replay)
     except (OSError, KeyError, TypeError, OverflowError, UnicodeError, json.JSONDecodeError) as error:
         raise ValueError(f'Invalid or missing scenario evidence: {error}') from error
 
@@ -390,18 +396,23 @@ def _validate(directory):
         require(next(summary_rows, None) is None, 'Extra summary')
     finally:
         summary_rows.close()
+    return resolved
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run_directory', type=Path)
+    parser.add_argument('--replay', action='store_true',
+                        help='replay the searches of a run of any size; large runs are otherwise only checked')
     args = parser.parse_args()
     try:
-        validate(args.run_directory)
+        status = validate(args.run_directory, args.replay)
     except ValueError as error:
         print(f'INVALID: {error}', file=sys.stderr)
         return 1
-    print('VALID static_scenario scenario_schema_version=3; ' + EVIDENCE_LIMIT)
+    print(scenario_runner.VALID_PREFIX + status)
+    if not status.startswith('REPLAYED'):
+        print(EVIDENCE_LIMIT)
     return 0
 
 

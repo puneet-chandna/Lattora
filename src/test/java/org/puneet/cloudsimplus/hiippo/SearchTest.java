@@ -188,6 +188,30 @@ class SearchTest {
         var single=PlacementTest.input(List.of(PlacementTest.host(0,4,3000,40,40,40)),tiny().vms());
         assertEquals(Search.budget(4,4),Search.run(single,Search.Algorithm.RuleStartHO,4,4,42).trace().size());
     }
+    /** Genes show what the recorded trace hides: this JVM's last bits must lie in the ranges the replay allows. */
+    @Test void realSeedsReplayExactlyInPythonWithGenesInsideTheirDeclaredRange() throws Exception {
+        var hosts=java.util.stream.IntStream.range(0,6).mapToObj(i->i%2==0?PlacementTest.host(i,8,3000,40,400,400)
+            :new org.puneet.cloudsimplus.hiippo.scenario.ScenarioSpec.HostSpec(i,4,2500,30,400,400,90,140)).toList();
+        var input=PlacementTest.input(hosts,java.util.stream.IntStream.range(0,20)
+            .mapToObj(i->PlacementTest.vm(i,1+i%2,1000+500*(i%3),5+i%4,10,10)).toList());
+        var searches=new ArrayList<Map<String,Object>>();
+        for(var algorithm:Search.Algorithm.values()) for(var objective:List.of(Objective.power(),Objective.utilization(),Objective.weighted(.3,.7))) {
+            long seed=0x9E3779B97F4A7C15L*(searches.size()+1); var result=Search.run(input,algorithm,6,20,seed,objective);
+            var rows=new ArrayList<List<Object>>();
+            for(var r:result.trace()) rows.add(Arrays.asList(r.evaluation(),r.iteration(),r.phase(),r.member(),r.dominant(),r.accepted(),
+                r.genes().orElse(null),r.plan().map(PlacementPlan::hostIds).orElse(null),
+                r.score().map(s->List.of(s.powerW(),s.reservedPeakUtilization(),s.normalizedPower(),s.objective())).orElse(null)));
+            searches.add(Map.of("algorithm",algorithm.name(),"n",6,"t",20,"seed",seed,"trace",rows,
+                "best",result.best().map(Search.Solution::creation).orElse(-1L),"objective",Map.of("kind",objective.kindName(),
+                    "weights",Map.of("power",objective.powerWeight(),"utilization",objective.utilizationWeight()))));
+        }
+        var path=Path.of("target","oracle-seeded.json");
+        Files.writeString(path,new GsonBuilder().serializeNulls().create().toJson(Map.of("inputs",input,"searches",searches)));
+        var process=new ProcessBuilder("python3","scripts/optimizer_oracle.py",path.toString()).redirectErrorStream(true).start();
+        String output=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(0,process.waitFor(),output); System.out.print(output);
+        assertTrue(output.contains("15 seeded searches"),output);
+    }
     @Test void allProfileBudgetsAndFailureAreExplicit() {
         var impossible=PlacementTest.input(List.of(PlacementTest.host(0,1,3000,10,10,10)),tiny().vms());
         for(var algorithm:Search.Algorithm.values()) {
