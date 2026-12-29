@@ -59,7 +59,8 @@ def check_traces(resolved, folder):
     if 'trace' in resolved:
         path = Path(folder)/resolved['trace']['file']
         try:
-            data = path.read_bytes()
+            with path.open('rb') as file:
+                data = file.read(model.MAX_TRACE_BYTES + 1)      # Like the engine: more cannot be a valid trace.
         except OSError as error:
             raise scenario.UnreadableConfig(f'trace file is missing or unreadable: {path}') from error
         return len(model.parse_trace(data, resolved)), hashlib.sha256(data).hexdigest()
@@ -222,6 +223,15 @@ def share(energy, base):
     return f'{abs(difference) / 1e6:,.2f} kJ{percent} {"less" if difference > 0 else "more"} energy'
 
 
+def work_note(work, base):
+    """How far apart the work done is: VMs that still run at the end may have got further in one of the two."""
+    if work == base:
+        return ''
+    part = 100 * abs(work - base) / base if base else None
+    amount = '' if part is None else 'under 0.01 % ' if part < 0.01 else f'{part:.2f} % '
+    return f', {amount}{"more" if work > base else "less"} work done'
+
+
 def comparisons(cases, outcomes):
     """One sentence per replication and re-planner against `None`; a saving only if every VM ended the same way."""
     base = {case['replication']: case for case in cases if case['replanner'] == 'None'}
@@ -237,29 +247,25 @@ def comparisons(cases, outcomes):
             lines.append(start + f'the work differs (finished/rejected/unfinished VMs: {counts}, or not the same ones), '
                                  'so no saving is given.')
             continue
-        # VMs that are still running at the end may have got further in one of the two cases.
-        work, other_work = int(case['work_done_mips_ms']), int(other['work_done_mips_ms'])
-        part = 100 * abs(work - other_work) / max(work, other_work, 1)
-        extra = '' if work == other_work else (f', {"under 0.01" if part < 0.01 else format(part, ".2f")} % '
-                                               f'{"more" if work > other_work else "less"} work done')
+        extra = work_note(int(case['work_done_mips_ms']), int(other['work_done_mips_ms']))
         lines.append(start + share(int(case['energy_mj']), int(other['energy_mj'])) + f' (same outcome for every VM{extra}).')
     return lines
 
 
 def summary(cases, outcomes):
     """One sentence per re-planner over all replications in which every VM ended as under `None`."""
-    energy = {(case['replication'], case['replanner']): int(case['energy_mj']) for case in cases}
-    replications = list(dict.fromkeys(replication for replication, _ in energy))
+    values = {(case['replication'], case['replanner']): (int(case['energy_mj']), int(case['work_done_mips_ms'])) for case in cases}
+    replications = list(dict.fromkeys(replication for replication, _ in values))
     if len(replications) == 1:
         return []
     lines = []
-    for name in dict.fromkeys(name for _, name in energy if name != 'None'):
+    for name in dict.fromkeys(name for _, name in values if name != 'None'):
         equal = [at for at in replications if outcomes[at, name] == outcomes[at, 'None']]
         where = f'all {len(equal)} replications' if len(equal) == len(replications) else \
             f'the {len(equal)} of {len(replications)} replications with the same outcome for every VM'
-        lines.append(f'{name} against None, no saving: the work differs in every replication.' if not equal else
-                     f'{name} against None, {where}: '
-                     + share(sum(energy[at, name] for at in equal), sum(energy[at, 'None'] for at in equal)) + '.')
+        (energy, work), (base, base_work) = (map(sum, zip(*(values[at, who] for at in equal))) if equal else (0, 0) for who in (name, 'None'))
+        lines.append(f'{name} against None, {where}: {share(energy, base)}{work_note(work, base_work)}.' if equal else
+                     f'{name} against None, no saving: the work differs in every replication.')
     return lines
 
 

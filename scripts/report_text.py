@@ -24,11 +24,15 @@ def comparison_fact(table, key, measure, who):
     against = f'{who} against {row["baseline"]}, {measure.lower()}'
     if row['decision'] != 'NO_CLAIM':
         return say(f'**{against}: {{decision}}.** {{mean_percent}} % on average, interval {{low_percent}} % to {{high_percent}} %, '
-                   'from {pairs} workloads.', **cells)
+                   'from {pairs} workloads.' + work, **cells)
+    work = ''
+    if row.get('work_difference_percent') is not None and row['mean_percent'] is not None:
+        cells['work'] = table.at(key, 'work_difference_percent')
+        work = ' Mean difference in work done: {work} %.'
     observed = ' Observed mean difference: {mean_percent} % over {pairs} of {workloads} workloads.' if row['mean_percent'] is not None else ''
     if not observed:
         cells = {'decision': cells['decision']}
-    return say(f'{against}: {{decision}}. {stats.REASONS[row["reason"]]}{observed}', **cells)
+    return say(f'{against}: {{decision}}. {stats.REASONS[row["reason"]]}{observed}{work}', **cells)
 
 
 def decisions(data, measures):
@@ -57,17 +61,23 @@ def answer(data, measures):
     return Block('list', lines)
 
 
-def rules_section(report, data):
+def replay(data):
+    return ' --replay' if data.get('replay') else ''
+
+
+def rules_section(report, data, *more):
     family = len(data['tables']['comparisons'].rows) if 'comparisons' in data['tables'] else 0
     report.settings['comparisons_in_family'] = family
+    report.settings['baseline_source'] = 'default' if data['baseline'] == data['default_baseline'] else 'chosen'
     report.section('How a claim is decided',
                    'LOWER and HIGHER compare with the baseline. Lower is better for every measure here. Everything that does not '
                    'meet all rules below is `NO_CLAIM`: this report never picks a winner because one is wanted.',
-                   Block('list', list(stats.RULES)), 'What the methods assume:', Block('list', list(stats.ASSUMPTIONS)),
+                   Block('list', [stats.FIXED_BASELINE if data['baseline'] == data['default_baseline']
+                                  else stats.CHOSEN_BASELINE.format(default=data['default_baseline']), *stats.RULES, *more]), 'What the methods assume:', Block('list', list(stats.ASSUMPTIONS)),
                    'What the reasons mean:', Block('list', [f'`{code}`: {text}' for code, text in stats.REASONS.items()]))
 
 
-def closing(report, kind, limits, options):
+def closing(report, kind, data, limits, options):
     report.section('Limits', Block('list', limits))
     report.section('Repeat this report', 'Use the run directory that this report describes. The first command checks the run with the '
                    'independent validator, the second writes the report again.',
@@ -76,8 +86,9 @@ def closing(report, kind, limits, options):
                    'input and settings give the same bytes: compare the `outputs` hashes in the two `manifest.json` files.',
                    'To repeat the experiment itself, use the recorded request and the engine version from the table "The run":',
                    Block('code', f'lattora run --profile {kind} --config RUN_DIRECTORY/config/requested.json'),
-                   *(['A request with your own trace names a file. Put a copy of `traces/replication-0.csv` under that name, next to the '
-                      'request file.'] if kind == 'dynamic' else []),
+                   *(['This run used your own trace, which is not part of the request. Copy `config/requested.json` and '
+                      '`traces/replication-0.csv` to a new folder, set `trace.file` in the copied request to `replication-0.csv`, and run that request.']
+                     if 'trace' in data['resolved'] else []),
                    'A repeated experiment has another run ID and other measured times. All other results must be equal.')
     report.section('Files', Block('list', [f'`{table.file}`: {table.title}' for table in report.tables.values()]),
                    '`manifest.json` has the SHA-256 of every input and output file, the analysis version and all settings. The tables '

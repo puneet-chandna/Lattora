@@ -81,6 +81,22 @@ class DynamicTableTest(Folder):
         shown = report_markdown.markdown(report_text_dynamic.build(data)).split('## The run')[0]
         self.assertRegex(shown, r'Energy, NO_CLAIM against None: .*Drain.*\. Fewer than 10 independent workloads\.')
 
+    def test_no_energy_claim_if_unfinished_vms_got_less_far(self):
+        """Twelve replications in which every VM ends the same way with 9 % less energy, but with 5 % less work."""
+        def comparison(work):
+            pairs, by_key = [], {}
+            for number in range(12):
+                energy = 100.0 - 9 + number % 3
+                pairs.append({'replication': number, 'replanner': 'Drain', 'same_outcome': True, 'work_difference_percent': work})
+                by_key[number, 'Drain'] = {'energy_kj': energy, 'slowdown_mean': 1.2 + number % 3 / 100}
+                by_key[number, 'None'] = {'energy_kj': 100.0, 'slowdown_mean': 1.0}
+            rows = report_dynamic.comparison_table(['Drain'], pairs, by_key, dict(enumerate(range(12)))).index
+            return [rows[measure, 'Drain'] for measure in ('energy_kj', 'slowdown_mean')]
+        for work, reason in ((0.0, 'CLAIM_RULES_MET'), (-0.09, 'CLAIM_RULES_MET'), (-5.0, 'UNEQUAL_PROGRESS'), (5.0, 'UNEQUAL_PROGRESS')):
+            energy, slowdown = comparison(work)
+            self.assertEqual((reason, work), (energy['reason'], round(energy['work_difference_percent'], 9)))
+            self.assertEqual(('HIGHER', None), (slowdown['decision'], slowdown['work_difference_percent']))
+
     def test_only_none_is_a_baseline(self):
         write_run(self.run_directory, config(), trace((0, 1000, 1, 10)))
         with self.assertRaisesRegex(ValueError, 'always compared with None'):
@@ -149,6 +165,13 @@ class StaticTableTest(Folder):
         with self.assertRaisesRegex(ValueError, 'HO, FirstFit, BestFit'):
             report_static.collect(self.run_directory, 'Other')
 
+    def test_a_chosen_baseline_is_named_as_chosen(self):
+        self.static()
+        for baseline, expected in ((None, 'default'), ('FirstFit', 'default'), ('HO', 'chosen')):
+            report = report_text_static.build(report_static.collect(self.run_directory, baseline))
+            self.assertEqual(expected, report.settings['baseline_source'])
+            self.assertEqual(expected == 'chosen', 'replaces the default, FirstFit' in report_markdown.markdown(report))
+
     def test_checkpoints_keep_both_ends(self):
         for budget in (1, 2, 30, 1230):
             points = report_static.checkpoints(budget)
@@ -188,6 +211,10 @@ class TraceabilityTest(Folder):
         self.assertIsNone(re.search(r'<script|<link|@import|url\(|\bsrc=|href="(?!#|tables/|report|evidence|manifest)', page))
         self.assertIn('<svg', page)
         self.assertIn('prefers-color-scheme:dark', page)
+
+    def test_the_box_of_many_values_has_the_quartiles_of_the_tables(self):
+        drawing = report_svg.strips('T', 'axis', [{'name': 'a', 'values': [(float(value), 'tip') for value in range(1, 101)]}])
+        self.assertIn('middle half 25.75 to 75.25', drawing)
 
     def test_axis_ticks_cover_the_values_and_one_value_is_central(self):
         for low, high in ((0, 1), (-12.4, 0), (17000, 27500), (24, 24), (0, 0), (-3, -3)):

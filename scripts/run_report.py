@@ -58,7 +58,7 @@ def diagnose(directory):
             text += f' {done} of {data["expected_cases"]} cases were done.'
         error = data.get('error')
         if error:
-            text += ' Recorded error: ' + (f'{error.get("code")}: {error.get("message")}' if isinstance(error, dict) else str(error))
+            text += ' Recorded error: ' + (f'{error.get("code")}: {error.get("message")}' if isinstance(error, dict) else str(error)).rstrip('.') + '.'
         return text + ' A partial run is not evidence, so no report was written.'
     return None
 
@@ -93,6 +93,7 @@ def build(run, kind, baseline=None, replay=False):
     except ValueError as error:
         raise ValueError(f'The run did not validate, so no report was written: {error}') from error
     data = collector.collect(run, baseline, validation)
+    data['replay'] = replay
     report = writer.build(data)
     if input_hashes(run) != inputs:
         raise ValueError('The run changed while the report was made; no report was written')
@@ -104,6 +105,7 @@ def build(run, kind, baseline=None, replay=False):
     outputs = {name: hashlib.sha256(text.encode()).hexdigest() for name, text in sorted(files.items())}
     files[MANIFEST] = report_markdown.as_json({
         'report_version': REPORT_VERSION, 'analysis_version': ANALYSIS_VERSION, 'kind': kind, 'run_id': report.run_id,
+        'lattora_version': lattora_context.get_context().version,
         'validation': validation, 'settings': report.settings, 'inputs': inputs, 'outputs': outputs})
     return files
 
@@ -112,6 +114,9 @@ def check_target(output, root, overwrite):
     """Refuse an output that could touch the run or anything that is not an old report."""
     if output == root or output.is_relative_to(root) or root.is_relative_to(output):
         raise ValueError('The report must be outside the experiment directory, and must not contain it')
+    other = next((parent for parent in (output, *output.parents) if (parent/'run.json').is_file() or (parent/'runner.json').is_file()), None)
+    if other:
+        raise ValueError(f'{other} is another run or experiment. A report in it would make that run invalid; choose another --output')
     if not output.exists() and not output.is_symlink():
         return
     if not overwrite:
@@ -121,7 +126,9 @@ def check_target(output, root, overwrite):
         known = {MANIFEST, *old['outputs']} if 'report_version' in old else None
     except (OSError, ValueError, KeyError, TypeError):
         known = None
-    found = {path.relative_to(output).as_posix() for path in output.rglob('*') if not path.is_dir()} if known else set()
+    if known:
+        known |= {parent.as_posix() for name in known for parent in Path(name).parents if parent.name}
+    found = {path.relative_to(output).as_posix() for path in output.rglob('*')} if known else set()
     if known is None or output.is_symlink() or found - known:
         raise ValueError(f'{output} is not only a report of this command, so it is not replaced'
                          + (': ' + ', '.join(sorted(found - known)[:3]) if known and found - known else ''))
@@ -141,7 +148,7 @@ def write(files, output):
             output.rename(old)
             try:
                 new.rename(output)
-            except OSError:
+            except BaseException:
                 old.rename(output)
                 raise
         else:

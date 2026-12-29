@@ -6,6 +6,8 @@ chosen for colour-blind readers; every chart also names its series in text. Each
 from html import escape
 import math
 
+from statistics_validator import quantile
+
 WIDTH, RIGHT = 760, 40
 DOTS_UP_TO = 60
 CHAR = 6.7          # average width of a 12 px letter in the system fonts, on the safe side
@@ -141,7 +143,7 @@ def strips(title, axis, rows, digits=2, zero=False):
             parts.append(text(left - 10, y + 14, row['note'], 'end', 'small'))
         if len(values) > DOTS_UP_TO:
             ordered = sorted(value for value, _ in values)
-            q1, middle, q3 = (ordered[round((len(ordered) - 1) * part)] for part in (0.25, 0.5, 0.75))
+            q1, middle, q3 = (quantile(ordered, part) for part in (0.25, 0.5, 0.75))
             parts += [line(scale(ordered[0]), y, scale(ordered[-1]), y, 'range'),
                       bar(scale(q1), y - 7, max(scale(q3) - scale(q1), 1), 14, 1, f'{row["name"]}: middle half {q1:,.{digits}f} to {q3:,.{digits}f}'),
                       line(scale(middle), y - 9, scale(middle), y + 9, 'mean')]

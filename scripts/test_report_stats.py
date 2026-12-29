@@ -78,6 +78,24 @@ class DecisionTest(unittest.TestCase):
         self.assertEqual((12, 1, 1, 'SAME_WORKLOAD'), tuple(row[key] for key in ('replications', 'workloads', 'pairs', 'reason')))
         self.assertAlmostEqual(-9, row['mean_percent'])
 
+    def test_equal_draws_keep_their_weight(self):
+        """Ten equal draws of one workload are ten observations; only a run with a single workload counts once."""
+        hashes = ['often'] * 10 + ['rare', 'other']
+        self.assertEqual(list(range(12)), stats.observations(hashes))
+        self.assertEqual([0, 0, 0], stats.observations(['same'] * 3))
+        values = [110.0] * 10 + [50.0, 40.0]
+        row = stats.finish([stats.compare(list(zip(stats.observations(hashes), values, [100.0] * 12)), ('m', 'x'), 1)])[0]
+        self.assertEqual((12, 10), (row['pairs'], row['higher']))
+        self.assertAlmostEqual((10 * 10 - 50 - 60) / 12, row['mean_percent'])
+
+    def test_a_caution_only_stops_a_claim(self):
+        pairs = [(index, 100.0 + value, 100.0) for index, value in enumerate(SPREAD)]
+        row = stats.finish([stats.compare(pairs, ('m', 'x'), 1, caution='UNEQUAL_PROGRESS')])[0]
+        self.assertEqual(('NO_CLAIM', 'UNEQUAL_PROGRESS'), (row['decision'], row['reason']))
+        self.assertAlmostEqual(-9, row['mean_percent'])
+        row = stats.finish([stats.compare(pairs[:9], ('m', 'x'), 1, caution='UNEQUAL_PROGRESS')])[0]
+        self.assertEqual('SMALL_SAMPLE', row['reason'])
+
     def test_unequal_work_gives_counts_only(self):
         row = stats.finish([stats.compare([(1, 50.0, 100.0)] * 2, ('m', 'x'), 1, blocked='UNEQUAL_WORK')])[0]
         self.assertEqual(('NO_CLAIM', 'UNEQUAL_WORK', None, None), tuple(row[key] for key in ('decision', 'reason', 'mean_percent', 'low_percent')))

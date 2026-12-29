@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import cloudsim
 import dynamic_model as model
 import dynamic_runner as runner
 from test_dynamic_model import config, trace
@@ -136,6 +137,25 @@ class DynamicRunnerTest(unittest.TestCase):
         (self.base/'link/dynamic.json').symlink_to(path)
         self.assertIn(str(self.base/'link/traces/vms.csv'), self.refused(self.base/'link/dynamic.json', 1))
 
+    def test_a_trace_that_is_too_long_is_not_read_to_its_end(self):
+        path = self.write()
+        with (path.parent/'traces/vms.csv').open('r+b') as file:
+            file.truncate(1 << 40)          # a sparse file of 1 TiB
+        self.assertRegex(self.refused(path, 2), 'trace row [0-9]+: ')
+        longest = ','.join(['99999'] + [str(model.MAX_TIME_MS)] * 7) + '\n'
+        self.assertEqual(model.MAX_TRACE_BYTES, len(','.join(model.TRACE_FIELDS)) + 1 + model.MAX_VMS * len(longest))
+
+    def test_a_configuration_file_may_have_the_name_of_a_stress_preset(self):
+        path = self.write()
+        path.rename(path.with_name('tiny'))
+        previous = Path.cwd()
+        self.addCleanup(os.chdir, previous)
+        os.chdir(path.parent)
+        self.assertEqual(cloudsim.parse_args(['--profile', 'dynamic', '--config', 'tiny']).config, Path('tiny'))
+        with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+            cloudsim.parse_args(['--profile', 'dynamic', '--config', 'small'])
+        self.assertIn('small is a stress preset', errors.getvalue())
+
     def test_bad_configuration_or_trace_stops_before_any_output(self):
         path = self.write(rows=((0, 40000, 2, 1024), (0, 0, 1, 2048)))
         self.assertIn('trace row 3: run_ms', self.refused(path, 2))
@@ -167,16 +187,16 @@ class DynamicRunnerTest(unittest.TestCase):
         self.assertTrue(runner.PRESETS['slow-moves']['generate'])
 
     def simulate(self, document):
-        """Case rows as text and the finished VMs, computed by the Python model."""
-        resolved, cases, finished = model.resolve(document), [], {}
+        """Case rows as text and how every VM ended, computed by the Python model."""
+        resolved, cases, outcomes = model.resolve(document), [], {}
         for replication in range(resolved['replications']):
             requests = model.parse_trace(model.generate_trace(resolved, replication), resolved)
             for replanner in resolved['replanners']:
                 case = model.Simulation(resolved, requests, replanner, lambda row: None, lambda row: None).run()
                 line = model.csv_line(replication, replanner, case.case_row('')).strip().split(',')
                 cases.append(dict(zip(model.HEADERS['raw/cases.csv'].split(','), line)))
-                finished[str(replication), replanner] = [vm.id for vm in case.vms if vm.state == model.FINISHED]
-        return cases, finished
+                outcomes[str(replication), replanner] = [(vm.id, vm.state) for vm in case.vms]
+        return cases, outcomes
 
     def test_presets_show_what_the_guide_says(self):
         guide = (runner.ROOT/'EXPERIMENTS.md').read_text(encoding='utf-8')
@@ -229,7 +249,9 @@ class DynamicRunnerTest(unittest.TestCase):
         self.assertIn('1.00 kJ (1.00 %) more energy (same outcome for every VM, 10.00 % less work done)', lines[2])
         # Replication 1 must not count in the total: 200 kJ without moves, 191 kJ with them.
         self.assertEqual(runner.summary(cases, finished), ['Drain against None, the 2 of 3 replications with the same outcome '
-                                                           'for every VM: 9.00 kJ (4.50 %) less energy.'])
+                                                           'for every VM: 9.00 kJ (4.50 %) less energy, 5.00 % less work done.'])
+        self.assertEqual([runner.work_note(*work) for work in ((5267, 3651), (3651, 5267), (7, 7), (1, 0), (10 ** 6 - 1, 10 ** 6))],
+                         [', 44.26 % more work done', ', 30.68 % less work done', '', ', more work done', ', under 0.01 % less work done'])
         self.assertEqual(runner.summary(cases[:2], finished), [])
         self.assertEqual(runner.summary(cases[:4], {**finished, ('0', 'Drain'): 'z'}),
                          ['Drain against None, no saving: the work differs in every replication.'])

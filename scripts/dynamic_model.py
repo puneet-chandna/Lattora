@@ -54,6 +54,8 @@ SIZES = ('pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib')
 DRAWS = {'gap_ms': (0, MAX_TIME_MS), 'run_ms': (1, MAX_TIME_MS), **{size: (1, INT_MAX) for size in SIZES}}
 TRACE_FIELDS = ('vm_id', 'arrival_ms', 'run_ms', *SIZES)
 TRACE_BOUNDS = {'arrival_ms': (0, MAX_TIME_MS), **{field: DRAWS[field] for field in TRACE_FIELDS[2:]}}
+# The longest valid trace: the header, and in every row a VM ID, seven other numbers and eight separators.
+MAX_TRACE_BYTES = len(','.join(TRACE_FIELDS)) + 1 + MAX_VMS * (5 + 7 * 10 + 8)
 WHOLE_NUMBER = re.compile('0|[1-9][0-9]*')
 
 HEADERS = {
@@ -215,7 +217,7 @@ def resolve(document):
         raise ConfigError('exactly one of trace and generate is required')
     if 'trace' in given:
         file = _fields(given['trace'], ('file',), 'trace').get('file')
-        if not isinstance(file, str) or not file or '\0' in file:
+        if not isinstance(file, str) or not file or '\0' in file or any('\ud800' <= letter <= '\udfff' for letter in file):
             raise ConfigError('trace.file must be a file name')
         if resolved['replications'] != 1:
             raise ConfigError('replications must be 1 with trace')

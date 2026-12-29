@@ -64,7 +64,7 @@ def static_differences(data):
     names = [name for name in data['names'] if name != data['baseline']]
     for measure, column, title in (('objective_score', 'objective_percent', 'Objective score'), ('observed_energy_j', 'energy_percent', 'Simulated energy')):
         yield difference_strip(data['tables'], f'{title} against {data["baseline"]}, same workload',
-                               f'Difference from {data["baseline"]} (%), negative is lower and better', measure, column, 'algorithm', names, 'workload')
+                               f'Difference from {data["baseline"]} (%), negative is lower and better', measure, column, 'algorithm', names, 'replication')
 
 
 def search_progress(data):

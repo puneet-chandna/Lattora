@@ -364,10 +364,10 @@ class Searches:
         self.credit += self.income
         genes = len(search_round.vms)
         steps = self.budget * (genes + 8)       # 8 stands for the fixed cost of one evaluation
-        # In HO half of the members average up to all members in every iteration. RuleStartHO also compares every
-        # candidate with all members.
+        # In every iteration half of the members of HO draw up to all members (12) and average them (genes).
+        # RuleStartHO also compares every candidate with all members, which takes up to a third more time.
         if search_round.algorithm in ('HO', 'RuleStartHO'):
-            steps += self.iterations * self.population ** 2 * genes // (40 if search_round.algorithm == 'HO' else 20)
+            steps += self.iterations * self.population ** 2 * (genes + 12) // (40 if search_round.algorithm == 'HO' else 30)
         if self.replay:
             return True
         if steps > self.credit:
@@ -420,8 +420,8 @@ class Searches:
             previous = vm_id
         score = search_round.exact_score(plan)
         require(not plan or score < search_round.stay, f'{moves_file}: the plan is not better than no moves')
-        # The search compares scores as doubles, so only those are ordered. An empty plan can be worse as well.
-        require(search_round.algorithm != 'RuleStartHO' or float(score) <= float(search_round.drained[0]),
+        # An empty plan can be worse as well.
+        require(search_round.algorithm != 'RuleStartHO' or score <= search_round.drained[0],
                 f"{moves_file}: the plan is worse than Drain's")
         return plan
 

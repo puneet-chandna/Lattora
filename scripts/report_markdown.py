@@ -62,18 +62,21 @@ def markdown(report):
 
 def evidence(report, version):
     """A bounded package of facts: each statement with the exact value, file, row and column of every number in it."""
+    # A statement can stand in two sections; it is one fact.
+    unique = {value.text: (title, value) for title, value in reversed(list(report.facts()))}
     facts = [{'id': f'F{number}', 'section': title, 'statement': value.text.replace('**', ''),
               'cells': [{'file': cell.table, 'row': cell.row, 'column': cell.column, 'value': cell.value} for cell in value.cells]}
-             for number, (title, value) in enumerate(report.facts(), 1)]
+             for number, (title, value) in enumerate(reversed(unique.values()), 1)]
     limits = next(section for section in report.sections if section.title == 'Limits')
     comparisons = report.tables.get('comparisons')
-    decisions = [{key: row[key] for key in (*comparisons.keys, 'baseline', 'decision', 'reason')}
-                 for row in comparisons.rows] if comparisons else []
+    decisions = [{'id': '/'.join(('comparison', *(row[key] for key in comparisons.keys))), **row} for row in comparisons.rows] if comparisons else []
+    results = report.tables['algorithms' if 'algorithms' in report.tables else 'replanners']
     return {'evidence_version': 1, 'analysis_version': version, 'kind': report.kind, 'run_id': report.run_id,
             'use': 'Facts for a person or a language model. A text made from them is interpretation, not evidence: every number and '
                    'conclusion in it must be found here. Name the fact ID (F1, F2, ...) for each statement. Do not calculate new numbers '
                    'and do not turn NO_CLAIM into a winner.',
-            'settings': report.settings, 'decisions': decisions,
+            'settings': report.settings,
+            'results': {'file': results.file, 'rows': results.rows}, 'decisions': decisions,
             'limits': [entry if isinstance(entry, str) else entry.text for block in limits.blocks for entry in block.value],
             'facts': facts[:MAX_FACTS], 'facts_left_out': max(0, len(facts) - MAX_FACTS)}
 

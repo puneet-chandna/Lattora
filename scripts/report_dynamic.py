@@ -2,7 +2,7 @@
 
 Large files are read one row at a time. Memory grows with the VMs of one case and with the number of cases,
 not with rounds or moves. How each VM ended, the totals and the sentence of each pair come from dynamic_runner,
-so the report and `lattora run` cannot disagree about a saving.
+so the report and `lattora run` use the same rule. Its total divides summed energies; the comparisons here are means of percentages.
 """
 from array import array
 from bisect import bisect_left
@@ -94,15 +94,17 @@ def collect(run, baseline=None, validation=None):
     cases = [case_row(row, delay[row['replication'], row['replanner']]) for row in raw]
     by_key = {(case['replication'], case['replanner']): case for case in cases}
     others = [name for name in names if name != BASELINE]
-    workloads = len({case['trace_sha256'] for case in cases})
+    hashes = {case['replication']: case['trace_sha256'] for case in cases}
+    observed = dict(zip(hashes, stats.observations(list(hashes.values()))))
+    workloads = len(set(observed.values()))
     pairs = pair_rows(raw, outcomes, by_key)
     tables = [run_table(resolved, manifest, cases, workloads, validation), planner_table(runner.totals(raw), cases), case_table(cases),
               move_table(names, cases), slowdown_table(names, counts)]
     if others:
-        tables += [pair_table(pairs), comparison_table(others, pairs, by_key), decision_times(run, others, resolved['replan_every_ms'])]
+        tables += [pair_table(pairs), comparison_table(others, pairs, by_key, observed), decision_times(run, others, resolved['replan_every_ms'])]
     return {'tables': {table.name: table for table in tables}, 'resolved': resolved, 'manifest': manifest, 'names': names,
-            'others': others, 'baseline': BASELINE, 'workloads': workloads,
-            'unequal': [pair for pair in pairs if not pair['same_outcome']]}
+            'others': others, 'baseline': BASELINE, 'default_baseline': BASELINE, 'workloads': workloads,
+            'unequal': [pair for pair in pairs if not pair['same_outcome']], 'equal': [pair for pair in pairs if pair['same_outcome']]}
 
 
 def case_row(row, delay):
@@ -214,10 +216,12 @@ def pair_rows(raw, outcomes, by_key):
         same = outcomes[key] == outcomes[base_key]
         energy, percent = stats.difference(case['energy_kj'], base['energy_kj']) if same else (None, None)
         slowdown = stats.difference(case['slowdown_mean'], base['slowdown_mean'])[1] if same else None
+        work = stats.difference(case['work_done_million_mi'], base['work_done_million_mi'])[1]
         result.append({'replication': case['replication'], 'replanner': case['replanner'], 'trace_sha256': case['trace_sha256'],
                        'same_outcome': same, 'finished': case['finished'], 'finished_none': base['finished'],
                        'energy_kj': case['energy_kj'], 'energy_none_kj': base['energy_kj'],
                        'work_done_percent': case['work_done_percent'], 'work_done_none_percent': base['work_done_percent'],
+                       'work_difference_percent': work,
                        'energy_difference_kj': energy, 'energy_difference_percent': percent, 'slowdown_difference_percent': slowdown,
                        'statement': next(sentences)})
     return result
@@ -229,22 +233,31 @@ def pair_table(pairs):
         Column('same_outcome', 'Same outcome for every VM'), Column('finished', 'Finished'), Column('finished_none', 'Finished, None'),
         Column('energy_kj', 'Energy (kJ)', 1), Column('energy_none_kj', 'Energy, None (kJ)', 1),
         Column('work_done_percent', 'Work done (%)', 2), Column('work_done_none_percent', 'Work done, None (%)', 2),
+        Column('work_difference_percent', 'Difference in work done (%)', 2),
         Column('energy_difference_kj', 'Energy difference (kJ)', 1), Column('energy_difference_percent', 'Energy difference (%)', 2),
         Column('slowdown_difference_percent', 'Mean slowdown difference (%)', 3), Column('statement', 'In words')], pairs,
         ('replication', 'replanner', 'same_outcome', 'finished', 'finished_none', 'energy_kj', 'energy_none_kj', 'work_done_percent',
-         'work_done_none_percent', 'energy_difference_percent'))
+         'work_done_none_percent', 'energy_difference_percent', 'work_difference_percent'))
 
 
-def comparison_table(others, pairs, by_key):
-    """Energy and mean slowdown against None. One replication with unequal work forbids a claim for that re-planner."""
+def comparison_table(others, pairs, by_key, observed):
+    """Energy and mean slowdown against None. One replication with unequal outcomes forbids a claim for that re-planner.
+
+    Unequal progress of VMs that still run at the horizon forbids a claim about energy. The mean slowdown has only finished VMs.
+    """
     result = []
     for measure in MEASURES:
         for name in others:
             own = [pair for pair in pairs if pair['replanner'] == name]
-            values = [(pair['trace_sha256'], *((by_key[pair['replication'], who][measure] if pair['same_outcome'] else None)
+            values = [(observed[pair['replication']], *((by_key[pair['replication'], who][measure] if pair['same_outcome'] else None)
                                               for who in (name, BASELINE))) for pair in own]
             blocked = None if all(pair['same_outcome'] for pair in own) else 'UNEQUAL_WORK'
+            work = [pair['work_difference_percent'] for pair in own if pair['work_difference_percent'] is not None]
+            uneven = measure == 'energy_kj' and work and stats.average([abs(value) for value in work]) > stats.MAX_WORK_DIFFERENCE_PERCENT
             result.append({'measure': measure, 'replanner': name, 'baseline': BASELINE,
-                           **stats.compare(values, (measure, name), 2 * len(others), blocked=blocked)})
-    return Table('comparisons', 'Paired comparisons with None', ('measure', 'replanner'), comparison_columns('replanner', MEASURES),
-                 stats.finish(result), ('measure', 'replanner', *COMPARISON_SHOWN))
+                           'work_difference_percent': stats.average(work) if measure == 'energy_kj' else None,
+                           **stats.compare(values, (measure, name), 2 * len(others), blocked=blocked,
+                                           caution='UNEQUAL_PROGRESS' if uneven else None)})
+    return Table('comparisons', 'Paired comparisons with None', ('measure', 'replanner'), [
+        *comparison_columns('replanner', MEASURES), Column('work_difference_percent', 'Mean difference in work done (%)', 2)],
+                 stats.finish(result), ('measure', 'replanner', *COMPARISON_SHOWN, 'work_difference_percent'))
