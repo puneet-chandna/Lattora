@@ -9,7 +9,9 @@ import io
 
 SHOWN_ROWS = 40
 
-Column = namedtuple('Column', 'key label digits', defaults=(None,))
+# digits: decimals for reading, or AUTO by size. names: how the report spells the text values of a column.
+Column = namedtuple('Column', 'key label digits names', defaults=(None, None))
+AUTO = 'auto'
 Cell = namedtuple('Cell', 'table row column value text')
 Fact = namedtuple('Fact', 'text cells')
 # Kinds: text, fact, list, code, table, columns (a table and the keys to print), data (a table only as a file), chart.
@@ -26,6 +28,8 @@ def show(value, digits=None):
     if isinstance(value, int):
         return f'{value:,}'
     if isinstance(value, float):
+        if digits == AUTO:
+            digits = 0 if abs(value) >= 1000 else 2 if abs(value) >= 10 else 4
         digits = 2 if digits is None else digits
         text = f'{value:,.{digits}f}'
         if value and not float(text.replace(',', '')):
@@ -68,8 +72,10 @@ class Table:
     def printed(self, shown=None):
         """(labels, which columns are numbers, rows of text, number of rows left out)."""
         columns = [self.by_key[key] for key in shown or self.shown]
-        numeric = [any(isinstance(row[column.key], (int, float)) for row in self.rows) for column in columns]
-        rows = [[show(row[column.key], column.digits) for column in columns] for row in self.rows[:SHOWN_ROWS]]
+        # A column of numbers may have gaps; yes and no are text.
+        numeric = [{type(row[column.key]) for row in self.rows} <= {int, float, type(None)} for column in columns]
+        rows = [[(column.names or {}).get(row[column.key]) or show(row[column.key], column.digits) for column in columns]
+                for row in self.rows[:SHOWN_ROWS]]
         return [column.label for column in columns], numeric, rows, max(0, len(self.rows) - SHOWN_ROWS)
 
 

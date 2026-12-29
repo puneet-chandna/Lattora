@@ -2,7 +2,7 @@
 import report_stats as stats
 from report_tables import Block, Report, say
 
-DYNAMIC_MEASURES = {'energy_kj': 'Energy', 'slowdown_mean': 'Mean slowdown'}
+SHORT_LIST = 4
 PERCENTILE = ('The 95th percentile is the value that 95 % of the sorted values do not exceed. Between two values it is '
               'interpolated linearly (type 7).')
 REASON_CODES = 'The reason codes of the table are explained under "How a claim is decided".'
@@ -32,11 +32,25 @@ def comparison_fact(table, key, measure, who):
 
 
 def decisions(data, measures):
-    """All comparisons in table order."""
+    """All comparisons in table order, one sentence each."""
+    table = data['tables']['comparisons']
+    return Block('list', [comparison_fact(table, key, measures[key[0]], key[1]) for key in table.index])
+
+
+def answer(data, measures):
+    """The comparisons in short: each one if there are few, otherwise the names behind each decision."""
     table = data['tables'].get('comparisons')
     if table is None:
-        return ['There is nothing to compare: the run contains only one method.']
-    return [comparison_fact(table, key, measures[key[0]], key[1]) for key in table.index]
+        return 'There is nothing to compare: the run contains only one method.'
+    if len(table.rows) <= SHORT_LIST:
+        return decisions(data, measures)
+    lines = []
+    for measure, title in measures.items():
+        for decision, start in (('LOWER', ' lower (better) than'), ('HIGHER', ' higher (worse) than'), ('NO_CLAIM', ', NO_CLAIM against')):
+            found = [key[1] for key, row in table.index.items() if key[0] == measure and row['decision'] == decision]
+            if found:
+                lines.append(f'{title}{start} {data["baseline"]}: {names(found)}.')
+    return Block('list', lines)
 
 
 def rules_section(report, data):

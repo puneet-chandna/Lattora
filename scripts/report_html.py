@@ -4,9 +4,9 @@ import re
 
 from report_markdown import source
 
-LIGHT = {'page': '#f9f9f9', 'card': '#ffffff', 'ink': '#191919', 'ink2': '#5c5c5c', 'grid': '#e7e7e7', 'axis': '#a8a8a8',
+LIGHT = {'page': '#f9f9f9', 'card': '#ffffff', 'ink': '#191919', 'ink2': '#5c5c5c', 'grid': '#e7e7e7', 'axis': '#a8a8a8', 'link': '#1b64be',
          's1': '#257de0', 's2': '#f47230', 's3': '#00b894', 's4': '#f2a600', 's5': '#ee7fac'}
-DARK = {'page': '#0b0b0b', 'card': '#191919', 'ink': '#efefef', 'ink2': '#a6a6a6', 'grid': '#303030', 'axis': '#5c5c5c',
+DARK = {'page': '#0b0b0b', 'card': '#191919', 'ink': '#efefef', 'ink2': '#a6a6a6', 'grid': '#303030', 'axis': '#5c5c5c', 'link': '#6aabf1',
         's1': '#338ced', 's2': '#e76624', 's3': '#00a888', 's4': '#d28e05', 's5': '#e24d8b'}
 SERIES = range(1, 6)
 
@@ -23,6 +23,7 @@ h1{font-size:1.7rem;line-height:1.25;margin:0 0 4px}
 h2{font-size:1.25rem;margin:44px 0 10px}
 p,li{max-width:74ch;overflow-wrap:anywhere}
 li{margin:4px 0}
+a{color:var(--link)}
 code{font:.88em ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
 pre{background:var(--card);border:1px solid var(--grid);border-radius:6px;padding:12px;overflow-x:auto}
 pre code{overflow-wrap:normal}
@@ -35,7 +36,7 @@ td{vertical-align:top}
 th{font-weight:600}
 tr:last-child td{border-bottom:0}
 .right{text-align:right}
-.long{overflow-wrap:anywhere;min-width:8ch}
+td{white-space:nowrap}.long{white-space:normal;overflow-wrap:anywhere;min-width:26ch}
 figure{margin:22px 0;background:var(--card);border:1px solid var(--grid);border-radius:6px;padding:14px 14px 10px}
 figcaption{font-weight:600;margin-bottom:8px}
 figure p{margin:8px 0 0;color:var(--ink2);font-size:.86rem}
@@ -74,11 +75,14 @@ def below(value, left_out):
     return f'<p class="source">{escape(source(value, left_out).split("`")[0])}{link(value.file)}</p>'
 
 
+def style(cell, right):
+    return ' class="right"' if right else ' class="long"' if len(cell) > 40 else ''
+
+
 def table(value, shown=None):
     labels, numeric, rows, left_out = value.printed(shown)
-    kind = [' class="right"' if right else ' class="long"' for right in numeric]
-    head = ''.join(f'<th scope="col"{" class=right" if right else ""}>{escape(name)}</th>' for name, right in zip(labels, numeric))
-    body = ''.join('<tr>' + ''.join(f'<td{style}>{escape(cell)}</td>' for style, cell in zip(kind, row)) + '</tr>\n' for row in rows)
+    head = ''.join(f'<th scope="col"{style("", right)}>{escape(name)}</th>' for name, right in zip(labels, numeric))
+    body = ''.join('<tr>' + ''.join(f'<td{style(cell, right)}>{escape(cell)}</td>' for cell, right in zip(row, numeric)) + '</tr>\n' for row in rows)
     return (f'<div class="scroll" tabindex="0" role="region" aria-label="{escape(value.title, quote=True)}"><table><thead><tr>{head}</tr></thead>\n'
             f'<tbody>{body}</tbody></table></div>\n{below(value, left_out)}')
 

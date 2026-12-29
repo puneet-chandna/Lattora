@@ -13,7 +13,7 @@ def build(data):
     report.section('Short answer', say(f'This run places the same VMs with {text.names(data["names"])}. Independent workloads: {{workloads}}, '
                                        'each with {vms} VMs and {hosts} hosts.', workloads=at('independent_workloads'), vms=at('vms'),
                                        hosts=at('hosts')),
-                   repeated(data, at), Block('list', text.decisions(data, MEASURES)),
+                   repeated(data, at), text.answer(data, MEASURES),
                    'These results hold for the configured workloads, hosts and search effort only.')
     report.section('The run', say('{placed} of {cases} cases have a placement for every VM.', placed=at('placed_cases'), cases=at('cases')),
                    say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), run)
@@ -26,7 +26,9 @@ def build(data):
     if comparisons is not None:
         report.section('Comparison with the baseline',
                        f'The baseline is {baseline}. Each algorithm is compared with it on the same workload, as the difference in percent '
-                       'of the baseline. A negative number is less, which is better.', *charts.static_differences(data), comparisons, *ties(data, comparisons), text.REASON_CODES)
+                       'of the baseline. A negative number is less, which is better.',
+                       missing_baseline(data), *charts.static_differences(data),
+                       text.decisions(data, MEASURES), *ties(data, comparisons), comparisons, text.REASON_CODES)
     if data['searches']:
         report.section('Search progress',
                        'The lines show the best objective score after the same number of evaluations, as the mean over all workloads that '
@@ -49,6 +51,15 @@ def repeated(data, at):
     return say('**The {replications} replications contain only {workloads} different workloads.** Repeating a workload with another search '
                'seed shows how much a search varies. It is not more evidence about other workloads, so repeated workloads are averaged '
                'and count once.', replications=at('replications'), workloads=at('independent_workloads'))
+
+
+def missing_baseline(data):
+    row = data['tables']['algorithms'].index[(data['baseline'],)]
+    if not row['no_placement']:
+        return None
+    return say(f'**{data["baseline"]} found no placement in {{failed}} of {{cases}} cases, so no comparison with it can lead to a claim.** '
+               'Another baseline can be chosen with `--baseline`; choose it for a reason that does not depend on these results.',
+               failed=data['tables']['algorithms'].at(data['baseline'], 'no_placement'), cases=data['tables']['algorithms'].at(data['baseline'], 'cases'))
 
 
 def ties(data, table):

@@ -1,5 +1,6 @@
 """The report of a `dynamic` run."""
 import report_charts as charts
+from report_dynamic import MEASURES
 from report_tables import Block, say
 import report_text as text
 
@@ -11,7 +12,7 @@ def build(data):
     report.section('Short answer', say(f'This run gives the same VMs to the re-planners {text.names(data["names"])}; None never moves a VM. '
                                        'Independent traces: {traces}, each with {vms} VMs on {hosts} hosts over {hours} hours.', traces=at('independent_workloads'),
                                        vms=at('vms_per_replication'), hosts=at('hosts'), hours=at('horizon_h')),
-                   unequal(data), Block('list', text.decisions(data, text.DYNAMIC_MEASURES)),
+                   unequal(data), text.answer(data, MEASURES),
                    'These results hold for these traces, hosts and settings only.')
     report.section('The run', say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), run)
     report.section('Energy and work', 'Energy covers the whole time from the start to the horizon. Values are means over the replications. '
@@ -22,7 +23,8 @@ def build(data):
         report.section('Each replication against None', 'A difference in energy is given only if both re-planners finished the same VMs in that '
                        'replication. Otherwise both energies and the work done stand side by side, because refusing or not finishing '
                        'work also saves energy. A negative difference is less energy.', *charts.dynamic_differences(data),
-                       tables['pairs'], tables['comparisons'], text.REASON_CODES)
+                       tables['pairs'], text.decisions(data, MEASURES) if len(tables['comparisons'].rows) > text.SHORT_LIST else None,
+                       tables['comparisons'], text.REASON_CODES)
     report.section('Waiting, slowdown and SLA', *delay_text(data, planners),
                    Block('columns', (planners, ('replanner', 'wait_mean_s_mean', 'wait_p95_s_mean', 'wait_missing', 'slowdown_mean_mean',
                                                 'slowdown_p95_mean', 'slowdown_missing', 'violations', 'undecided', 'sla_range'))),

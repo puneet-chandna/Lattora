@@ -7,7 +7,7 @@ from itertools import groupby
 from pathlib import Path
 
 import report_stats as stats
-from report_tables import Column, Table
+from report_tables import AUTO, Column, Table
 import scenario_runner as scenario
 from stress_validator import load
 
@@ -34,6 +34,11 @@ def provenance(manifest, validation):
             'engine_version': manifest['source_version'], 'engine_sha256': manifest['artifact_sha256'],
             'engine_revision': manifest['git_revision'], 'engine_from_changed_source': manifest['git_dirty'],
             'independent_check': validation}
+
+
+def fact_table(values):
+    return Table('run', 'The run', ('fact',), [Column('fact', 'Fact', names={key: key.replace('_', ' ') for key in values}),
+                                               Column('value', 'Value')], [{'fact': key, 'value': value} for key, value in values.items()])
 
 
 def checkpoints(budget):
@@ -113,8 +118,7 @@ def run_table(resolved, manifest, workloads, baseline, budget, validation):
               'objective': resolved['objective']['kind'], 'unused_hosts': 'idle' if scenario.unused_idle(resolved) else 'off',
               'baseline': baseline, 'master_seed': str(resolved['master_seed']),
               **provenance(manifest, validation)}
-    return Table('run', 'The run', ('fact',), [Column('fact', 'Fact'), Column('value', 'Value')],
-                 [{'fact': key, 'value': value} for key, value in values.items()])
+    return fact_table(values)
 
 
 def case_table(cases):
@@ -142,7 +146,9 @@ def algorithm_table(names, cases):
         Column('objective_score_mean', 'Mean objective score', 4), Column('predicted_power_w_mean', 'Mean predicted power (W)', 1),
         Column('energy_j_mean', 'Mean simulated energy (J)', 0), Column('peak_utilization_mean', 'Mean highest host load (share)', 3),
         Column('evaluations', 'Evaluations per case'), Column('evaluations_to_best_median', 'Median evaluations until best', 1),
-        Column('placement_time_ms_median', 'Median placement time (ms)', 2)], result)
+        Column('placement_time_ms_median', 'Median placement time (ms)', 2)], result,
+        ('algorithm', 'placed', 'no_placement', 'objective_score_mean', 'energy_j_mean', 'evaluations', 'evaluations_to_best_median',
+         'placement_time_ms_median'))
 
 
 def distribution_table(names, cases):
@@ -152,18 +158,19 @@ def distribution_table(names, cases):
             values = [case[column] for case in cases if case['algorithm'] == name and case[column] is not None]
             result.append({'measure': measure, 'algorithm': name, **stats.describe(values)})
     return Table('distributions', 'Spread over the placed cases', ('measure', 'algorithm'), [
-        Column('measure', 'Measure'), Column('algorithm', 'Algorithm'), Column('n', 'Cases'), *(
-            Column(key, label, 4) for key, label in (('mean', 'Mean'), ('sd', 'Standard deviation'), ('min', 'Smallest'),
+        Column('measure', 'Measure', names={'objective_score': 'Objective score', 'observed_energy_j': 'Simulated energy (J)'}),
+        Column('algorithm', 'Algorithm'), Column('n', 'Cases'), *(
+            Column(key, label, AUTO) for key, label in (('mean', 'Mean'), ('sd', 'Standard deviation'), ('min', 'Smallest'),
                                                      ('q1', 'First quartile'), ('median', 'Median'), ('q3', 'Third quartile'),
                                                      ('max', 'Largest')))], result)
 
 
-def comparison_columns(who, unit_digits):
+def comparison_columns(who, measures):
     """The columns every paired comparison has, for static and dynamic runs."""
-    return [Column('measure', 'Measure'), Column(who, who.capitalize().replace('Replanner', 'Re-planner')), Column('baseline', 'Baseline'),
+    return [Column('measure', 'Measure', names=measures), Column(who, who.capitalize().replace('Replanner', 'Re-planner')), Column('baseline', 'Baseline'),
             Column('replications', 'Replications'), Column('workloads', 'Independent workloads'), Column('pairs', 'Complete pairs'),
             Column('lower', 'Lower'), Column('ties', 'Equal'), Column('higher', 'Higher'),
-            Column('mean_difference', 'Mean difference', unit_digits), Column('mean_percent', 'Mean difference (%)', 2),
+            Column('mean_difference', 'Mean difference', AUTO), Column('mean_percent', 'Mean difference (%)', 2),
             Column('median_percent', 'Median difference (%)', 2), Column('effect_dz', 'Effect size (mean / SD)', 2),
             Column('ci95_low_percent', '95 % interval, low (%)', 2), Column('ci95_high_percent', '95 % interval, high (%)', 2),
             Column('low_percent', 'Interval, low (%)', 2), Column('high_percent', 'Interval, high (%)', 2),
@@ -171,8 +178,8 @@ def comparison_columns(who, unit_digits):
             Column('decision', 'Decision'), Column('reason', 'Reason')]
 
 
-COMPARISON_SHOWN = ('pairs', 'lower', 'ties', 'higher', 'mean_percent', 'low_percent', 'high_percent', 'effect_dz',
-                    'sign_test_p_holm', 'decision', 'reason')
+COMPARISON_SHOWN = ('decision', 'mean_percent', 'low_percent', 'high_percent', 'sign_test_p_holm', 'effect_dz', 'pairs', 'lower', 'ties',
+                    'higher', 'reason')
 
 
 def comparison_table(names, baseline, by_key, replications):
@@ -184,7 +191,7 @@ def comparison_table(names, baseline, by_key, replications):
                      for number in range(replications)]
             result.append({'measure': measure, 'algorithm': name, 'baseline': baseline,
                            **stats.compare(pairs, (measure, name), len(names) * len(MEASURES))})
-    return Table('comparisons', 'Paired comparisons with the baseline', ('measure', 'algorithm'), comparison_columns('algorithm', 4),
+    return Table('comparisons', 'Paired comparisons with the baseline', ('measure', 'algorithm'), comparison_columns('algorithm', MEASURES),
                  stats.finish(result), ('measure', 'algorithm', *COMPARISON_SHOWN))
 
 

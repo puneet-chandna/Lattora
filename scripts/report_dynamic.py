@@ -12,11 +12,12 @@ from pathlib import Path
 
 import dynamic_runner as runner
 import report_stats as stats
-from report_static import COMPARISON_SHOWN, comparison_columns, provenance, rows
+from report_static import COMPARISON_SHOWN, comparison_columns, fact_table, provenance, rows
 from report_tables import Column, Table
 from statistics_validator import quantile
 from stress_validator import load
 
+MEASURES = {'energy_kj': 'Energy', 'slowdown_mean': 'Mean slowdown'}
 BASELINE = 'None'
 MOVE_RESULTS = ('done', 'rejected', 'aborted', 'dropped', 'cut')
 ENERGY = ('idle', 'cpu', 'boot')
@@ -130,8 +131,7 @@ def run_table(resolved, manifest, cases, workloads, validation):
                        'migration_slowdown_percent': resolved['migration_slowdown_percent']})
     values.update({'trace': 'supplied' if 'trace' in resolved else 'generated', 'master_seed': str(resolved['master_seed']),
                    **provenance(manifest, validation)})
-    return Table('run', 'The run', ('fact',), [Column('fact', 'Fact'), Column('value', 'Value')],
-                 [{'fact': key, 'value': value} for key, value in values.items()])
+    return fact_table(values)
 
 
 def planner_table(totals, cases):
@@ -232,19 +232,19 @@ def pair_table(pairs):
         Column('energy_difference_kj', 'Energy difference (kJ)', 1), Column('energy_difference_percent', 'Energy difference (%)', 2),
         Column('slowdown_difference_percent', 'Mean slowdown difference (%)', 3), Column('statement', 'In words')], pairs,
         ('replication', 'replanner', 'same_vms_finished', 'finished', 'finished_none', 'energy_kj', 'energy_none_kj', 'work_done_percent',
-         'work_done_none_percent', 'energy_difference_percent', 'slowdown_difference_percent'))
+         'work_done_none_percent', 'energy_difference_percent'))
 
 
 def comparison_table(others, pairs, by_key):
     """Energy and mean slowdown against None. One replication with unequal work forbids a claim for that re-planner."""
     result = []
-    for measure, column in (('energy_kj', 'energy_kj'), ('slowdown_mean', 'slowdown_mean')):
+    for measure in MEASURES:
         for name in others:
             own = [pair for pair in pairs if pair['replanner'] == name]
-            values = [(pair['trace_sha256'], *((by_key[pair['replication'], who][column] if pair['same_vms_finished'] else None)
+            values = [(pair['trace_sha256'], *((by_key[pair['replication'], who][measure] if pair['same_vms_finished'] else None)
                                               for who in (name, BASELINE))) for pair in own]
             blocked = None if all(pair['same_vms_finished'] for pair in own) else 'UNEQUAL_WORK'
             result.append({'measure': measure, 'replanner': name, 'baseline': BASELINE,
                            **stats.compare(values, (measure, name), 2 * len(others), blocked=blocked)})
-    return Table('comparisons', 'Paired comparisons with None', ('measure', 'replanner'), comparison_columns('replanner', 4),
+    return Table('comparisons', 'Paired comparisons with None', ('measure', 'replanner'), comparison_columns('replanner', MEASURES),
                  stats.finish(result), ('measure', 'replanner', *COMPARISON_SHOWN))

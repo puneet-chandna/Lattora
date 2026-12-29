@@ -7,6 +7,7 @@ from html import escape
 import math
 
 WIDTH, RIGHT = 760, 40
+DOTS_UP_TO = 60
 CHAR = 6.7          # average width of a 12 px letter in the system fonts, on the safe side
 
 
@@ -117,12 +118,12 @@ def jitter(index, count, room):
     return 0 if count < 2 else ((index * 7 % 5) - 2) * room / 5
 
 
-def strips(title, axis, rows, digits=2, zero=False, dots_up_to=60):
+def strips(title, axis, rows, digits=2, zero=False):
     """One row per name: a dot per value, or the quartiles for many values; then the mean and its interval.
 
     rows: [{'name', 'values': [(value, tooltip)], 'mean', 'low', 'high', 'note'}]; everything but the name may be missing.
     """
-    left = left_margin([row['name'] for row in rows])
+    left = left_margin([entry for row in rows for entry in (row['name'], row.get('note') or '')])
     numbers = [value for row in rows for value, _ in row.get('values', ())]
     numbers += [row[key] for row in rows for key in ('mean', 'low', 'high') if row.get(key) is not None] + ([0] if zero else [])
     if not numbers:
@@ -137,7 +138,7 @@ def strips(title, axis, rows, digits=2, zero=False, dots_up_to=60):
         parts.append(text(left - 10, y + (0 if row.get('note') else 4), row['name'], 'end', 'ink'))
         if row.get('note'):
             parts.append(text(left - 10, y + 14, row['note'], 'end', 'small'))
-        if len(values) > dots_up_to:
+        if len(values) > DOTS_UP_TO:
             ordered = sorted(value for value, _ in values)
             q1, middle, q3 = (ordered[round((len(ordered) - 1) * part)] for part in (0.25, 0.5, 0.75))
             parts += [line(scale(ordered[0]), y, scale(ordered[-1]), y, 'range'),

@@ -6,9 +6,21 @@ import report_svg as svg
 from report_tables import Block
 
 Chart = namedtuple('Chart', 'title svg table note')
-STRIP_NOTE = ('Each dot is one {unit}; with more than 60 the bar shows the middle half and the line the full range. The diamond is the mean. '
-              'The vertical place of a dot has no meaning.')
-INTERVAL_NOTE = ' The line through the diamond is the interval that the decision uses.'
+
+
+def strip_note(rows, unit):
+    """What the marks mean, only for the marks that are there."""
+    counts = [len(row['values']) for row in rows]
+    parts = []
+    if any(0 < count <= svg.DOTS_UP_TO for count in counts):
+        parts.append(f'Each dot is one {unit}. The vertical place of a dot has no meaning.')
+    if any(count > svg.DOTS_UP_TO for count in counts):
+        parts.append(f'The bar is the middle half of the values (one per {unit}), its line the median, and the thin line the full range.')
+    if any(row['mean'] is not None for row in rows):
+        parts.append('The diamond is the mean.')
+    if any(row.get('low') is not None for row in rows):
+        parts.append('The line through the diamond is the interval that the decision uses.')
+    return ' '.join(parts)
 
 
 def chart(title, drawing, table, note=''):
@@ -30,7 +42,7 @@ def energy_spread(tables, names):
                   for row in cases.rows if row['algorithm'] == name and row['energy_j'] is not None]
         rows.append({'name': name, 'values': values, 'mean': None if means[name] is None else means[name] / 1000, 'note': f'n = {len(values)}'})
     title = 'Simulated energy of every placed case'
-    return chart(title, svg.strips(title, 'Simulated energy (kJ), lower is better', rows), cases, STRIP_NOTE.format(unit='case'))
+    return chart(title, svg.strips(title, 'Simulated energy (kJ), lower is better', rows), cases, strip_note(rows, 'case'))
 
 
 def difference_strip(tables, title, axis, measure, column, who, names, unit):
@@ -42,7 +54,9 @@ def difference_strip(tables, title, axis, measure, column, who, names, unit):
                   for row in pairs.rows if row[who] == name and row[column] is not None]
         rows.append({'name': name, 'values': values, 'mean': summary['mean_percent'], 'low': summary['low_percent'],
                      'high': summary['high_percent'], 'note': f'n = {len(values)}, {summary["decision"]}'})
-    return chart(title, svg.strips(title, axis, rows, zero=True), pairs, STRIP_NOTE.format(unit=unit) + INTERVAL_NOTE)
+    if not any(row['values'] for row in rows):
+        return None
+    return chart(title, svg.strips(title, axis, rows, zero=True), pairs, strip_note(rows, unit))
 
 
 def static_differences(data):
