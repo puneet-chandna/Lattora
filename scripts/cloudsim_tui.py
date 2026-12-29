@@ -882,11 +882,11 @@ class CloudSimApp(App):
             sla = row.get('sla')
             label = row['algorithm']+(' / '+str(row.get('scenario','')) if len(scenarios)>1 else '')
             means.add_row(Text(clean(label)), Text(str(row['cases'])),
-                          Text(number(row.get('energy_j'),2)), Text(number(None if sla is None else sla*100,3)),
+                          Text(number(row.get('energy_j'),2)), Text(clean(row.get('sla_text') or number(None if sla is None else sla*100,3))),
                           Text(number(row.get('runtime_ms'),1)))
         self.query_one('#algorithm-means', Static).update(means)
         self.query_one('#algorithm-title', Static).update('Algorithm means' if compact else
-            'Algorithm means · '+('production cases' if self.outcome.get('profile') in ('stress','scenario') else 'main cases'))
+            'Algorithm means · '+('production cases' if self.outcome.get('profile') in ('stress','scenario','dynamic') else 'main cases'))
         self.query_one('#algorithm-means').display = bool(algorithms)
         self.query_one('#algorithm-title').display = bool(algorithms)
 
