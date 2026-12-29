@@ -7,6 +7,7 @@ and a PATH containing no Python, Java, Git or Maven.
 """
 import argparse
 import asyncio
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,36 @@ def run(command, env, cwd, log, *, success=True, timeout=1200):
     require((process.returncode == 0) == success,
             f'Unexpected exit {process.returncode}: {command}; see {log}')
     return process.returncode
+
+
+@contextmanager
+def read_only(home):
+    """HOME as a sandbox shows it: no folder takes a new file and no lock can be written."""
+    paths = [Path(folder) for folder, _, _ in os.walk(home)]+list(home.rglob('*.lock'))
+    modes = [(path,path.stat().st_mode & 0o777) for path in paths]
+    try:
+        for path,mode in modes: path.chmod(mode & 0o555)
+        yield
+    finally:
+        for path,mode in modes: path.chmod(mode)
+
+
+def sandbox(command, env, home, logs, work):
+    """Every kind of command with a HOME that cannot be written. Results go to the current folder, and only if asked."""
+    work.mkdir(); example=['run','--profile','scenario','--preset','resource-pressure','--plain']
+    with read_only(home):
+        for index,arguments in enumerate((['--help'],['run','--help'],['validate','--help'],['doctor'],[*example,'--dry-run'])):
+            run([command,*arguments],env,work,logs/f'sandbox-{index}.log')
+        log=logs/'sandbox-refused.log'; run([command,*example],env,work,log,success=False)
+        fix=shlex.join(['lattora',*example,'--output-dir','./lattora-results'])
+        require('Use: '+fix in log.read_text().splitlines() and not list(work.iterdir()),'No clear command for a read-only results folder')
+        run([command,*shlex.split(fix)[1:]],env,work,logs/'sandbox-run.log')
+        result,=(work/'lattora-results').glob('scenario-*')
+        for action in ('validate','compare'):
+            run([command,action,result,'--output-dir','./lattora-results'],env,work,logs/f'sandbox-{action}.log')
+        run([command,'report',result],env,work,logs/'sandbox-report.log')
+        run([command,'uninstall','--yes'],env,work,logs/'sandbox-uninstall.log',success=False)
+    require(command.is_file(),'Uninstall changed a read-only installation')
 
 
 def fixture_bundle(original, destination, version):
@@ -257,6 +288,9 @@ def accept(archive, report):
             made=load_json(cwd/'planner report'/'manifest.json')
             require(made['kind']=='dynamic' and all(sha256(cwd/'planner report'/name)==value for name,value in made['outputs'].items()),'Wrong report files')
             evidence['checks'].append('analysis report of a finished run')
+            if os.geteuid()!=0:
+                sandbox(command,env,home,logs,cwd/'sandbox')
+                evidence['checks'].append('read-only HOME: help, doctor, dry run, clear refusal, run, validate, compare and report')
             # Execute the same helper with bundled Python, importing installed modules.
             prefix=[python,'-B','-c','import runpy,sys; sys.path.insert(0,sys.argv[1]); sys.argv=sys.argv[2:]; runpy.run_path(sys.argv[0],run_name="__main__")',root/'scripts',Path(__file__).resolve()]
             run([*prefix,'--child','ui','--root',root],env,cwd,logs/'tui.log',timeout=300)

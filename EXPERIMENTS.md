@@ -299,6 +299,11 @@ Explicit output and configuration paths are resolved from the invocation
 directory. Preview a profile without running it with `--dry-run`; add `--plain`
 for plain progress. Inspect all available options with `lattora run --help`.
 
+The installed app also works in a sandbox that cannot write to your home folder,
+such as the one of an AI agent. The results library is read-only there, so add
+`--output-dir ./lattora-results` to `run`, `validate` and `compare`. Without it
+they stop before any work and print the exact command to use.
+
 Frozen profiles accept a UTF-8 Java properties overlay with these keys only:
 
 ```properties
