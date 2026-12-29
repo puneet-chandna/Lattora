@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import lattora
+import release_version
 
 
 class CliTests(unittest.TestCase):
@@ -18,7 +19,7 @@ class CliTests(unittest.TestCase):
     def test_version_is_derived_from_project(self):
         output = io.StringIO()
         with redirect_stdout(output): self.assertEqual(lattora.main(['--version']),0)
-        self.assertEqual(output.getvalue().strip(),'Lattora 2.1.0')
+        self.assertEqual(output.getvalue().strip(),'Lattora '+release_version.check(release_version.ROOT))
 
     def test_completion_scripts_cover_management_and_profiles(self):
         for shell in ('bash','zsh','fish'):
