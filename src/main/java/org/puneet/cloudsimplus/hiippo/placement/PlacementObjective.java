@@ -12,7 +12,7 @@ public final class PlacementObjective {
     /** Dimensionless components: power in [0,1], reserved peak utilization in (0,1], score in [0,1]. */
     public record Score(double powerW,double reservedPeakUtilization,double normalizedPower,
                         double normalizedUtilization,double objective) {}
-    /** Protocol v2 steady power estimate in watts, never simulated energy. */
+    /** Protocol v2 steady power estimate in watts with unused hosts off, never simulated energy. */
     public static double watts(ScenarioSpec.Inputs inputs,PlacementPlan plan) {
         return score(inputs,plan,Objective.power()).powerW();
     }
@@ -21,7 +21,7 @@ public final class PlacementObjective {
         long[] reserved=new long[inputs.hosts().size()];
         for(var vm:inputs.vms()) reserved[plan.hostIds().get(vm.id())]+=vm.totalMips();
         double total=0,peak=0;
-        for(var host:inputs.hosts()) if(reserved[host.id()]>0) {
+        for(var host:inputs.hosts()) if(reserved[host.id()]>0 || objective.unusedHostsIdle()) {
             double fraction=reserved[host.id()]/(double)host.totalMips();
             peak=Math.max(peak,fraction);
             total+=host.idleW()+(host.maxW()-host.idleW())*fraction;
@@ -39,14 +39,14 @@ public final class PlacementObjective {
     }
     /** Cost ranking shared by optimizer repair and the greedy baselines; watts stay unnormalized for the power objective. */
     static double repairCost(ScenarioSpec.Inputs inputs,PlacementLedger ledger,int vm,int host,Objective objective) {
-        return objective.kind()==Objective.Kind.POWER?ledger.incrementalWatts(vm,host):incremental(inputs,ledger,vm,host,objective);
+        return objective.kind()==Objective.Kind.POWER?ledger.incrementalWatts(vm,host,objective.unusedHostsIdle()):incremental(inputs,ledger,vm,host,objective);
     }
     /**
      * Deterministic repair fallback: the incremental objective contribution of admitting
      * {@code vm} on {@code host}. It is a placement heuristic only, never simulated evidence.
      */
     public static double incremental(ScenarioSpec.Inputs inputs,PlacementLedger ledger,int vm,int host,Objective objective) {
-        double power=ledger.incrementalWatts(vm,host)/(double)normalizerWatts(inputs);
+        double power=ledger.incrementalWatts(vm,host,objective.unusedHostsIdle())/(double)normalizerWatts(inputs);
         double utilization=ledger.reservedFractionAfter(vm,host);
         return objective.powerWeight()*power+objective.utilizationWeight()*utilization;
     }

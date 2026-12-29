@@ -75,7 +75,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         Map.entry("bw_mbps",new int[]{1,Integer.MAX_VALUE}), Map.entry("storage_mib",new int[]{1,Integer.MAX_VALUE}),
         Map.entry("idle_w",new int[]{0,Integer.MAX_VALUE}));
     private static final List<String> HOST_KEYS=List.of("count","pes","mips_per_pe","ram_mib","bw_mbps","storage_mib","idle_w","max_w");
-    private static final List<String> TOP_KEYS=List.of("config_version","name","master_seed","replications","algorithms","objective","optimizer","hosts","vms","workload");
+    private static final List<String> TOP_KEYS=List.of("config_version","name","master_seed","replications","algorithms","objective","unused_hosts","optimizer","hosts","vms","workload");
     private static final List<String> OPTIMIZER_KEYS=List.of("population","iterations");
     private static final List<String> OBJECTIVE_KEYS=List.of("kind","weights");
     private static final List<String> WEIGHT_KEYS=List.of("power","utilization");
@@ -128,7 +128,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             throw new IllegalArgumentException("replications must be an integer from 1 to "+MAX_REPLICATIONS);
         int replications=number(document.get("replications")).intValueExact();
         List<String> algorithms=algorithms(document.get("algorithms"));
-        Objective objective=objective(document.get("objective"));
+        Objective objective=objective(document.get("objective")).withUnusedHostsIdle(unusedHostsIdle(document.get("unused_hosts")));
         SearchEffort optimizer=optimizer(document.get("optimizer"),algorithms);
         List<GenerationSpec.HostClass> hostClasses=hostClasses(document.get("hosts"));
         int hostCount=0; long powerMaxWSum=0;
@@ -172,6 +172,11 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             powerMaxWSum,spec));
     }
 
+    /** Hosts without a VM are powered off by default; {@code idle} keeps them on for the whole run. */
+    private static boolean unusedHostsIdle(Object value) {
+        if(value!=null && !value.equals("off") && !value.equals("idle")) throw new IllegalArgumentException("unused_hosts must be off or idle");
+        return "idle".equals(value);
+    }
     private static Objective objective(Object value) {
         if(value==null) return Objective.power();
         if(!(value instanceof Map<?,?>)) throw new IllegalArgumentException("objective must be an object with a kind");
@@ -386,7 +391,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         normalization.put("power",Objective.POWER_NORMALIZATION); normalization.put("power_max_w_sum",powerMaxWSum);
         normalization.put("utilization",Objective.UTILIZATION_NORMALIZATION);
         objectiveRecord.put("normalization",normalization);
-        document.put("objective",objectiveRecord);
+        document.put("objective",objectiveRecord); document.put("unused_hosts",objective.unusedHostsIdle()?"idle":"off");
         if(optimizer!=null) {
             var record=new LinkedHashMap<String,Object>(); record.put("population",optimizer.population()); record.put("iterations",optimizer.iterations());
             document.put("optimizer",record);
@@ -472,7 +477,8 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     @Override public ScenarioSpec specFor(Profile.CaseKey key) {
         var feasibility=feasibility().get(key.replication());
         if(feasibility.kind().equals("INFEASIBLE_PROVED")) throw new ScenarioInfeasible(feasibility.reason());
-        return ScenarioGenerator.generateConfigured(masterSeed,PHASE,name,key.replication(),generationSpec);
+        var spec=ScenarioGenerator.generateConfigured(masterSeed,PHASE,name,key.replication(),generationSpec);
+        return new ScenarioSpec(spec.inputs(),spec.referenceSeconds(),objective.unusedHostsIdle());
     }
     @Override public SortedMap<String,String> effective() {
         var map=new TreeMap<String,String>();
@@ -486,7 +492,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         map.put("objective.normalization.power",Objective.POWER_NORMALIZATION);
         map.put("objective.normalization.power_max_w_sum",Long.toString(powerMaxWSum));
         map.put("objective.normalization.utilization",Objective.UTILIZATION_NORMALIZATION);
-        map.put("objective.sla.model",Objective.SLA_MODEL);
+        map.put("objective.sla.model",Objective.SLA_MODEL); map.put("power.unused_hosts",objective.unusedHostsIdle()?"idle":"off");
         map.put("vm.count",Integer.toString(vmCount()));
         map.put("host.count",Integer.toString(hostCount())); map.put("host.classes",Integer.toString(hostClassCount()));
         map.put("expected.cases",Integer.toString(expectedCases())); map.put("expected.evaluations",Integer.toString(expectedEvaluations()));

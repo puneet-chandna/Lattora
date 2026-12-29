@@ -253,6 +253,20 @@ class PackagedCliIT {
             for(var row:scientificRows(directory,"raw/placements.csv")) assertEquals(row.get("vm_id").equals("0")?"1":"0",row.get("host_id"));
             validate(directory,"scenario_validator.py");
         }
+        // Unused hosts idle: every algorithm's power, energy and rule must match the independent validator.
+        Files.writeString(temp.resolve("idle.json"),Files.readString(temp.resolve("listed.json")).replace("\"listed\",","\"idle\",\"unused_hosts\":\"idle\",")
+            .replace("\"replications\":1,","\"replications\":1,\"algorithms\":[\"HO\",\"GA\",\"FirstFit\",\"BestFit\",\"Greedy\",\"GreedyDecreasing\",\"RandomSearch\",\"RandomRepair\",\"RuleStartHO\"],")
+            .replace("\"hosts\":[","\"hosts\":[{\"count\":2,\"pes\":1,\"mips_per_pe\":1000,\"ram_mib\":1024,\"bw_mbps\":10000,\"storage_mib\":1000000,\"idle_w\":7,\"max_w\":9},"));
+        assertEquals(0,run("--profile","scenario","--config","idle.json","--output-dir","idle results"));
+        try(var dirs=Files.list(temp.resolve("idle results"))) {
+            var directory=dirs.findFirst().orElseThrow(); var cases=scientificRows(directory,"raw/cases.csv");
+            assertEquals(9,cases.size());
+            for(var row:cases) if(row.get("status").equals("RUN_OK")) {
+                // Two hosts too small for any VM add 7 W each, and 14 W for 120 s.
+                assertEquals("274.0",row.get("predicted_power_w")); assertEquals("29880.0",row.get("observed_energy_j"));
+            }
+            validate(directory,"scenario_validator.py");
+        }
         // No placement exists and no proof is recorded: the campaign completes without a single placed case.
         Files.writeString(temp.resolve("none.json"),Files.readString(temp.resolve("order.json")).replace("order-sensitive","none")
             .replace("\"count\":4","\"count\":3").replace("[4096,6144]","[6144]"));

@@ -28,7 +28,7 @@ public final class BaselinePlanner {
             ledger.place(vm.id(),selected); hosts[vm.id()]=selected;
         }
         var plan=new PlacementPlan(Arrays.asList(hosts));
-        return Optional.of(new Result(plan,PlacementObjective.watts(inputs,plan)));
+        return Optional.of(new Result(plan,PlacementObjective.score(inputs,plan,objective).powerW()));
     }
     private static Optional<Result> plan(ScenarioSpec.Inputs inputs,boolean bestFit) {
         var ledger=new PlacementLedger(inputs); var ids=new ArrayList<Integer>();

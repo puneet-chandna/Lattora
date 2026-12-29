@@ -63,6 +63,7 @@ optional; unknown and duplicate keys are rejected.
 | `algorithms` | – | optional | non-empty, no duplicates, from the nine [algorithms](#algorithms-and-controls); default `HO`,`GA`,`FirstFit`,`BestFit`; always recorded in canonical order |
 | `objective` | – | optional | `{"kind":"power"}` (default), `{"kind":"utilization"}` or `{"kind":"weighted","weights":{"power":0.4,"utilization":0.6}}`; see [objectives](#objectives-and-normalization) |
 | `objective.weights.power`, `objective.weights.utilization` | – | iff `objective.kind` is `weighted` | finite numbers from 0.0 to 1.0 whose exact decimal sum is 1.0; `sla` weights are rejected |
+| `unused_hosts` | – | optional | `off` (default) or `idle`; whether a host without a VM draws its idle power, see [unused hosts](#unused-hosts) |
 | `optimizer.population` | candidates | iff a search algorithm is configured | even integer ≥ 2 |
 | `optimizer.iterations` | iterations | iff a search algorithm is configured | integer ≥ 1; `population + 3*population*iterations` ≤ 2147483647 |
 | `hosts` | array of classes | yes | at most 16 classes, 1..100000 hosts in total, emitted in file order with sequential ids |
@@ -293,8 +294,8 @@ dimensionless and minimized; `objective_version = 1` fixes the definitions below
 | `sla` | rejected as unsupported | – |
 
 For a placement, `reserved_h` is the sum of the reserved MIPS of every VM on host `h` and
-`f_h = reserved_h / (pes_h * mips_per_pe_h)`. Only hosts with `reserved_h > 0` contribute
-their idle power:
+`f_h = reserved_h / (pes_h * mips_per_pe_h)`. By default only hosts with `reserved_h > 0`
+contribute their idle power:
 
 ```text
 predicted_power_w = sum over used hosts [ idle_w_h + (max_w_h - idle_w_h) * f_h ]
@@ -311,6 +312,43 @@ then candidate creation order. `FirstFit` and `BestFit` remain
 objective-agnostic planners but are scored under the configured objective; the two greedy
 rules minimize the cost they add under it.
 
+### Unused hosts
+
+By default a host without a VM is switched off and draws nothing. That is only fair if you
+really switch empty servers off. `"unused_hosts": "idle"` keeps every host on for the whole run:
+
+* `predicted_power_w`, and with it the objective, adds `idle_w` for every host without a VM.
+  The normalizer stays the sum of all `max_w`.
+* `observed_energy_j` adds `idle_w * horizon_s` for the same hosts. CloudSim switches unused
+  hosts off, so Lattora adds this part after the simulation, over the same horizon.
+* `Greedy`, `GreedyDecreasing` and the repair of `HO`, `GA` and `RandomSearch` no longer count
+  idle power as the price of using an empty host.
+* The validator and the proven optimum in `lattora compare` use the same setting.
+
+The setting is recorded in `config/resolved.json`, in `effective.properties` as
+`power.unused_hosts` and in the scenario text as `power_policy`, so the same VMs and hosts have
+a different `scenario_sha256` under each setting.
+
+The two hosts of `known-answer-tradeoff` (10-20 W and 100-200 W, 30 s) show both settings for
+the same placements:
+
+| Placement | `off` | `idle` |
+| --- | --- | --- |
+| `[0,0]`, the small host is full | 20 W, 600 J | 20 + 100 = 120 W, 600 + 100*30 = 3600 J |
+| `[1,1]`, the large host is one third full | 133.33 W, 4000 J | 133.33 + 10 = 143.33 W, 4000 + 10*30 = 4300 J |
+
+What depends on this setting:
+
+* **Savings from packing VMs onto fewer hosts exist only with `off`.** With `idle` the idle power
+  is the same for every placement, and only the extra power per MIPS of each host counts.
+* If all hosts are equal, `idle` gives every placement the same power. The `power` objective then
+  cannot rank placements, and every algorithm that places all VMs ties.
+* Watts, joules and gaps in percent under one setting must not be compared with the other.
+* Feasibility, utilization and SLA results, and what `FirstFit`, `BestFit` and `RandomRepair`
+  try, do not change.
+
+Neither setting includes the time or energy to boot or shut down a server.
+
 SLA optimization is recognized in the schema but rejected before execution with
 `objective.kind sla is unsupported: constant full utilization predicts zero SLA violations
 for every feasible placement; use power, utilization or weighted until a contention model
@@ -321,7 +359,8 @@ the same reason. This is an explicit limitation, not a fabricated variation.
 Predicted and observed quantities are separate evidence columns. `predicted_*` and
 `normalized_*` are computed from the plan before simulation; `observed_utilization`,
 `observed_energy_j`, `observed_energy_kwh`, `observed_sla_*` and the completion counters
-come from the CloudSim run. `observed_utilization` is the integrated busy MIPS-seconds
+come from the CloudSim run, plus the idle energy of [unused hosts](#unused-hosts) if they stay
+on. `observed_utilization` is the integrated busy MIPS-seconds
 over total MIPS-seconds across the horizon; it is not the reserved peak used by the
 objective. `simulations` counts executed cases and `search_simulations` counts simulation
 re-executions inside search (always 0: search evaluates placements, it does not simulate

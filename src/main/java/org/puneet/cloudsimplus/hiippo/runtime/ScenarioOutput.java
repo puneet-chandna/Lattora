@@ -162,7 +162,7 @@ public final class ScenarioOutput implements CampaignEvidence {
     }
     public void success(ScenarioSpec spec,PlacementPlan plan,PlacementObjective.Score score,int count,NativeMetrics.Result metrics,long nanos) throws IOException {
         if(current==null || count!=(current.population()==null?1:config.evaluationBudget()) || caseEvaluations!=(current.population()==null?0:count)
-            || !Double.isFinite(score.powerW()) || score.powerW()!=PlacementObjective.watts(spec.inputs(),plan)
+            || !Double.isFinite(score.powerW()) || spec.unusedHostsIdle()!=config.objective().unusedHostsIdle()
             || !score.equals(PlacementObjective.score(spec.inputs(),plan,config.objective()))
             || current.population()!=null && !Objects.equals(best,score.objective()) || nanos<0) throw new IllegalArgumentException("Invalid scenario result");
         for(double value:new double[]{metrics.energyJ(),metrics.energyKwh(),metrics.slaRate(),metrics.horizonSeconds(),metrics.releaseSeconds(),metrics.observedUtilization()})

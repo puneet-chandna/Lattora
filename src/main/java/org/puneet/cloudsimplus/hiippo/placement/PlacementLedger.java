@@ -36,10 +36,12 @@ public final class PlacementLedger {
         for(int d=0;d<5;d++) sum+=(double)(cap[d]-used[host][d]-request[d])/cap[d];
         return sum/5;
     }
-    public double incrementalWatts(int vm,int host) {
+    public double incrementalWatts(int vm,int host) { return incrementalWatts(vm,host,false); }
+    /** Opening an unused host adds its idle watts, unless unused hosts already idle. */
+    public double incrementalWatts(int vm,int host,boolean unusedHostsIdle) {
         if(!canPlace(vm,host)) throw new IllegalArgumentException("Infeasible placement");
         var h=inputs.hosts().get(host);
-        return (used[host][1]==0?h.idleW():0)+(h.maxW()-h.idleW())*(inputs.vms().get(vm).totalMips()/(double)h.totalMips());
+        return (used[host][1]==0 && !unusedHostsIdle?h.idleW():0)+(h.maxW()-h.idleW())*(inputs.vms().get(vm).totalMips()/(double)h.totalMips());
     }
     /** Reserved MIPS fraction after admitting the VM; a placement-time quantity, never observed utilization. */
     public double reservedFractionAfter(int vm,int host) {

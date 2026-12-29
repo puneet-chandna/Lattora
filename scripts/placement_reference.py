@@ -23,8 +23,11 @@ def _capacity(host):
     return host['pes'], host['pes'] * host['mipsPerPe'], host['ramMiB'], host['bwMbps'], host['storageMiB']
 
 
-def constructive_placement(algorithm, inputs, objective):
-    """Host id per VM id, or None when the rule cannot place a VM. Mirrors the engine's float evaluation order."""
+def constructive_placement(algorithm, inputs, objective, unused_idle=False):
+    """Host id per VM id, or None when the rule cannot place a VM. Mirrors the engine's float evaluation order.
+
+    With unused_idle, a host without a VM already draws its idle power, so using it adds none.
+    """
     hosts, vms = inputs['hosts'], inputs['vms']
     capacity = [_capacity(host) for host in hosts]
     used = [[0] * 5 for _ in hosts]
@@ -43,7 +46,7 @@ def constructive_placement(algorithm, inputs, objective):
 
     def added_cost(demand, index):
         host = hosts[index]
-        watts = (0 if used[index][1] else host['idleW']) + (host['maxW'] - host['idleW']) * (demand[1] / capacity[index][1])
+        watts = (0 if used[index][1] or unused_idle else host['idleW']) + (host['maxW'] - host['idleW']) * (demand[1] / capacity[index][1])
         if objective['kind'] == 'power':
             return watts
         return (weights['power'] * (watts / normalizer)
@@ -72,7 +75,7 @@ def constructive_placement(algorithm, inputs, objective):
 class ExactModel:
     """The declared objective in integers: score = scaled / denominator, with no rounding."""
 
-    def __init__(self, inputs, objective):
+    def __init__(self, inputs, objective, unused_idle=False):
         self.hosts, self.vms = inputs['hosts'], inputs['vms']
         self.capacity = [_capacity(host) for host in self.hosts]
         self.demand = [_demand(vm) for vm in self.vms]
@@ -81,7 +84,11 @@ class ExactModel:
         mips_scale = lcm(*(capacity[1] for capacity in self.capacity))
         normalizer = sum(host['maxW'] for host in self.hosts)
         power_weight = int(power * weight_scale)
+        # Idle cost is paid when a host opens. If unused hosts idle too, it is one constant and opening is free.
         self.idle = [power_weight * host['idleW'] * mips_scale for host in self.hosts]
+        self.constant = 0
+        if unused_idle:
+            self.constant, self.idle = sum(self.idle), [0] * len(self.hosts)
         self.slope = [power_weight * (host['maxW'] - host['idleW']) * (mips_scale // capacity[1])
                       for host, capacity in zip(self.hosts, self.capacity)]
         self.peak = [int(utilization * weight_scale) * normalizer * (mips_scale // capacity[1]) for capacity in self.capacity]
@@ -103,7 +110,7 @@ class ExactModel:
         return self._score([state[1] for state in used])
 
     def _score(self, mips):
-        return (sum(self.idle[h] + self.slope[h] * value for h, value in enumerate(mips) if value)
+        return (self.constant + sum(self.idle[h] + self.slope[h] * value for h, value in enumerate(mips) if value)
                 + max(self.peak[h] * value for h, value in enumerate(mips)))
 
     def score(self, scaled):
@@ -134,13 +141,13 @@ class _LimitReached(Exception):
     pass
 
 
-def optimum(inputs, objective, state_limit=DEFAULT_STATE_LIMIT):
+def optimum(inputs, objective, state_limit=DEFAULT_STATE_LIMIT, unused_idle=False):
     """Prove the best placement, or say it is unknown. An UNKNOWN result never carries an optimum.
 
     Branch and bound over host-load states. Two partial placements whose identical hosts carry
     the same loads have the same completions and the same score so far, so one is enough.
     """
-    model = ExactModel(inputs, objective)
+    model = ExactModel(inputs, objective, unused_idle)
     if len(model.hosts) * len(model.vms) > MAX_REFERENCE_CELLS:
         return {'status': 'UNKNOWN', 'states': 0, 'state_limit': state_limit, 'proof': None, 'placement': None,
                 'scaled': None, 'objective_score': None, 'lower_bound': None}, model
@@ -228,7 +235,7 @@ def optimum(inputs, objective, state_limit=DEFAULT_STATE_LIMIT):
 
     try:
         if placeable:
-            place(0, 0, 0)
+            place(0, model.constant, 0)
         proven = True
     except (_LimitReached, RecursionError):
         proven = False
