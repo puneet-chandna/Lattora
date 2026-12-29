@@ -65,12 +65,19 @@ public final class StrictJson {
                     throw new IllegalArgumentException("invalid JSON: non-finite number");
                 if(!literal.matches("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?"))
                     throw new IllegalArgumentException("invalid JSON: malformed number "+literal);
-                yield new BigDecimal(literal);
+                yield decimal(literal);
             }
             case BOOLEAN -> reader.nextBoolean();
             case NULL -> { reader.nextNull(); yield null; }
             default -> throw new JsonSyntaxException("unexpected token "+reader.peek()+" at '"+(path.isEmpty()?"root":path)+"'");
         };
+    }
+    /** BigDecimal has its own limits for exponents, so those of more than nine digits are decided here. */
+    private static BigDecimal decimal(String literal) {
+        String[] parts=literal.split("[eE]");
+        if(parts.length==1 || parts[1].replaceFirst("^[+-]?0*","").length()<=9) return new BigDecimal(literal);
+        if(parts[0].matches("[-0.]*")) return BigDecimal.ZERO;
+        throw new IllegalArgumentException("invalid JSON: number out of range");
     }
     @SuppressWarnings("unchecked") static Map<String,Object> cast(Map<?,?> value) { return (Map<String,Object>)value; }
     public static Map<String,Object> unknown(Map<?,?> document,List<String> allowed,String path) {
