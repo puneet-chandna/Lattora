@@ -56,7 +56,8 @@ def analyze(run, state_limit=placement_reference.DEFAULT_STATE_LIMIT):
     references, models, optimums = [], {}, {}
     for replication in range(resolved['replications']):
         inputs = scenario_runner.generated_spec(resolved, replication)['inputs']
-        result, model = placement_reference.optimum(inputs, resolved['objective'], state_limit)
+        result, model = placement_reference.optimum(inputs, resolved['objective'], state_limit,
+                                                    scenario_runner.unused_idle(resolved))
         models[replication], optimums[replication] = model, result
         references.append({'replication': replication, 'status': result['status'], 'proof': result['proof'],
                            'optimum_objective_score': result['objective_score'], 'lower_bound': result['lower_bound'],
@@ -186,6 +187,8 @@ def report(result, run_id):
              f'({scenario_runner.vm_count(resolved)} VMs, {sum(host["count"] for host in resolved["hosts"])} hosts) · master seed {resolved["master_seed"]}', '',
              f'Best possible placement proven for **{proven} of {len(references)}** workloads. '
              + ('Gaps use only those.' if proven else 'No gap is reported, because no optimum is known.'), '',
+             *(['Unused hosts count as powered on and idle, so emptying a host saves no idle power.', '']
+               if scenario_runner.unused_idle(resolved) else []),
              *(_unsolved(result)),
              *(['The VMs are an explicit list, so every replication is the same workload; only the search seed differs.', '']
                if scenario_runner.is_listed(resolved) else []), '## Findings', '', *['- ' + line for line in findings(result)], '', '## Algorithms', '',

@@ -102,7 +102,8 @@ public final class NativeMetrics {
         for(var host:spec.inputs().hosts()) totalCapacity=Math.addExact(totalCapacity,host.totalMips());
         for(var event:events.entrySet()) {
             double interval=event.getKey()-previous;
-            for(var host:spec.inputs().hosts()) if(used[host.id()]) {
+            // The simulator deactivates unused hosts, so their idle energy is added here, over the same horizon.
+            for(var host:spec.inputs().hosts()) if(used[host.id()] || spec.unusedHostsIdle()) {
                 double utilization=(double)active[host.id()]/host.totalMips();
                 if(utilization<0 || utilization>1) throw new IllegalArgumentException("Invalid actual CPU utilization");
                 energy+=(host.idleW()+(host.maxW()-host.idleW())*utilization)*interval;

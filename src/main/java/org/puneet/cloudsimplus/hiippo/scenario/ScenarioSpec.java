@@ -2,8 +2,9 @@ package org.puneet.cloudsimplus.hiippo.scenario;
 
 import java.util.*;
 
-/** Immutable inputs only; CloudSim objects must never be retained here. */
-public record ScenarioSpec(Inputs inputs, List<Double> referenceSeconds) {
+/** Immutable inputs only; CloudSim objects must never be retained here. {@code unusedHostsIdle} keeps hosts without a VM powered on. */
+public record ScenarioSpec(Inputs inputs, List<Double> referenceSeconds, boolean unusedHostsIdle) {
+    public ScenarioSpec(Inputs inputs, List<Double> referenceSeconds) { this(inputs,referenceSeconds,false); }
     public ScenarioSpec {
         Objects.requireNonNull(inputs);
         referenceSeconds=List.copyOf(referenceSeconds);
@@ -67,7 +68,7 @@ public record ScenarioSpec(Inputs inputs, List<Double> referenceSeconds) {
         var keys=new TreeMap<String,String>();
         keys.put("cloudlet_scheduler","CloudletSchedulerSpaceShared"); keys.put("host_scheduler","VmSchedulerSpaceShared");
         keys.put("min_event_interval_s",Double.toString(ScenarioObjects.MIN_EVENT_INTERVAL_SECONDS));
-        keys.put("power_policy","used_on_until_horizon"); keys.put("power_curve","linear");
+        keys.put("power_policy",unusedHostsIdle?"all_on_until_horizon":"used_on_until_horizon"); keys.put("power_curve","linear");
         keys.put("release_s","0.0"); keys.put("utilization_model","constant_full"); keys.put("censor_s",Double.toString(censorSeconds()));
         for(int i=0;i<referenceSeconds.size();i++) keys.put("reference."+i,Double.toString(referenceSeconds.get(i)));
         text.append("key,value\n"); keys.forEach((k,v)->text.append(k).append(',').append(v).append('\n'));

@@ -87,6 +87,30 @@ class ScenarioRunTest {
     private static Path singleRun(Path output) throws Exception {
         try(var files=Files.list(output)) { return files.findFirst().orElseThrow(); }
     }
+    @Test void idleUnusedHostsAddExactlyTheirIdlePowerAndEnergy() throws Exception {
+        // Both VMs fit the 10-20 W host at full load; the 100-200 W host stays unused for the 30 s run.
+        String tradeoff="""
+            { "config_version": 1, "name": "idle-hosts", "master_seed": 123456, "replications": 1, "unused_hosts": "%s",
+              "algorithms": ["HO","GA","FirstFit","BestFit","Greedy","GreedyDecreasing"], "optimizer": {"population": 10, "iterations": 4},
+              "hosts": [{"count":1,"pes":2,"mips_per_pe":3000,"ram_mib":8192,"bw_mbps":2000,"storage_mib":20000,"idle_w":10,"max_w":20},
+                        {"count":1,"pes":6,"mips_per_pe":3000,"ram_mib":8192,"bw_mbps":2000,"storage_mib":20000,"idle_w":100,"max_w":200}],
+              "vms": {"count":2,"pes":[1],"mips_per_pe":[3000],"ram_mib":[2048],"bw_mbps":[1000],"storage_mib":[10000]},
+              "workload": {"length_seconds":[30],"utilization":1.0,"release_seconds":0.0} }
+            """;
+        var fingerprints=new HashSet<String>();
+        for(var expectation:List.of(Map.entry("off",List.of(20.0,600.0)),Map.entry("idle",List.of(120.0,3600.0)))) {
+            var dir=run(config("idle-"+expectation.getKey(),tradeoff.formatted(expectation.getKey())),temp.resolve("out-idle-"+expectation.getKey()));
+            for(var row:rows(dir,"raw/cases.csv",CASE)) {
+                assertEquals(expectation.getValue().get(0),Double.parseDouble(row.get("predicted_power_w")),row.get("algorithm"));
+                assertEquals(expectation.getValue().get(0)/220,Double.parseDouble(row.get("objective_score")));
+                assertEquals(expectation.getValue().get(1),Double.parseDouble(row.get("observed_energy_j")));
+                assertEquals("0.25",row.get("observed_utilization")); fingerprints.add(row.get("scenario_sha256"));
+            }
+            for(var row:rows(dir,"raw/placements.csv",PLACE)) assertEquals("0",row.get("host_id"),row.get("algorithm"));
+            assertEquals(expectation.getKey(),json(dir.resolve("run.json")).getAsJsonObject("resolved_config").get("unused_hosts").getAsString());
+        }
+        assertEquals(2,fingerprints.size(),"the power policy is part of the scenario fingerprint");
+    }
     @Test void knownAnswerFeasibleAndTightRunsReproduceTheirOptima() throws Exception {
         for(var expectation:List.of(Map.entry(FEASIBLE,125.0),Map.entry(TIGHT,400.0))) {
             String json=expectation.getKey(); boolean tight=json.equals(TIGHT);

@@ -409,7 +409,7 @@ class ResolutionAndGeneration(unittest.TestCase):
             'objective': {'kind': 'power', 'version': 1, 'weights': {'power': 1.0, 'utilization': 0.0},
                           'normalization': {'power': 'sum_host_max_w', 'power_max_w_sum': 400,
                                             'utilization': 'reserved_peak_fraction'}},
-            'optimizer': {'population': 10, 'iterations': 4},
+            'unused_hosts': 'off', 'optimizer': {'population': 10, 'iterations': 4},
             'hosts': [{'count': 2, 'pes': 2, 'mips_per_pe': 3000, 'ram_mib': 8192, 'bw_mbps': 2000,
                        'storage_mib': 20000, 'idle_w': 100, 'max_w': 200}],
             'vms': {'count': 2, 'pes': [2], 'mips_per_pe': [3000], 'ram_mib': [8192], 'bw_mbps': [2000],
@@ -442,6 +442,19 @@ class ResolutionAndGeneration(unittest.TestCase):
         self.assertEqual([cloudlet['lengthMi'] for cloudlet in first['inputs']['cloudlets']], [360000, 120000, 120000])
         self.assertEqual(first['scenario_sha256'], second['scenario_sha256'], 'a list is the same workload in every replication')
         self.assertNotEqual(first['inputs']['seeds'], second['inputs']['seeds'])
+
+    def test_unused_hosts_are_off_unless_declared_idle(self):
+        preset = runner.preset_config('known-answer-tradeoff')
+        omitted, off, idle = (runner.resolve_config(dict(preset, **extra))
+                              for extra in ({}, {'unused_hosts': 'off'}, {'unused_hosts': 'idle'}))
+        self.assertEqual((omitted, idle), (off, dict(off, unused_hosts='idle')))
+        self.assertEqual(runner.effective(idle, 'a' * 64)['power.unused_hosts'], 'idle')
+        used, always = runner.generated_spec(omitted, 0), runner.generated_spec(idle, 0)
+        self.assertEqual(used['inputs'], always['inputs'])
+        self.assertEqual(used['canonical_text'].replace('power_policy,used_on', 'power_policy,all_on'), always['canonical_text'])
+        for invalid in ('on', 'Idle', '', True, 0, ['idle']):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(runner.ConfigError, '^unused_hosts must be off or idle$'):
+                runner.resolve_config(dict(preset, unused_hosts=invalid))
 
     def test_listed_vm_rejections(self):
         """The same sentences are pinned in ScenarioConfigTest.java."""
@@ -665,6 +678,7 @@ class EffectiveAndPlannedWork(unittest.TestCase):
             'experiment.kind': 'static_scenario', 'experiment.phase': 'scenario', 'host.classes': '1',
             'host.count': '2', 'master.seed': '123456', 'objective.kind': 'power',
             'objective.normalization.power': 'sum_host_max_w', 'objective.normalization.power_max_w_sum': '400',
+            'power.unused_hosts': 'off',
             'objective.normalization.utilization': 'reserved_peak_fraction', 'objective.sla.model':
                 'unsupported_constant_full', 'objective.version': '1', 'objective.weights.power': '1.0',
             'objective.weights.utilization': '0.0', 'optimizer.iterations': '4', 'optimizer.population': '10',

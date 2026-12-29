@@ -123,5 +123,17 @@ class PlacementTest {
         assertEquals(179.6875,PlacementObjective.watts(in,plan));
         var ledger=new PlacementLedger(in);
         assertEquals(179.6875,ledger.incrementalWatts(0,0));
+        assertEquals(4.6875,ledger.incrementalWatts(0,0,true),"an unused host that already idles adds only its load");
+    }
+    @Test void idleUnusedHostsAddTheirIdleWattsToThePredictionOnly() {
+        // Two equal 175-250 W hosts at 1/16 load per VM. Off: packing saves one idle host. Idle: both plans cost the same.
+        var in=input(List.of(host(0,16,3000,32768,10000,1000000),host(1,16,3000,32768,10000,1000000)),
+            List.of(vm(0,1,3000,1024,1000,10000),vm(1,1,3000,1024,1000,10000)));
+        var packed=new PlacementPlan(List.of(0,0)); var split=new PlacementPlan(List.of(0,1)); var idle=Objective.power().withUnusedHostsIdle(true);
+        assertEquals(184.375,PlacementObjective.score(in,packed,Objective.power()).powerW()); assertEquals(359.375,PlacementObjective.score(in,split,Objective.power()).powerW());
+        for(var plan:List.of(packed,split)) assertEquals(359.375,PlacementObjective.score(in,plan,idle).powerW());
+        assertEquals(359.375/500,PlacementObjective.score(in,packed,idle).normalizedPower());
+        assertEquals(0.125,PlacementObjective.score(in,packed,idle).reservedPeakUtilization());
+        assertEquals(184.375,PlacementObjective.watts(in,packed),"the frozen estimate keeps unused hosts off");
     }
 }

@@ -24,6 +24,13 @@ class NativeMetricsTest {
         assertEquals(20,result.horizonSeconds()); assertEquals(0,result.slaViolations());
         assertEquals(2,result.completed());
     }
+    @Test void unusedHostIdlesUntilTheHorizonWhenDeclared() {
+        var spec=new ScenarioSpec(tiny().inputs(),tiny().referenceSeconds(),true); var plan=new PlacementPlan(List.of(0,1));
+        var observed=List.of(new NativeMetrics.Observation(0,0.0,10.0,true),new NativeMetrics.Observation(0,0.0,20.0,true));
+        var on=NativeMetrics.calculate(spec,plan,0,observed); var off=NativeMetrics.calculate(tiny(),plan,0,observed);
+        assertEquals(6180+900*20,on.energyJ()); // the same run, plus the unused 900 W host for 20 s
+        assertEquals(off.observedUtilization(),on.observedUtilization()); assertEquals(off.horizonSeconds(),on.horizonSeconds());
+    }
     @Test void thresholdIsStrictAndUnfinishedAndFailedUseRequestedDenominator() {
         var spec=new ScenarioSpec(tiny().inputs(),List.of(100.0,100.0));
         var plan=new PlacementPlan(List.of(0,1));

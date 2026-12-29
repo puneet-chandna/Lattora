@@ -77,7 +77,7 @@ ALLOCATION_TIMING = ('End-to-end search including synchronous buffered scalar tr
 NAME_PATTERN = re.compile(CONFIG_NAME)
 NUMBER_PATTERN = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?')
 # Engine field order; every JSON path and rejection message follows it.
-TOP_KEYS = ('config_version', 'name', 'master_seed', 'replications', 'algorithms', 'objective', 'optimizer', 'hosts',
+TOP_KEYS = ('config_version', 'name', 'master_seed', 'replications', 'algorithms', 'objective', 'unused_hosts', 'optimizer', 'hosts',
             'vms', 'workload')
 HOST_KEYS = ('count', 'pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib', 'idle_w', 'max_w')
 OPTIMIZER_KEYS = ('population', 'iterations')
@@ -629,6 +629,11 @@ def is_listed(resolved):
     return isinstance(resolved['vms'], list)
 
 
+def unused_idle(resolved):
+    """True when hosts without a VM count as powered on at their idle watts instead of off."""
+    return resolved['unused_hosts'] == 'idle'
+
+
 def vm_count(resolved):
     return sum(entry['count'] for entry in resolved['vms']) if is_listed(resolved) else resolved['vms']['count']
 
@@ -661,6 +666,9 @@ def _resolve(document):
     replications = int(document['replications'])
     algorithms = _algorithms(document.get('algorithms'))
     objective = _objective(document.get('objective'))
+    unused_hosts = 'off' if document.get('unused_hosts') is None else document['unused_hosts']
+    if unused_hosts not in ('off', 'idle'):
+        raise ConfigError('unused_hosts must be off or idle')
     optimizer = _optimizer(document.get('optimizer'), algorithms)
     host_classes = _host_classes(document.get('hosts'))
     host_count = sum(host_class['count'] for host_class in host_classes)
@@ -693,7 +701,8 @@ def _resolve(document):
                               'weights': {'power': objective['power'], 'utilization': objective['utilization']},
                               'normalization': {'power': POWER_NORMALIZATION,
                                                 'power_max_w_sum': power_max_w_sum,
-                                                'utilization': UTILIZATION_NORMALIZATION}}}
+                                                'utilization': UTILIZATION_NORMALIZATION}},
+                'unused_hosts': unused_hosts}
     if optimizer is not None:
         resolved['optimizer'] = optimizer
     resolved['hosts'] = host_classes
@@ -758,7 +767,7 @@ def generated_spec(resolved, replication):
         lines.append(','.join(map(str, ['cloudlet', cloudlet['id'], cloudlet['pes'], '', '', '', '', '', '',
                                         cloudlet['vmId'], cloudlet['lengthMi']])))
     keys = {'cloudlet_scheduler': 'CloudletSchedulerSpaceShared', 'host_scheduler': 'VmSchedulerSpaceShared',
-            'min_event_interval_s': '0.125', 'power_policy': 'used_on_until_horizon', 'power_curve': 'linear',
+            'min_event_interval_s': '0.125', 'power_policy': 'all_on_until_horizon' if unused_idle(resolved) else 'used_on_until_horizon', 'power_curve': 'linear',
             'release_s': '0.0', 'utilization_model': 'constant_full', 'censor_s': str(10 * max(references))}
     keys.update({f'reference.{index}': str(value) for index, value in enumerate(references)})
     canonical = '\n'.join(lines + ['key,value'] + [f'{key},{keys[key]}' for key in sorted(keys)]) + '\n'
@@ -904,7 +913,7 @@ def effective(resolved, config_sha256):
               'objective.normalization.power': POWER_NORMALIZATION,
               'objective.normalization.power_max_w_sum': str(objective['normalization']['power_max_w_sum']),
               'objective.normalization.utilization': UTILIZATION_NORMALIZATION,
-              'objective.sla.model': SLA_MODEL,
+              'objective.sla.model': SLA_MODEL, 'power.unused_hosts': resolved['unused_hosts'],
               'vm.count': str(vm_count(resolved)),
               'host.count': str(sum(host_class['count'] for host_class in resolved['hosts'])),
               'host.classes': str(len(resolved['hosts'])), 'expected.cases': str(plan['expected_cases']),

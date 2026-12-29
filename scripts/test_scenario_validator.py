@@ -68,7 +68,7 @@ class ScenarioValidatorTest(unittest.TestCase):
             identity=[3,'scenario-fixture','scenario',resolved['name'],0,algorithm,
                       optimizer['population'] if search else '', optimizer['iterations'] if search else '']
             placements=(list(searched) if search else
-                        placement_reference.constructive_placement(algorithm,spec['inputs'],objective))
+                        placement_reference.constructive_placement(algorithm,spec['inputs'],objective,runner.unused_idle(resolved)))
             if placements is None:
                 unplaced+=1
                 cases.append(identity+[str(seeds['scenarioSeed']),str(seeds['workloadSeed']),'',spec['scenario_sha256'],
@@ -76,7 +76,7 @@ class ScenarioValidatorTest(unittest.TestCase):
                             objective['kind'],1]+['']*len(validator.OUTCOME_FIELDS)+[0,0,1000])
                 summaries.append([3,'scenario-fixture','scenario',resolved['name'],algorithm,0,1,objective['kind'],1]+['']*9)
                 continue
-            metrics=validator.placement_metrics(spec,placements,objective)
+            metrics=validator.placement_metrics(spec,placements,objective,runner.unused_idle(resolved))
             cases.append(identity+[str(seeds['scenarioSeed']),str(seeds['workloadSeed']),
                         str(seed(resolved['master_seed'],'scenario',resolved['name'],0,'optimizer',algorithm)) if search else '', spec['scenario_sha256'],
                         'RUN_OK','','',len(vms),len(hosts),
@@ -169,6 +169,25 @@ class ScenarioValidatorTest(unittest.TestCase):
         for witness in ('first_fit',None):
             self.build(); self.mutate_json('run.json',lambda data:data['feasibility'][0].update(witness=witness))
             with self.subTest(witness=witness),self.assertRaisesRegex(ValueError,'feasibility differs'): validator.validate(self.directory)
+
+    def test_idle_unused_hosts_are_checked_in_power_energy_and_the_reference(self):
+        def build(unused): self.build(dict(runner.PRESETS['known-answer-tradeoff'],unused_hosts=unused,algorithms=['HO','GA','RuleStartHO']),(0,0))
+        for unused in ('off','idle'):
+            build(unused); validator.validate(self.directory)
+            with (self.directory/'raw/cases.csv').open(newline='') as stream: row=next(csv.DictReader(stream))
+            # The full 10-20 W host, plus the unused 100-200 W host at 100 W when it idles; both for 30 s.
+            self.assertEqual((float(row['predicted_power_w']),float(row['observed_energy_j'])),{'off':(20.0,600.0),'idle':(120.0,3600.0)}[unused])
+            result=placement_comparison.analyze(self.directory); report=placement_comparison.report(result,'scenario-fixture')
+            self.assertEqual(result['references'][0]['optimum_objective_score'],{'off':20/220,'idle':120/220}[unused])
+            self.assertEqual([row['gap'] for row in result['cases']],[0.0,0.0,0.0])
+            self.assertEqual('Unused hosts count as powered on' in report,unused=='idle')
+        # A run that declares idle hosts cannot report the lower energy or power of hosts that are off.
+        for column,value in (('observed_energy_j','600.0'),('predicted_power_w','20.0')):
+            build('idle')
+            self.mutate_csv('raw/cases.csv',lambda rows:rows[1].__setitem__(rows[0].index(column),value))
+            with self.subTest(column=column),self.assertRaises(ValueError): validator.validate(self.directory)
+        build('idle'); self.mutate_json('config/resolved.json',lambda data:data.update(unused_hosts='off'))
+        with self.assertRaises(ValueError): validator.validate(self.directory)
 
     def test_listed_vms_are_checked_against_the_declared_values(self):
         def listed(): self.build('known-answer-inventory',(1,0,0))

@@ -80,6 +80,10 @@ To use your own servers and VMs, list them in the configuration or convert two C
 `lattora inventory --vms vms.csv --hosts hosts.csv --output scenario.json`; see
 [your own VMs and hosts](SCENARIOS.md#your-own-vms-and-hosts).
 
+Hosts without a VM count as switched off. If yours stay on, add `"unused_hosts": "idle"`: the
+saving from packing VMs onto fewer servers then disappears, see
+[unused hosts](SCENARIOS.md#unused-hosts).
+
 `lattora compare` shows how far each algorithm is from the best possible placement, but only
 where that optimum is proven; otherwise it says unknown. It also pairs the algorithms on
 identical workloads, with evaluation counts, time, ties and failed placements. The

@@ -53,8 +53,11 @@ MODEL_LIMITS = ('Only constant full utilization (1.0), one cloudlet per VM, VmSc
                 'limits are static reservation admission checks; they are not simulated network or storage contention.')
 
 
-def placement_metrics(spec, placements, objective):
-    """Predicted and observed quantities from the host's own total MIPS; never assume frozen capacity."""
+def placement_metrics(spec, placements, objective, unused_idle=False):
+    """Predicted and observed quantities from the host's own total MIPS; never assume frozen capacity.
+
+    With unused_idle, a host without a VM draws its idle power until the horizon instead of nothing.
+    """
     inputs = spec['inputs']
     hosts, vms, references = inputs['hosts'], inputs['vms'], spec['reference_seconds']
     require(len(placements) == len(vms), 'Wrong final placement count')
@@ -83,6 +86,9 @@ def placement_metrics(spec, placements, objective):
             peak = max(peak, fraction)
             watts += host['idleW'] + slope * fraction
             energy += host['idleW'] * horizon + slope / total * integral
+        elif unused_idle:
+            watts += host['idleW']
+            energy += host['idleW'] * horizon
     normalized_power = watts / normalizer
     require(0 < normalized_power <= 1, 'Predicted power outside its normalization')
     weights = objective['weights']
@@ -102,15 +108,15 @@ def candidate_order(algorithm, population, iterations):
     return trace_order(algorithm, population, iterations)
 
 
-def rule_members(algorithm, spec, objective, population):
+def rule_members(algorithm, spec, objective, population, unused_idle=False):
     """Predicted components each rule-started member must show; None where the start is a random member."""
     members, seen = {}, []
     if algorithm == 'RuleStartHO':
         for member, rule in enumerate(placement_reference.CONSTRUCTIVE[:population]):
-            placement = placement_reference.constructive_placement(rule, spec['inputs'], objective)
+            placement = placement_reference.constructive_placement(rule, spec['inputs'], objective, unused_idle)
             if placement is not None and placement not in seen:
                 seen.append(placement)
-                members[member] = placement_metrics(spec, placement, objective)
+                members[member] = placement_metrics(spec, placement, objective, unused_idle)
     return members
 
 
@@ -171,6 +177,7 @@ def _validate(directory):
     require(load(directory / 'config/resolved.json') == resolved, 'config/resolved.json differs from the requested configuration')
     name, master, replications = resolved['name'], resolved['master_seed'], resolved['replications']
     algorithms, objective = resolved['algorithms'], resolved['objective']
+    unused_idle = scenario_runner.unused_idle(resolved)
     require(objective['kind'] in ('power', 'utilization', 'weighted') and objective['version'] == OBJECTIVE_VERSION
             and objective['normalization']['power'] == POWER_NORMALIZATION
             and objective['normalization']['utilization'] == UTILIZATION_NORMALIZATION,
@@ -246,7 +253,7 @@ def _validate(directory):
             require(classification['kind'] != 'INFEASIBLE_PROVED', 'Completed run records an infeasibility proof')
             if classification['kind'] == 'CONSTRUCTIBLE':
                 # The witness must pass the same admission checks as every recorded placement.
-                placement_metrics(spec, scenario_runner.witness(spec['inputs'])[1], objective)
+                placement_metrics(spec, scenario_runner.witness(spec['inputs'])[1], objective, unused_idle)
             seeds = spec['inputs']['seeds']
             v, h = len(spec['inputs']['vms']), len(spec['inputs']['hosts'])
             for algorithm in algorithms:
@@ -281,11 +288,11 @@ def _validate(directory):
                         identity(placement, expected_id)
                         require(integer(placement['vm_id'], 'vm_id') == vm, 'Wrong/duplicate/reordered VM placement')
                         final.append(integer(placement['host_id'], 'host_id'))
-                    metrics = placement_metrics(spec, final, objective)
+                    metrics = placement_metrics(spec, final, objective, unused_idle)
                 else:
                     require(all(row[field] == '' for field in OUTCOME_FIELDS), 'Unplaced case has outcome values')
                 if algorithm in placement_reference.CONSTRUCTIVE:
-                    require(placement_reference.constructive_placement(algorithm, spec['inputs'], objective) == final,
+                    require(placement_reference.constructive_placement(algorithm, spec['inputs'], objective, unused_idle) == final,
                             f'{algorithm} placement differs from its declared rule')
                 for field, value in [] if not placed else [
                                      ('objective_score', metrics['objective']),
@@ -304,7 +311,7 @@ def _validate(directory):
                 if search:
                     best_objective = best_power = None
                     incumbents = [None] * resolved['optimizer']['population']
-                    started = rule_members(algorithm, spec, objective, len(incumbents))
+                    started = rule_members(algorithm, spec, objective, len(incumbents), unused_idle)
                     for evaluation, (iteration, stage, member) in enumerate(
                             candidate_order(algorithm, resolved['optimizer']['population'], resolved['optimizer']['iterations']), 1):
                         trace = take(trace_rows, 'evaluation')

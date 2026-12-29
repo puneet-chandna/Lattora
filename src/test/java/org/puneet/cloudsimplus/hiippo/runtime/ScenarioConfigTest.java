@@ -225,7 +225,7 @@ class ScenarioConfigTest {
         expected.put("objective.normalization.power","sum_host_max_w");
         expected.put("objective.normalization.power_max_w_sum","400");
         expected.put("objective.normalization.utilization","reserved_peak_fraction");
-        expected.put("objective.sla.model","unsupported_constant_full");
+        expected.put("objective.sla.model","unsupported_constant_full"); expected.put("power.unused_hosts","off");
         expected.put("vm.count","2"); expected.put("host.count","2"); expected.put("host.classes","1");
         expected.put("expected.cases","4"); expected.put("expected.evaluations","262"); expected.put("evaluation.budget","130");
         expected.put("optimizer.population","10"); expected.put("optimizer.iterations","4");
@@ -243,7 +243,7 @@ class ScenarioConfigTest {
         document.put("config_version",1); document.put("name","heterogeneous-hosts");
         var canonical=resolve(document).canonicalJson();
         var order=List.of("config_version","name","master_seed","replications","algorithms","objective","kind","version","weights",
-            "power","utilization","normalization","power_max_w_sum","optimizer","population","iterations","hosts","count","pes",
+            "power","utilization","normalization","power_max_w_sum","unused_hosts","optimizer","population","iterations","hosts","count","pes",
             "mips_per_pe","ram_mib","bw_mbps","storage_mib","idle_w","max_w","vms","workload","length_seconds","utilization","release_seconds");
         int previous=-1;
         for(String key:order) {
@@ -253,6 +253,19 @@ class ScenarioConfigTest {
         }
         assertTrue(canonical.contains("\"utilization\": 1.0"),canonical);
         assertTrue(canonical.contains("\"release_seconds\": 0.0"),canonical);
+    }
+    @Test void unusedHostsAreOffUnlessDeclaredIdleAndTheChoiceIsRecorded() {
+        for(Object invalid:List.of("on","Idle","",true,0,List.of("idle"))) rejects("unused_hosts must be off or idle",d->d.put("unused_hosts",invalid));
+        var omitted=resolve(tight()); var off=tight(); off.put("unused_hosts","off"); var idle=tight(); idle.put("unused_hosts","idle");
+        var key=new Profile.CaseKey("scenario","known-answer-tight",0,"HO",10,4);
+        assertEquals(omitted.canonicalJson(),resolve(off).canonicalJson());
+        assertEquals(omitted.specFor(key),resolve(off).specFor(key));
+        assertTrue(omitted.canonicalJson().contains("\"unused_hosts\": \"off\"")); assertTrue(resolve(idle).canonicalJson().contains("\"unused_hosts\": \"idle\""));
+        assertEquals("idle",resolve(idle).effective().get("power.unused_hosts"));
+        var spec=resolve(idle).specFor(key); assertEquals(omitted.specFor(key).inputs(),spec.inputs());
+        assertTrue(omitted.specFor(key).canonicalText().contains("power_policy,used_on_until_horizon\n"));
+        assertTrue(spec.canonicalText().contains("power_policy,all_on_until_horizon\n"));
+        assertNotEquals(omitted.specFor(key).fingerprint(),spec.fingerprint());
     }
     @Test void objectivesAreVersionedValidatedAndRecorded() {
         var defaults=resolve(tight());
