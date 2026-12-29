@@ -5,15 +5,17 @@ Written from docs/dynamic-format.md, not from the Java engine, so equal results 
 both follow the contract. Every quantity is a whole number; fractions are compared over a common
 denominator. Memory grows with hosts and VMs: rounds and moves are handed over as they happen.
 
-HO, GA and RandomSearch run through search_replay, which repeats the engine's searches from their seed.
-HO needs library functions whose last bit Java leaves open. This script uses its own values of them, so
-an HO round may rarely end with another plan than Java's; dynamic_validator.py tells such rounds apart.
+HO, GA, RandomSearch and RuleStartHO run through search_replay, which repeats the engine's searches from
+their seed. HO and RuleStartHO need library functions whose last bit Java leaves open. This script uses its
+own values of them, so such a round may rarely end with another plan than Java's; dynamic_validator.py tells
+such rounds apart.
 
 Usage: python3 scripts/dynamic_model.py CONFIG OUTPUT_DIRECTORY
 """
 import argparse
 from collections import namedtuple
 from decimal import Decimal
+from functools import cached_property
 import hashlib
 from heapq import heappop, heappush
 import math
@@ -27,7 +29,7 @@ import search_replay
 from statistics_validator import JavaRandom, seed
 
 PHASE = 'dynamic'
-SEARCHES = ('HO', 'GA', 'RandomSearch')
+SEARCHES = ('HO', 'GA', 'RandomSearch', 'RuleStartHO')
 REPLANNERS = ('None', 'Drain', *SEARCHES)
 ARRIVAL_RULES = ('FirstFit', 'BestFit', 'Greedy')
 MAX_TIME_MS = 2678400000
@@ -322,6 +324,7 @@ def generate_trace(resolved, replication):
 # Simulation
 
 ABSENT = (1 << 62,) * 6
+STAY = -1          # what a gene below 0.5 asks for, in place of a host's position
 
 
 class FitIndex:
@@ -427,9 +430,10 @@ def fits(demand, free):
 
 
 class SearchRound:
-    """One round of HO, GA or RandomSearch: what may move, and the plan and score of any genes.
+    """One round of a search: what may move, and the plan and score of any genes.
 
-    A plan is a list of (VM, target host) in VM ID order. `place`, `score` and `by_power` are what search_replay needs.
+    A plan is a list of (VM, target host) in VM ID order. `place`, `score`, `by_power`, `wanted` and `rule_starts`
+    are what search_replay needs.
     """
     by_power = True
 
@@ -445,14 +449,14 @@ class SearchRound:
 
     def place(self, low, high, choose=None):
         """The plan of these genes; low and high are the ends of what each gene may be on another Java platform."""
-        count, limit, plan, room = len(self.targets), self.case.max_moves, [], {}
+        limit, plan, room = self.case.max_moves, [], {}
         for vm, lowest, highest in zip(self.vms, low, high):
             if highest < 0.5:
                 continue
             if len(plan) == limit:
                 break
-            last = min(count - 1, int((highest - 0.5) * 2 * count))
-            first = last if lowest == highest else min(count - 1, int((lowest - 0.5) * 2 * count)) if lowest >= 0.5 else -1
+            last = self.choice(highest)
+            first = last if lowest == highest else self.choice(lowest)
             if first != last:
                 # Certain only if the VM stays whatever the gene really is.
                 if any(self.allowed(vm, self.targets[at], room) for at in range(max(0, first), last + 1)):
@@ -462,6 +466,31 @@ class SearchRound:
             if self.allowed(vm, target, room):
                 self.add(vm, target, plan, room)
         return plan
+
+    def choice(self, gene):
+        """What a gene asks for, possible or not: the position of a host in `targets`, or STAY."""
+        count = len(self.targets)
+        return STAY if gene < 0.5 else min(count - 1, int((gene - 0.5) * 2 * count))
+
+    def wanted(self, low, high):
+        """The choice of a gene between these ends, which RuleStartHO compares to avoid repeats."""
+        choice = self.choice(low)
+        if low != high and choice != self.choice(high):
+            raise search_replay.Inconclusive('last-bit differences between Java platforms may change a wanted host')
+        return choice
+
+    @cached_property
+    def drained(self):
+        """Score and moves of Drain's plan for this same round and state; the case itself does not change."""
+        _, score, _, plan = self.case.drain()
+        return score, plan
+
+    def rule_starts(self):
+        """RuleStartHO's first member as genes that give Drain's moves, or None (a random one) if Drain plans none."""
+        moves = {vm.id: target.id for vm, target in self.drained[1]}
+        position = {host.id: at for at, host in enumerate(self.targets)}
+        return [[0.5 + (position[moves[vm.id]] + 0.5) / (2 * len(self.targets)) if vm.id in moves else 0.25
+                 for vm in self.vms] if moves else None]
 
     @staticmethod
     def allowed(vm, target, room):
@@ -789,7 +818,7 @@ class Simulation:
                 for host in self.hosts]
 
     def search(self):
-        """Like drain, for HO, GA and RandomSearch."""
+        """Like drain, for the searches."""
         search_round = SearchRound(self, self.replanner)
         if not search_round.possible:
             return search_round.stay, search_round.stay, 1, []

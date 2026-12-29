@@ -285,6 +285,9 @@ class Search:
         self.evaluations = 0
         self.choose = draws.integer if algorithm == 'RandomRepair' else None
         self.members = None  # Current members whose requests must not be repeated; None allows repeats.
+        # Placements may read genes in their own way; otherwise every host has an equal part of 0..1.
+        self.wanted_gene = getattr(placements, 'wanted', None) or (
+            lambda low, high: wanted_host(low, high, len(placements.hosts)))
 
     def uniform(self):
         draw = self.draws.uniform
@@ -327,7 +330,7 @@ class Search:
                 for member in range(self.population)]
 
     def wanted(self, low, high):
-        return [wanted_host(lowest, highest, len(self.placements.hosts)) for lowest, highest in zip(low, high)]
+        return list(map(self.wanted_gene, low, high))
 
     def avoid_repeat(self, genes, low, high):
         """Redraw one VM's host at a time, in place, while a current member asks for the same hosts; return the request."""
@@ -338,7 +341,7 @@ class Search:
             self.seen('repeat')
             vm = self.draws.integer(self.size)
             genes[vm] = low[vm] = high[vm] = self.draws.uniform()
-            wanted[vm] = wanted_host(genes[vm], genes[vm], len(self.placements.hosts))
+            wanted[vm] = self.wanted_gene(genes[vm], genes[vm])
         return wanted
 
 
@@ -399,7 +402,7 @@ def _mean(members):
 
 
 def _hippopotamus(search, starts=None):
-    """HO; with starts it is RuleStartHO, which begins there and avoids repeating a current member's request."""
+    """HO; with starts (genes, or None for a random member) it is RuleStartHO, which begins there and avoids repeating a current member's request."""
     draws, n, size = search.draws, search.population, search.size
     integer, uniform = draws.integer, draws.uniform
     population = search.initial(starts or ())
