@@ -1,4 +1,5 @@
 """The report of a `scenario` run."""
+import report_charts as charts
 from report_static import MEASURES
 from report_tables import Block, say
 import report_text as text
@@ -19,21 +20,22 @@ def build(data):
     report.section('Results per algorithm',
                    'The objective score is what the algorithms minimize; it has no unit. Simulated energy is measured afterwards in the '
                    'simulation. Means cover placed cases only, so two algorithms with different counts of placed cases are not '
-                   'directly comparable here.', algorithms, tables['distributions'],
+                   'directly comparable here.', algorithms, charts.energy_spread(tables, data['names']), tables['distributions'],
                    'Placement time is real time on the machine of the run and includes writing the search trace. It is shown for '
                    'orientation; no claim uses it.')
     if comparisons is not None:
         report.section('Comparison with the baseline',
                        f'The baseline is {baseline}. Each algorithm is compared with it on the same workload, as the difference in percent '
-                       'of the baseline. A negative number is less, which is better.', comparisons, *ties(data, comparisons), text.REASON_CODES)
+                       'of the baseline. A negative number is less, which is better.', *charts.static_differences(data), comparisons, *ties(data, comparisons), text.REASON_CODES)
     if data['searches']:
         report.section('Search progress',
                        'The lines show the best objective score after the same number of evaluations, as the mean over all workloads that '
-                       'every search placed. One evaluation takes a different time in different algorithms.',
+                       'every search placed. One evaluation takes a different time in different algorithms.', charts.search_progress(data),
                        Block('list', [progress(algorithms, name) for name in data['searches']]), Block('data', tables['convergence']))
     if 'failures' in tables:
         report.section('Cases without a placement', say('{count} cases ended without a placement for every VM. They are results, not '
-                       'errors of the run, and they have no energy.', count=at('cases_without_placement')), tables['failures'])
+                       'errors of the run, and they have no energy.', count=at('cases_without_placement')),
+                       charts.placed_cases(data), tables['failures'])
     else:
         report.section('Cases without a placement', 'None. Every algorithm placed all VMs in every replication.')
     text.rules_section(report, data)
