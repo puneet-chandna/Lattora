@@ -55,7 +55,7 @@ def _main(arguments):
         print(__doc__+'\n\nUsage: lattora [COMMAND]\n\n'+
               '  lattora                       Open the terminal workbench\n'+
               '  lattora run --profile PROFILE  smoke | explore | research | stress | scenario | dynamic\n'+
-              '  lattora validate DIRECTORY    Independently validate retained evidence (--replay for large scenarios)\n'+
+              '  lattora validate DIRECTORY    Independently validate retained evidence (--replay repeats every search of a large run)\n'+
               '  lattora compare DIRECTORY     Compare a scenario run with proven optimums\n'+
               '  lattora report DIRECTORY      Turn a finished scenario or dynamic run into tables, charts and a report\n'+
               '  lattora inventory             Turn your own VM and host CSV files into a scenario\n'+

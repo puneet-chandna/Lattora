@@ -112,7 +112,7 @@ In all other profiles the VMs start together and never move. The `dynamic` profi
 
 VMs arrive over time, run a fixed amount of work and leave. A simple rule places each new VM. A *re-planner* may then
 move running VMs at fixed intervals: `None` never moves anything, `Drain` tries to empty the least used hosts, and `HO`,
-`GA` and `RandomSearch` search for a good set of moves.
+`GA` and `RandomSearch` search for a good set of moves. `RuleStartHO` is an `HO` that starts from the plan of `Drain`.
 All re-planners get the same VMs. [The model](docs/dynamic-model.md) explains the ideas and limits, and
 [the format](docs/dynamic-format.md) has every key, file and rule.
 
@@ -125,7 +125,7 @@ lattora run --profile dynamic --preset day-hosts-off
 | Preset | Question | Result with the shipped seed (3 replications) |
 | --- | --- | --- |
 | `day-hosts-off` | Does moving VMs save energy over a day if empty hosts switch off? | `Drain` uses 1.9 to 3.9 % less energy than `None`, with 219 moves and 93 boots instead of 22 |
-| `day-planners` | Does a search find better moves than the simple rule? | Not in total: over the same three days `Drain` saves 2.8 %, `RandomSearch` 2.5 %, `GA` 1.8 % and `HO` 1.6 % |
+| `day-planners` | Does a search find better moves than the simple rule? | Only when it starts from that rule, and then barely: over the same three days `RuleStartHO` saves 2.84 %, `Drain` 2.78 %, `RandomSearch` 2.48 %, `GA` 1.85 % and `HO` 1.56 % |
 | `day-hosts-idle` | And if empty hosts stay on? | No difference: with equal hosts there is nothing to save, so `Drain` plans no move |
 | `slow-moves` | Can moving cost more than it saves? | Yes: with short VMs and a slow link, `Drain` uses 3.2 to 6.1 % more energy |
 
@@ -181,7 +181,7 @@ Re-planner  Energy kJ  Finished  Rejected  Unfinished  SLA violations  Moves don
 None            58.00         3         0           0           0.0 %           0      2
 Drain           45.84         3         0           0           0.0 %           1      2
 
-Replication 0, Drain against None: 12.16 kJ (20.97 %) less energy (same VMs finished).
+Replication 0, Drain against None: 12.16 kJ (20.97 %) less energy (same outcome for every VM).
 These numbers hold for these traces, hosts and settings only.
 ```
 
@@ -218,23 +218,30 @@ not enough to judge a re-planner.
 Add the names to `replanners`, and an `optimizer` with the size of each search:
 
 ```json
-"replanners": ["None", "Drain", "HO", "GA", "RandomSearch"],
+"replanners": ["None", "Drain", "HO", "GA", "RandomSearch", "RuleStartHO"],
 "optimizer": {"population": 30, "iterations": 40},
 ```
 
-Every planning round is a new search with `population + 3 * population * iterations` evaluations, here 3630. All three
+Every planning round is a new search with `population + 3 * population * iterations` evaluations, here 3630. All four
 searches get the same number. They see only the VMs that run now, not later arrivals, so the best plan for one round can
 still be a bad plan for the day. More evaluations therefore do not always save more energy.
 
+`RuleStartHO` takes the plan of `Drain` as its first candidate, so in each round its plan is at least as good as that of
+`Drain` in the same state. Over a whole day that is not certain. We tried six invented settings with 4 to 40 servers and
+60 days each, and compared the days on which every VM ended the same way. `RuleStartHO` used 0.5 to 2.0 % less energy than `HO` in five
+settings, with no clear difference in the smallest one. Against `Drain` the mean difference was between 0.02 % more and 0.20 % less energy,
+which is hardly anything. So the simple rule is a good first choice, and a search should start from it.
+
 The checker repeats the searches of small runs. In larger runs it repeats some rounds and checks for the others that every
 move was allowed and that the plan was better than moving nothing. The result line gives both counts. To repeat every
-round, run `python3 scripts/dynamic_validator.py --replay` on the run directory under `production/artifacts/`.
+round, run `lattora validate DIRECTORY --replay`. For `day-planners` this takes two to three minutes.
 
 ### Read the result
 
 - **Energy** covers the whole time up to `horizon_ms`. The table sums all replications.
-- **A saving is given only if both re-planners finished the same VMs** in that replication. Otherwise the text says that
-  the work differs, because refusing or not finishing work also saves energy.
+- **A saving is given only if every VM ended the same way** (finished, rejected or unfinished) under both re-planners in
+  that replication. Otherwise the text says that the work differs, because refusing or not finishing work also saves energy.
+  VMs that still ran at the end may have got further in one case; the text then says how much less or more work was done.
 - **SLA violations** is a range. A VM that is still running at the end and not late yet is undecided, so the true value
   lies between the two numbers. A VM is late if it took more than 1.10 times `run_ms` since its arrival.
 - **`unused_hosts`** has no default because it can decide the result: `off` hosts need `boot_ms` and `boot_w`, and `idle`

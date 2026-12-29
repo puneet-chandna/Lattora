@@ -1,7 +1,7 @@
 """Revalidate retained runs without changing their scientific evidence.
 
 Campaign validation checks every required block and the retained JAR identity.
-This is not authentication of the producer. Only scenario runs take --replay; dynamic runs are always repeated in full.
+This is not authentication of the producer. --replay repeats every search of scenario and dynamic runs, whatever their size.
 """
 import io
 import math
@@ -204,7 +204,7 @@ def validate_existing(directory: Path, control: shared.ProcessControl, log_root:
     root=Path(directory).resolve(); logs=Path(log_root).resolve()
     require(not logs.is_relative_to(root), 'Validation logs must be outside selected evidence')
     targets,jar,digest=_inspect(directory)
-    require(not replay or any(kind=='scenario' for _,kind in targets), '--replay needs a scenario run')
+    require(not replay or any(kind in ('scenario','dynamic') for _,kind in targets), '--replay needs a scenario or dynamic run')
     limitations='Independent validators retain their documented evidence limits; this is not optimizer replay.'
     logs.mkdir(parents=True,exist_ok=True)
     for index,(run,kind) in enumerate(targets,1):

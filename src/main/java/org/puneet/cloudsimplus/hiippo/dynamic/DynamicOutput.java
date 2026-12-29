@@ -21,7 +21,7 @@ final class DynamicOutput implements AutoCloseable {
         +"no network topology, no shared storage limits and no failures are simulated. Re-planners know neither future arrivals nor how long a VM will still run. Memory is copied once per move, and a planning decision takes no simulated time.";
     private static final String EVIDENCE_LIMIT="Results are descriptive and hold for these traces, hosts and settings only. "
         +"Power is a straight line from idle to maximum and is not calibrated against measured hardware. "
-        +"HO, GA and RandomSearch depend on their seed and need not find the best plan.";
+        +"HO, GA, RandomSearch and RuleStartHO depend on their seed and need not find the best plan.";
 
     private final DynamicConfig config;
     private final Path directory;

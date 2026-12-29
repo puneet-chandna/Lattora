@@ -9,7 +9,7 @@
   <strong>Reproducible VM placement experiments, in your terminal.</strong>
 </p>
 <p align="center">
-  2.3.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
+  2.4.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
@@ -117,7 +117,7 @@ Use `lattora run --help` for all experiment options.
 | `lattora run --profile dynamic --preset day-hosts-off` | Run a ready example with arriving and moving VMs |
 | `lattora run --profile dynamic --config FILE` | Run your own VM trace, or let Lattora draw one |
 | `lattora inventory --vms CSV --hosts CSV --output FILE` | Turn your own VM and host lists into a scenario document |
-| `lattora validate DIRECTORY` | Independently validate retained results; small scenario runs also have their searches replayed (`--replay` for any size), and dynamic runs are repeated in full |
+| `lattora validate DIRECTORY` | Independently validate retained results; the searches of small scenario and dynamic runs are repeated too, those of larger dynamic runs in part (`--replay` repeats all of them) |
 | `lattora compare DIRECTORY` | Compare a scenario run's algorithms with simple rules, random search and proven optimums |
 | `lattora report DIRECTORY` | Turn a finished scenario or dynamic run into tables, charts and a readable report ([guide](EXPERIMENTS.md#turn-a-run-into-a-report)) |
 | `lattora doctor` | Check installation, runtimes, memory and data paths |

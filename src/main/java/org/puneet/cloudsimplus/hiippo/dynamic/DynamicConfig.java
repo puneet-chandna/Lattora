@@ -21,7 +21,7 @@ public record DynamicConfig(String name,long masterSeed,int replications,long ho
                             int maxMovesPerRound,long movePriceJPerGiB,int slowdownPercent,int population,int iterations,List<HostClass> hosts,
                             Trace suppliedTrace,Trace.Generator generator,byte[] request,String sha256,String resolvedJson) {
     static final int MAX_HOSTS=1000, MAX_HOST_MIPS=1000000, MAX_ROUNDS=10000;
-    static final List<String> REPLANNERS=List.of("None","Drain","HO","GA","RandomSearch");
+    static final List<String> REPLANNERS=List.of("None","Drain","HO","GA","RandomSearch","RuleStartHO");
     private static final List<String> PLANNING=List.of("replan_every_ms","max_moves_per_round","move_price_j_per_gib","migration_slowdown_percent");
     private static final List<String> TOP=List.of("config_version","name","master_seed","replications","horizon_ms","unused_hosts","arrival_rule",
         "max_wait_ms","replanners","replan_every_ms","max_moves_per_round","move_price_j_per_gib","migration_slowdown_percent","optimizer","hosts","trace","generate");
@@ -77,7 +77,7 @@ public record DynamicConfig(String name,long masterSeed,int replications,long ho
         }
         int population=0, iterations=0; long searches=replanners.stream().filter(Search::searches).count();
         if(searches==0) {
-            if(document.containsKey("optimizer")) throw new IllegalArgumentException("optimizer is unused: replanners has no HO, GA or RandomSearch");
+            if(document.containsKey("optimizer")) throw new IllegalArgumentException("optimizer is unused: replanners has no HO, GA, RandomSearch or RuleStartHO");
         } else {
             var optimizer=object(document.get("optimizer"),List.of("population","iterations"),"optimizer");
             population=(int)whole(optimizer,"optimizer","population",2,Integer.MAX_VALUE);
@@ -132,7 +132,7 @@ public record DynamicConfig(String name,long masterSeed,int replications,long ho
     }
     private static Trace supplied(Object value,Path folder,long horizon,List<HostClass> hosts,Map<String,Object> resolved) throws IOException {
         String file=string(object(value,List.of("file"),"trace").get("file"));
-        if(file==null || file.isBlank()) throw new IllegalArgumentException("trace.file must be the name of a file");
+        if(file==null || file.isEmpty()) throw new IllegalArgumentException("trace.file must be the name of a file");
         resolved.put("trace",Map.of("file",file));
         byte[] bytes;
         try(var input=Files.newInputStream(folder.resolve(file))) { bytes=input.readNBytes(Trace.MAX_BYTES+1); }

@@ -265,11 +265,15 @@ class LauncherTests(unittest.TestCase):
         path = folder/'dynamic.json'; path.write_text(json.dumps(document))
         args = self.cli.parse_args(['--profile', 'dynamic', '--config', str(path), '--dry-run', '--time-limit', '5m',
                                     '--output-dir', str(self.base/'results')])
-        with patch.object(self.cli.subprocess, 'Popen', side_effect=AssertionError('child launched')):
+        # macOS reads its memory with a system command.
+        with patch.object(self.cli.shared, 'physical_memory', return_value=8*1024**3), \
+             patch.object(self.cli.shared, 'usable_memory', return_value=4*1024**3), \
+             patch.object(self.cli.subprocess, 'Popen', side_effect=AssertionError('child launched')):
             data = self.cli.preview(args)
         self.assertEqual(data['planned_work'], {'expected_cases': 2, 'replications': 1, 'replanners': ['None', 'Drain'], 'vms': 2,
                                                 'hosts': 12, 'unused_hosts': 'idle', 'horizon_ms': 1800001,
-                                                'planning_rounds': {'None': 0, 'Drain': 2}})
+                                                'planning_rounds': {'None': 0, 'Drain': 2}, 'replan_every_ms': 900000,
+                                                'evaluations_per_search': 0, 'max_search_evaluations': 0})
         self.assertEqual(data['resolved_config']['trace'], {'file': 'vms.csv'})
         self.assertEqual(data['effective_config']['config'], str(path))
         self.assertEqual(data['commands']['java'][0][-2:], ['--config', str(path)])
