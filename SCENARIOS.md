@@ -2,8 +2,9 @@
 
 `lattora run --profile scenario --config FILE.json` runs a static placement
 campaign over a versioned configuration document instead of the frozen profiles or the
-stress dimensions. A configuration declares host classes, VM demand distributions, the
-workload length distribution, algorithms, replications, seeds and optimizer effort.
+stress dimensions. A configuration declares host classes, VMs (sampled from value lists or
+[listed one by one](#your-own-vms-and-hosts)), workload lengths, algorithms, replications,
+seeds and optimizer effort.
 
 Configured campaigns are descriptive: they measure placements, the selected objective's
 predicted components and simulated observed outcomes on the configured instance. They do
@@ -77,7 +78,8 @@ optional; unknown and duplicate keys are rejected.
 | `vms.pes` | PEs | yes | non-empty non-decreasing positive list (duplicates are weights) or `{"min":a,"max":b}`, at most 4096 values |
 | `vms.mips_per_pe` | MIPS per PE | yes | same shape; every value must be a multiple of 8 |
 | `vms.ram_mib`, `vms.bw_mbps`, `vms.storage_mib` | MiB, Mb/s, MiB | yes | same shape |
-| `workload.length_seconds` | seconds | yes | non-empty non-decreasing integer list or `{"min":a,"max":b}` from 1 to 1440, at most 4096 values |
+| `vms` as an array | – | instead of `vms.*` above | the VMs themselves, 1..100000 in total; see [your own VMs and hosts](#your-own-vms-and-hosts) |
+| `workload.length_seconds` | seconds | yes, unless `vms` is an array | non-empty non-decreasing integer list or `{"min":a,"max":b}` from 1 to 1440, at most 4096 values |
 | `workload.utilization` | – | yes | `1.0` exactly |
 | `workload.release_seconds` | seconds | yes | `0.0` exactly |
 
@@ -92,9 +94,67 @@ with no run directory created. A missing or unreadable file is an I/O error
 (`IO_ERROR`, exit 1); invalid content is a configuration error (`CONFIG_ERROR`, exit 2).
 Neither creates a run directory.
 
+### Your own VMs and hosts
+
+`vms` can be an array instead of an object. Each entry is one VM, or `count` equal VMs, and
+is used exactly as written. The bundled [`known-answer-inventory`](#bundled-presets) preset
+is a complete example.
+
+| Key | Unit | Required | Limits |
+| --- | --- | --- | --- |
+| `vms[i].count` | VMs | optional | 1..100000, default 1 |
+| `vms[i].label` | – | optional | your own name for the entry, `[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}`; recorded in the resolved document, never used |
+| `vms[i].pes`, `ram_mib`, `bw_mbps`, `storage_mib` | PEs, MiB, Mb/s, MiB | yes | one integer, 1..2147483647, that at least one host class offers |
+| `vms[i].mips_per_pe` | MIPS per PE | yes | as above, and a multiple of 8 |
+| `vms[i].length_seconds` | seconds | yes | 1..1440 |
+
+`workload.length_seconds` must be left out, because every VM has its own. VM ids follow the
+order of the list, and an entry with `count` n takes n ids in a row. `FirstFit` and `BestFit`
+place VMs in that order, so the order matters.
+
+A list draws nothing at random. **Every replication is therefore the same workload**, with the
+same `scenario_sha256`; only the random start of `HO`, `GA`, `RandomSearch` and `RandomRepair`
+changes. More replications show how much a search varies on your inventory. They are not more
+evidence about other inventories, and rules such as `FirstFit` give the same answer each time.
+
+`lattora inventory` turns two CSV files into such a configuration:
+
+```sh
+lattora inventory --vms vms.csv --hosts hosts.csv --output scenario.json
+lattora run --profile scenario --config scenario.json
+```
+
+```text
+vms.csv
+label,count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds
+db,,2,3000,8192,1000,100000,120
+web,2,1,2000,4096,500,20000,60
+
+hosts.csv
+count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w
+1,4,2000,16384,10000,1000000,100,200
+1,2,3000,8192,10000,1000000,50,110
+```
+
+* The first row names the columns, in any order. `count` and `label` may be left out or empty;
+  all other columns are needed and unknown columns are rejected.
+* Cells are whole numbers in the units above, without unit names or thousands separators.
+* A bad cell stops the command before anything is written, for example
+  `vms.csv row 2, ram_mib: value 99999 exceeds every host class ram_mib (16384)`. Row 1 is the
+  header, so row numbers match a spreadsheet.
+* Equal hosts on neighbouring rows become one class. At most 16 classes are supported, so sort
+  the hosts first if there are more groups than that.
+* The result uses `HO`, `GA`, `FirstFit` and `BestFit`, one replication, N10/T4 and seed
+  123456. It is an ordinary configuration: edit it to change them. An existing file is never
+  replaced.
+
+The model is still static: every VM starts at once and runs at full speed for its
+`length_seconds`. MIPS and watts are the values you supply; Lattora does not measure your
+servers.
+
 ### Draw order and seed identity
 
-Hosts are emitted verbatim from the classes and consume no randomness. Each VM `i` then
+Hosts and listed VMs are emitted verbatim and consume no randomness. Each sampled VM `i`
 draws, from the `scenario` stream derived from `(master_seed, "scenario", name, replication)`:
 `pes`, `mips_per_pe`, `ram_mib`, `bw_mbps`, `storage_mib`, each as
 `values[nextInt(values.size())]`. From the independent `workload` stream it draws
@@ -309,8 +369,8 @@ A completed run can therefore contain no placement at all. `no_placement_cases` 
 
 ## Bundled presets
 
-`known-answer-feasible`, `known-answer-tight`, `known-answer-tradeoff` and
-`known-answer-infeasible` are minimal known-answer instances (`master_seed` 123456, one
+`known-answer-feasible`, `known-answer-tight`, `known-answer-tradeoff`,
+`known-answer-infeasible` and `known-answer-inventory` are minimal known-answer instances (`master_seed` 123456, one
 replication, N10/T4).
 
 ```json
@@ -396,6 +456,26 @@ The weighted rows are `w_power * normalized_power + w_utilization * peak`; for
 `0.636364`. For `0.7/0.3`, the ordering reverses. No objective is "better" in the
 scientific sense: the table is a descriptive tradeoff, and all observed outcomes remain
 recorded next to the predictions.
+
+```json
+{
+  "config_version": 1,
+  "name": "known-answer-inventory",
+  "master_seed": 123456,
+  "replications": 1,
+  "algorithms": ["HO", "GA", "FirstFit", "BestFit"],
+  "optimizer": {"population": 10, "iterations": 4},
+  "hosts": [
+    {"count": 1, "pes": 4, "mips_per_pe": 2000, "ram_mib": 16384, "bw_mbps": 10000, "storage_mib": 1000000, "idle_w": 100, "max_w": 200},
+    {"count": 1, "pes": 2, "mips_per_pe": 3000, "ram_mib": 8192, "bw_mbps": 10000, "storage_mib": 1000000, "idle_w": 50, "max_w": 110}
+  ],
+  "vms": [
+    {"label": "db", "pes": 2, "mips_per_pe": 3000, "ram_mib": 8192, "bw_mbps": 1000, "storage_mib": 100000, "length_seconds": 120},
+    {"count": 2, "label": "web", "pes": 1, "mips_per_pe": 2000, "ram_mib": 4096, "bw_mbps": 500, "storage_mib": 20000, "length_seconds": 60}
+  ],
+  "workload": {"utilization": 1.0, "release_seconds": 0.0}
+}
+```
 
 `heterogeneous-hosts` varies three host classes and two demand levels over two
 replications; `resource-pressure` fills one class to 90% of its RAM.
@@ -485,6 +565,7 @@ power objective the score equals `normalized_power`.
 | `known-answer-tight` | `CONSTRUCTIBLE` | 4 | every algorithm: `predicted_power_w = 400.0`, `predicted_reserved_peak_utilization = 1.0`, `normalized_power = 1.0`, `objective_score = 1.0`, `observed_energy_j = 24000.0`, `observed_utilization = 1.0`, `horizon_s = 60.0`; each VM exactly saturates one host in all five dimensions, and every plan uses both hosts once |
 | `known-answer-tradeoff` | `CONSTRUCTIBLE` | 2 (HO, GA) | power selects `[0,0]`; utilization selects `[1,1]`; see the hand-checkable table above for both weighted variants |
 | `known-answer-infeasible` | `INFEASIBLE_PROVED` | 1 attempted, 3 unattempted | run `FAILED`, `error.code = SCENARIO_INFEASIBLE`, reason `replication 0 total ram_mib demand 8192 exceeds total host ram_mib capacity 4096`, no `analysis/` |
+| `known-answer-inventory` | `CONSTRUCTIBLE` by `first_fit` | 4 | the only placement is `[1,0,0]`: just host 1 is fast enough for the database, which then uses all its RAM. Host 0 is half loaded, `100 + 100*0.5 = 150` W, and host 1 is full, 110 W: `predicted_power_w = 260.0`, `objective_score = 260/310`. The web VMs stop after 60 s: `observed_energy_j = 100*120 + 50*60 + 110*120 = 28200.0`, `horizon_s = 120.0` |
 | `heterogeneous-hosts` | `CONSTRUCTIBLE` (both replications) | 8 | 18 hosts in 3 classes, 48 VMs, `horizon_s` 119-120, `sla_rate = 0.0`, distinct per-algorithm objective scores under the default power objective |
 | `resource-pressure` | `CONSTRUCTIBLE` | 4 | 10 hosts, 36 VMs, `predicted_power_w = 1800.0`, `predicted_reserved_peak_utilization = 0.333333...`, `normalized_power = 0.72`, `horizon_s = 120.0`, 4 VMs per used host and 90% of total RAM reserved |
 | `order-sensitive` | `CONSTRUCTIBLE` | 9 | `FirstFit`, `BestFit`, `Greedy`: `NO_PLACEMENT`; every other algorithm reaches the proven optimum, one 4 GiB and one 6 GiB VM per host |

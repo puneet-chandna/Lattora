@@ -57,6 +57,7 @@ ALGORITHM_DEFINITIONS = {
     'RuleStartHO': ('population search (Hippopotamus Optimization), no repeated placement requests',
                     'FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes', _CHEAPEST)}
 CONFIG_NAME = '[a-z][a-z0-9._-]{0,63}'
+VM_LABEL = '[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}'
 LIMITS = {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_VMS': 100000, 'MAX_REPLICATIONS': 10000,
           'MAX_DECLARED_VALUES': 4096, 'MIN_SECONDS': 1, 'MAX_SECONDS': 1440}
 # The 0.125 s minimum event interval only divides declared per-PE MIPS exactly for multiples of 8.
@@ -84,6 +85,7 @@ OBJECTIVE_KEYS = ('kind', 'weights')
 WEIGHT_KEYS = ('power', 'utilization')
 WORKLOAD_KEYS = ('length_seconds', 'utilization', 'release_seconds')
 DEMANDS = ('pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib')
+LISTED_KEYS = ('count', 'label', *DEMANDS, 'length_seconds')
 DIMENSIONS = ('pes', 'mips', 'ram_mib', 'bw_mbps', 'storage_mib')
 # Tried in this order; the first rule that places every VM is recorded as the replication's witness.
 WITNESS_RULES = ('round_robin', 'first_fit', *('first_fit_decreasing_' + dimension for dimension in DIMENSIONS))
@@ -126,6 +128,19 @@ INFEASIBLE = {'config_version': 1, 'name': 'known-answer-infeasible', 'master_se
               'vms': {'count': 2, 'pes': [1], 'mips_per_pe': [3000], 'ram_mib': [4096], 'bw_mbps': [1000],
                       'storage_mib': [10000]},
               'workload': {'length_seconds': {'min': 60, 'max': 60}, 'utilization': 1.0, 'release_seconds': 0.0}}
+# Two different servers and three listed VMs with exactly one possible placement: only the second server is fast enough
+# for the database, which then uses all of its RAM.
+INVENTORY = {'config_version': 1, 'name': 'known-answer-inventory', 'master_seed': 123456, 'replications': 1,
+             'algorithms': ['HO', 'GA', 'FirstFit', 'BestFit'], 'optimizer': {'population': 10, 'iterations': 4},
+             'hosts': [{'count': 1, 'pes': 4, 'mips_per_pe': 2000, 'ram_mib': 16384, 'bw_mbps': 10000,
+                        'storage_mib': 1000000, 'idle_w': 100, 'max_w': 200},
+                       {'count': 1, 'pes': 2, 'mips_per_pe': 3000, 'ram_mib': 8192, 'bw_mbps': 10000,
+                        'storage_mib': 1000000, 'idle_w': 50, 'max_w': 110}],
+             'vms': [{'label': 'db', 'pes': 2, 'mips_per_pe': 3000, 'ram_mib': 8192, 'bw_mbps': 1000,
+                      'storage_mib': 100000, 'length_seconds': 120},
+                     {'count': 2, 'label': 'web', 'pes': 1, 'mips_per_pe': 2000, 'ram_mib': 4096, 'bw_mbps': 500,
+                      'storage_mib': 20000, 'length_seconds': 60}],
+             'workload': {'utilization': 1.0, 'release_seconds': 0.0}}
 HETEROGENEOUS = {'config_version': 1, 'name': 'heterogeneous-hosts', 'master_seed': 123456, 'replications': 2,
                  'algorithms': ['HO', 'GA', 'FirstFit', 'BestFit'], 'optimizer': {'population': 10, 'iterations': 4},
                  'hosts': [{'count': 4, 'pes': 32, 'mips_per_pe': 1500, 'ram_mib': 65536, 'bw_mbps': 20000,
@@ -166,7 +181,8 @@ PROVABLE = {'config_version': 1, 'name': 'provable-optimum', 'master_seed': 1234
                     'bw_mbps': [1000], 'storage_mib': [10000]},
             'workload': {'length_seconds': {'min': 30, 'max': 120}, 'utilization': 1.0, 'release_seconds': 0.0}}
 PRESETS = {'known-answer-feasible': FEASIBLE, 'known-answer-tight': TIGHT, 'known-answer-tradeoff': TRADEOFF,
-           'known-answer-infeasible': INFEASIBLE, 'heterogeneous-hosts': HETEROGENEOUS,
+           'known-answer-infeasible': INFEASIBLE, 'known-answer-inventory': INVENTORY,
+           'heterogeneous-hosts': HETEROGENEOUS,
            'resource-pressure': PRESSURE, 'order-sensitive': ORDER, 'provable-optimum': PROVABLE}
 
 
@@ -540,14 +556,81 @@ def _demands(value, host_classes):
         resolved = _values(declared.get(field), 1, INT_MAX, f'vms.{field}', message, count_message)
         if field == 'mips_per_pe':
             for declared_value in resolved:
-                if declared_value % EXACT_EVENT_DIVISOR:
-                    raise ConfigError(f'vms.mips_per_pe value {declared_value} must be a multiple of '
-                                      f'{EXACT_EVENT_DIVISOR}: the 0.125 s event interval must stay exact')
-        largest = max((host_class[field] for host_class in host_classes), default=0)
-        if resolved[-1] > largest:
-            raise ConfigError(f'vms.{field} value {resolved[-1]} exceeds every host class {field} ({largest})')
+                _exact('vms', declared_value)
+        _admissible('vms', field, resolved[-1], host_classes)
         lists[field] = resolved
     return {'count': int(declared['count']), **{field: lists[field] for field in DEMANDS}}
+
+
+def _exact(path, mips):
+    """The simulator advances in 0.125 s steps, so per-PE speeds must divide them exactly."""
+    if mips % EXACT_EVENT_DIVISOR:
+        raise ConfigError(f'{path}.mips_per_pe value {mips} must be a multiple of {EXACT_EVENT_DIVISOR}: '
+                          'the 0.125 s event interval must stay exact')
+
+
+def _admissible(path, field, demanded, host_classes):
+    largest = max((host_class[field] for host_class in host_classes), default=0)
+    if demanded > largest:
+        raise ConfigError(f'{path}.{field} value {demanded} exceeds every host class {field} ({largest})')
+
+
+def _bounded(declared, path, field, minimum, maximum):
+    if not _integer(declared.get(field), minimum, maximum):
+        raise ConfigError(f'{path}.{field} must be an integer from {minimum} to {maximum}')
+    return int(declared[field])
+
+
+def _listed_vms(value, host_classes):
+    """The user's own VMs, in file order; count defaults to 1 and label is only recorded."""
+    entries = []
+    for index, raw in enumerate(value):
+        path = f'vms[{index}]'
+        if not isinstance(raw, dict):
+            raise ConfigError(f'{path} must be an object')
+        declared = _unknown(raw, LISTED_KEYS, path)
+        entry = {'count': 1 if declared.get('count') is None else _bounded(declared, path, 'count', 1, LIMITS['MAX_VMS'])}
+        label = declared.get('label')
+        if label is not None:
+            if not isinstance(label, str) or re.fullmatch(VM_LABEL, label) is None:
+                raise ConfigError(f'{path}.label must be a string matching {VM_LABEL}')
+            entry['label'] = label
+        for field in DEMANDS:
+            entry[field] = _bounded(declared, path, field, 1, INT_MAX)
+            if field == 'mips_per_pe':
+                _exact(path, entry[field])
+            _admissible(path, field, entry[field], host_classes)
+        entry['length_seconds'] = _bounded(declared, path, 'length_seconds', LIMITS['MIN_SECONDS'], LIMITS['MAX_SECONDS'])
+        entries.append(entry)
+    if sum(entry['count'] for entry in entries) > LIMITS['MAX_VMS']:
+        raise ConfigError(f"total VM count must be from 1 to {LIMITS['MAX_VMS']}")
+    return entries
+
+
+def _listed_workload(value):
+    if not isinstance(value, dict):
+        raise ConfigError('workload must be an object with utilization and release_seconds')
+    declared = _unknown(value, WORKLOAD_KEYS, 'workload')
+    if declared.get('length_seconds') is not None:
+        raise ConfigError('workload.length_seconds is unused: every listed VM declares its own length_seconds')
+    return _constants(declared)
+
+
+def _constants(declared):
+    if not _equals(declared.get('utilization'), 1):
+        raise ConfigError('workload.utilization must be 1.0: constant full utilization is the only simulated model')
+    if not _equals(declared.get('release_seconds'), 0):
+        raise ConfigError('workload.release_seconds must be 0.0: a single simultaneous release is the only simulated model')
+    return {'utilization': 1.0, 'release_seconds': 0.0}
+
+
+def is_listed(resolved):
+    """True when the VMs are an explicit list instead of sampled value lists."""
+    return isinstance(resolved['vms'], list)
+
+
+def vm_count(resolved):
+    return sum(entry['count'] for entry in resolved['vms']) if is_listed(resolved) else resolved['vms']['count']
 
 
 def _workload(value):
@@ -558,11 +641,7 @@ def _workload(value):
     declared = _unknown(value, WORKLOAD_KEYS, 'workload')
     seconds = _values(declared.get('length_seconds'), LIMITS['MIN_SECONDS'], LIMITS['MAX_SECONDS'],
                       'workload.length_seconds', message, message)
-    if not _equals(declared.get('utilization'), 1):
-        raise ConfigError('workload.utilization must be 1.0: constant full utilization is the only simulated model')
-    if not _equals(declared.get('release_seconds'), 0):
-        raise ConfigError('workload.release_seconds must be 0.0: a single simultaneous release is the only simulated model')
-    return {'length_seconds': seconds, 'utilization': 1.0, 'release_seconds': 0.0}
+    return {'length_seconds': seconds, **_constants(declared)}
 
 
 def _resolve(document):
@@ -590,16 +669,19 @@ def _resolve(document):
     power_max_w_sum = sum(host_class['count'] * host_class['max_w'] for host_class in host_classes)
     if power_max_w_sum < 1:
         raise ConfigError('hosts must declare a positive total max_w power ceiling')
-    vms = _demands(document.get('vms'), host_classes)
-    workload = _workload(document.get('workload'))
-    if vms['count'] * host_count > INT_MAX:
+    if isinstance(document.get('vms'), list) and document['vms']:
+        vms = _listed_vms(document['vms'], host_classes)
+        workload = _listed_workload(document.get('workload'))
+        largest_mi = max(entry['pes'] * entry['mips_per_pe'] * entry['length_seconds'] for entry in vms)
+    else:
+        vms = _demands(document.get('vms'), host_classes)
+        workload = _workload(document.get('workload'))
+        largest_mi = max(vms['pes']) * max(vms['mips_per_pe']) * max(workload['length_seconds'])
+    if vm_count({'vms': vms}) * host_count > INT_MAX:
         raise ConfigError(f'vms.count multiplied by total host count must not exceed {INT_MAX}')
     if replications * len(algorithms) > INT_MAX:
         raise ConfigError(f'replications multiplied by algorithms must not exceed {INT_MAX}')
-    worst_pes = max(vms['pes'])
-    worst_mips = max(vms['mips_per_pe'])
-    if any(worst_mips * seconds > LONG_MAX for seconds in workload['length_seconds']) or \
-            worst_pes * worst_mips * max(workload['length_seconds']) > LONG_MAX:
+    if largest_mi > LONG_MAX:
         raise ConfigError("a VM's workload length in MI does not fit a signed 64-bit integer")
     search = sum(1 for algorithm in algorithms if algorithm in SEARCH_ALGORITHMS)
     budget = 0 if optimizer is None else optimizer['population'] + 3 * optimizer['population'] * optimizer['iterations']
@@ -631,6 +713,19 @@ def resolve_config(config):
     return _resolve(config)
 
 
+def _vm_values(resolved, scenario_seed, workload_seed):
+    """(pes, mips, ram, bw, storage, seconds) per VM id: listed values as declared, or one draw per field in field order."""
+    if is_listed(resolved):
+        for entry in resolved['vms']:
+            yield from [tuple(entry[field] for field in (*DEMANDS, 'length_seconds'))] * entry['count']
+        return
+    demands, seconds = resolved['vms'], resolved['workload']['length_seconds']
+    scenario, workload = JavaRandom(scenario_seed), JavaRandom(workload_seed)
+    for _ in range(demands['count']):
+        yield (*(demands[field][scenario.integer(len(demands[field]))] for field in DEMANDS),
+               seconds[workload.integer(len(seconds))])
+
+
 def generated_spec(resolved, replication):
     """The exact record written to scenarios/replication-<r>.json for one replication."""
     name = resolved['name']
@@ -644,17 +739,8 @@ def generated_spec(resolved, replication):
                           'ramMiB': host_class['ram_mib'], 'bwMbps': host_class['bw_mbps'],
                           'storageMiB': host_class['storage_mib'], 'idleW': host_class['idle_w'],
                           'maxW': host_class['max_w']})
-    demands = resolved['vms']
-    seconds = resolved['workload']['length_seconds']
-    scenario, workload = JavaRandom(scenario_seed), JavaRandom(workload_seed)
     vms, cloudlets, references = [], [], []
-    for index in range(demands['count']):
-        pes = demands['pes'][scenario.integer(len(demands['pes']))]
-        mips = demands['mips_per_pe'][scenario.integer(len(demands['mips_per_pe']))]
-        ram = demands['ram_mib'][scenario.integer(len(demands['ram_mib']))]
-        bw = demands['bw_mbps'][scenario.integer(len(demands['bw_mbps']))]
-        storage = demands['storage_mib'][scenario.integer(len(demands['storage_mib']))]
-        duration = seconds[workload.integer(len(seconds))]
+    for index, (pes, mips, ram, bw, storage, duration) in enumerate(_vm_values(resolved, scenario_seed, workload_seed)):
         vms.append({'id': index, 'pes': pes, 'mipsPerPe': mips, 'ramMiB': ram, 'bwMbps': bw, 'storageMiB': storage})
         cloudlets.append({'id': index, 'vmId': index, 'pes': pes, 'lengthMi': mips * duration})
         references.append(float(duration))
@@ -805,7 +891,8 @@ def effective(resolved, config_sha256):
     plan = planned_work(resolved)
     optimizer = resolved.get('optimizer')
     objective = resolved['objective']
-    seconds = resolved['workload']['length_seconds']
+    seconds = [entry['length_seconds'] for entry in resolved['vms']] if is_listed(resolved) \
+        else resolved['workload']['length_seconds']
     result = {'profile': PHASE, 'experiment.kind': 'static_scenario',
               'scenario.schema.version': str(SCENARIO_SCHEMA_VERSION), 'experiment.phase': PHASE,
               'config.name': resolved['name'], 'config.sha256': config_sha256,
@@ -818,11 +905,11 @@ def effective(resolved, config_sha256):
               'objective.normalization.power_max_w_sum': str(objective['normalization']['power_max_w_sum']),
               'objective.normalization.utilization': UTILIZATION_NORMALIZATION,
               'objective.sla.model': SLA_MODEL,
-              'vm.count': str(resolved['vms']['count']),
+              'vm.count': str(vm_count(resolved)),
               'host.count': str(sum(host_class['count'] for host_class in resolved['hosts'])),
               'host.classes': str(len(resolved['hosts'])), 'expected.cases': str(plan['expected_cases']),
               'expected.evaluations': str(plan['expected_evaluations']), 'utilization.model': 'constant_full',
-              'utilization.value': '1.0', 'workload.length.seconds': f'{seconds[0]},{seconds[-1]}'}
+              'utilization.value': '1.0', 'workload.length.seconds': f'{min(seconds)},{max(seconds)}'}
     if optimizer is not None:
         result['evaluation.budget'] = str(plan['evaluation_budget'])
         result['optimizer.population'] = str(optimizer['population'])
@@ -967,7 +1054,7 @@ def progress(parent, resolved, deadline):
     remaining = None if deadline is None else max(0, deadline - time.monotonic())
     remaining_text = 'none' if remaining is None else f'{remaining:.0f}s'
     timing = {'deadline_remaining': remaining, 'deadline_unlimited': deadline is None}
-    extra = [f'V{resolved["vms"]["count"]}/H{sum(host_class["count"] for host_class in resolved["hosts"])}'
+    extra = [f'V{vm_count(resolved)}/H{sum(host_class["count"] for host_class in resolved["hosts"])}'
              f'/R{resolved["replications"]}; deadline remaining {remaining_text}']
     try:
         paths = list(parent.glob('scenario-*/progress.json'))
@@ -1142,7 +1229,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         shared.save_metadata(outer, metadata)
         digest = shared.sha256(retained)
         control.render('configuration', {'detail': f"R{resolved['replications']} x {len(resolved['algorithms'])} algorithms; "
-                                                     f"V{resolved['vms']['count']}/H{sum(h['count'] for h in resolved['hosts'])}; "
+                                                     f"V{vm_count(resolved)}/H{sum(h['count'] for h in resolved['hosts'])}; "
                                                      f"seed {resolved['master_seed']}",
                                          'extra_lines': [f'Time limit: {args.time_limit if args.time_limit is not None else "none"} seconds; heap {args.heap_mib} MiB',
                                                          'Deadline: production + validation; excludes build/tests',

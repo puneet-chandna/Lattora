@@ -23,6 +23,16 @@ EVIDENCE_LIMIT = ('Scalar traces check order, budgets and eligible-best consiste
 ALLOCATION_TIMING = ('End-to-end search including synchronous buffered scalar trace writing; '
                      'not pure CPU or directly comparable to frozen allocation timing.')
 TIGHT_SPEC_SHA256 = 'fafb1e1b12f215f16158824524486e1d229ae671935f17fad7d8513f7dd91dba'
+LISTED_REJECTIONS = [
+    ({'bogus': 1}, 'unknown field: vms[1].bogus'),
+    ({'count': 0}, 'vms[1].count must be an integer from 1 to 100000'),
+    ({'count': 100000}, 'total VM count must be from 1 to 100000'),
+    ({'label': 'a,b'}, 'vms[1].label must be a string matching [A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}'),
+    ({'pes': 0}, 'vms[1].pes must be an integer from 1 to 2147483647'),
+    ({'mips_per_pe': 1001}, 'vms[1].mips_per_pe value 1001 must be a multiple of 8: the 0.125 s event interval must stay exact'),
+    ({'ram_mib': 16385}, 'vms[1].ram_mib value 16385 exceeds every host class ram_mib (16384)'),
+    ({'length_seconds': 1441}, 'vms[1].length_seconds must be an integer from 1 to 1440'),
+]
 TIGHT_SEEDS = {'master': 123456, 'phase': 'scenario', 'scenario': 'known-answer-tight', 'replication': 0,
                'scenarioSeed': -5587950289576536148, 'workloadSeed': -7972519024796350700}
 TIGHT_CANONICAL = [
@@ -411,6 +421,51 @@ class ResolutionAndGeneration(unittest.TestCase):
         self.assertIs(type(resolved['workload']['release_seconds']), float)
         self.assertIs(type(resolved['vms']['pes'][0]), int)
 
+    def listed(self, **changes):
+        document = runner.preset_config('known-answer-inventory')
+        document['vms'][1].update(changes)
+        return document
+
+    def test_listed_vms_are_resolved_and_generated_exactly_as_declared(self):
+        resolved = runner.resolve_config(self.listed())
+        self.assertEqual(resolved['vms'], [
+            {'count': 1, 'label': 'db', 'pes': 2, 'mips_per_pe': 3000, 'ram_mib': 8192, 'bw_mbps': 1000,
+             'storage_mib': 100000, 'length_seconds': 120},
+            {'count': 2, 'label': 'web', 'pes': 1, 'mips_per_pe': 2000, 'ram_mib': 4096, 'bw_mbps': 500,
+             'storage_mib': 20000, 'length_seconds': 60}])
+        self.assertEqual(resolved['workload'], {'utilization': 1.0, 'release_seconds': 0.0})
+        effective = runner.effective(resolved, 'a' * 64)
+        self.assertEqual((effective['vm.count'], effective['workload.length.seconds']), ('3', '60,120'))
+        first, second = (runner.generated_spec(dict(resolved, replications=2), index) for index in (0, 1))
+        self.assertEqual([tuple(vm.values()) for vm in first['inputs']['vms']],
+                         [(0, 2, 3000, 8192, 1000, 100000), (1, 1, 2000, 4096, 500, 20000), (2, 1, 2000, 4096, 500, 20000)])
+        self.assertEqual([cloudlet['lengthMi'] for cloudlet in first['inputs']['cloudlets']], [360000, 120000, 120000])
+        self.assertEqual(first['scenario_sha256'], second['scenario_sha256'], 'a list is the same workload in every replication')
+        self.assertNotEqual(first['inputs']['seeds'], second['inputs']['seeds'])
+
+    def test_listed_vm_rejections(self):
+        """The same sentences are pinned in ScenarioConfigTest.java."""
+        for changes, message in LISTED_REJECTIONS:
+            with self.subTest(message=message), self.assertRaises(runner.ConfigError) as caught:
+                runner.resolve_config(self.listed(**changes))
+            self.assertEqual(str(caught.exception), message)
+        for field in (*runner.DEMANDS, 'length_seconds'):
+            document = self.listed()
+            del document['vms'][1][field]
+            with self.assertRaisesRegex(runner.ConfigError, rf'^vms\[1\]\.{field} must be an integer from 1 to'):
+                runner.resolve_config(document)
+        for change, message in [
+            ({'vms': []}, 'vms.count must be an integer from 1 to 100000'),
+            ({'vms': [5]}, 'vms[0] must be an object'),
+            ({'workload': {'length_seconds': [60], 'utilization': 1.0, 'release_seconds': 0.0}},
+             'workload.length_seconds is unused: every listed VM declares its own length_seconds'),
+            ({'workload': None}, 'workload must be an object with utilization and release_seconds'),
+            ({'workload': {'utilization': 0.5, 'release_seconds': 0.0}},
+             'workload.utilization must be 1.0: constant full utilization is the only simulated model')]:
+            with self.subTest(message=message), self.assertRaises(runner.ConfigError) as caught:
+                runner.resolve_config(dict(self.listed(), **change))
+            self.assertEqual(str(caught.exception), message)
+
     def test_range_expansion_algorithm_order_and_defaults(self):
         config = {'config_version': 1, 'name': 'ranges', 'master_seed': -5, 'replications': 3,
                   'optimizer': {'population': 10, 'iterations': 4},
@@ -440,7 +495,7 @@ class ResolutionAndGeneration(unittest.TestCase):
     def test_presets_are_complete_and_private(self):
         self.assertEqual(list(runner.PRESETS),
                          ['known-answer-feasible', 'known-answer-tight', 'known-answer-tradeoff',
-                          'known-answer-infeasible', 'heterogeneous-hosts', 'resource-pressure',
+                          'known-answer-infeasible', 'known-answer-inventory', 'heterogeneous-hosts', 'resource-pressure',
                           'order-sensitive', 'provable-optimum'])
         for name in runner.PRESETS:
             with self.subTest(preset=name):
@@ -461,8 +516,10 @@ class ResolutionAndGeneration(unittest.TestCase):
                 self.assertEqual(resolved['objective']['weights'], {'power': 1.0, 'utilization': 0.0})
                 self.assertEqual(resolved['objective']['normalization']['power'], 'sum_host_max_w')
                 self.assertEqual(resolved['objective']['normalization']['utilization'], 'reserved_peak_fraction')
-                self.assertEqual(len(set(config['vms']['mips_per_pe'])), len(config['vms']['mips_per_pe']))
-                for value in config['vms']['mips_per_pe']:
+                speeds = ([entry['mips_per_pe'] for entry in config['vms']] if name == 'known-answer-inventory'
+                          else config['vms']['mips_per_pe'])
+                self.assertEqual(len(set(speeds)), len(speeds))
+                for value in speeds:
                     self.assertEqual(value % runner.EXACT_EVENT_DIVISOR, 0,
                                      'declared VM MIPS/PE must divide the 0.125 s event interval exactly')
         config = runner.preset_config('known-answer-tight')
@@ -500,6 +557,7 @@ class ResolutionAndGeneration(unittest.TestCase):
                     'known-answer-infeasible': [(0, 'INFEASIBLE_PROVED',
                                                  'replication 0 total ram_mib demand 8192 exceeds total host ram_mib '
                                                  'capacity 4096')],
+                    'known-answer-inventory': [(0, 'CONSTRUCTIBLE', None)],
                     'heterogeneous-hosts': [(0, 'CONSTRUCTIBLE', None), (1, 'CONSTRUCTIBLE', None)],
                     'resource-pressure': [(0, 'CONSTRUCTIBLE', None)],
                     'order-sensitive': [(0, 'CONSTRUCTIBLE', None)],
@@ -509,7 +567,8 @@ class ResolutionAndGeneration(unittest.TestCase):
                 resolved = self.resolved(name)
                 entries = runner.feasibilities(resolved)
                 self.assertEqual([(entry['replication'], entry['kind'], entry['reason']) for entry in entries], records)
-                self.assertEqual({entry['witness'] for entry in entries}, {None if records[0][2] else 'round_robin'})
+                self.assertEqual({entry['witness'] for entry in entries}, {
+                    None if records[0][2] else 'first_fit' if name == 'known-answer-inventory' else 'round_robin'})
 
     def test_family_properties(self):
         heterogeneous = self.resolved('heterogeneous-hosts')

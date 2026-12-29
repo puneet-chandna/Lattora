@@ -56,9 +56,9 @@ lattora run --profile scenario --preset provable-optimum
 lattora compare "/path/to/retained/scenario-<uuid>"
 ```
 
-Eight presets ship with the app: four minimal known-answer instances
+Nine presets ship with the app: five minimal known-answer instances
 (`known-answer-feasible`, `known-answer-tight`, `known-answer-tradeoff`,
-`known-answer-infeasible`), two families (`heterogeneous-hosts`,
+`known-answer-infeasible`, `known-answer-inventory`), two families (`heterogeneous-hosts`,
 `resource-pressure`) and two comparison sets that run all nine algorithms
 (`order-sensitive`, `provable-optimum`). They state what a configuration can express and what the engine
 answers with. The tradeoff preset is the hand-checkable case where changing only the
@@ -70,10 +70,15 @@ objective changes the selected placement.
 | `known-answer-tight` | `CONSTRUCTIBLE` | every algorithm `predicted_power_w = 400.0`, `observed_energy_j = 24000.0` |
 | `known-answer-tradeoff` | `CONSTRUCTIBLE` | power selects `[0,0]` at 20 W; utilization selects `[1,1]` at 133.33 W |
 | `known-answer-infeasible` | `INFEASIBLE_PROVED` | `SCENARIO_INFEASIBLE`: `ram_mib` demand 8192 exceeds capacity 4096 |
+| `known-answer-inventory` | `CONSTRUCTIBLE` | listed VMs with one possible placement `[1,0,0]`: 260 W, 28200 J |
 | `heterogeneous-hosts` | `CONSTRUCTIBLE` | 18 hosts in 3 classes, 48 VMs, 2 replications |
 | `resource-pressure` | `CONSTRUCTIBLE` | 10 hosts, 36 VMs, `predicted_power_w = 1800.0` |
 | `order-sensitive` | `CONSTRUCTIBLE` | `FirstFit`, `BestFit` and `Greedy` find no placement; largest first does |
 | `provable-optimum` | `CONSTRUCTIBLE` | 10 small workloads whose best placement is proven |
+
+To use your own servers and VMs, list them in the configuration or convert two CSV files with
+`lattora inventory --vms vms.csv --hosts hosts.csv --output scenario.json`; see
+[your own VMs and hosts](SCENARIOS.md#your-own-vms-and-hosts).
 
 `lattora compare` shows how far each algorithm is from the best possible placement, but only
 where that optimum is proven; otherwise it says unknown. It also pairs the algorithms on

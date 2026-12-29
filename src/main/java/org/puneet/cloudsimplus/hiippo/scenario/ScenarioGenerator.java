@@ -38,7 +38,7 @@ public final class ScenarioGenerator {
         Witness.validateNative(inputs);
         return new ScenarioSpec(inputs,ScenarioObjects.measureReferences(inputs));
     }
-    /** Host classes are emitted verbatim in file order; each VM then draws one value per field in field order. */
+    /** Host classes and listed VMs are emitted verbatim in file order; a sampled VM draws one value per field in field order. */
     public static Inputs configuredInputs(long master,String phase,String name,int replication,GenerationSpec spec) {
         var seeds=new SeedMetadata(master,phase,name,replication,Seeds.derive(master,phase,name,replication,"scenario"),Seeds.derive(master,phase,name,replication,"workload"));
         var scenario=new Random(seeds.scenarioSeed()); var workload=new Random(seeds.workloadSeed());
@@ -47,8 +47,12 @@ public final class ScenarioGenerator {
         for(var hostClass:spec.hostClasses()) for(int i=0;i<hostClass.count();i++)
             hosts.add(new HostSpec(hostId++,hostClass.pes(),hostClass.mipsPerPe(),hostClass.ramMiB(),hostClass.bwMbps(),
                 hostClass.storageMiB(),hostClass.idleW(),hostClass.maxW()));
+        for(var vm:spec.listed()) for(int n=0;n<vm.count();n++) {
+            int i=vms.size(); vms.add(new VmSpec(i,vm.pes(),vm.mipsPerPe(),vm.ramMiB(),vm.bwMbps(),vm.storageMiB()));
+            cloudlets.add(new CloudletSpec(i,i,vm.pes(),Math.multiplyExact(vm.mipsPerPe(),vm.lengthSeconds())));
+        }
         var demands=spec.vms();
-        for(int i=0;i<demands.count();i++) {
+        if(demands!=null) for(int i=0;i<demands.count();i++) {
             int pes=demands.pes().get(scenario.nextInt(demands.pes().size()));
             long mips=demands.mipsPerPe().get(scenario.nextInt(demands.mipsPerPe().size()));
             long ram=demands.ramMiB().get(scenario.nextInt(demands.ramMiB().size()));
