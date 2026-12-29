@@ -8,7 +8,6 @@ import java.io.*;
 import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
-import java.util.jar.JarFile;
 
 /** Buffered configured-case evidence: objective predictions and observed outcomes are separate columns. */
 public final class ScenarioOutput implements CampaignEvidence {
@@ -51,18 +50,7 @@ public final class ScenarioOutput implements CampaignEvidence {
             m.put("objective",JsonParser.parseString(config.canonicalJson()).getAsJsonObject().get("objective"));
             m.put("state","RUNNING"); m.put("started_at",Instant.now().toString()); m.put("finished_at",null);
             m.put("master_seed",config.masterSeed());
-            m.put("source_version",RunOutput.version());
-            var artifact=Path.of(ScenarioOutput.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            m.put("artifact_sha256",Files.isRegularFile(artifact)?RunOutput.sha256(artifact):null);
-            String revision="unknown"; boolean dirty=true;
-            if(Files.isRegularFile(artifact)) try(var jar=new JarFile(artifact.toFile())) {
-                var attributes=jar.getManifest().getMainAttributes();
-                revision=attributes.getValue("Git-Revision"); dirty=!"false".equals(attributes.getValue("Git-Dirty"));
-            }
-            m.put("git_revision",revision); m.put("git_dirty",dirty); m.put("java_version",System.getProperty("java.runtime.version"));
-            m.put("cloudsim_version","8.5.7"); m.put("os",System.getProperty("os.name")+" "+System.getProperty("os.version"));
-            m.put("arch",System.getProperty("os.arch")); m.put("max_heap_bytes",Runtime.getRuntime().maxMemory());
-            m.put("execution_workers",workers);
+            m.putAll(RunOutput.provenance(workers));
             m.put("resolved_config",JsonParser.parseString(config.canonicalJson()));
             m.put("effective_config",config.effective());
             m.put("algorithm_definitions",config.algorithmDefinitions());
