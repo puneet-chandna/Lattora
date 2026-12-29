@@ -241,6 +241,18 @@ def accept(archive, report):
             require([row['energy_mj'] for row in metadata['results']['totals']]==[58000000,45840000],'Wrong dynamic energy')
             run([command,'validate',outputs[0],'--plain'],env,cwd,logs/'dynamic-independent.log')
             evidence['checks'].append('dynamic offline execution on a supplied trace and independent validation')
+            # The search planners, with the savings that the guide shows. HO may differ in the last bit between platforms.
+            run([command,'run','--profile','dynamic','--preset','day-planners','--output-dir','planners','--plain'],env,cwd,logs/'dynamic-planners.log')
+            outputs=list((cwd/'planners').glob('dynamic-*')); require(len(outputs)==1,'Missing retained planner comparison')
+            metadata=load_json(outputs[0]/'runner.json')
+            require(metadata['status']=='complete' and metadata['validation']=='PASS','Planner comparison did not validate')
+            energy={row['replanner']:row['energy_mj'] for row in metadata['results']['totals']}
+            guide=(Path(__file__).resolve().parents[1]/'EXPERIMENTS.md').read_text(encoding='utf-8')
+            shown=next(line for line in guide.splitlines() if line.startswith('| `day-planners`'))
+            for name in ('Drain','GA','RandomSearch'):
+                saving=100*(energy['None']-energy[name])/energy['None']
+                require(f'`{name}` ' in shown and f'{saving:.2f} %' in shown.split(f'`{name}` ')[1][:12],f'The guide shows another saving for {name}: {saving:.2f} %')
+            evidence['checks'].append('dynamic comparison of all planners, with the savings shown in the guide')
             # Execute the same helper with bundled Python, importing installed modules.
             prefix=[python,'-B','-c','import runpy,sys; sys.path.insert(0,sys.argv[1]); sys.argv=sys.argv[2:]; runpy.run_path(sys.argv[0],run_name="__main__")',root/'scripts',Path(__file__).resolve()]
             run([*prefix,'--child','ui','--root',root],env,cwd,logs/'tui.log',timeout=300)

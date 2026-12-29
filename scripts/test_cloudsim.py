@@ -272,7 +272,8 @@ class LauncherTests(unittest.TestCase):
             data = self.cli.preview(args)
         self.assertEqual(data['planned_work'], {'expected_cases': 2, 'replications': 1, 'replanners': ['None', 'Drain'], 'vms': 2,
                                                 'hosts': 12, 'unused_hosts': 'idle', 'horizon_ms': 1800001,
-                                                'planning_rounds': {'None': 0, 'Drain': 2}})
+                                                'planning_rounds': {'None': 0, 'Drain': 2}, 'replan_every_ms': 900000,
+                                                'evaluations_per_search': 0, 'max_search_evaluations': 0})
         self.assertEqual(data['resolved_config']['trace'], {'file': 'vms.csv'})
         self.assertEqual(data['effective_config']['config'], str(path))
         self.assertEqual(data['commands']['java'][0][-2:], ['--config', str(path)])

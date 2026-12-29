@@ -132,7 +132,7 @@ public record DynamicConfig(String name,long masterSeed,int replications,long ho
     }
     private static Trace supplied(Object value,Path folder,long horizon,List<HostClass> hosts,Map<String,Object> resolved) throws IOException {
         String file=string(object(value,List.of("file"),"trace").get("file"));
-        if(file==null || file.isBlank()) throw new IllegalArgumentException("trace.file must be the name of a file");
+        if(file==null || file.isEmpty()) throw new IllegalArgumentException("trace.file must be the name of a file");
         resolved.put("trace",Map.of("file",file));
         byte[] bytes;
         try(var input=Files.newInputStream(folder.resolve(file))) { bytes=input.readNBytes(Trace.MAX_BYTES+1); }

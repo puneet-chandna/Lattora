@@ -43,7 +43,7 @@ A search spends `N + 3 * N * T` evaluations per round. Replications, times the n
 possible number of rounds, times `N + 3 * N * T` must not exceed 2147483647. `N + 3 * N * T` must not exceed it either, even
 if the run has no round.
 
-**`trace`:** `{"file": "vms.csv"}`, relative to the configuration file's folder. Absolute paths and `..` are allowed.
+**`trace`:** `{"file": "vms.csv"}`, relative to the configuration file's folder. The name must not be empty. Absolute paths and `..` are allowed.
 A file that cannot be read is an I/O error (exit code 1), not a configuration error (exit code 2).
 
 **`generate`:** `vms` 1..100000, and `gap_ms`, `run_ms`, `pes`, `mips_per_pe`, `ram_mib`, `bw_mbps`, `storage_mib`.

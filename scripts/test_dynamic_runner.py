@@ -158,6 +158,9 @@ class DynamicRunnerTest(unittest.TestCase):
                 self.assertEqual(args.planned_work['expected_cases'], 15 if name == 'day-planners' else 6)
                 self.assertGreater(args.planned_work['planning_rounds']['Drain'], 50)
                 self.assertEqual(args.planned_work['planning_rounds']['None'], 0)
+                # 3 searches of 30 + 3 * 30 * 40 evaluations in 95 rounds of 3 replications.
+                self.assertEqual((args.planned_work['evaluations_per_search'], args.planned_work['max_search_evaluations']),
+                                 (3630, 3103650) if name == 'day-planners' else (0, 0))
         off, idle = (model.resolve(runner.preset_config(name)) for name in ('day-hosts-off', 'day-hosts-idle'))
         self.assertEqual(model.generate_trace(off, 1), model.generate_trace(idle, 1), 'both days must have the same VMs')
         runner.preset_config('slow-moves')['generate'].clear()
@@ -185,7 +188,7 @@ class DynamicRunnerTest(unittest.TestCase):
         totals = runner.totals(self.simulate(runner.preset_config('day-hosts-off'))[0])
         self.assertIn(f'{totals[1]["moves_done"]} moves and {totals[1]["boots"]} boots instead of {totals[0]["boots"]}', guide)
         cases, finished = self.simulate(runner.preset_config('day-hosts-idle'))
-        self.assertTrue(all('the same energy (same VMs finished)' in line for line in runner.comparisons(cases, finished)))
+        self.assertTrue(all('the same energy (same outcome for every VM)' in line for line in runner.comparisons(cases, finished)))
         self.assertEqual({case['moves_planned'] for case in cases}, {'0'})
         cases, finished = self.simulate({**runner.preset_config('slow-moves'), 'move_price_j_per_gib': 2000})
         self.assertEqual({case['moves_planned'] for case in cases}, {'0'})
@@ -213,30 +216,41 @@ class DynamicRunnerTest(unittest.TestCase):
                    undecided='1', energy_mj='100000000', work_done_mips_ms='1000')
         return {**row, **values}
 
-    def test_saving_is_given_only_when_the_same_vms_finished(self):
+    def test_saving_is_given_only_when_every_vm_ended_the_same_way(self):
         cases = [self.case('None'), self.case('Drain', energy_mj='90000000'),
                  self.case('None', '1'), self.case('Drain', '1', energy_mj='50000000'),
                  self.case('None', '2'), self.case('Drain', '2', energy_mj='101000000', work_done_mips_ms='900')]
         finished = {(case['replication'], case['replanner']): 'x' for case in cases}
         finished['1', 'Drain'] = 'y'        # as many VMs as None, but not the same ones
         lines = runner.comparisons(cases, finished)
-        self.assertEqual(lines[0], 'Replication 0, Drain against None: 10.00 kJ (10.00 %) less energy (same VMs finished).')
+        self.assertEqual(lines[0], 'Replication 0, Drain against None: 10.00 kJ (10.00 %) less energy (same outcome for every VM).')
         self.assertIn('the work differs', lines[1])
         self.assertNotIn('kJ', lines[1])
-        self.assertIn('1.00 kJ (1.00 %) more energy (same VMs finished, 10.00 % less work done)', lines[2])
+        self.assertIn('1.00 kJ (1.00 %) more energy (same outcome for every VM, 10.00 % less work done)', lines[2])
+        # Replication 1 must not count in the total: 200 kJ without moves, 191 kJ with them.
+        self.assertEqual(runner.summary(cases, finished), ['Drain against None, the 2 of 3 replications with the same outcome '
+                                                           'for every VM: 9.00 kJ (4.50 %) less energy.'])
+        self.assertEqual(runner.summary(cases[:2], finished), [])
+        self.assertEqual(runner.summary(cases[:4], {**finished, ('0', 'Drain'): 'z'}),
+                         ['Drain against None, no saving: the work differs in every replication.'])
         text = runner.table({'totals': runner.totals(cases), 'comparisons': lines})
         self.assertIn('summed over 3 replications', text)
         self.assertRegex(text, r'None +300\.00 +24 +3 +3 +20\.0 to 30\.0 % +0 +0\n')
         self.assertNotRegex(text.lower(), 'better|best|winner')
 
-    def test_finished_vms_are_compared_by_id(self):
+    def test_vm_outcomes_are_compared_by_id_and_status(self):
         path = self.base/'vms.csv'
         header = model.HEADERS['raw/vms.csv']
         def row(replanner, vm_id, status): return f'0,{replanner},{vm_id},{status}' + ',' * (header.count(',') - 3)
         path.write_text('\n'.join([header, row('None', 1, 'FINISHED'), row('None', 11, 'REJECTED'),
-                                   row('Drain', 1, 'REJECTED'), row('Drain', 11, 'FINISHED')]) + '\n')
-        found = runner.finished_vms(path)
+                                   row('Drain', 1, 'REJECTED'), row('Drain', 11, 'FINISHED'),
+                                   # The same VM finished, but one is refused that `None` still ran at the end.
+                                   row('HO', 1, 'FINISHED'), row('HO', 11, 'UNFINISHED'),
+                                   row('GA', 1, 'FINISHED'), row('GA', 11, 'REJECTED')]) + '\n')
+        found = runner.vm_outcomes(path)
         self.assertNotEqual(found['0', 'None'], found['0', 'Drain'])
+        self.assertNotEqual(found['0', 'None'], found['0', 'HO'])
+        self.assertEqual(found['0', 'None'], found['0', 'GA'])
 
     # Whole runs
 
@@ -252,6 +266,16 @@ class DynamicRunnerTest(unittest.TestCase):
         run = Path(metadata['run_directory'])
         self.assertEqual(run_validation.validation_targets(campaign), [(run, 'dynamic')])
         self.assertEqual(run_validation.validation_targets(run), [(run, 'dynamic')])
+        # Repeating every search is allowed for dynamic runs, and the flag reaches the checker.
+        control = shared.ProcessControl(shared.Dashboard(plain=True), runner.ROOT)
+        commands = []
+        def child(command, log, *_, **__):
+            commands.append(command)
+            log.write_text(runner.validator.VALID_PREFIX + 'REPEATED\n')
+            return 0
+        with patch.object(control, 'run', side_effect=child):
+            run_validation.validate_existing(campaign, control, self.base/'logs', replay=True)
+        self.assertEqual([command[-2:] for command in commands], [[str(run), '--replay']])
         for change in ({'trace_sha256': 'b'*64}, {'config_sha256': 'b'*64},
                        {'resolved_config': {**metadata['resolved_config'], 'max_wait_ms': 1}}):
             (campaign/'runner.json').write_text(json.dumps({**metadata, **change}))
@@ -304,7 +328,10 @@ class DynamicRunnerTest(unittest.TestCase):
             'replication': 0, 'replanner': 'Drain', 'time_ms': 5400000, 'horizon_ms': 21600000}}))
         shown = runner.progress(self.base, plan, None)
         self.assertEqual((shown['done'], shown['total'], shown['algorithm']), (1, 6, 'Drain'))
-        self.assertIn('simulated 1.5 of 6.0 h', shown['detail'])
+        self.assertIn('simulated 1.5 of 6.0 h, planning round 18 of 71', shown['detail'])
+        (run/'progress.json').write_text(json.dumps({'completed_cases': 0, 'current_case': {
+            'replication': 0, 'replanner': 'None', 'time_ms': 5400, 'horizon_ms': 70000}}))
+        self.assertTrue(runner.progress(self.base, plan, None)['detail'].endswith('simulated 5.4 of 70.0 s'))
         (run/'progress.json').write_text('{"completed_cases": 7, "current_case": null}')
         self.assertIsNone(runner.progress(self.base, plan, None)['done'])
 
