@@ -121,6 +121,8 @@ def compare(pairs, name, family, *, blocked=None):
         if percent is not None:
             differences.append(absolute)
             percents.append(percent)
+    if percents and all(math.isclose(value, percents[0], rel_tol=1e-9) for value in percents):
+        percents = percents[:1] * len(percents)     # rounding is not variation
     below, above = sum(value < 0 for value in percents), sum(value > 0 for value in percents)
     plain, wide, problem = interval(percents, name, family)
     spread = sd(percents)
