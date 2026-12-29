@@ -155,7 +155,7 @@ class DynamicRunnerTest(unittest.TestCase):
             with self.subTest(preset=name):
                 args = runner.parse_args(['--preset', name])
                 self.assertEqual(args.resolved, model.resolve(json.loads(args.request)))
-                self.assertEqual(args.planned_work['expected_cases'], 6)
+                self.assertEqual(args.planned_work['expected_cases'], 15 if name == 'day-planners' else 6)
                 self.assertGreater(args.planned_work['planning_rounds']['Drain'], 50)
                 self.assertEqual(args.planned_work['planning_rounds']['None'], 0)
         off, idle = (model.resolve(runner.preset_config(name)) for name in ('day-hosts-off', 'day-hosts-idle'))

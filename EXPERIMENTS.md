@@ -111,7 +111,8 @@ In all other profiles the VMs start together and never move. The `dynamic` profi
 **VMs come and go. How much energy does moving running VMs save, and what does it cost in delay?**
 
 VMs arrive over time, run a fixed amount of work and leave. A simple rule places each new VM. A *re-planner* may then
-move running VMs at fixed intervals: `None` never moves anything, and `Drain` tries to empty the least used hosts.
+move running VMs at fixed intervals: `None` never moves anything, `Drain` tries to empty the least used hosts, and `HO`,
+`GA` and `RandomSearch` search for a good set of moves.
 All re-planners get the same VMs. [The model](docs/dynamic-model.md) explains the ideas and limits, and
 [the format](docs/dynamic-format.md) has every key, file and rule.
 
@@ -124,11 +125,12 @@ lattora run --profile dynamic --preset day-hosts-off
 | Preset | Question | Result with the shipped seed (3 replications) |
 | --- | --- | --- |
 | `day-hosts-off` | Does moving VMs save energy over a day if empty hosts switch off? | `Drain` uses 1.9 to 3.9 % less energy than `None`, with 219 moves and 93 boots instead of 22 |
+| `day-planners` | Does a search find better moves than the simple rule? | Not in total: over the same three days `Drain` saves 2.8 %, `RandomSearch` 2.5 %, `GA` 1.8 % and `HO` 1.6 % |
 | `day-hosts-idle` | And if empty hosts stay on? | No difference: with equal hosts there is nothing to save, so `Drain` plans no move |
 | `slow-moves` | Can moving cost more than it saves? | Yes: with short VMs and a slow link, `Drain` uses 3.2 to 6.1 % more energy |
 
-Both day presets have the same 12 servers and the same 160 VMs per replication. Each preset takes a few seconds,
-plus the build in a source checkout. Add `--dry-run` to see the cases, VMs, hosts and planning rounds without running.
+The three day presets have the same 12 servers and the same 160 VMs per replication. Each preset takes a few seconds
+(`day-planners` about half a minute), plus the build in a source checkout. Add `--dry-run` to see the cases, VMs, hosts and planning rounds without running.
 
 ### Use your own VMs
 
@@ -210,6 +212,23 @@ format as your own file. A value that is in a list twice is drawn twice as often
 
 With 3 replications this gives a different answer each time: the same energy, 4.68 % less and 3.27 % more. One trace is
 not enough to judge a re-planner.
+
+### Compare the search planners
+
+Add the names to `replanners`, and an `optimizer` with the size of each search:
+
+```json
+"replanners": ["None", "Drain", "HO", "GA", "RandomSearch"],
+"optimizer": {"population": 30, "iterations": 40},
+```
+
+Every planning round is a new search with `population + 3 * population * iterations` evaluations, here 3630. All three
+searches get the same number. They see only the VMs that run now, not later arrivals, so the best plan for one round can
+still be a bad plan for the day. More evaluations therefore do not always save more energy.
+
+The checker repeats the searches of small runs. In larger runs it repeats some rounds and checks for the others that every
+move was allowed and that the plan was better than moving nothing. The result line gives both counts. To repeat every
+round, run `python3 scripts/dynamic_validator.py --replay` on the run directory under `production/artifacts/`.
 
 ### Read the result
 

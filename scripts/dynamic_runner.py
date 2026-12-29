@@ -43,7 +43,9 @@ SLOW_MOVES = {**DAY, 'name': 'slow-moves', 'horizon_ms': 21600000, 'replan_every
               'hosts': [{**SERVER, **BOOT, 'migration_mib_per_s': 50}],
               'generate': {**DAY['generate'], 'vms': 180, 'gap_ms': {'min': 10000, 'max': 200000},
                            'run_ms': {'min': 300000, 'max': 1800000}, 'ram_mib': [32768, 65536]}}
-PRESETS = {'day-hosts-off': DAY, 'day-hosts-idle': {**DAY, 'unused_hosts': 'idle', 'hosts': [SERVER]},
+# The same day and VMs again, with every re-planner.
+PLANNERS = {**DAY, 'replanners': ['None', 'Drain', 'HO', 'GA', 'RandomSearch'], 'optimizer': {'population': 30, 'iterations': 40}}
+PRESETS = {'day-hosts-off': DAY, 'day-planners': PLANNERS, 'day-hosts-idle': {**DAY, 'unused_hosts': 'idle', 'hosts': [SERVER]},
            'slow-moves': SLOW_MOVES}
 
 

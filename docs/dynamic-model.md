@@ -1,8 +1,9 @@
 # Dynamic workloads: the model
 
-Status: **approved on 29 December 2026 for issue #13.** Steps 1 to 3 of the [plan](#12-implementation-plan) work:
-arrivals, energy, waiting, moves and `Drain`. Re-planning by `HO`, `GA` and `RandomSearch`, `lattora run` and reports are
-not implemented yet. [The format document](dynamic-format.md) has the exact rules and files, and how to run it.
+Status: **approved on 29 December 2026 for issue #13.** Steps 1 to 4 of the [plan](#12-implementation-plan) work:
+arrivals, energy, waiting, moves and all five re-planners. `lattora run --profile dynamic` runs them; reports are not
+implemented yet. [The user guide](../EXPERIMENTS.md#dynamic-workloads) shows how to use it, and
+[the format document](dynamic-format.md) has the exact rules and files.
 [Section 13](#13-decisions) lists the five decisions.
 
 ## 1. What it is for
