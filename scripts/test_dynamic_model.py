@@ -280,7 +280,7 @@ def searching(*names, count=2, optimizer=None, horizon_ms=25000, **changes):
 
 
 class SearchRoundTest(unittest.TestCase):
-    """HO, GA and RandomSearch as planners."""
+    """The searches as planners."""
 
     def first_round(self, document, *rows):
         """The first round in which a search may run."""
@@ -403,6 +403,229 @@ class SearchRoundTest(unittest.TestCase):
             self.assertEqual([seed(7, 'dynamic', 'case', replication, 'optimizer', f'{name}:{number}') for number in (1, 2, 3)], seeds)
 
 
+class RuleStartTest(unittest.TestCase):
+    """RuleStartHO: the start from Drain's plan of the same round, and no repeated requests."""
+
+    # At 10 s host 0 runs VM 1 (1 core), host 1 is off again, and hosts 2 and 3 run 3 of their 4 cores.
+    ONE_TO_EMPTY = ((0, 5000, 3, 10), (0, 90000, 1, 10), (0, 5000, 4, 10), (0, 90000, 3, 10), (0, 90000, 3, 10))
+    SMALL = {'population': 2, 'iterations': 1}
+
+    def follow(self, document, *rows, name='RuleStartHO', choose=None):
+        """The result, and per search its evaluations as (branches so far, stage, member, candidate, accepted) and branches."""
+        searches, original = [], search_replay.run
+
+        def noted(algorithm, population, iterations, size, draws, placements, sink, **options):
+            evaluations, branches = [], []
+            searches.append((evaluations, branches))
+            return original(algorithm, population, iterations, size, draws, placements,
+                            lambda _, iteration, stage, member, dominant, candidate, finite, accepted: evaluations.append(
+                                (len(branches), stage, member, candidate, accepted)), branches.append, **options)
+        with patch.object(search_replay, 'run', noted):
+            if choose is None:
+                return run(document, *rows, replanner=name), searches
+            simulation = model.Simulation
+            with patch.object(model, 'Simulation', lambda *args: simulation(*args, choose=choose)):
+                return run(document, *rows, replanner=name), searches
+
+    @staticmethod
+    def moves(plan):
+        return [(vm.id, target.id) for vm, target in plan]
+
+    @staticmethod
+    def draws(name, number, size, count):
+        random = search_replay.SearchRandom(seed(7, 'dynamic', 'case', 0, 'optimizer', f'{name}:{number}'))
+        return [[random.uniform() for _ in range(size)] for _ in range(count)]
+
+    def test_the_first_member_is_the_plan_of_drain(self):
+        # The hosts that are on are 0, 2 and 3, so host 2 is at position 1. A cheaper host 3, at position 2, is chosen instead.
+        for watts, target, gene, score in ((200, 2, 0.5 + 1.5 / 6, 3750000), (150, 3, 0.5 + 2.5 / 6, 3250000)):
+            document = searching('RuleStartHO', count=3, optimizer=self.SMALL, horizon_ms=15000)
+            document['hosts'].append({**document['hosts'][0], 'count': 1, 'max_w': watts})
+            result, [(evaluations, _)] = self.follow(document, *self.ONE_TO_EMPTY)
+            first, second = (row[3] for row in evaluations[:2])
+            with self.subTest(watts=watts):
+                self.assertEqual(([gene, 0.25, 0.25], [(1, target)], float(score)), (first.genes, self.moves(first.plan), first.objective))
+                # It draws no numbers: the second member has the first draws of the seed.
+                self.assertEqual(self.draws('RuleStartHO', 1, 3, 1), [second.genes])
+                self.assertEqual([('INITIAL', 0), ('INITIAL', 1)], [row[1:3] for row in evaluations[:2]])
+                self.assertEqual((8, 9), (len(evaluations), result.rounds[0].evaluations))
+                self.assertEqual((1, score), (result.rounds[0].moves_planned, result.rounds[0].score_plan_mj))
+
+    def test_without_a_plan_of_drain_the_first_member_is_random(self):
+        # Neither VM fits on the other host; in the second case moving is too dear.
+        for rows, price in ((((0, 90000, 3, 10), (0, 90000, 3, 10)), 0),
+                            (((0, 5000, 3, 10), (0, 90000, 1, 1024), (0, 90000, 2, 10)), 1000000)):
+            document = searching('RuleStartHO', optimizer=self.SMALL, horizon_ms=15000, move_price_j_per_gib=price)
+            self.assertEqual(0, run(document, *rows, replanner='Drain').rounds[0].moves_planned)
+            result, [(evaluations, _)] = self.follow(document, *rows)
+            self.assertEqual(self.draws('RuleStartHO', 1, 2, 2), [row[3].genes for row in evaluations[:2]])
+            self.assertEqual((8, 9), (len(evaluations), result.rounds[0].evaluations))
+
+    # At 10 s: VM 1 (2 cores) on host 0, VM 2 (1 core) on host 1, VM 4 (2 cores) on host 2, VM 6 (3 cores) on the big, cheap host 3.
+    ALL_TO_THE_BIG_HOST = ((0, 5000, 2, 10), (0, 90000, 2, 10), (0, 90000, 1, 10), (0, 5000, 3, 10), (0, 90000, 2, 10), (0, 5000, 2, 10),
+                           (0, 90000, 3, 10))
+
+    def big_host(self, name='RuleStartHO', **changes):
+        document = searching(name, count=3, optimizer=self.SMALL, horizon_ms=15000, **changes)
+        document['hosts'].append({**document['hosts'][0], 'count': 1, 'pes': 8, 'max_w': 150})
+        return document
+
+    def test_a_start_that_is_already_the_best_plan_stays(self):
+        drain = run(self.big_host(), *self.ALL_TO_THE_BIG_HOST, replanner='Drain')
+        # The emptiest host goes first. One full host at 150 W for 10 s is the least that is possible.
+        self.assertEqual([(2, 3), (1, 3), (4, 3)], [(move.vm_id, move.target) for move in sorted(drain.moves, key=lambda move: move.plan_order)])
+        self.assertEqual((4, 1500000), (drain.rounds[0].evaluations, drain.rounds[0].score_plan_mj))
+        result, [(evaluations, _)] = self.follow(self.big_host(), *self.ALL_TO_THE_BIG_HOST)
+        self.assertEqual([(1, 3), (2, 3), (4, 3)], [(move.vm_id, move.target) for move in sorted(result.moves, key=lambda move: move.plan_order)])
+        self.assertEqual((9, 1500000), (result.rounds[0].evaluations, result.rounds[0].score_plan_mj))
+        self.assertFalse(any(accepted for _, stage, member, _, accepted in evaluations if stage != 'INITIAL' and member == 0))
+
+    def test_the_start_keeps_to_the_limit_of_moves(self):
+        for limit, moves in ((1, [(2, 3)]), (2, [(1, 3), (2, 3)]), (3, [(1, 3), (2, 3), (4, 3)])):
+            _, [(evaluations, _)] = self.follow(self.big_host(max_moves_per_round=limit), *self.ALL_TO_THE_BIG_HOST)
+            self.assertEqual(moves, self.moves(evaluations[0][3].plan))
+            self.assertEqual([0.5 + 3.5 / 8 if (vm, 3) in moves else 0.25 for vm in (1, 2, 4, 6)], evaluations[0][3].genes)
+
+    def test_booting_and_moving_vms_take_no_part(self):
+        document = searching('RuleStartHO', count=1, optimizer=self.SMALL)
+        host = document['hosts'][0]
+        # Only VM 7 has little enough RAM for host 1, which boots for it from 12 s to 27 s.
+        document['hosts'] = [host, {**host, 'ram_mib': 100, 'boot_ms': 15000}, {**host, 'count': 2}]
+        rows = ((0, 90000, 1, 4096), (0, 90000, 1, 200), (0, 5000, 2, 200), (0, 90000, 2, 200), (0, 5000, 2, 200), (0, 90000, 2, 200),
+                (0, 15000, 2, 200), (12000, 90000, 4, 10))
+        states = []
+
+        def choose(search_round):
+            """Round 1 moves VM 0 to host 2, which takes from 10 s to 42 s."""
+            if search_round.number == 1:
+                return [(search_round.vms[0], search_round.targets[1])]
+            case = search_round.case
+
+            def state():
+                return ([(host.state, host.free, set(host.vms), host.move, host.rate, host.since) for host in case.hosts],
+                        [(vm.state, vm.host, vm.move, vm.remaining, vm.since) for vm in case.vms],
+                        list(case.planned), dict(case.active), case.evaluations, case.round, set(case.freed))
+            before = state()
+            plan = search_round.search(ranges=False)
+            self.assertEqual(before, state())
+            states.append(([host.id for host in search_round.targets], [vm.id for vm in search_round.vms]))
+            return plan
+        result, [(evaluations, _)] = self.follow(document, *rows, choose=choose)
+        self.assertEqual([([0, 2, 3], [1, 3, 5])], states)
+        # Afterwards hosts 0 to 3 would have 1, 4, 3 and 2 cores in use: 650 W. Drain moves VM 1 to host 2: 550 W.
+        first = evaluations[0][3]
+        self.assertEqual(([0.75, 0.25, 0.25], [(1, 2)], 5500000.0), (first.genes, self.moves(first.plan), first.objective))
+        self.assertEqual((9, 6500000), (result.rounds[1].evaluations, result.rounds[1].score_stay_mj))
+        self.assertLessEqual(result.rounds[1].score_plan_mj, 5500000)
+
+    def test_no_search_without_two_hosts_and_a_vm(self):
+        result, searches = self.follow(searching('RuleStartHO'), (0, 90000, 3, 10), (0, 15000, 2, 10))
+        self.assertEqual(([41, 1], 1), ([row.evaluations for row in result.rounds], len(searches)))
+
+    class Draws:
+        """Numbers given by hand."""
+        def __init__(self, *numbers):
+            self.numbers = list(numbers)
+
+        def uniform(self):
+            return self.numbers.pop(0)
+
+        def integer(self, limit):
+            number = self.numbers.pop(0)
+            assert number < limit
+            return number
+
+    def test_repeated_requests_are_redrawn(self):
+        # VM 0 (3 cores) on host 0 and VM 1 (2 cores) on host 1; neither fits on the other host.
+        checked = []
+
+        def choose(search_round):
+            def evaluated(genes, member, *numbers):
+                """The genes scored for these ones when the only member was made from `member`."""
+                draws, branches = self.Draws(*numbers), []
+                search = search_replay.Search('RuleStartHO', 2, 1, 2, draws, search_round, lambda *row: None, branches.append, True)
+                search.members = [search_replay.Candidate(member, member, member, [], None, 0, search.wanted(member, member))]
+                candidate = search.evaluate(genes, 1, 'ESCAPE', 0)
+                self.assertEqual([], draws.numbers)
+                self.assertEqual(search.wanted(candidate.genes, candidate.genes), candidate.wanted)
+                self.assertEqual([], candidate.plan)
+                return candidate.genes, len(branches)
+            stay, first, second = 0.25, 0.6, 0.9       # what a gene asks for: nothing, host 0, host 1
+            for genes, member, numbers, expected in [
+                    ([stay, stay], [0.1, 0.4], (1, second), ([stay, second], 1)),
+                    # The same impossible request is a repeat; another request that also ends in no move is not.
+                    ([second, stay], [0.8, 0.1], (0, 0.3), ([0.3, stay], 1)),
+                    ([second, stay], [stay, stay], (), ([second, stay], 0)),
+                    ([stay, first], [stay, stay], (), ([stay, first], 0)),
+                    # So is staying on the own host by name.
+                    ([first, stay], [stay, stay], (), ([first, stay], 0)), ([first, stay], [0.7, stay], (0, 0.0), ([0.0, stay], 1)),
+                    # Limited to 0..1 first; exactly 0.5 asks for host 0 and 0.75 for host 1.
+                    ([7.0, -3.0], [0.75, 0.0], (1, 0.5), ([1.0, 0.5], 1)), ([0.5, stay], [math.nextafter(0.75, 0), stay], (0, 1.0), ([1.0, stay], 1)),
+                    # A redrawn gene may ask for the same again: three attempts, then the repeat is scored.
+                    ([stay, stay], [stay, stay], (0, 0.3, 0, 0.6), ([0.6, stay], 2)),
+                    ([stay, stay], [stay, stay], (0, 0.3, 1, 0.2, 0, 0.6), ([0.6, 0.2], 3)),
+                    ([stay, stay], [stay, stay], (0, 0.3, 1, 0.2, 0, 0.1), ([0.1, 0.2], 3))]:
+                with self.subTest(genes=genes, member=member):
+                    self.assertEqual(expected, evaluated(genes[:], member, *numbers))
+            checked.append(True)
+            return []
+        self.follow(searching('RuleStartHO', horizon_ms=15000), (0, 90000, 3, 10), (0, 90000, 2, 10), choose=choose)
+        self.assertEqual([True], checked)
+
+    def test_a_request_that_a_last_bit_decides_stays_open(self):
+        def choose(search_round):
+            below = math.nextafter(0.75, 0)
+            for low, high in ((below, 0.75), (math.nextafter(0.5, 0), 0.5), (0.4, 0.8)):
+                with self.assertRaises(search_replay.Inconclusive):
+                    search_round.wanted(low, high)
+            self.assertEqual([model.STAY, 0, 1], [search_round.wanted(*ends) for ends in ((0.1, 0.4), (0.5, below), (0.75, 1.0))])
+            return []
+        self.follow(searching('RuleStartHO', horizon_ms=15000), (0, 90000, 3, 10), (0, 90000, 2, 10), choose=choose)
+
+    MANY = ((0, 90000, 1, 100), (0, 90000, 1, 900), (0, 5000, 2, 10), (0, 90000, 2, 3000), (0, 90000, 1, 500), (0, 5000, 1, 10),
+            (0, 90000, 1, 7000), (0, 90000, 2, 10))
+
+    def test_a_search_scores_a_request_of_a_current_member_again_only_after_three_redraws(self):
+        repeats = {}
+        for name in ('HO', 'RuleStartHO'):
+            document = searching(name, count=3, optimizer={'population': 6, 'iterations': 8}, horizon_ms=15000)
+            _, [(evaluations, branches)] = self.follow(document, *self.MANY, name=name)
+            members, repeats[name], before = {}, [], 0
+            for seen, stage, member, candidate, accepted in evaluations:
+                request = [None if gene < 0.5 else min(2, math.floor((gene - 0.5) * 2 * 3)) for gene in candidate.genes]
+                if stage != 'INITIAL' and request in members.values():
+                    repeats[name].append(branches[before:seen].count('repeat'))
+                before = seen
+                if accepted:
+                    members[member] = request
+            self.assertEqual(name == 'RuleStartHO', 'repeat' in branches)
+        self.assertEqual({0}, set(repeats['HO']))
+        # Half of all genes ask to stay, so three redraws of one gene each are not always enough.
+        self.assertEqual({3}, set(repeats['RuleStartHO']))
+        self.assertLess(len(repeats['RuleStartHO']), len(repeats['HO']))
+
+    def test_no_round_is_worse_than_drain(self):
+        planned = set()
+        document = searching('RuleStartHO', count=5, optimizer=self.SMALL, horizon_ms=100000, move_price_j_per_gib=300, max_moves_per_round=4)
+        document['hosts'].append({**document['hosts'][0], 'count': 2, 'pes': 6, 'max_w': 180})
+        random = JavaRandom(11)
+        rows = [(3000 * at, 4000 + random.integer(50000), 1 + random.integer(3), 1 + random.integer(2000)) for at in range(30)]
+
+        def choose(search_round):
+            _, score, _, plan = search_round.case.drain()
+            starts = search_round.rule_starts()
+            if plan:
+                self.assertEqual(sorted(self.moves(plan)), self.moves(search_round.place(starts[0], starts[0])))
+            else:
+                self.assertEqual([None], starts)
+            found = search_round.search(ranges=False)
+            self.assertLessEqual(float(search_round.exact_score(found)), float(score))
+            planned.add(len(plan))
+            return found
+        self.follow(document, *rows, choose=choose)
+        self.assertLessEqual({0, 1, 4}, planned)
+
+
 class ArrivalRuleTest(unittest.TestCase):
     def first_hosts(self, rule, hosts, *rows, boot=None):
         document = config(boot=boot, arrival_rule=rule)
@@ -512,8 +735,13 @@ class ConfigurationTest(unittest.TestCase):
         def document(optimizer={'population': 4, 'iterations': 2}, names=('None', 'GA'), **changes):
             return config(moves={'optimizer': optimizer, **changes}, replanners=list(names))
         self.assertEqual({'population': 4, 'iterations': 2}, model.resolve(document())['optimizer'])
-        self.assertEqual(['None', 'Drain', 'HO', 'GA', 'RandomSearch'],
-                         model.resolve(document(names=('RandomSearch', 'GA', 'None', 'HO', 'Drain')))['replanners'])
+        self.assertEqual(['None', 'Drain', 'HO', 'GA', 'RandomSearch', 'RuleStartHO'],
+                         model.resolve(document(names=('RuleStartHO', 'RandomSearch', 'GA', 'None', 'HO', 'Drain')))['replanners'])
+        self.assertEqual({'population': 4, 'iterations': 2}, model.resolve(document(names=('None', 'RuleStartHO')))['optimizer'])
+        for optimizer in (None, {'population': 5, 'iterations': 2}):
+            self.refused('optimizer', document(optimizer, ('None', 'RuleStartHO')))
+        for names in (('None', 'RuleStartHO', 'RuleStartHO'), ('RuleStartHO',), ('None', 'RuleStartGA'), ('None', 'RandomRepair')):
+            self.refused('replanners', document(names=names))
         self.assertNotIn('optimizer', model.resolve(document(None, ('None', 'Drain'))))
         for field, optimizer in [('', None), ('', []), ('.population', {'iterations': 2}), ('.iterations', {'population': 4}),
                                  ('.iterations', {'population': 4, 'iterations': None}), ('.population', {'population': 3, 'iterations': 2}),
@@ -535,6 +763,11 @@ class ConfigurationTest(unittest.TestCase):
         most = (2147483647 // 54 - 2) // 6
         model.resolve(document(most))
         self.refused('optimizer', document(most + 1))
+        # A third search counts as well; Drain does not.
+        three = ['None', 'HO', 'GA', 'RuleStartHO']
+        fewer = (2147483647 // 81 - 2) // 6
+        model.resolve({**document(fewer), 'replanners': three})
+        self.refused('optimizer', {**document(fewer + 1), 'replanners': three})
         # The rounds before the horizon count: 90 s give 8 of them, 90.001 s give 9.
         self.assertEqual(8, model.round_limit(model.resolve({**document(1), 'horizon_ms': 90000})))
         self.refused('optimizer', {**document(most + 1), 'horizon_ms': 90001})
