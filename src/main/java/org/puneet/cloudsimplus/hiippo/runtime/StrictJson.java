@@ -22,6 +22,8 @@ public final class StrictJson {
             text=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
         } catch(CharacterCodingException error) { throw new IllegalArgumentException("config must contain valid UTF-8"); }
+        // Gson would skip it, but the Python reader of the same documents refuses it too.
+        if(text.startsWith("\uFEFF")) throw new IllegalArgumentException("invalid JSON: remove the byte order mark at the start");
         try(var reader=new JsonReader(new StringReader(text))) {
             reader.setLenient(false);
             Object value=read(reader,"");

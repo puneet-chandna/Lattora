@@ -383,6 +383,8 @@ def load_config(path):
         text = data.decode('utf-8')
     except UnicodeDecodeError as error:
         raise ConfigError('config must contain valid UTF-8') from error
+    if text.startswith('\ufeff'):
+        raise ConfigError('invalid JSON: remove the byte order mark at the start')
     return _parse(text)
 
 
