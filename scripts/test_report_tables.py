@@ -1,0 +1,192 @@
+"""Report tables: hand-worked dynamic runs, a small static run with known values, and numbers traced to their cells."""
+import csv
+import io
+import json
+from pathlib import Path
+import re
+import tempfile
+import unittest
+
+import report_dynamic
+import report_html
+import report_markdown
+import report_static
+import report_text_dynamic
+import report_text_static
+import scenario_runner
+from report_tables import Column, Table, say
+from test_dynamic_model import HandCaseTest, config, trace
+from test_dynamic_validator import busy_config, write_run
+
+LATE = ((0, 60000, 4, 10), (20000, 30000, 4, 10), (30000, 60000, 4, 10), (35000, 30000, 4, 10))
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.run_directory = Path(folder.name) / 'run'
+
+    def dynamic(self, document, *rows):
+        write_run(self.run_directory, document, trace(*rows) if rows else None)
+        return report_dynamic.collect(self.run_directory, None, 'checked')
+
+
+class DynamicTableTest(Folder):
+    def test_waiting_rejected_and_unfinished_vms(self):
+        """Section 10 of docs/dynamic-model.md: waits 0, 40 and 60 s; slowdowns 1 and 70/30; two VMs have none."""
+        data = self.dynamic(config(horizon_ms=120000), *LATE)
+        row = data['tables']['cases'].rows[0]
+        expected = {'finished': 2, 'rejected': 1, 'unfinished': 1, 'energy_kj': 24, 'wait_vms': 3, 'wait_missing': 1,
+                    'wait_mean_s': 100 / 3, 'wait_p95_s': 58, 'slowdown_vms': 2, 'slowdown_missing': 2, 'slowdown_mean': 5 / 3,
+                    'slowdown_p95': 1 + 0.95 * 4 / 3, 'sla_low_percent': 75, 'sla_high_percent': 75, 'work_done_million_mi': 0.48}
+        for key, value in expected.items():
+            self.assertAlmostEqual(value, row[key], msg=key)
+        groups = {key[1]: value['vms'] for key, value in data['tables']['slowdowns'].index.items()}
+        self.assertEqual({'exactly 1': 1, 'above 2': 1, 'unfinished': 1, 'rejected': 1}, {key: count for key, count in groups.items() if count})
+        self.assertNotIn('comparisons', data['tables'])
+
+    def test_a_move_that_costs_energy_with_the_same_finished_vms(self):
+        data = self.dynamic(config(2, (0, 0), {}, horizon_ms=120000), *HandCaseTest.REJECTED_MOVE)
+        pair, = data['tables']['pairs'].rows
+        self.assertTrue(pair['same_vms_finished'])
+        self.assertEqual((32.74, 32.5), (pair['energy_kj'], pair['energy_none_kj']))
+        self.assertAlmostEqual(100 * 0.24 / 32.5, pair['energy_difference_percent'])
+        moves = data['tables']['moves'].index[('Drain',)]
+        self.assertEqual((2, 1, 1, 2), tuple(moves[key] for key in ('planned', 'done', 'rejected', 'gib_moved')))
+        row = data['tables']['comparisons'].index['energy_kj', 'Drain']
+        self.assertEqual(('NO_CLAIM', 'SMALL_SAMPLE'), (row['decision'], row['reason']))
+
+    def test_a_saving_with_the_same_finished_vms(self):
+        data = self.dynamic(config(2, (0, 0), {}, horizon_ms=220000), *HandCaseTest.MOVE_THAT_PAYS)
+        self.assertAlmostEqual(-100 * (58 - 45.84) / 58, data['tables']['pairs'].rows[0]['energy_difference_percent'])
+
+    def test_no_saving_without_the_same_finished_vms(self):
+        """The move delays VM 1 past this horizon: less energy, but also less work, so no percent anywhere."""
+        data = self.dynamic(config(2, (0, 0), {}, horizon_ms=201000), *HandCaseTest.MOVE_THAT_PAYS)
+        pair, = data['tables']['pairs'].rows
+        self.assertEqual((False, 2, 3), tuple(pair[key] for key in ('same_vms_finished', 'finished', 'finished_none')))
+        self.assertLess(pair['energy_kj'], pair['energy_none_kj'])
+        self.assertLess(pair['work_done_percent'], pair['work_done_none_percent'])
+        self.assertIsNone(pair['energy_difference_percent'])
+        self.assertIsNone(pair['slowdown_difference_percent'])
+        for row in data['tables']['comparisons'].rows:
+            self.assertEqual(('UNEQUAL_WORK', None), (row['reason'], row['mean_percent']))
+        self.assertIn('UNEQUAL_WORK', report_markdown.markdown(report_text_dynamic.build(data)))
+
+    def test_only_none_is_a_baseline(self):
+        write_run(self.run_directory, config(), trace((0, 1000, 1, 10)))
+        with self.assertRaisesRegex(ValueError, 'always compared with None'):
+            report_dynamic.collect(self.run_directory, 'Drain')
+
+
+class StaticTableTest(Folder):
+    SCORES = {'HO': (0.5, 0.6), 'FirstFit': (1.0, 0.8), 'BestFit': (1.0, None)}
+
+    def static(self, workloads=('a', 'b')):
+        document = {**scenario_runner.PRESETS['known-answer-tight'], 'replications': 2, 'algorithms': list(self.SCORES)}
+        resolved = scenario_runner.resolve_config(scenario_runner.request_json(document))
+        budget = scenario_runner.planned_work(resolved)['evaluation_budget']
+        for name in ('config', 'raw'):
+            (self.run_directory / name).mkdir(parents=True)
+        (self.run_directory / 'config/resolved.json').write_text(json.dumps(resolved))
+        (self.run_directory / 'run.json').write_text(json.dumps(dict(
+            run_id='r', config_name='c', config_sha256='h', source_version='v', artifact_sha256=None, git_revision='g', git_dirty=False,
+            expected_cases=6, successful_cases=5, no_placement_cases=1, feasibility=[{'kind': 'UNPROVED'}] * 2)))
+        columns = ('replication', 'algorithm', 'scenario_sha256', 'status', 'error_code', 'error_message', 'evaluations',
+                   'allocation_wall_ns', *report_static.CASE_VALUES.values())
+        cases = [(number, name, workloads[number], 'RUN_OK', '', '', budget, 2000000, value, 10 * value, 1000 * value, value)
+                 if value is not None else (number, name, workloads[number], 'NO_PLACEMENT', 'NONE', 'nothing fits', 1, 0, '', '', '', '')
+                 for number in range(2) for name, value in ((name, values[number]) for name, values in self.SCORES.items())]
+        # Nothing is feasible at first; the final score is found at evaluation 3 in replication 0 and at 5 in replication 1.
+        trace_rows = [(number, 'HO', step, '' if step < 2 else self.SCORES['HO'][number] if step >= at else 0.9)
+                      for number, at in enumerate((3, 5)) for step in range(1, budget + 1)]
+        for file, header, rows in (('cases', columns, cases),
+                                   ('evaluations', ('replication', 'algorithm', 'evaluation', 'best_objective_score'), trace_rows)):
+            with (self.run_directory / f'raw/{file}.csv').open('w', newline='') as stream:
+                csv.writer(stream, lineterminator='\n').writerows([header, *rows])
+        return report_static.collect(self.run_directory, None, 'checked')
+
+    def test_pairs_missing_cases_and_ties(self):
+        data = self.static()
+        tables = data['tables']
+        self.assertEqual('FirstFit', data['baseline'])
+        self.assertAlmostEqual(-50, tables['pairs'].index[0, 'HO']['objective_percent'])
+        self.assertAlmostEqual(-25, tables['pairs'].index[1, 'HO']['objective_percent'])
+        self.assertIsNone(tables['pairs'].index[1, 'BestFit']['objective_percent'])
+        row = tables['comparisons'].index['objective_score', 'HO']
+        self.assertAlmostEqual(-37.5, row['mean_percent'])
+        self.assertEqual('SMALL_SAMPLE', row['reason'])
+        row = tables['comparisons'].index['objective_score', 'BestFit']
+        self.assertEqual((1, 1, 'MISSING_PAIRS'), (row['pairs'], row['ties'], row['reason']))
+        self.assertEqual([(1, 'BestFit')], list(tables['failures'].index))
+        self.assertEqual((1, 1, 1.0), tuple(tables['algorithms'].index[('BestFit',)][key]
+                                            for key in ('placed', 'no_placement', 'objective_score_mean')))
+
+    def test_convergence_and_evaluations_until_best(self):
+        tables = self.static()['tables']
+        rows = {key[1]: row['mean_best_score'] for key, row in tables['convergence'].index.items()}
+        self.assertIsNone(rows[1])
+        self.assertAlmostEqual(0.9, rows[2])
+        self.assertAlmostEqual((0.5 + 0.9) / 2, rows[3])
+        self.assertAlmostEqual(0.55, rows[max(rows)])
+        self.assertEqual(4, tables['algorithms'].index[('HO',)]['evaluations_to_best_median'])
+
+    def test_the_same_workload_twice_is_one_workload(self):
+        data = self.static(workloads=('a', 'a'))
+        self.assertEqual(1, data['workloads'])
+        self.assertEqual('SAME_WORKLOAD', data['tables']['comparisons'].index['objective_score', 'HO']['reason'])
+
+    def test_an_unknown_baseline_names_the_choices(self):
+        self.static()
+        with self.assertRaisesRegex(ValueError, 'HO, FirstFit, BestFit'):
+            report_static.collect(self.run_directory, 'Other')
+
+    def test_checkpoints_keep_both_ends(self):
+        for budget in (1, 2, 30, 1230):
+            points = report_static.checkpoints(budget)
+            self.assertEqual((1, budget), (points[0], points[-1]))
+            self.assertEqual(sorted(set(points)), points)
+
+    def test_the_report_of_a_run_with_gaps(self):
+        text = report_markdown.markdown(report_text_static.build(self.static()))
+        self.assertIn('nothing fits', text)
+        self.assertIn('MISSING_PAIRS', text)
+
+
+class TraceabilityTest(Folder):
+    def test_every_fact_can_be_read_back_from_the_csv_files(self):
+        data = self.dynamic(busy_config())
+        report = report_text_dynamic.build(data)
+        evidence = report_markdown.evidence(report, 1)
+        tables = {table.file: list(csv.DictReader(io.StringIO(table.csv()))) for table in report.tables.values()}
+        checked = 0
+        for fact in evidence['facts']:
+            for number in fact['cells']:
+                matches = [row for row in tables[number['file']] if all(row[key] == str(value) for key, value in number['row'].items())]
+                self.assertEqual(1, len(matches), number)
+                self.assertEqual('' if number['value'] is None else str(number['value']), matches[0][number['column']])
+                checked += 1
+        self.assertGreaterEqual(checked, 10)
+        self.assertLessEqual(len(evidence['facts']), report_markdown.MAX_FACTS)
+
+    def test_a_statement_needs_an_existing_cell(self):
+        table = Table('t', 'T', ('a',), [Column('a', 'A'), Column('b', 'B', 1)], [{'a': 'x', 'b': 1.26}])
+        self.assertIn('1.3', say('b is {b}', b=table.at('x', 'b')).text)
+        with self.assertRaises(KeyError):
+            table.at('y', 'b')
+
+    def test_the_page_is_self_contained(self):
+        page = report_html.page(report_text_dynamic.build(self.dynamic(busy_config())))
+        self.assertIsNone(re.search(r'<script|<link|@import|url\(|\bsrc=|href="(?!#|tables/|report|evidence|manifest)', page))
+        self.assertIn('<svg', page)
+        self.assertIn('prefers-color-scheme:dark', page)
+
+    def test_a_name_from_the_run_cannot_add_markup(self):
+        data = self.dynamic(config(), (0, 1000, 1, 10))
+        data['resolved']['name'] = '<img src=x>'
+        self.assertNotIn('<img', report_html.page(report_text_dynamic.build(data)))
+
+
+if __name__ == '__main__':
+    unittest.main()
