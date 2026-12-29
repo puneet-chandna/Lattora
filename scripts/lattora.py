@@ -20,7 +20,7 @@ PROFILES = 'smoke explore research stress scenario'
 
 
 def completion(shell):
-    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name'
+    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay'
     if shell == 'bash':
         return '_lattora() { COMPREPLY=( $(compgen -W "'+words+'" -- "${COMP_WORDS[COMP_CWORD]}") ); }\ncomplete -F _lattora lattora'
     if shell == 'zsh':
@@ -54,7 +54,7 @@ def _main(arguments):
         print(__doc__+'\n\nUsage: lattora [COMMAND]\n\n'+
               '  lattora                       Open the terminal workbench\n'+
               '  lattora run --profile PROFILE  smoke | explore | research | stress | scenario\n'+
-              '  lattora validate DIRECTORY    Independently validate retained evidence\n'+
+              '  lattora validate DIRECTORY    Independently validate retained evidence (--replay for large scenarios)\n'+
               '  lattora compare DIRECTORY     Compare a scenario run with proven optimums\n'+
               '  lattora inventory             Turn your own VM and host CSV files into a scenario\n'+
               '  lattora doctor                Check runtime, memory and installation\n'+

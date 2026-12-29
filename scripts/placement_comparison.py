@@ -42,7 +42,7 @@ def _mean(values):
 def analyze(run, state_limit=placement_reference.DEFAULT_STATE_LIMIT):
     """References, cases, algorithm totals and paired outcomes of one validated run."""
     run = Path(run)
-    scenario_validator.validate(run)
+    validation = scenario_validator.validate(run)
     resolved = load(run/'config/resolved.json')
     placements, feasible, best_at = {}, {}, {}
     for row in _rows(run/'raw/placements.csv'):
@@ -112,7 +112,7 @@ def analyze(run, state_limit=placement_reference.DEFAULT_STATE_LIMIT):
                 name = 'equal' if left == right else 'a_better' if left < right else 'b_better'
             outcome[name] += 1
         pairs.append({'algorithm_a': a, 'algorithm_b': b, 'workloads': resolved['replications'], **outcome})
-    return {'resolved': resolved, 'references': references, 'cases': cases, 'algorithms': totals, 'pairs': pairs}
+    return {'resolved': resolved, 'validation': validation, 'references': references, 'cases': cases, 'algorithms': totals, 'pairs': pairs}
 
 
 def _versus(pairs, a, b):
@@ -185,6 +185,7 @@ def report(result, run_id):
     lines = [f'# Placement comparison: {resolved["name"]}', '',
              f'Run `{run_id}` · objective `{resolved["objective"]["kind"]}` · {resolved["replications"]} paired workloads '
              f'({scenario_runner.vm_count(resolved)} VMs, {sum(host["count"] for host in resolved["hosts"])} hosts) · master seed {resolved["master_seed"]}', '',
+             f'Validation: {result["validation"]}.', '',
              f'Best possible placement proven for **{proven} of {len(references)}** workloads. '
              + ('Gaps use only those.' if proven else 'No gap is reported, because no optimum is known.'), '',
              *(['Unused hosts count as powered on and idle, so emptying a host saves no idle power.', '']

@@ -35,6 +35,8 @@ class PackagedCliIT {
         if (!process.waitFor(30, TimeUnit.SECONDS)) { process.destroyForcibly().waitFor(); fail("Output validator did not terminate promptly"); }
         assertEquals(0, process.exitValue(), Files.readString(log));
         assertTrue(Files.readString(log).startsWith("VALID"), Files.readString(log));
+        // Small configured runs must be replayed on every platform, not only checked for consistency.
+        if (validator.startsWith("scenario")) assertTrue(Files.readString(log).contains("; REPLAYED: "), Files.readString(log));
         Files.delete(log);
     }
     private List<Map<String,String>> scientificRows(Path directory, String relative) throws Exception {

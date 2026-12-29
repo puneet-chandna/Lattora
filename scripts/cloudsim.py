@@ -115,6 +115,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     actions.add_argument('--profile', choices=(*shared.FROZEN_PROFILES, 'stress', 'scenario'))
     for action in ('check', 'build', 'test', 'setup'): actions.add_argument('--'+action, action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled and action in ('build','test','setup') else None)
     actions.add_argument('--validate', type=stress.output_path, metavar='DIRECTORY')
+    parser.add_argument('--replay', action='store_true', help='with --validate: replay the searches of a scenario run of any size')
     parser.add_argument('--plain', action='store_true', help='plain progress; automatic for nonterminal output')
     parser.add_argument('--dry-run', action='store_true', help='preview a profile without children or output creation')
     parser.add_argument('--heap-mib', type=shared.heap_value, default=1024)
@@ -134,6 +135,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     options.arguments = arguments
     options.action = 'profile' if options.profile else next((a for a in ('check', 'build', 'test', 'validate', 'setup') if getattr(options, a)), None)
     if arguments and options.action is None: parser.error('select an action: --profile, --check, --build, --test or --validate')
+    if options.replay and options.action != 'validate': parser.error('--replay requires --validate')
     if options.action != 'profile':
         incompatible = {'--config', '--skip-build', '--force-build', '--workers', '--dry-run', *('--'+field.replace('_', '-') for field in STRESS_FLAGS)}
         if options.action == 'validate': incompatible.add('--heap-mib')
@@ -310,7 +312,7 @@ def _maintenance(options, dashboard, on_complete, invocation):
             try: from run_validation import validate_existing
             except ImportError as error: raise ValueError('Standalone validation backend is not yet available') from error
             metadata['status'] = 'validation'; shared.save_metadata(outer, metadata)
-            result = validate_existing(options.validate, control, outer)
+            result = validate_existing(options.validate, control, outer, options.replay)
             metadata['validation_result'] = result
             metadata.update(status='complete', validation='PASS'); code = 0
             control.render('complete', {'detail': f'VALIDATED: {options.validate}; logs: {outer}',

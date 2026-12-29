@@ -634,4 +634,56 @@ document, the effective map, each replication's specification and hash, the feas
 classes, placements, the constructive rules, objective version/weights, every predicted component and normalization,
 the observed energy/SLA/horizon/counters, scalar trace order and the eligible-best chain,
 and compares them with the recorded bytes and hashes. It prints
-`VALID static_scenario scenario_schema_version=3` or `INVALID: ...`.
+`VALID static_scenario scenario_schema_version=3; ` followed by the replay status below, or
+`INVALID: ...`.
+
+### Replaying the searches
+
+A trace alone cannot prove that a search produced it: a losing candidate could be altered
+consistently and rehashed. Validation therefore also runs every `HO`, `GA`, `RandomSearch`,
+`RandomRepair` and `RuleStartHO` search again in Python, from the recorded `optimizer_seed` and the
+regenerated inputs. Every trace row and the final placement, or the lack of one, must match
+exactly, with no tolerance. The replay is `scripts/search_replay.py`; it uses no engine code
+or Java.
+
+The first output line says what happened:
+
+| Status | Meaning |
+| --- | --- |
+| `REPLAYED` | every search was repeated and matches exactly |
+| `CHECKED, NOT REPLAYED` | the run is above the size limit; only the consistency checks ran |
+| `CHECKED, NOT FULLY REPLAYED` | some searches could not be decided; the line names them, and all others match |
+| `CHECKED` | the run contains no search |
+
+`lattora validate`, `lattora run` and `lattora compare` record or show the same status. The
+recorded `evidence_limit` describes the trace alone, so it stays true for a replayed run.
+
+**Size limit.** A run is replayed by default up to 50,000,000 steps, where one step is
+roughly one host check:
+
+```text
+steps = search cases * (N + 3NT) * (VMs + 4) * (hosts + 30)
+```
+
+All presets are below the limit. The formula is an upper estimate. On a 12-thread Linux
+laptop with Python 3.14 a step took at most 0.11 microseconds, so a run at the limit takes
+about 5 seconds or less. Four searches with N30/T40 on 48 VMs and 18 hosts (36 million steps)
+took 2.3 seconds, against 0.8 seconds for the checks alone. Memory stayed at 34 MiB, because
+rows are streamed. The replay counts towards `--time-limit` in `lattora run`. To replay a
+larger run, ask for it:
+
+```sh
+lattora validate DIRECTORY --replay
+```
+
+**Floating point.** Java's random numbers, placements and scores are the same on every
+platform, so any difference in them is a real one. `HO` and `RuleStartHO` also use `Math.pow`, `Math.sin`,
+`Math.cos` and `Math.exp`, and Java lets their last bit differ between platforms. This does
+happen: among 23 million genes, 203 differed from Python's with the JDK's fast math code and
+7,062 with its portable code, always within the range described next. The replay
+therefore keeps, for each affected gene, the full range of values a conforming Java may
+hold (4 units in the last place per function, where Java allows 1). A gene only selects a
+host, so its last bit almost never matters. If the whole range gives the same host and the
+same order, the result is certain and must match. If not, the replay stops that search and
+reports it as not replayed. It never guesses in either direction. In 1.6 million
+evaluations compared with the engine this never happened; the widest range was 6e-13.

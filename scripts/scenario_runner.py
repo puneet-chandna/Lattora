@@ -74,6 +74,8 @@ EVIDENCE_LIMIT = ('Scalar traces check order, budgets and eligible-best consiste
                   'independently replay discarded candidates or guarantee detection of coherent non-best scalar tampering.')
 ALLOCATION_TIMING = ('End-to-end search including synchronous buffered scalar trace writing; '
                      'not pure CPU or directly comparable to frozen allocation timing.')
+# First words of a passed validation; the rest of that line says whether the searches were replayed.
+VALID_PREFIX = 'VALID static_scenario scenario_schema_version=3; '
 NAME_PATTERN = re.compile(CONFIG_NAME)
 NUMBER_PATTERN = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?')
 # Engine field order; every JSON path and rejection message follows it.
@@ -1154,6 +1156,14 @@ def request_digest(document):
     return hashlib.sha256(_request_bytes(document)).hexdigest()
 
 
+def replay_status(log):
+    """What the validator said about replaying the searches: REPLAYED or CHECKED, with the reason."""
+    first = Path(log).read_text(encoding='utf-8').partition('\n')[0]
+    if not first.startswith(VALID_PREFIX):
+        raise ValueError(f'Validation did not report its replay status; see {log}')
+    return first.removeprefix(VALID_PREFIX)
+
+
 def _child_failure(parent, code, block):
     error_code, message = 'RUN_ERROR', 'unknown failure'
     try:
@@ -1286,6 +1296,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         if shared.sha256(retained) != digest:
             raise ValueError('Retained JAR changed during validation')
         record['validation'] = 'PASS'
+        record['replay'] = replay_status(block/'validation.log')
         record['validation_wall_seconds'] = control.last_measurement['wall_seconds']
         artifact = json.loads((run/'run.json').read_text())
         record.update(artifact_revision=artifact.get('git_revision'), artifact_dirty=artifact.get('git_dirty'),
@@ -1297,7 +1308,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         unplaced = f'{artifact["no_placement_cases"]} found no placement; ' if artifact['no_placement_cases'] else ''
         control.render('complete', {'done': args.expected_cases,
                                     'detail': f'VALIDATED: {args.expected_cases} configured static scenario cases; '
-                                              f'{unplaced}retained: {outer}'}, force=True)
+                                              f'{unplaced}retained: {outer}', 'extra_lines': [record['replay']]}, force=True)
         code = 0
     except shared.Interrupted as error:
         code = 128 + error.signum
