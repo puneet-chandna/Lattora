@@ -1,12 +1,16 @@
 """Dynamic model: the four hand-worked cases, move results, ties at one instant, configurations and traces."""
 from collections import namedtuple
 import hashlib
+from itertools import product
 import json
+import math
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import dynamic_model as model
+import search_replay
 from scenario_runner import ConfigError
 from statistics_validator import JavaRandom, seed
 
@@ -269,6 +273,136 @@ class SameInstantTest(unittest.TestCase):
         self.assertEqual([('UNFINISHED', 'UNDECIDED')] * 2, [(vm.status, vm.sla) for vm in waiting.vms])
 
 
+def searching(*names, count=2, optimizer=None, horizon_ms=25000, **changes):
+    """Hosts that boot at once and switch off when empty, planned every 10 s by these searches."""
+    settings = {'replan_every_ms': 10000, 'replanners': ['None', *names], 'optimizer': optimizer or {'population': 4, 'iterations': 3}}
+    return config(count, (0, 0), {**settings, **changes}, horizon_ms=horizon_ms)
+
+
+class SearchRoundTest(unittest.TestCase):
+    """HO, GA and RandomSearch as planners."""
+
+    def first_round(self, document, *rows):
+        """The first round in which a search may run."""
+        found = []
+        resolved = model.resolve(document)
+        model.Simulation(resolved, model.parse_trace(trace(*rows), resolved), resolved['replanners'][-1],
+                         choose=lambda search_round: found.append(self.copy(search_round)) or []).run()
+        return found[0]
+
+    @staticmethod
+    def copy(search_round):
+        """Hosts and VMs go on changing after the round, so freeze what a plan depends on."""
+        Frozen = namedtuple('Frozen', 'id free host type total mips demand request')
+        hosts = {host.id: Frozen(host.id, host.free, None, host.type, host.total, None, None, None) for host in search_round.case.hosts}
+        search_round.targets = [hosts[host.id] for host in search_round.targets]
+        search_round.vms = [Frozen(vm.id, None, hosts[vm.host.id], None, None, vm.mips, vm.demand, vm.request) for vm in search_round.vms]
+        return search_round
+
+    def test_evaluations_with_and_without_a_search(self):
+        for name in model.SEARCHES:
+            with self.subTest(name=name):
+                # Two hosts are on at 10 s; at 20 s only VM 0 is left and its host is the only one.
+                result = run(searching(name), (0, 90000, 3, 10), (0, 15000, 2, 10))
+                self.assertEqual([1 + 4 + 3 * 4 * 3, 1], [row.evaluations for row in result.rounds])
+                self.assertEqual(42, result.case.evaluations)
+                # No VM is left at all.
+                self.assertEqual([1, 1], [row.evaluations for row in run(searching(name), (0, 5000, 1, 10)).rounds])
+                # VM 2 moves from 10 s to 42 s to the cheap host 0: at 20 s both hosts are on, but no other VM runs.
+                document = searching(name, count=1, optimizer={'population': 20, 'iterations': 5})
+                document['hosts'].insert(0, dict(document['hosts'][0], idle_w=50, max_w=60))
+                moving = run(document, (0, 15000, 3, 10), (0, 5000, 1, 10), (0, 90000, 1, 4096))
+                self.assertEqual([(1, 2, 0, 10000)], [(move.round, move.vm_id, move.target, move.start_ms) for move in moving.moves])
+                self.assertEqual([321, 1], [row.evaluations for row in moving.rounds])
+                for row in (*result.rounds, *moving.rounds):
+                    self.assertEqual(row.moves_planned == 0, row.score_plan_mj == row.score_stay_mj)
+
+    def test_genes_become_moves(self):
+        # VMs 0 to 2 on host 0, VM 3 on host 1, VM 4 on host 2, where only one core is free.
+        rows = ((0, 90000, 1, 10), (0, 90000, 1, 10), (0, 90000, 2, 10), (0, 90000, 1, 10), (0, 90000, 3, 10))
+        rows = (*rows[:3], (0, 90000, 2, 10), *rows[4:])
+        search_round = self.first_round(searching('GA', count=3), *rows)
+        self.assertEqual([0, 0, 0, 1, 2], [vm.host.id for vm in search_round.vms])
+        below, above = math.nextafter(0.5, 0), math.nextafter(1.0, 0)
+
+        def moves(*genes, limit=1000):
+            search_round.case.max_moves = limit
+            return [(vm.id, target.id) for vm, target in search_round.place(genes, genes)]
+        for genes, expected in [
+                ((0.0, below, 0.3, 0.1, 0.49), []), ((0.5, 0.5, 0.6, 0, 0), []),     # host 0 is their own
+                ((0.7, 0, 0, 0.5, 0), [(0, 1)]),            # VM 3 does not fit on host 0, although VM 0 leaves it
+                ((0.7, 0.7, 0.7, 0, 0), [(0, 1), (1, 1)]),  # planned moves fill the target
+                ((2 / 3, 0.67, 0, 0, 0), [(1, 1)]),         # (2/3 - 0.5) * 2 * 3 is just below 1 in floating point
+                ((above, 1.0, 1.0, 0, 0), [(0, 2)]),
+                ((0, 0, 0.7, 0.9, 0.7), [(2, 1)])]:
+            with self.subTest(genes=genes):
+                self.assertEqual(expected, moves(*genes))
+        self.assertEqual([(0, 1)], moves(0.7, 0.7, 0, 0, 0, limit=1))
+
+    def test_an_open_gene_matters_only_if_the_vm_could_move(self):
+        search_round = self.first_round(searching('HO'), (0, 90000, 3, 10), (0, 90000, 2, 10))
+        below, above = math.nextafter(0.75, 0), math.nextafter(0.75, 1)
+        for low, high in (((below, 0), (above, 0)), ((0, below), (0, above))):
+            # VM 0 does not fit on host 1 and stays either way; VM 1 stays on host 1 or does not fit on host 0.
+            self.assertEqual([], search_round.place(low, high))
+        search_round = self.first_round(searching('HO'), (0, 90000, 2, 10), (0, 5000, 2, 10), (0, 90000, 2, 10))
+        for low, high in (((below, 0), (above, 0)), ((0, 0.4), (0, 0.5)), ((0.4, 0), (0.8, 0))):
+            with self.subTest(low=low), self.assertRaises(search_replay.Inconclusive):
+                search_round.place(low, high)
+        search_round.case.max_moves = 1
+        self.assertEqual(1, len(search_round.place((0.8, below), (0.8, above))))
+
+    @staticmethod
+    def every_plan(search_round):
+        """All allowed plans with their scores, calculated for every host from the rules alone."""
+        case, hosts = search_round.case, search_round.case.hosts
+        for wanted in product([None, *search_round.targets], repeat=len(search_round.vms)):
+            plan = [(vm, target) for vm, target in zip(search_round.vms, wanted) if target is not None]
+            room = {target.id: list(target.free) for target in search_round.targets}
+            for vm, target in plan:
+                room[target.id][1:] = [have - need for have, need in zip(room[target.id][1:], vm.demand[1:])]
+            if (len(plan) > case.max_moves or any(vm.host is target for vm, target in plan)
+                    or min(min(free) for free in room.values()) < 0):
+                continue
+            mips = [sum(vm.mips for vm in search_round.vms if dict((mover.id, target) for mover, target in plan).get(
+                vm.id, vm.host).id == host.id) for host in hosts]
+            score = sum(host.type.idle_w * 10000 + (host.type.max_w - host.type.idle_w) * 10000 * used // host.total
+                        for host, used in zip(hosts, mips) if used)
+            yield plan, score + 1000 * case.price * sum(vm.request.ram_mib for vm, _ in plan) // 1024
+
+    def test_no_search_beats_the_best_of_all_plans_and_all_reach_it(self):
+        rows = ((0, 90000, 1, 100), (0, 90000, 1, 900), (0, 5000, 2, 10), (0, 90000, 2, 3000), (0, 90000, 1, 500), (0, 5000, 1, 10),
+                (0, 90000, 1, 7000))
+        moved = set()
+        for limit, price in ((1000, 7), (2, 7), (1000, 100000)):
+            for name in model.SEARCHES:
+                document = searching(name, count=3, optimizer={'population': 40, 'iterations': 40}, max_moves_per_round=limit,
+                                     move_price_j_per_gib=price)
+                document['hosts'][0]['pes'] = 5
+                search_round = self.first_round(document, *rows)
+                plans = list(self.every_plan(search_round))
+                for plan, score in plans:
+                    self.assertEqual(score, search_round.exact_score(plan))
+                best = min(score for _, score in plans)
+                result = run(document, *rows).rounds[0]
+                with self.subTest(name=name, limit=limit, price=price):
+                    self.assertGreater(len(plans), 20)
+                    self.assertEqual(best, result.score_plan_mj)
+                    small = {**document, 'optimizer': {'population': 2, 'iterations': 1}}
+                    self.assertGreaterEqual(run(small, *rows).rounds[0].score_plan_mj, best)
+                    moved.add((limit, price, result.moves_planned > 0))
+        self.assertEqual({(1000, 7, True), (2, 7, True), (1000, 100000, False)}, moved)
+
+    def test_every_round_has_its_own_seed(self):
+        resolved = model.resolve(searching(*model.SEARCHES, horizon_ms=35000))
+        requests = model.parse_trace(trace((0, 90000, 3, 10), (0, 90000, 2, 10)), resolved)
+        for replication, name in product((0, 4), model.SEARCHES):
+            seeds, original = [], search_replay.SearchRandom
+            with patch.object(search_replay, 'SearchRandom', lambda value: seeds.append(value) or original(value)):
+                model.Simulation(resolved, requests, name, replication=replication).run()
+            self.assertEqual([seed(7, 'dynamic', 'case', replication, 'optimizer', f'{name}:{number}') for number in (1, 2, 3)], seeds)
+
+
 class ArrivalRuleTest(unittest.TestCase):
     def first_hosts(self, rule, hosts, *rows, boot=None):
         document = config(boot=boot, arrival_rule=rule)
@@ -374,6 +508,38 @@ class ConfigurationTest(unittest.TestCase):
         self.refused('generate', config(generate=self.GENERATE))
         self.refused('trace', {key: value for key, value in config().items() if key != 'trace'})
 
+    def test_optimizer(self):
+        def document(optimizer={'population': 4, 'iterations': 2}, names=('None', 'GA'), **changes):
+            return config(moves={'optimizer': optimizer, **changes}, replanners=list(names))
+        self.assertEqual({'population': 4, 'iterations': 2}, model.resolve(document())['optimizer'])
+        self.assertEqual(['None', 'Drain', 'HO', 'GA', 'RandomSearch'],
+                         model.resolve(document(names=('RandomSearch', 'GA', 'None', 'HO', 'Drain')))['replanners'])
+        self.assertNotIn('optimizer', model.resolve(document(None, ('None', 'Drain'))))
+        for field, optimizer in [('', None), ('', []), ('.population', {'iterations': 2}), ('.iterations', {'population': 4}),
+                                 ('.iterations', {'population': 4, 'iterations': None}), ('.population', {'population': 3, 'iterations': 2}),
+                                 ('.population', {'population': 0, 'iterations': 2}), ('.iterations', {'population': 4, 'iterations': 0}),
+                                 ('.population', {'population': True, 'iterations': 2}), ('.seed', {'population': 4, 'iterations': 2, 'seed': None})]:
+            with self.subTest(optimizer=optimizer):
+                self.refused('optimizer' + field, document(optimizer))
+        for names in (('None',), ('None', 'Drain')):
+            unused = config(moves={}, optimizer={'population': 4, 'iterations': 2}, replanners=list(names))
+            self.refused('optimizer', unused if len(names) > 1 else config(optimizer={'population': 4, 'iterations': 2}))
+
+    def test_the_evaluation_limit_counts_replications_searches_and_rounds(self):
+        # 3 replications * 2 searches * 9 rounds * (2 + 6 * T) evaluations.
+        def document(iterations, **changes):
+            settings = {'replan_every_ms': 10000, 'optimizer': {'population': 2, 'iterations': iterations}, **changes}
+            generated = {**self.generated(), 'replications': 3}
+            return {**generated, **{key: value for key, value in config(moves=settings, replanners=['None', 'Drain', 'HO', 'GA']).items()
+                                    if key not in ('trace', 'replications')}}
+        most = (2147483647 // 54 - 2) // 6
+        model.resolve(document(most))
+        self.refused('optimizer', document(most + 1))
+        # The rounds before the horizon count: 90 s give 8 of them, 90.001 s give 9.
+        self.assertEqual(8, model.round_limit(model.resolve({**document(1), 'horizon_ms': 90000})))
+        self.refused('optimizer', {**document(most + 1), 'horizon_ms': 90001})
+        model.resolve({**document(most + 1), 'horizon_ms': 90000})
+
     def test_bounds_across_fields(self):
         self.refused('replan_every_ms', config(moves={'replan_every_ms': 1000}, horizon_ms=10001001))
         model.resolve(config(moves={'replan_every_ms': 1000}, horizon_ms=10001000))
@@ -475,6 +641,18 @@ class ResultFilesTest(unittest.TestCase):
         self.assertEqual(['0,Drain,1,1,1,0,1,60000,60000,76000,DONE'], text['raw/moves.csv'][1:])
         self.assertEqual('0,Drain,1,FINISHED,0,1,0,0,201600,1,0,OK', text['raw/vms.csv'][5])
         self.assertEqual((3, 4, 6), (len(text['raw/rounds.csv']) - 1, len(text['raw/hosts.csv']) - 1, len(text['raw/vms.csv']) - 1))
+
+
+class CommandTest(unittest.TestCase):
+    def test_the_command_writes_a_run_with_searches(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'config.json').write_text(json.dumps(searching(*model.SEARCHES)))
+            (folder / 'vms.csv').write_bytes(trace(*MoveTest.TWO_MOVES))
+            with patch('sys.argv', ['dynamic_model.py', str(folder / 'config.json'), str(folder / 'out')]):
+                self.assertEqual(0, model.main())
+            cases = (folder / 'out/raw/cases.csv').read_text().splitlines()
+        self.assertEqual(['None', *model.SEARCHES], [line.split(',')[1] for line in cases[1:]])
 
 
 if __name__ == '__main__':

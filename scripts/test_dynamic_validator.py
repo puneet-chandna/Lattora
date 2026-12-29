@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 import dynamic_model as model
 import dynamic_validator as validator
+import search_replay
 from test_dynamic_model import HOST, HandCaseTest, config, trace
 
 RUN_ID = 'dynamic-01234567-89ab-cdef-0123-456789abcdef'
@@ -26,6 +28,15 @@ def busy_config():
     first = dict(HOST, count=3, boot_ms=2000, boot_w=120)
     return {**document, 'generate': GENERATE,
             'hosts': [first, dict(first, count=2, pes=6, max_w=260, migration_mib_per_s=300, boot_ms=0)]}
+
+
+def search_config():
+    """One replication on eight hosts with all searches. Copying takes up to 32 s, so many moves outlive several rounds."""
+    document = busy_config()
+    document['hosts'][0]['count'], document['hosts'][1]['count'] = 5, 3
+    return {**document, 'replications': 1, 'replanners': ['None', 'HO', 'GA', 'RandomSearch'], 'move_price_j_per_gib': 0,
+            'optimizer': {'population': 4, 'iterations': 2},
+            'generate': {**GENERATE, 'run_ms': {'min': 5000, 'max': 60000}, 'ram_mib': [512, 2048, 4096]}}
 
 
 def write_run(directory, document, supplied=None):
@@ -232,6 +243,166 @@ class TamperTest(unittest.TestCase):
         self.restore()
         (self.directory / 'traces/replication-1.csv').unlink()
         self.refused('replication-1.csv')
+
+
+def undecided(search):
+    search.initial()
+    raise search_replay.Inconclusive('a last bit decides')
+
+
+class SearchRunTest(TamperTest):
+    """Runs with searches, repeated or only checked. Every test of TamperTest runs here again with all rounds only checked."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.original = Path(folder.name) / 'original'
+        write_run(cls.original, search_config())
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(validator, 'STEP_LIMIT', 0))
+
+    # These do not depend on the re-planner.
+    test_a_changed_generated_trace = test_configuration_files = test_every_manifest_field = test_progress = None
+    test_hashes_and_unlisted_files = None
+
+    def test_every_column_of_every_raw_file(self):
+        for path in model.HEADERS:
+            for column, name in enumerate(model.HEADERS[path].split(',')):
+                def edit(lines):
+                    cells = lines[-1].split(',')
+                    cells[column] = '7' if cells[column] != '7' else '8'
+                    lines[-1] = ','.join(cells)
+                with self.subTest(path=path, column=name):
+                    self.change(path, edit)
+                    self.refused(path)
+                    self.restore()
+
+    def forge(self, change):
+        """A complete, consistent run in which the first possible plan is replaced by change(search_round, plan)."""
+        search, done = model.SearchRound.search, []
+
+        def other(search_round, ranges=True):
+            plan = search(search_round, ranges)
+            changed = None if done or not plan else change(search_round, plan)
+            if changed is None:
+                return plan
+            done.append(f'0,{search_round.algorithm},{search_round.number}')
+            return changed
+        shutil.rmtree(self.directory)
+        with patch.object(model.SearchRound, 'search', other):
+            write_run(self.directory, search_config())
+        self.assertTrue(done)
+        return done[0]
+
+    def test_the_output_says_what_was_repeated(self):
+        limited = validator.validate(self.directory)
+        rounds = int(re.search('0 repeated, ([0-9]+) only checked', limited)[1])
+        self.assertGreater(rounds, 30)
+        rows = [line.split(',') for line in (self.directory / 'raw/moves.csv').read_text().splitlines()[1:]]
+        # Plans are read past the moves of later rounds.
+        self.assertTrue(any(int(row[2]) > int(later[2]) and row[1] == later[1] for row, later in zip(rows, rows[1:])))
+        self.assertRegex(limited, f'^REPEATED 1 of 4 cases .* and 3 by .* checked .{rounds} above the step limit')
+        everything = f'REPEATED 4 of 4 cases with equal rows; search rounds: {rounds} repeated, 0 only checked; traces drawn again'
+        self.assertEqual(everything, validator.validate(self.directory, replay=True))
+        with patch.object(validator, 'STEP_LIMIT', 20_000_000):
+            self.assertEqual(everything, validator.validate(self.directory))
+
+    def test_a_small_step_limit_is_spread_over_the_run(self):
+        seen, search = [], model.SearchRound.search
+
+        def noted(search_round, ranges=True):
+            seen.append((search_round.algorithm, search_round.number))
+            return search(search_round, ranges)
+        with patch.object(validator, 'STEP_LIMIT', 10000), patch.object(model.SearchRound, 'search', noted):
+            status = validator.validate(self.directory)
+        repeated, checked = map(int, re.search('([0-9]+) repeated, ([0-9]+) only checked', status).groups())
+        self.assertEqual(repeated, len(seen))
+        self.assertGreater(checked, 0)
+        self.assertEqual(set(model.SEARCHES), {name for name, _ in seen})
+
+    def test_an_open_round_is_checked_and_the_others_are_still_repeated(self):
+        with patch.dict(search_replay.SEARCHES, HO=undecided):
+            status = validator.validate(self.directory, replay=True)
+            self.assertRegex(status, '^REPEATED 3 of 4 .* [1-9][0-9]* repeated, ([0-9]+) only checked .\\1 a last bit decides.;')
+            # Neither the open rounds nor anything after them may be wrong.
+            for path, name, column in (('raw/rounds.csv', 'HO', 'score_plan_mj'), ('raw/moves.csv', 'HO', 'end_ms'),
+                                       ('raw/vms.csv', 'HO', 'remaining_percent_ms'), ('raw/moves.csv', 'GA', 'target')):
+                def edit(lines):
+                    at = max(index for index, line in enumerate(lines) if line.split(',')[1] == name)
+                    cells, position = lines[at].split(','), lines[0].split(',').index(column)
+                    cells[position] = str(int(cells[position]) + 1)
+                    lines[at] = ','.join(cells)
+                with self.subTest(path=path, name=name):
+                    self.change(path, edit)
+                    rehash(self.directory)
+                    with self.assertRaisesRegex(ValueError, f'{path}: row [0-9]+ differs .* in {column}'):
+                        validator.validate(self.directory, replay=True)
+                    self.restore()
+
+    def test_another_allowed_plan_needs_a_repeated_round(self):
+        name = self.forge(lambda search_round, plan: plan[:-1] if search_round.exact_score(plan[:-1]) < search_round.stay else None)
+        self.assertIn('0 repeated', validator.validate(self.directory))
+        for limit in (dict(replay=True), {}):
+            with patch.object(validator, 'STEP_LIMIT', 20_000_000), self.assertRaisesRegex(ValueError, f'raw/rounds.csv: row .*{name},'):
+                validator.validate(self.directory, **limit)
+
+    def test_plans_that_are_not_allowed(self):
+        def worse(search_round, plan):
+            for vm in search_round.vms:
+                for target in search_round.targets:
+                    if search_round.allowed(vm, target, {}) and search_round.exact_score([(vm, target)]) >= search_round.stay:
+                        return [(vm, target)]
+
+        def off(search_round, plan):
+            hosts = [host for host in search_round.case.hosts if host.state != model.ON]
+            return [(plan[0][0], hosts[0])] if hosts else None
+
+        def full(search_round, plan):
+            return next(([(vm, target)] for vm in search_round.vms for target in search_round.targets
+                         if target is not vm.host and not search_round.allowed(vm, target, {})), None)
+
+        def moving(search_round, plan):
+            return next(([(move.vm, plan[0][1])] for move in search_round.case.active.values()), None)
+        for message, change in [
+                ('not better than no moves', worse), ('not in VM ID order', lambda _, plan: plan[::-1] if len(plan) > 1 else None),
+                ('host that is on', off), ('without room', full), ('not of a running VM', moving),
+                ('its own host', lambda _, plan: [(plan[0][0], plan[0][0].host)])]:
+            with self.subTest(message=message):
+                name = self.forge(change)
+                self.refused(f'^raw/moves.csv: round {name}: .*{message}')
+
+    def test_a_plan_with_too_many_moves(self):
+        with patch.object(model.SearchRound, 'search', lambda search_round, ranges=True: []):
+            document = {**search_config(), 'max_moves_per_round': 1}
+            shutil.rmtree(self.directory)
+            write_run(self.directory, document)
+
+        def edit(lines):
+            at = next(index for index, line in enumerate(lines) if line.startswith('0,GA,2,'))
+            lines[at] = lines[at][:-1] + '2'
+        self.change('raw/rounds.csv', edit)
+        self.refused('^raw/rounds.csv: round 0,GA,2 plans more than 1 moves')
+
+    def test_evaluations_and_scores_of_every_round(self):
+        rows = [line.split(',') for line in (self.directory / 'raw/rounds.csv').read_text().splitlines()]
+        at = next(index for index, row in enumerate(rows) if row[1] == 'HO' and row[7] not in ('0', 'moves_planned'))
+        for column, name in ((4, 'evaluations'), (5, 'score_stay_mj'), (6, 'score_plan_mj'), (7, 'moves_planned')):
+            for replay in (False, True):
+                def edit(lines):
+                    cells = lines[at].split(',')
+                    cells[column] = str(int(cells[column]) - 1)
+                    lines[at] = ','.join(cells)
+                with self.subTest(column=name, replay=replay):
+                    self.change('raw/rounds.csv', edit)
+                    rehash(self.directory)
+                    with self.assertRaises(ValueError) as caught:
+                        validator.validate(self.directory, replay)
+                    if name != 'moves_planned':
+                        self.assertIn(name, str(caught.exception))
+                    self.restore()
 
 
 class SecondCalculationTest(unittest.TestCase):
