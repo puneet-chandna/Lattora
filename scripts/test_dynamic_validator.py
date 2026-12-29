@@ -334,6 +334,10 @@ class SearchRunTest(TamperTest):
                     search_round = SimpleNamespace(algorithm=name, vms=[None] * 30)
                     self.assertEqual(validator.Searches(resolved, {}, False).affordable(search_round), repeated)
                     self.assertTrue(validator.Searches(resolved, {}, True).affordable(search_round))
+            # With one VM there is little to average, but drawing the members to average takes just as long.
+            for name in ('HO', 'RuleStartHO'):
+                search_round = SimpleNamespace(algorithm=name, vms=[None])
+                self.assertFalse(validator.Searches(resolved, {}, False).affordable(search_round), name)
 
     def test_an_open_round_is_checked_and_the_others_are_still_repeated(self):
         with patch.dict(search_replay.SEARCHES, HO=undecided):

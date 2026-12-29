@@ -63,8 +63,11 @@ final class SearchReplanner implements Replanner {
         @Override public List<Optional<double[]>> ruleMembers() {
             var steps=new Drain(config).plan(round,hosts).steps();
             if(steps.isEmpty()) return List.of();
-            var genes=new double[vms.length]; Arrays.fill(genes,0.25); var movable=Arrays.asList(vms); var hostsOn=Arrays.asList(targets);
-            for(var step:steps) genes[movable.indexOf(step.vm())]=0.5+(hostsOn.indexOf(step.target())+0.5)/(2*targets.length);
+            var genes=new double[vms.length]; Arrays.fill(genes,0.25); var hostsOn=Arrays.asList(targets);
+            for(var step:steps) {
+                int vm=Arrays.binarySearch(vms,step.vm(),Comparator.comparingInt(state->state.vm.id()));
+                genes[vm]=0.5+(hostsOn.indexOf(step.target())+0.5)/(2*targets.length);
+            }
             return List.of(Optional.of(genes));
         }
         /** A move that is not possible becomes "stay". */

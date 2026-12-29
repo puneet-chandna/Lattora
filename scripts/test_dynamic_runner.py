@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import cloudsim
 import dynamic_model as model
 import dynamic_runner as runner
 from test_dynamic_model import config, trace
@@ -135,6 +136,25 @@ class DynamicRunnerTest(unittest.TestCase):
         (self.base/'link').mkdir()
         (self.base/'link/dynamic.json').symlink_to(path)
         self.assertIn(str(self.base/'link/traces/vms.csv'), self.refused(self.base/'link/dynamic.json', 1))
+
+    def test_a_trace_that_is_too_long_is_not_read_to_its_end(self):
+        path = self.write()
+        with (path.parent/'traces/vms.csv').open('r+b') as file:
+            file.truncate(1 << 40)          # a sparse file of 1 TiB
+        self.assertRegex(self.refused(path, 2), 'trace row [0-9]+: ')
+        longest = ','.join(['99999'] + [str(model.MAX_TIME_MS)] * 7) + '\n'
+        self.assertEqual(model.MAX_TRACE_BYTES, len(','.join(model.TRACE_FIELDS)) + 1 + model.MAX_VMS * len(longest))
+
+    def test_a_configuration_file_may_have_the_name_of_a_stress_preset(self):
+        path = self.write()
+        path.rename(path.with_name('tiny'))
+        previous = Path.cwd()
+        self.addCleanup(os.chdir, previous)
+        os.chdir(path.parent)
+        self.assertEqual(cloudsim.parse_args(['--profile', 'dynamic', '--config', 'tiny']).config, Path('tiny'))
+        with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+            cloudsim.parse_args(['--profile', 'dynamic', '--config', 'small'])
+        self.assertIn('small is a stress preset', errors.getvalue())
 
     def test_bad_configuration_or_trace_stops_before_any_output(self):
         path = self.write(rows=((0, 40000, 2, 1024), (0, 0, 1, 2048)))

@@ -350,6 +350,13 @@ class _Reader:
 
 def _number_value(literal):
     """Java-parity numbers: integers stay exact, and a literal only becomes an integer when it names that integer."""
+    if len(literal) > 1023:     # The engine's JSON reader stops there too.
+        raise ConfigError('invalid JSON: a number has more than 1023 characters')
+    mantissa, _, exponent = literal.lower().partition('e')
+    if len(exponent.lstrip('+-').lstrip('0')) > 9:      # The engine has the same limit.
+        if mantissa.strip('-0.'):
+            raise ConfigError('invalid JSON: number out of range')
+        return 0
     if re.fullmatch(r'-?[0-9]+', literal):
         return int(literal)
     value = float(literal)
@@ -395,8 +402,7 @@ def _integer(value, minimum, maximum):
         return minimum <= value <= maximum
     if isinstance(value, Decimal):
         integral = value == value.to_integral_value()
-        number = int(value) if integral else None
-        return integral and minimum <= number <= maximum
+        return integral and minimum <= value <= maximum        # int() of a huge exponent would need all memory.
     return False
 
 
