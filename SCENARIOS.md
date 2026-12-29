@@ -8,7 +8,7 @@ seeds and optimizer effort.
 
 Configured campaigns are descriptive: they measure placements, the selected objective's
 predicted components and simulated observed outcomes on the configured instance. They do
-not change, extend or re-interpret the [frozen research protocol](docs/research-protocol-v2.md);
+not change, extend or re-interpret the [frozen research profiles](EXPERIMENTS.md);
 they record their own protocol identity (`static_scenario_v3`, `scenario_schema_version=3`,
 `objective_version=1`).
 
