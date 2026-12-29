@@ -1005,10 +1005,10 @@ def parse_args(argv=None):
     return args
 
 
-def java_command(java, config_path, jar, output, workers=1, *, heap_mib=DEFAULT_HEAP_MIB):
+def java_command(java, config_path, jar, output, workers=1, *, heap_mib=DEFAULT_HEAP_MIB, profile=PHASE):
     """The engine command; the shared helper only accepts frozen profiles, so --profile is replaced."""
     command = shared.java_command(java, heap_mib, jar, output, workers=workers)
-    command[command.index('--profile') + 1] = PHASE
+    command[command.index('--profile') + 1] = profile
     command[command.index('--output-dir') + 1] = str(output)
     return command + ['--config', str(config_path)]
 
@@ -1150,31 +1150,34 @@ def completed_run(parent, digest, resolved):
     return run
 
 
-def _request_bytes(document):
+def request_bytes(document):
     return (json.dumps(document, indent=2) + '\n').encode('utf-8')
 
 
 def request_digest(document):
     """SHA-256 of the canonical request bytes the engine will receive."""
-    return hashlib.sha256(_request_bytes(document)).hexdigest()
+    return hashlib.sha256(request_bytes(document)).hexdigest()
 
 
-def replay_status(log):
+def replay_status(log, prefix=VALID_PREFIX):
     """What the validator said about replaying the searches: REPLAYED or CHECKED, with the reason."""
     first = Path(log).read_text(encoding='utf-8').partition('\n')[0]
-    if not first.startswith(VALID_PREFIX):
+    if not first.startswith(prefix):
         raise ValueError(f'Validation did not report its replay status; see {log}')
-    return first.removeprefix(VALID_PREFIX)
+    return first.removeprefix(prefix)
 
 
-def _child_failure(parent, code, block):
+def child_failure(parent, code, block):
+    """The error the engine recorded; without a run directory, the last line it printed."""
     error_code, message = 'RUN_ERROR', 'unknown failure'
     try:
+        lines = (block/'java.log').read_text(encoding='utf-8', errors='replace').split('\n')
+        message = next((line for line in reversed(lines) if line.strip()), message)[:1000]
         paths = [path for path in parent.iterdir() if path.is_dir()]
         if len(paths) == 1:
             error = json.loads((paths[0]/'run.json').read_text()).get('error') or {}
             error_code = error.get('code') or 'RUN_ERROR'
-            message = error.get('message') or 'unknown failure'
+            message = error.get('message') or message
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return ValueError(f'production child failed with exit {code}: {error_code}: {message}; retained: {block}')
@@ -1185,7 +1188,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
     args = parse_args(arguments)
     resolved = args.resolved
     request_written = args.config_path is None
-    config_sha256 = (hashlib.sha256(_request_bytes(args.request)).hexdigest() if request_written
+    config_sha256 = (hashlib.sha256(request_bytes(args.request)).hexdigest() if request_written
                      else shared.sha256(args.config_path))
     metadata = {'started_at': shared.stamp(), 'status': 'preflight', 'exit_code': None, 'profile': PHASE,
                 'arguments': arguments, 'config': args.source, 'config_sha256': config_sha256,
@@ -1234,7 +1237,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         dashboard.console = console
         request = outer/'scenario-request.json' if request_written else args.config_path.resolve()
         if request_written:
-            request.write_bytes(_request_bytes(args.request))
+            request.write_bytes(request_bytes(args.request))
         metadata.update(output_directory=str(outer), request_file=str(request))
         shared.save_metadata(outer, metadata)
         if supplied_dashboard:
@@ -1279,7 +1282,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         record.update(control.last_measurement)
         shared.save_metadata(outer, metadata)
         if code:
-            raise _child_failure(parent, code, block)
+            raise child_failure(parent, code, block)
         run = completed_run(parent, digest, resolved)
         record['run_directory'] = str(run)
         metadata['run_directory'] = str(run)

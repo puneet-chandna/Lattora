@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Dynamic workloads: presets, one run of the engine, its independent check and a short result table.
+
+The configuration and its trace are read and checked before anything starts. The engine gets the
+user's own file, so a trace path stays relative to that file; the run must then record exactly the
+bytes that were checked.
+"""
+import argparse
+from copy import deepcopy
+import csv
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+import dynamic_model as model
+import dynamic_validator as validator
+import research_runner as shared
+import scenario_runner as scenario
+
+ROOT = Path(__file__).resolve().parents[1]
+PHASE = 'dynamic'
+TIME_LIMIT_SCOPE = 'production + validation; excludes build/tests'
+SHOWN_COMPARISONS = 10
+
+SERVER = {'count': 12, 'pes': 32, 'mips_per_pe': 2500, 'ram_mib': 262144, 'bw_mbps': 25000, 'storage_mib': 8000000,
+          'idle_w': 180, 'max_w': 420, 'migration_mib_per_s': 1000}
+BOOT = {'boot_ms': 120000, 'boot_w': 250}
+# One day on 12 servers. Traces depend on the name and seed, so both variants get the same VMs.
+DAY = {'config_version': 1, 'name': 'small-datacenter-day', 'master_seed': 123456, 'replications': 3,
+       'horizon_ms': 86400000, 'unused_hosts': 'off', 'arrival_rule': 'FirstFit', 'max_wait_ms': 600000,
+       'replanners': ['None', 'Drain'], 'replan_every_ms': 900000, 'max_moves_per_round': 10,
+       'move_price_j_per_gib': 1000, 'hosts': [{**SERVER, **BOOT}],
+       'generate': {'vms': 160, 'gap_ms': {'min': 60000, 'max': 900000}, 'run_ms': {'min': 1800000, 'max': 28800000},
+                    'pes': [2, 4, 8], 'mips_per_pe': [2500], 'ram_mib': [8192, 16384, 32768], 'bw_mbps': [1000],
+                    'storage_mib': [100000]}}
+# Short VMs with much memory, a slow migration link and a planner that ignores the cost of a move.
+SLOW_MOVES = {**DAY, 'name': 'slow-moves', 'horizon_ms': 21600000, 'replan_every_ms': 300000, 'move_price_j_per_gib': 0,
+              'hosts': [{**SERVER, **BOOT, 'migration_mib_per_s': 50}],
+              'generate': {**DAY['generate'], 'vms': 180, 'gap_ms': {'min': 10000, 'max': 200000},
+                           'run_ms': {'min': 300000, 'max': 1800000}, 'ram_mib': [32768, 65536]}}
+PRESETS = {'day-hosts-off': DAY, 'day-hosts-idle': {**DAY, 'unused_hosts': 'idle', 'hosts': [SERVER]},
+           'slow-moves': SLOW_MOVES}
+
+
+def preset_config(name):
+    """A private copy of one bundled configuration."""
+    return deepcopy(PRESETS[name])
+
+
+def check_traces(resolved, folder):
+    """Read or draw every trace and check it; return the VM count and the hash of a supplied trace."""
+    if 'trace' in resolved:
+        path = Path(folder)/resolved['trace']['file']
+        try:
+            data = path.read_bytes()
+        except OSError as error:
+            raise scenario.UnreadableConfig(f'trace file is missing or unreadable: {path}') from error
+        return len(model.parse_trace(data, resolved)), hashlib.sha256(data).hexdigest()
+    for replication in range(resolved['replications']):
+        try:
+            model.parse_trace(model.generate_trace(resolved, replication), resolved)
+        except scenario.ConfigError as error:
+            raise scenario.ConfigError(f'generate, replication {replication}: {error}') from error
+    return resolved['generate']['vms'], None
+
+
+def planned_work(resolved, vms):
+    """What one run will do; VMs, hosts and rounds are those of a single case."""
+    rounds = (resolved['horizon_ms'] - 1) // resolved['replan_every_ms'] if 'replan_every_ms' in resolved else 0
+    return {'expected_cases': resolved['replications'] * len(resolved['replanners']),
+            'replications': resolved['replications'], 'replanners': resolved['replanners'], 'vms': vms,
+            'hosts': sum(host['count'] for host in resolved['hosts']), 'unused_hosts': resolved['unused_hosts'],
+            'horizon_ms': resolved['horizon_ms'],
+            'planning_rounds': {name: 0 if name == 'None' else rounds for name in resolved['replanners']}}
+
+
+def effective(resolved, config_sha256):
+    return {'profile': PHASE, 'experiment.kind': 'dynamic', 'config.name': resolved['name'],
+            'config.sha256': config_sha256, 'master.seed': str(resolved['master_seed'])}
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('--config', type=Path, help='JSON configuration file; a trace path in it is relative to its folder')
+    parser.add_argument('--preset', choices=tuple(PRESETS), help='bundled configuration')
+    parser.add_argument('--output-dir', type=scenario.output_path, default=ROOT/'results', help='parent for unique retained output directories')
+    parser.add_argument('--heap-mib', type=shared.heap_value, default=scenario.DEFAULT_HEAP_MIB, help='maximum Java heap in MiB (default: 1024, minimum: 512)')
+    parser.add_argument('--plain', action='store_true', help='plain progress lines')
+    parser.add_argument('--time-limit', type=scenario.parse_duration, default='none', help='shared deadline: positive integer seconds or s/m/h suffix, or none')
+    parser.add_argument('--skip-build', action='store_true', help='diagnostic run with the existing packaged JAR')
+    parser.add_argument('--force-build', action='store_true', help='force full build and verification')
+    args = parser.parse_args(argv)
+    if (args.config is None) == (args.preset is None):
+        parser.error('exactly one of --config or --preset is required')
+    try:
+        if args.preset is not None:
+            args.source, args.config_path = 'preset:' + args.preset, None
+            args.request = scenario.request_bytes(preset_config(args.preset))
+            args.resolved = model.resolve(preset_config(args.preset))
+        else:
+            # Not resolve(): the engine looks for the trace next to the path as given, also when that is a link.
+            args.source, args.config_path = str(args.config), args.config.absolute()
+            args.resolved = model.read_config(args.config_path)
+            args.request = args.config_path.read_bytes()
+        folder = None if args.config_path is None else args.config_path.parent
+        args.vms, args.trace_sha256 = check_traces(args.resolved, folder)
+    except (OSError, scenario.UnreadableConfig) as error:
+        print(f'IO_ERROR: {error}', file=sys.stderr)
+        raise SystemExit(1) from error
+    except scenario.ConfigError as error:
+        parser.error(str(error))
+    args.config_sha256 = hashlib.sha256(args.request).hexdigest()
+    args.planned_work = planned_work(args.resolved, args.vms)
+    return args
+
+
+def java_command(java, config_path, jar, output, *, heap_mib=scenario.DEFAULT_HEAP_MIB):
+    return scenario.java_command(java, config_path, jar, output, heap_mib=heap_mib, profile=PHASE)
+
+
+def progress(parent, plan, deadline):
+    total = plan['expected_cases']
+    remaining = None if deadline is None else max(0, deadline - time.monotonic())
+    result = {'done': None, 'total': total, 'detail': 'Progress unavailable (logs retained)',
+              'extra_lines': [f'V{plan["vms"]}/H{plan["hosts"]}/R{plan["replications"]}; deadline remaining '
+                              + ('none' if remaining is None else f'{remaining:.0f}s')],
+              'deadline_remaining': remaining, 'deadline_unlimited': deadline is None}
+    try:
+        path, = parent.glob('dynamic-*/progress.json')
+        data = json.loads(path.read_text())
+        done, active = data['completed_cases'], data['current_case']
+        if type(done) is not int or not 0 <= done <= total:
+            raise ValueError('invalid progress')
+        detail = f'{done} of {total} cases finished'
+        if active is not None:
+            detail = (f'{active["replanner"]}, replication {active["replication"]}: simulated '
+                      f'{active["time_ms"]/3600000:.1f} of {active["horizon_ms"]/3600000:.1f} h')
+        return {**result, 'done': done, 'detail': detail, 'algorithm': (active or {}).get('replanner'),
+                'replication': (active or {}).get('replication')}
+    except (OSError, ValueError, KeyError, TypeError):
+        return result
+
+
+def completed_run(parent, digest, resolved, config_sha256, trace_sha256):
+    """The path of the one finished run, which must come from this JAR and record exactly this request and trace."""
+    paths = list(parent.iterdir())
+    if len(paths) != 1 or not paths[0].is_dir() or paths[0].is_symlink():
+        raise ValueError('Expected exactly one new dynamic run')
+    run = paths[0]
+    data = json.loads((run/'run.json').read_text())
+    if (data.get('experiment_kind') != PHASE or data.get('dynamic_schema_version') != validator.SCHEMA_VERSION
+            or data.get('protocol') != validator.PROTOCOL or data.get('state') != 'COMPLETE'
+            or data.get('error') is not None or data.get('artifact_sha256') != digest):
+        raise ValueError('Dynamic run is incomplete, unsuccessful or from another engine')
+    cases = resolved['replications'] * len(resolved['replanners'])
+    if any(type(data.get(key)) is not int or data[key] != cases for key in ('expected_cases', 'completed_cases')):
+        raise ValueError('Incorrect dynamic completion counters')
+    if (data.get('config_sha256') != config_sha256 or shared.sha256(run/'config/requested.json') != config_sha256
+            or trace_sha256 is not None and shared.sha256(run/'traces/replication-0.csv') != trace_sha256):
+        raise ValueError('The run used another configuration or trace than the one that was checked. '
+                         'Do not change these files while a run starts.')
+    if not validator.same(data.get('resolved_config'), resolved):
+        raise ValueError('Recorded resolved configuration differs from the checked configuration')
+    return run
+
+
+# Results
+
+def totals(cases):
+    """One row per re-planner in recorded order: integer sums over all replications."""
+    columns = ('energy_mj', 'finished', 'rejected', 'unfinished', 'violations', 'undecided', 'moves_done', 'boots')
+    rows = {}
+    for case in cases:
+        row = rows.setdefault(case['replanner'], {'replanner': case['replanner'], 'cases': 0, **dict.fromkeys(columns, 0)})
+        row['cases'] += 1
+        for column in columns:
+            row[column] += int(case[column])
+    return list(rows.values())
+
+
+def sla_range(row):
+    """Violations, up to violations plus undecided VMs, in percent of all VMs."""
+    vms = row['finished'] + row['rejected'] + row['unfinished']
+    low, high = (f'{100 * count / vms:.1f}' for count in (row['violations'], row['violations'] + row['undecided']))
+    return f'{low} %' if low == high else f'{low} to {high} %'
+
+
+def finished_vms(path):
+    """A fingerprint of the finished VMs of every case; the file is read one row at a time."""
+    found = {}
+    with Path(path).open(newline='', encoding='utf-8') as file:
+        for row in csv.DictReader(file):
+            case = found.setdefault((row['replication'], row['replanner']), hashlib.sha256())
+            if row['status'] == 'FINISHED':
+                case.update((row['vm_id'] + ',').encode())
+    return {key: value.hexdigest() for key, value in found.items()}
+
+
+def comparisons(cases, finished):
+    """One sentence per replication and re-planner against `None`; a saving only for equal finished VMs."""
+    base = {case['replication']: case for case in cases if case['replanner'] == 'None'}
+    lines = []
+    for case in cases:
+        replication, name = case['replication'], case['replanner']
+        if name == 'None':
+            continue
+        other = base[replication]
+        start = f'Replication {replication}, {name} against None: '
+        if finished.get((replication, name)) != finished.get((replication, 'None')):
+            lines.append(start + f'the work differs (not the same VMs finished: {case["finished"]} and '
+                                 f'{other["finished"]}), so no saving is given.')
+            continue
+        difference = int(other['energy_mj']) - int(case['energy_mj'])
+        if difference == 0:
+            text = 'the same energy'
+        else:
+            share = f' ({100 * abs(difference) / int(other["energy_mj"]):.2f} %)' if int(other['energy_mj']) else ''
+            text = f'{abs(difference) / 1e6:,.2f} kJ{share} {"less" if difference > 0 else "more"} energy'
+        # VMs that are still running at the end may have got further in one of the two cases.
+        work, other_work = int(case['work_done_mips_ms']), int(other['work_done_mips_ms'])
+        share = 100 * abs(work - other_work) / max(work, other_work, 1)
+        extra = '' if work == other_work else (f', {"under 0.01" if share < 0.01 else format(share, ".2f")} % '
+                                               f'{"more" if work > other_work else "less"} work done')
+        lines.append(start + text + f' (same VMs finished{extra}).')
+    return lines
+
+
+def results(run):
+    """The short result of one validated run: totals per re-planner and the comparisons with `None`."""
+    with (run/'raw/cases.csv').open(newline='', encoding='utf-8') as file:
+        cases = list(csv.DictReader(file))
+    lines = comparisons(cases, finished_vms(run/'raw/vms.csv'))
+    if len(lines) > SHOWN_COMPARISONS:
+        lines[SHOWN_COMPARISONS:] = [f'{len(lines) - SHOWN_COMPARISONS} more comparisons are not shown; '
+                                     'raw/cases.csv and raw/vms.csv have every replication.']
+    return {'totals': totals(cases), 'comparisons': lines}
+
+
+def table(result):
+    """The result as plain text."""
+    rows = [('Re-planner', 'Energy kJ', 'Finished', 'Rejected', 'Unfinished', 'SLA violations', 'Moves done', 'Boots')]
+    for row in result['totals']:
+        rows.append((row['replanner'], f'{row["energy_mj"] / 1e6:,.2f}', *(str(row[key]) for key in ('finished', 'rejected', 'unfinished')),
+                     sla_range(row), str(row['moves_done']), str(row['boots'])))
+    widths = [max(map(len, column)) for column in zip(*rows)]
+    replications = result['totals'][0]['cases']
+    lines = ['Results' if replications == 1 else f'Results, summed over {replications} replications']
+    lines += ['  '.join([row[0].ljust(widths[0]), *(cell.rjust(width) for cell, width in zip(row[1:], widths[1:]))]) for row in rows]
+    return '\n'.join([*lines, '', *result['comparisons'],
+                      'These numbers hold for these traces, hosts and settings only.']) + '\n'
+
+
+def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int:
+    arguments = list(argv if argv is not None else sys.argv[1:])
+    args = parse_args(arguments)
+    plan = args.planned_work
+    metadata = {'started_at': shared.stamp(), 'status': 'preflight', 'exit_code': None, 'profile': PHASE,
+                'arguments': arguments, 'config': args.source, 'config_sha256': args.config_sha256,
+                'trace_sha256': args.trace_sha256, 'resolved_config': args.resolved, 'planned_work': plan,
+                'validation': 'NOT_RUN', 'tests': 'NOT_RUN', 'memory_evidence': scenario.memory_preview(),
+                'time_limit_scope': TIME_LIMIT_SCOPE, 'skip_build': args.skip_build,
+                # The engine runs dynamic cases one after another.
+                'execution': shared.execution_settings(1, args.heap_mib)}
+    if invocation is not None:
+        metadata['invocation'] = deepcopy(invocation)
+    supplied_dashboard = dashboard is not None
+    if not supplied_dashboard:
+        dashboard = shared.Dashboard(plain=args.plain, heap_mib=args.heap_mib, title='DYNAMIC', total=plan['expected_cases'])
+    control = shared.ProcessControl(dashboard, ROOT)
+    control.install()
+    outer = console = summary = None
+    code = 1
+    try:
+        args.output_dir = args.output_dir.resolve()
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        outer = Path(tempfile.mkdtemp(prefix='dynamic-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-',
+                                      dir=args.output_dir))
+        control.root = outer
+        console = (outer/'console.log').open('a')
+        dashboard.console = console
+        request = args.config_path
+        if request is None:
+            request = outer/'dynamic-request.json'
+            request.write_bytes(args.request)
+        metadata.update(output_directory=str(outer), request_file=str(request))
+        shared.save_metadata(outer, metadata)
+        java, metadata['usable_memory_bytes'] = shared.check_environment(control, args.heap_mib)
+        metadata.update(java=str(java))
+        shared.save_metadata(outer, metadata)
+        shared.capture_provenance(control, metadata, outer, root=ROOT)
+        retained, artifact_source = shared.prepare_artifact(args, metadata, control, outer, PHASE, root=ROOT)
+        digest = shared.sha256(retained)
+        limit = 'none' if args.time_limit is None else f'{args.time_limit:.0f} seconds'
+        control.render('configuration', {'detail': f'{plan["expected_cases"]} cases: {", ".join(plan["replanners"])} on '
+                                                     f'{plan["replications"]} trace(s) with {plan["vms"]} VMs and {plan["hosts"]} hosts',
+                                         'extra_lines': [f'Time limit: {limit}; heap {args.heap_mib} MiB']}, force=True)
+        metadata.update(artifact_sha256=digest, artifact_source=str(artifact_source), deadline_started_at=shared.stamp())
+        deadline = time.monotonic() + args.time_limit if args.time_limit is not None else None
+        shared.require_memory(args.heap_mib)
+        control.check(deadline)
+        block = outer/'production'
+        block.mkdir()
+        parent = block/'artifacts'
+        command = java_command(java, request, retained, parent, heap_mib=args.heap_mib)
+        record = {'phase': PHASE, 'config': str(request), 'workers': 1, 'java_command': command, 'validation': 'NOT_RUN',
+                  'directory': str(block)}
+        metadata.update(production=record, java_command=command, status='production')
+        shared.save_metadata(outer, metadata)
+        reader = lambda: progress(parent, plan, deadline)
+        code = control.run(command, block/'java.log', 'production', cwd=block, timeout=None, deadline=deadline,
+                           progress_reader=reader)
+        record.update(control.last_measurement)
+        shared.save_metadata(outer, metadata)
+        if code:
+            raise scenario.child_failure(parent, code, block)
+        recorded = (args.resolved, args.config_sha256, args.trace_sha256)
+        run = completed_run(parent, digest, *recorded)
+        record['run_directory'] = metadata['run_directory'] = str(run)
+        if shared.sha256(retained) != digest:
+            raise ValueError('Retained JAR changed after launch')
+        metadata['status'] = 'production-validation'
+        shared.save_metadata(outer, metadata)
+        shared.require_memory(512)
+        control.check(deadline)
+        code = control.run([sys.executable, '-B', str(ROOT/'scripts/dynamic_validator.py'), str(run)],
+                           block/'validation.log', 'production-validation', cwd=ROOT, timeout=None, deadline=deadline,
+                           progress_reader=lambda: {**reader(), 'detail': 'Repeating every case with the independent checker'})
+        if code:
+            raise ValueError(f'Independent production validation failed with exit {code}; see {block/"validation.log"}')
+        completed_run(parent, digest, *recorded)
+        if shared.sha256(retained) != digest:
+            raise ValueError('Retained JAR changed during validation')
+        record.update(validation='PASS', validation_wall_seconds=control.last_measurement['wall_seconds'],
+                      replay=scenario.replay_status(block/'validation.log', validator.VALID_PREFIX))
+        artifact = json.loads((run/'run.json').read_text())
+        record.update(artifact_revision=artifact.get('git_revision'), artifact_dirty=artifact.get('git_dirty'),
+                      max_heap_bytes=artifact.get('max_heap_bytes'))
+        outcome = results(run)
+        control.check(deadline)
+        metadata['results'], summary = outcome, table(outcome)
+        (outer/'summary.txt').write_text(summary, encoding='utf-8')
+        diagnostic = metadata['source_dirty'] or args.skip_build or record['artifact_dirty'] is not False \
+            or record['artifact_revision'] != metadata['source_revision']
+        metadata.update(status='complete', validation='PASS', diagnostic=diagnostic,
+                        artifact_revision=record['artifact_revision'], artifact_dirty=record['artifact_dirty'])
+        control.render('complete', {'done': plan['expected_cases'],
+                                    'detail': f'VALIDATED: {plan["expected_cases"]} dynamic cases; retained: {outer}',
+                                    'extra_lines': [record['replay']]}, force=True)
+        code = 0
+    except shared.Interrupted as error:
+        code = 128 + error.signum
+        metadata.update(status='interrupted', error=f'Interrupted by signal {error.signum}')
+    except shared.DeadlineExceeded as error:
+        code = 124
+        metadata.update(status='timeout', error=str(error))
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        code = getattr(error, 'exit_code', 0) or (code if code not in (0, 1) else 1)
+        metadata.update(status='failed', error=shared.sanitize(error))
+    finally:
+        if metadata['status'] in ('failed', 'timeout', 'interrupted'):
+            metadata['validation'] = 'NOT_RUN'
+            try:
+                control.render(metadata['status'], {'detail': metadata['error'] + f'; retained: {outer}'}, force=True)
+            except shared.PresentationError:
+                pass
+        code = shared.finish(control, metadata, code, outer, console, on_complete)
+        if outer and not supplied_dashboard:
+            try:
+                if code == 0:
+                    print('\n' + summary)
+                print(f'Retained results: {shared.sanitize(outer)}')
+            except (OSError, ValueError):
+                pass
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main())
