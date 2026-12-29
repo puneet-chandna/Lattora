@@ -3,6 +3,12 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.4.0 (2026-12-30)
+
+- `RuleStartHO` can now plan moves in dynamic runs. It is an `HO` that starts from the plan of the simple `Drain` rule, so no round is planned worse than by that rule.
+- In our tests it saved clearly more energy than plain `HO` in five of six settings, and about as much as `Drain`. [The guide](EXPERIMENTS.md#compare-the-search-planners) has the numbers.
+- The example `day-planners` compares it with the other planners.
+
 ## 2.3.0 (2026-12-30)
 
 **New: does moving running VMs pay off?**

@@ -1,7 +1,7 @@
 # Dynamic workloads: the model
 
 Status: **approved on 29 December 2026 for issue #13.** Steps 1 to 4 of the [plan](#12-implementation-plan) work:
-arrivals, energy, waiting, moves and all five re-planners. `lattora run --profile dynamic` runs them; reports are not
+arrivals, energy, waiting, moves and all six re-planners. `lattora run --profile dynamic` runs them; reports are not
 implemented yet. [The user guide](../EXPERIMENTS.md#dynamic-workloads) shows how to use it, and
 [the format document](dynamic-format.md) has the exact rules and files.
 [Section 13](#13-decisions) lists the five decisions.
@@ -325,7 +325,7 @@ The Python validator shares no code with the engine. From the configuration and 
 5. recalculates slowdown, SLA range and summaries;
 6. re-derives every `FirstFit`, `BestFit`, `Greedy` and `Drain` decision.
 
-For `HO`, `GA` and `RandomSearch` it checks the plan, its score and the budget, and repeats the
+For `HO`, `GA`, `RandomSearch` and `RuleStartHO` it checks the plan, its score and the budget, and repeats the
 search from its seed, as `scripts/search_replay.py` already does for static runs. Runs too large
 to repeat are only checked, and the report says so.
 
