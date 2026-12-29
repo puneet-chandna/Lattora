@@ -17,7 +17,7 @@ All four algorithms run in every main replication. Research additionally runs
 HO on Small with nine distinct one-at-a-time (OAT) N/T settings and ten paired
 sensitivity replications. The shared (30,40) setting is counted once. These
 settings and the **100-VM ceiling** are fixed; larger frozen scenarios, GPU, Pareto optimization and overcommit are future work.
-Arrivals and migrations have a [separate profile](docs/dynamic-format.md#9-running-and-checking), so far only in the engine JAR and not in the `lattora` command.
+VMs that arrive over time and can move have their own profile, see [dynamic workloads](#dynamic-workloads).
 
 ```sh
 lattora run --profile smoke
@@ -104,6 +104,153 @@ no run directory.
 identity, presets, feasibility classes, supported simulator models and the recorded
 request/resolution/hash layout. Configured campaigns are descriptive: they do not change
 the frozen Research protocol or its claims.
+
+## Dynamic workloads
+
+In all other profiles the VMs start together and never move. The `dynamic` profile asks another question:
+**VMs come and go. How much energy does moving running VMs save, and what does it cost in delay?**
+
+VMs arrive over time, run a fixed amount of work and leave. A simple rule places each new VM. A *re-planner* may then
+move running VMs at fixed intervals: `None` never moves anything, `Drain` tries to empty the least used hosts, and `HO`,
+`GA` and `RandomSearch` search for a good set of moves.
+All re-planners get the same VMs. [The model](docs/dynamic-model.md) explains the ideas and limits, and
+[the format](docs/dynamic-format.md) has every key, file and rule.
+
+### Start with a preset
+
+```sh
+lattora run --profile dynamic --preset day-hosts-off
+```
+
+| Preset | Question | Result with the shipped seed (3 replications) |
+| --- | --- | --- |
+| `day-hosts-off` | Does moving VMs save energy over a day if empty hosts switch off? | `Drain` uses 1.9 to 3.9 % less energy than `None`, with 219 moves and 93 boots instead of 22 |
+| `day-planners` | Does a search find better moves than the simple rule? | Not in total: over the same three days `Drain` saves 2.78 %, `RandomSearch` 2.48 %, `GA` 1.85 % and `HO` 1.56 % |
+| `day-hosts-idle` | And if empty hosts stay on? | No difference: with equal hosts there is nothing to save, so `Drain` plans no move |
+| `slow-moves` | Can moving cost more than it saves? | Yes: with short VMs and a slow link, `Drain` uses 3.2 to 6.1 % more energy |
+
+The three day presets have the same 12 servers and the same 160 VMs per replication. Each preset takes a few seconds
+(`day-planners` about half a minute), plus the build in a source checkout. Add `--dry-run` to see the cases, VMs, hosts and planning rounds without running.
+
+### Use your own VMs
+
+Make a folder with two files. `vms.csv` lists the VMs, sorted by arrival, with whole numbers only. `run_ms` is the time
+a VM needs at full speed:
+
+```csv
+vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib
+0,0,40000,3,1000,1024,100,1000
+1,0,200000,1,1000,2048,100,1000
+2,0,200000,2,1000,4096,100,1000
+```
+
+`dynamic.json` describes the hosts and rules. The trace path is relative to this file, not to where you run the command:
+
+```json
+{
+  "config_version": 1,
+  "name": "my-workload",
+  "master_seed": 1,
+  "replications": 1,
+  "horizon_ms": 220000,
+  "unused_hosts": "off",
+  "arrival_rule": "FirstFit",
+  "max_wait_ms": 60000,
+  "replanners": ["None", "Drain"],
+  "replan_every_ms": 60000,
+  "max_moves_per_round": 10,
+  "move_price_j_per_gib": 0,
+  "hosts": [
+    {"count": 2, "pes": 4, "mips_per_pe": 1000, "ram_mib": 8192, "bw_mbps": 1000, "storage_mib": 10000,
+     "idle_w": 100, "max_w": 200, "migration_mib_per_s": 128, "boot_ms": 0, "boot_w": 0}
+  ],
+  "trace": {"file": "vms.csv"}
+}
+```
+
+```sh
+lattora run --profile dynamic --config my-folder/dynamic.json
+```
+
+A wrong value or a VM that fits no host stops the command before anything runs, and the message names the row and field.
+At the end you see:
+
+```text
+Results
+Re-planner  Energy kJ  Finished  Rejected  Unfinished  SLA violations  Moves done  Boots
+None            58.00         3         0           0           0.0 %           0      2
+Drain           45.84         3         0           0           0.0 %           1      2
+
+Replication 0, Drain against None: 12.16 kJ (20.97 %) less energy (same outcome for every VM).
+These numbers hold for these traces, hosts and settings only.
+```
+
+After 60 seconds VM 0 is done, and `Drain` moves VM 1 to the other host so that host 0 can switch off.
+[Case 3 of the model](docs/dynamic-model.md#case-3-a-move-that-pays-off) works out the same energies by hand.
+
+### Let Lattora draw the VMs
+
+Replace the `trace` line with `generate`. Each value is a list to draw from, or a smallest and largest value.
+You can then also raise `replications`, and each replication gets its own VMs:
+
+```json
+"generate": {
+  "vms": 12,
+  "gap_ms": {"min": 0, "max": 18000},
+  "run_ms": {"min": 20000, "max": 120000},
+  "pes": [1, 1, 2],
+  "mips_per_pe": [1000],
+  "ram_mib": [1024, 2048],
+  "bw_mbps": [100],
+  "storage_mib": [1000]
+}
+```
+
+`gap_ms` is the time between two arrivals. The draw depends on `name` and `master_seed`, so keep both to compare two
+settings on the same VMs. All arrivals must be before `horizon_ms`. The drawn trace is kept in the run, in the same
+format as your own file. A value that is in a list twice is drawn twice as often.
+
+With 3 replications this gives a different answer each time: the same energy, 4.68 % less and 3.27 % more. One trace is
+not enough to judge a re-planner.
+
+### Compare the search planners
+
+Add the names to `replanners`, and an `optimizer` with the size of each search:
+
+```json
+"replanners": ["None", "Drain", "HO", "GA", "RandomSearch"],
+"optimizer": {"population": 30, "iterations": 40},
+```
+
+Every planning round is a new search with `population + 3 * population * iterations` evaluations, here 3630. All three
+searches get the same number. They see only the VMs that run now, not later arrivals, so the best plan for one round can
+still be a bad plan for the day. More evaluations therefore do not always save more energy.
+
+The checker repeats the searches of small runs. In larger runs it repeats some rounds and checks for the others that every
+move was allowed and that the plan was better than moving nothing. The result line gives both counts. To repeat every
+round, run `lattora validate DIRECTORY --replay`. For `day-planners` this takes about two minutes.
+
+### Read the result
+
+- **Energy** covers the whole time up to `horizon_ms`. The table sums all replications.
+- **A saving is given only if every VM ended the same way** (finished, rejected or unfinished) under both re-planners in
+  that replication. Otherwise the text says that the work differs, because refusing or not finishing work also saves energy.
+  VMs that still ran at the end may have got further in one case; the text then says how much less or more work was done.
+- **SLA violations** is a range. A VM that is still running at the end and not late yet is undecided, so the true value
+  lies between the two numbers. A VM is late if it took more than 1.10 times `run_ms` since its arrival.
+- **`unused_hosts`** has no default because it can decide the result: `off` hosts need `boot_ms` and `boot_w`, and `idle`
+  hosts stay on.
+- **`move_price_j_per_gib`** makes the planner more careful. It is never added to the measured energy. With 2000 instead
+  of 0, `Drain` no longer moves anything in `slow-moves`, and the extra energy is gone.
+
+A result holds for its traces, hosts and settings only. It does not show that one re-planner is better in general.
+
+The run directory has `summary.txt` with the table, `runner.json`, the logs, and all rows for every VM, host, planning
+round and move under `production/artifacts/`. The independent checker repeats every case after each run;
+`lattora validate DIRECTORY` does it again later. A run counts only if its status is `complete` and its validation is
+`PASS`. Cancelled, timed out and failed runs keep their files and return a non-zero exit code. Dynamic cases run one
+after another, so `--workers` is refused; `--time-limit` and `--heap-mib` work as usual. The results list of the terminal
+app shows dynamic runs, but you start them from the command line.
 
 ## Configuration and paths
 

@@ -16,14 +16,16 @@ import cloudsim_runtime
 import research_runner as shared
 import stress_runner as stress
 import scenario_runner as scenario
+import dynamic_runner as dynamic
 
 ROOT = Path(__file__).resolve().parents[1]
 FROZEN_SETTINGS = {'smoke': (10, 4, 1, 'Micro'),
                    'explore': (20, 20, 5, 'Micro,Small'),
                    'research': (30, 40, 30, 'Micro,Small,Medium')}
 STRESS_FLAGS = ('preset', *stress.FIELDS, 'seed', 'time_limit')
-# Flags the scenario profile also accepts: bundled configurations and the shared deadline.
+# Flags the scenario and dynamic profiles also accept: bundled configurations and the shared deadline.
 SCENARIO_SHARED_FLAGS = ('preset', 'time_limit')
+CONFIGURED = {'scenario': scenario, 'dynamic': dynamic}
 SPACE = ' \t\f'
 
 
@@ -112,19 +114,20 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
         epilog=('No arguments opens Lattora. Python, Java and the terminal UI are bundled; experiments work offline.' if lattora_context.get_context().bundled else 'No arguments opens Lattora. Linux or macOS (Apple Silicon), Python 3.11+ and full JDK 21 are required to run. Help and dry-run require no JDK.'))
     actions = parser.add_mutually_exclusive_group()
-    actions.add_argument('--profile', choices=(*shared.FROZEN_PROFILES, 'stress', 'scenario'))
+    actions.add_argument('--profile', choices=(*shared.FROZEN_PROFILES, 'stress', 'scenario', 'dynamic'))
     for action in ('check', 'build', 'test', 'setup'): actions.add_argument('--'+action, action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled and action in ('build','test','setup') else None)
     actions.add_argument('--validate', type=stress.output_path, metavar='DIRECTORY')
-    parser.add_argument('--replay', action='store_true', help='with --validate: replay the searches of a scenario run of any size')
+    parser.add_argument('--replay', action='store_true', help='with --validate: repeat every search of a scenario or dynamic run, whatever its size')
     parser.add_argument('--plain', action='store_true', help='plain progress; automatic for nonterminal output')
     parser.add_argument('--dry-run', action='store_true', help='preview a profile without children or output creation')
     parser.add_argument('--heap-mib', type=shared.heap_value, default=1024)
     parser.add_argument('--output-dir', type=stress.output_path, help='parent for unique retained outputs')
-    parser.add_argument('--config', type=stress.output_path, help='frozen profiles only: master.seed and log.level')
+    parser.add_argument('--config', type=stress.output_path, help='scenario and dynamic: JSON configuration; frozen profiles: properties file with master.seed and log.level')
     parser.add_argument('--skip-build', action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled else 'diagnostic profile run using the existing JAR')
     parser.add_argument('--force-build', action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled else 'force full build/tests instead of reusing a matching verified artifact')
     parser.add_argument('--workers', type=shared.worker_value, default='auto', help='independent case workers: auto or 1..32; bounded by CPU and shared heap')
-    parser.add_argument('--preset', choices=(*stress.PRESETS, *scenario.PRESETS))
+    parser.add_argument('--preset', choices=(*stress.PRESETS, *scenario.PRESETS, *dynamic.PRESETS),
+                        help='bundled settings: '+'; '.join(name+': '+', '.join(module.PRESETS) for name, module in (('stress', stress), *CONFIGURED.items())))
     for field in stress.FIELDS: parser.add_argument('--'+field, type=stress.positive)
     parser.add_argument('--seed', type=stress.seed_value)
     parser.add_argument('--time-limit', type=stress.parse_duration)
@@ -140,17 +143,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         incompatible = {'--config', '--skip-build', '--force-build', '--workers', '--dry-run', *('--'+field.replace('_', '-') for field in STRESS_FLAGS)}
         if options.action == 'validate': incompatible.add('--heap-mib')
         if set(flags) & incompatible: parser.error('profile settings require an applicable --profile action')
-    elif options.profile == 'scenario':
+    elif options.profile in CONFIGURED:
         if any('--'+field.replace('_', '-') in flags for field in STRESS_FLAGS
                if field not in SCENARIO_SHARED_FLAGS):
-            parser.error('stress settings require --profile stress; configured scenarios declare their dimensions in the configuration file')
-        if options.preset is not None and options.preset in stress.PRESETS:
-            parser.error(f'--preset {options.preset} is a stress preset; use --profile stress')
+            parser.error('stress settings require --profile stress; configured runs declare their dimensions in the configuration file')
+        if options.profile == 'dynamic' and '--workers' in flags:
+            parser.error('--workers has no effect on dynamic runs: their cases run one after another')
+        if options.preset is not None and options.preset not in CONFIGURED[options.profile].PRESETS:
+            _wrong_preset(parser, options.preset)
         if options.config is not None and options.preset is not None:
             parser.error('--config and --preset are mutually exclusive')
         if options.config is None and options.preset is None:
-            parser.error('the scenario profile requires exactly one of --config or --preset')
-        if options.config is not None and str(options.config) in stress.PRESETS:
+            parser.error(f'the {options.profile} profile requires exactly one of --config or --preset')
+        if options.config is not None and str(options.config) in stress.PRESETS and not options.config.exists():
             parser.error(f'--config {options.config} is a stress preset; use --preset with --profile stress')
     elif options.profile in shared.FROZEN_PROFILES:
         if any('--'+field.replace('_', '-') in flags for field in STRESS_FLAGS):
@@ -160,8 +165,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         try: read_frozen_config(options.config)
         except (OSError, ValueError) as error: parser.error(str(error))
     elif options.config is not None: parser.error('--config is incompatible with --profile stress')
-    elif options.preset is not None and options.preset in scenario.PRESETS:
-        parser.error(f'--preset {options.preset} is a scenario preset; use --profile scenario')
+    elif options.preset is not None and options.preset not in stress.PRESETS:
+        _wrong_preset(parser, options.preset)
     if options.skip_build and options.force_build: parser.error('--force-build and --skip-build are incompatible')
     context = lattora_context.get_context(ROOT)
     if context.bundled and (options.action in ('build','test','setup') or options.skip_build or options.force_build):
@@ -176,7 +181,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     if options.profile == 'scenario':
         # The scenario parser owns the document, resolution and validation before any output exists.
         options.scenario_options = scenario.parse_args(runner_args(options))
+    if options.profile == 'dynamic':
+        # Reads the configuration and its trace, and checks both before any output exists.
+        options.dynamic_options = dynamic.parse_args(runner_args(options))
     return options
+
+
+def _wrong_preset(parser, name):
+    owner = next(profile for profile, module in (('stress', stress), *CONFIGURED.items()) if name in module.PRESETS)
+    parser.error(f'--preset {name} is a {owner} preset; use --profile {owner}')
 
 
 def runner_args(options: argparse.Namespace) -> list[str]:
@@ -184,11 +197,11 @@ def runner_args(options: argparse.Namespace) -> list[str]:
     if options.plain or not sys.stdout.isatty(): arguments.append('--plain')
     if options.skip_build: arguments.append('--skip-build')
     if options.force_build: arguments.append('--force-build')
-    arguments += ['--workers', str(options.workers)]
+    if options.profile != 'dynamic': arguments += ['--workers', str(options.workers)]
     if options.config is not None: arguments += ['--config', str(options.config)]
-    if options.profile == 'scenario' and options.preset is not None:
+    if options.profile in CONFIGURED and options.preset is not None:
         arguments += ['--preset', options.preset]
-    if options.profile == 'scenario' and getattr(options, 'time_limit', None) is not None:
+    if options.profile in CONFIGURED and getattr(options, 'time_limit', None) is not None:
         arguments += ['--time-limit', 'none' if options.time_limit is None else str(int(options.time_limit))]
     if options.profile == 'stress':
         for field in STRESS_FLAGS:
@@ -207,6 +220,8 @@ def _effective(options):
         digest = (shared.sha256(arguments_.config_path) if arguments_.config_path is not None
                   else scenario.request_digest(arguments_.request))
         result = scenario.effective(arguments_.resolved, digest)
+    elif options.profile == 'dynamic':
+        result = dynamic.effective(options.dynamic_options.resolved, options.dynamic_options.config_sha256)
     elif options.profile == 'stress':
         result = stress.effective(options.stress_options)
     elif options.profile:
@@ -225,9 +240,9 @@ def _effective(options):
 def preview(options: argparse.Namespace) -> dict:
     if options.action != 'profile': raise ValueError('Preview requires --profile')
     effective = _effective(options)
-    execution = shared.execution_settings(options.workers, options.heap_mib)
+    execution = shared.execution_settings(1 if options.profile == 'dynamic' else options.workers, options.heap_mib)
     memory = (stress.memory_preview(options.stress_options) if options.profile == 'stress'
-              else scenario.memory_preview() if options.profile == 'scenario'
+              else scenario.memory_preview() if options.profile in CONFIGURED
               else stress.memory_preview(argparse.Namespace(preset='small', vms=100, hosts=20)))
     java = Path(os.environ['JAVA_HOME'])/'bin/java' if os.environ.get('JAVA_HOME') else Path('java')
     retained = Path('<RETAINED>')
@@ -240,6 +255,11 @@ def preview(options: argparse.Namespace) -> dict:
         effective['config'] = arguments_.source
         effective['config.sha256'] = (shared.sha256(arguments_.config_path) if arguments_.config_path is not None
                                        else scenario.request_digest(arguments_.request))
+    elif options.profile == 'dynamic':
+        plan = options.dynamic_options.planned_work
+        commands = [dynamic.java_command(java, options.dynamic_options.config_path or Path('<CONFIG>'), retained/'dynamic.jar',
+                                         retained/'production'/'artifacts', heap_mib=options.heap_mib)]
+        effective['config'] = options.dynamic_options.source
     elif options.profile == 'stress':
         plan = stress.planned_work(options.stress_options)
         blocks = [(p, 'stress_calibration', f'calibration-{p.vms}') for p in stress.calibrations(options.stress_options)]
@@ -263,10 +283,11 @@ def preview(options: argparse.Namespace) -> dict:
                          'java_shell': [shlex.join(command) for command in commands],
                          'java_scope': 'Templates: unique retained output directory is assigned at execution.'},
             'time_limit_scope': 'calibration + production + all validation; excludes build/tests' if options.profile == 'stress'
-                                else 'production + validation; excludes build/tests' if options.profile == 'scenario' else None}
+                                else 'production + validation; excludes build/tests' if options.profile in CONFIGURED else None}
     if options.profile == 'scenario':
         payload['resolved_config'] = options.scenario_options.resolved
         payload['feasibility'] = scenario.feasibilities(options.scenario_options.resolved)
+    if options.profile == 'dynamic': payload['resolved_config'] = options.dynamic_options.resolved
     return payload
 
 
@@ -277,9 +298,9 @@ def execute(options: argparse.Namespace, *, dashboard=None, on_complete=None, in
     if options.action == 'profile':
         if options.dry_run:
             print(json.dumps(preview(options), indent=2)); return 0
-        runner = scenario if options.profile == 'scenario' else stress if options.profile == 'stress' else shared
+        runner = stress if options.profile == 'stress' else CONFIGURED.get(options.profile, shared)
         keywords = {'dashboard': dashboard, 'on_complete': on_complete, 'invocation': original}
-        if options.profile not in ('stress', 'scenario'): keywords['profile'] = options.profile
+        if runner is shared: keywords['profile'] = options.profile
         return runner.main(runner_args(options), **keywords)
     return _maintenance(options, dashboard, on_complete, original)
 
@@ -360,7 +381,7 @@ def main(argv=None) -> int:
     options = parse_args(list(argv if argv is not None else sys.argv[1:]))
     if options.action is None:
         if not sys.stdin.isatty() or not sys.stdout.isatty():
-            print('ERROR: terminal stdin/stdout required; select --profile smoke|explore|research|stress, --check, --build, --test or --validate DIRECTORY.', file=sys.stderr)
+            print('ERROR: terminal stdin/stdout required; select --profile smoke|explore|research|stress|scenario|dynamic, --check, --build, --test or --validate DIRECTORY.', file=sys.stderr)
             return 2
         if not cloudsim_runtime.ensure_ui(): return 2
         try: from cloudsim_tui import run

@@ -4,8 +4,11 @@ import org.puneet.cloudsimplus.hiippo.scenario.ScenarioSpec;
 import java.io.IOException;
 import java.util.*;
 
-/** Protocol v2 pure bounded search. Draw order is checked by scripts/optimizer_oracle.py. */
-public final class Search {
+/**
+ * Protocol v2 pure bounded search. Draw order is checked by scripts/optimizer_oracle.py. The algorithms see a problem
+ * only through {@link SearchProblem}; the methods that take scenario inputs search a static placement.
+ */
+public final class Search<S> {
     /**
      * RandomSearch and RandomRepair are search controls: independent uniform candidates with no learning between them.
      * RuleStartHO is HO whose first members are the placements of the four simple rules, and whose later proposals never
@@ -56,43 +59,60 @@ public final class Search {
     }
     static StreamResult runStreaming(ScenarioSpec.Inputs inputs,Algorithm algorithm,int n,int t,Random random,
                                      Objective objective,EvaluationSink sink) throws IOException {
-        return new Search(inputs,random,budget(n,t),objective,Objects.requireNonNull(sink)).execute(algorithm,n,t);
+        int budget=budget(n,t); Objects.requireNonNull(sink);
+        // Only population-eligible accepted candidates contribute to the best values; HO predators are probes.
+        var best=new Double[2];
+        var solution=searchPlacement(inputs,algorithm,n,t,random,objective,(evaluation,iteration,phase,member,dominant,candidate,accepted)-> {
+            var score=candidate.solution==null?null:candidate.solution.score();
+            if(accepted && score!=null) {
+                if(best[0]==null || score.powerW()<best[0]) best[0]=score.powerW();
+                if(best[1]==null || score.objective()<best[1]) best[1]=score.objective();
+            }
+            sink.accept(new Evaluation(evaluation,iteration,phase,member,score!=null,score,accepted,best[0],best[1]));
+        });
+        return new StreamResult(solution,budget);
     }
-    private record Candidate(double[] genes,PlacementPlan plan,PlacementObjective.Score score,long creation) {}
-    private static double objective(Candidate candidate) {
-        return candidate.score==null?Double.POSITIVE_INFINITY:candidate.score.objective();
-    }
-    private static double power(Candidate candidate) {
-        return candidate.score==null?Double.POSITIVE_INFINITY:candidate.score.powerW();
-    }
-    private static final Comparator<Candidate> ORDER=(a,b)-> {
-        int c=Double.compare(objective(a),objective(b));
-        if(c==0) c=Double.compare(power(a),power(b));
+    /** Genes with their solution; without a feasible one it is null and both values are infinite. {@code creation} counts from 0. */
+    public record Candidate<S>(double[] genes,S solution,double objective,double power,long creation) {}
+    private static final Comparator<Candidate<?>> ORDER=(a,b)-> {
+        int c=Double.compare(a.objective,b.objective);
+        if(c==0) c=Double.compare(a.power,b.power);
         for(int j=0;c==0 && j<a.genes.length;j++) c=Double.compare(a.genes[j],b.genes[j]);
         return c!=0?c:Long.compare(a.creation,b.creation);
     };
+    /** Sees every evaluation right after it happened. */
+    private interface Observer<S> {
+        void evaluated(int evaluation,int iteration,String phase,int member,long dominant,Candidate<S> candidate,boolean accepted) throws IOException;
+    }
     // Eq14, beta=1.5: Gamma(2.5)=3*sqrt(pi)/4, Gamma(1.25) below.
     private static final double SIGMA=Math.pow((3*Math.sqrt(Math.PI)/4)*Math.sin(3*Math.PI/4)
         /(0.9064024770554771*1.5*Math.pow(2,0.25)),2.0/3);
-    private final ScenarioSpec.Inputs inputs;
+    private final SearchProblem<S> problem;
     private final Random random;
     private final int dimensions,budget;
-    private final Objective objective;
-    private final long powerNormalizer;
-    private final List<Trace> trace;
-    private final EvaluationSink sink;
+    private final Observer<S> observer;
     private static final int REPEAT_REDRAWS=3;
-    private boolean randomRepair;
     /** Current members whose requests must not be repeated; null unless the algorithm avoids repeats. */
-    private List<Candidate> members;
+    private List<Candidate<S>> members;
     private int evaluations;
-    private Double bestWatts;
-    private Double bestObjectiveScore;
-    private Search(ScenarioSpec.Inputs inputs,Random random,int budget,Objective objective,EvaluationSink sink) {
-        this.inputs=inputs; this.random=Objects.requireNonNull(random); this.budget=budget; dimensions=inputs.vms().size();
-        this.objective=Objects.requireNonNull(objective); powerNormalizer=PlacementObjective.normalizerWatts(inputs);
-        if(powerNormalizer<=0) throw new IllegalArgumentException("Predicted power normalization must be positive");
-        this.sink=sink; trace=sink==null?new ArrayList<>():null;
+    private Search(SearchProblem<S> problem,Random random,int budget,Observer<S> observer) {
+        this.problem=problem; this.random=Objects.requireNonNull(random); this.budget=budget; dimensions=problem.dimensions();
+        this.observer=observer;
+    }
+    /**
+     * Spends the whole budget and returns the best candidate, without keeping single evaluations.
+     * RandomRepair differs from RandomSearch only in the repair of a static placement.
+     */
+    public static <S> Candidate<S> best(SearchProblem<S> problem,Algorithm algorithm,int n,int t,long seed) {
+        try { return new Search<>(problem,new Random(seed),budget(n,t),null).execute(algorithm,n,t); }
+        catch(IOException impossible) { throw new AssertionError("A search without observer has no I/O",impossible); }
+    }
+    private static Optional<Solution> searchPlacement(ScenarioSpec.Inputs inputs,Algorithm algorithm,int n,int t,Random random,
+                                                      Objective objective,Observer<StaticPlacement.Placed> observer) throws IOException {
+        int budget=budget(n,t);
+        var problem=new StaticPlacement(inputs,objective,algorithm==Algorithm.RandomRepair?random:null);
+        var best=new Search<>(problem,random,budget,observer).execute(algorithm,n,t);
+        return Optional.ofNullable(best.solution).map(placed->new Solution(box(best.genes),placed.plan(),placed.score(),best.creation));
     }
     public static int budget(int n,int t) {
         if(n<2 || n%2!=0 || t<1) throw new IllegalArgumentException("Even N>=2 and T>=1 required");
@@ -109,66 +129,32 @@ public final class Search {
         return run(inputs,algorithm,n,t,random,Objective.power());
     }
     public static Result run(ScenarioSpec.Inputs inputs,Algorithm algorithm,int n,int t,Random random,Objective objective) {
-        var search=new Search(inputs,random,budget(n,t),objective,null);
-        try { return new Result(search.execute(algorithm,n,t).best(),search.trace); }
-        catch(IOException impossible) { throw new AssertionError("Detailed search has no I/O sink",impossible); }
+        var trace=new ArrayList<Trace>();
+        try {
+            var best=searchPlacement(inputs,algorithm,n,t,random,objective,(evaluation,iteration,phase,member,dominant,candidate,accepted)-> {
+                var placed=Optional.ofNullable(candidate.solution); boolean finite=Arrays.stream(candidate.genes).allMatch(Double::isFinite);
+                trace.add(new Trace(evaluation,iteration,phase,member,dominant,finite?Optional.of(box(candidate.genes)):Optional.empty(),
+                    placed.map(StaticPlacement.Placed::plan),placed.map(StaticPlacement.Placed::score),accepted));
+            });
+            return new Result(best,trace);
+        } catch(IOException impossible) { throw new AssertionError("Detailed search has no I/O sink",impossible); }
     }
-    private StreamResult execute(Algorithm algorithm,int n,int t) throws IOException {
+    private Candidate<S> execute(Algorithm algorithm,int n,int t) throws IOException {
         Objects.requireNonNull(algorithm);
-        if(algorithm==Algorithm.RandomSearch || algorithm==Algorithm.RandomRepair) return independent(algorithm);
-        var population=new ArrayList<Candidate>();
-        List<Optional<double[]>> start=algorithm==Algorithm.RuleStartHO?ruleMembers():List.of();
+        if(algorithm==Algorithm.RandomSearch || algorithm==Algorithm.RandomRepair) return independent();
+        var population=new ArrayList<Candidate<S>>();
+        List<Optional<double[]>> start=algorithm==Algorithm.RuleStartHO?problem.ruleMembers():List.of();
         for(int i=0;i<n;i++) population.add(evaluate(i<start.size() && start.get(i).isPresent()?start.get(i).get():uniform(),0,"INITIAL",i,-1,null,true));
         if(algorithm==Algorithm.RuleStartHO) members=population;
         if(algorithm==Algorithm.GA) ga(population); else ho(population,t);
-        var best=Collections.min(population,ORDER);
-        Optional<Solution> solution=best.plan==null?Optional.empty():Optional.of(new Solution(box(best.genes),best.plan,best.score,best.creation));
         if(evaluations!=budget) throw new IllegalStateException("Evaluation budget mismatch");
-        return new StreamResult(solution,evaluations);
+        return Collections.min(population,ORDER);
     }
     public static Optional<PlacementPlan> repair(ScenarioSpec.Inputs inputs,double[] genes) {
         return repair(inputs,genes,Objective.power());
     }
     public static Optional<PlacementPlan> repair(ScenarioSpec.Inputs inputs,double[] genes,Objective objective) {
-        return repair(inputs,genes,objective,null);
-    }
-    /** A non-null {@code hostChoice} replaces the cheapest-host fallback by a uniform draw among the feasible hosts. */
-    private static Optional<PlacementPlan> repair(ScenarioSpec.Inputs inputs,double[] genes,Objective objective,Random hostChoice) {
-        if(genes.length!=inputs.vms().size()) throw new IllegalArgumentException("Gene count mismatch");
-        for(double g:genes) if(!Double.isFinite(g)) return Optional.empty();
-        var ledger=new PlacementLedger(inputs); var ids=new ArrayList<Integer>(); int hosts=inputs.hosts().size();
-        for(int vm=0;vm<genes.length;vm++) {
-            if(Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Case search cancelled");
-            int host=wantedHost(genes[vm],hosts);
-            if(!ledger.canPlace(vm,host)) {
-                host=-1; double least=Double.POSITIVE_INFINITY;
-                if(hostChoice!=null) host=randomHost(ledger,vm,hosts,hostChoice);
-                else for(int h=0;h<hosts;h++) if(ledger.canPlace(vm,h)) {
-                    double cost=PlacementObjective.repairCost(inputs,ledger,vm,h,objective);
-                    if(cost<least) { host=h; least=cost; }
-                }
-            }
-            if(host<0) return Optional.empty();
-            ledger.place(vm,host); ids.add(host);
-        }
-        return Optional.of(new PlacementPlan(ids));
-    }
-    private static int wantedHost(double gene,int hosts) {
-        return Math.min(hosts-1,(int)Math.floor(Math.clamp(gene,0,1)*hosts));
-    }
-    /** One slot per rule, as genes that decode to exactly its placement; empty when it places nothing or repeats an earlier rule. */
-    private List<Optional<double[]>> ruleMembers() {
-        var plans=new HashSet<PlacementPlan>(); var genes=new ArrayList<Optional<double[]>>(); double hosts=inputs.hosts().size();
-        for(var rule:List.of(BaselinePlanner.firstFit(inputs),BaselinePlanner.bestFit(inputs),
-                BaselinePlanner.greedy(inputs,objective,false),BaselinePlanner.greedy(inputs,objective,true)))
-            genes.add(rule.map(BaselinePlanner.Result::plan).filter(plans::add)
-                .map(plan->plan.hostIds().stream().mapToDouble(host->(host+0.5)/hosts).toArray()));
-        return genes;
-    }
-    private static int randomHost(PlacementLedger ledger,int vm,int hosts,Random random) {
-        int[] feasible=new int[hosts]; int count=0;
-        for(int h=0;h<hosts;h++) if(ledger.canPlace(vm,h)) feasible[count++]=h;
-        return count==0?-1:feasible[random.nextInt(count)];
+        return StaticPlacement.repair(inputs,genes,objective,null);
     }
     private static List<Double> box(double[] genes) { return Arrays.stream(genes).boxed().toList(); }
     private double[] uniform() {
@@ -181,59 +167,41 @@ public final class Search {
         }
     }
     private boolean requested(double[] x) {
-        int hosts=inputs.hosts().size();
-        for(var member:members) {
-            int vm=0;
-            while(vm<dimensions && wantedHost(member.genes[vm],hosts)==wantedHost(x[vm],hosts)) vm++;
-            if(vm==dimensions) return true;
-        }
+        for(var member:members) if(problem.sameRequest(member.genes,x)) return true;
         return false;
     }
-    private Candidate evaluate(double[] proposal,int iteration,String phase,int member,long dominant,Candidate incumbent,boolean eligible) throws IOException {
+    private Candidate<S> evaluate(double[] proposal,int iteration,String phase,int member,long dominant,Candidate<S> incumbent,boolean eligible) throws IOException {
         if(Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Case search cancelled");
         if(evaluations>=budget) throw new IllegalStateException("Budget exhausted");
         double[] x=proposal.clone(); boolean finite=true;
         for(int j=0;j<x.length;j++) { if(!Double.isFinite(x[j])) finite=false; else x[j]=Math.clamp(x[j],0,1); }
         if(finite && members!=null) avoidRepeat(x);
-        var plan=finite?repair(inputs,x,objective,randomRepair?random:null):Optional.<PlacementPlan>empty();
-        var score=plan.map(p->PlacementObjective.score(inputs,p,objective)).orElse(null);
-        var candidate=new Candidate(x,plan.orElse(null),score,evaluations++);
-        boolean accepted=eligible && (incumbent==null || objective(candidate)<objective(incumbent));
-        if(sink==null) {
-            trace.add(new Trace(evaluations,iteration,phase,member,dominant,finite?Optional.of(box(x)):Optional.empty(),
-                plan,score==null?Optional.empty():Optional.of(score),accepted));
-        } else {
-            // Only population-eligible accepted candidates contribute; HO predators are probes.
-            if(accepted && score!=null) {
-                if(bestWatts==null || score.powerW()<bestWatts) bestWatts=score.powerW();
-                if(bestObjectiveScore==null || score.objective()<bestObjectiveScore) bestObjectiveScore=score.objective();
-            }
-            sink.accept(new Evaluation(evaluations,iteration,phase,member,plan.isPresent(),
-                score,accepted,bestWatts,bestObjectiveScore));
-        }
+        S solution=finite?problem.solve(x):null;
+        var candidate=new Candidate<>(x,solution,solution==null?Double.POSITIVE_INFINITY:problem.objective(solution),
+            solution==null?Double.POSITIVE_INFINITY:problem.power(solution),evaluations++);
+        boolean accepted=eligible && (incumbent==null || candidate.objective<incumbent.objective);
+        if(observer!=null) observer.evaluated(evaluations,iteration,phase,member,dominant,candidate,accepted);
         return candidate;
     }
-    private Candidate update(double[] x,int t,String phase,int i,long dominant,Candidate old) throws IOException {
+    private Candidate<S> update(double[] x,int t,String phase,int i,long dominant,Candidate<S> old) throws IOException {
         var proposal=evaluate(x,t,phase,i,dominant,old,true);
-        return objective(proposal)<objective(old)?proposal:old;
+        return proposal.objective<old.objective?proposal:old;
     }
     /** Keeps only the incumbent, so memory does not grow with the budget; the earliest candidate wins a tie. */
-    private StreamResult independent(Algorithm algorithm) throws IOException {
-        randomRepair=algorithm==Algorithm.RandomRepair;
-        var incumbent=new Candidate(new double[0],null,null,-1);
+    private Candidate<S> independent() throws IOException {
+        var incumbent=new Candidate<S>(new double[0],null,Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY,-1);
         while(evaluations<budget) incumbent=update(uniform(),0,"RANDOM",evaluations,-1,incumbent);
-        return new StreamResult(incumbent.plan==null?Optional.empty()
-            :Optional.of(new Solution(box(incumbent.genes),incumbent.plan,incumbent.score,incumbent.creation)),evaluations);
+        return incumbent;
     }
-    private Candidate tournament(List<Candidate> p) {
-        Candidate best=p.get(random.nextInt(p.size()));
+    private Candidate<S> tournament(List<Candidate<S>> p) {
+        var best=p.get(random.nextInt(p.size()));
         for(int k=1;k<3;k++) { var c=p.get(random.nextInt(p.size())); if(ORDER.compare(c,best)<0) best=c; }
         return best;
     }
-    private void ga(List<Candidate> p) throws IOException {
+    private void ga(List<Candidate<S>> p) throws IOException {
         int generation=0,n=p.size();
         while(evaluations<budget) {
-            generation++; var next=new ArrayList<Candidate>(); next.add(Collections.min(p,ORDER));
+            generation++; var next=new ArrayList<Candidate<S>>(); next.add(Collections.min(p,ORDER));
             while(next.size()<n && evaluations<budget) {
                 double[] a=tournament(p).genes.clone(),b=tournament(p).genes.clone();
                 boolean cross=random.nextDouble()<0.8;
@@ -250,7 +218,7 @@ public final class Search {
             p.clear(); p.addAll(next);
         }
     }
-    private void ho(List<Candidate> p,int iterations) throws IOException {
+    private void ho(List<Candidate<S>> p,int iterations) throws IOException {
         int n=p.size();
         for(int t=1;t<=iterations;t++) {
             var dominant=Collections.min(p,ORDER); double[] best=dominant.genes;
@@ -287,8 +255,7 @@ public final class Search {
                     double z1=random.nextGaussian(),z2; do { z2=random.nextGaussian(); } while(z2==0);
                     levy[j]=0.05*SIGMA*z1/Math.pow(Math.abs(z2),2.0/3);
                 }
-                boolean close=objective.kind()==Objective.Kind.POWER
-                    ?power(predator)<power(old):objective(predator)<objective(old);
+                boolean close=problem.predatorsByPower()?predator.power<old.power:predator.objective<old.objective;
                 double[] r9=close?null:uniform(),defense=new double[dimensions];
                 for(int j=0;j<dimensions;j++) {
                     double distance=Math.abs(predator.genes[j]-old.genes[j]);

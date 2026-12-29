@@ -18,6 +18,11 @@ final class DynamicRuns {
     static String planning(int everyMs,int maxMoves,long price) {
         return ",\"replanners\":[\"None\",\"Drain\"],\"replan_every_ms\":"+everyMs+",\"max_moves_per_round\":"+maxMoves+",\"move_price_j_per_gib\":"+price;
     }
+    /** All five re-planners. */
+    static String searching(int everyMs,int maxMoves,long price,int population,int iterations) {
+        return planning(everyMs,maxMoves,price).replace("\"Drain\"","\"Drain\",\"HO\",\"GA\",\"RandomSearch\"")
+            +",\"optimizer\":{\"population\":"+population+",\"iterations\":"+iterations+"}";
+    }
     static final String NONE=",\"replanners\":[\"None\"]";
     static String config(long horizonMs,String unused,long maxWaitMs,String planning,String hosts) {
         return "{\"config_version\":1,\"name\":\"case\",\"master_seed\":7,\"replications\":1,\"horizon_ms\":"+horizonMs+",\"unused_hosts\":\""+unused

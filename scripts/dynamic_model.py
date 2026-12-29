@@ -5,6 +5,10 @@ Written from docs/dynamic-format.md, not from the Java engine, so equal results 
 both follow the contract. Every quantity is a whole number; fractions are compared over a common
 denominator. Memory grows with hosts and VMs: rounds and moves are handed over as they happen.
 
+HO, GA and RandomSearch run through search_replay, which repeats the engine's searches from their seed.
+HO needs library functions whose last bit Java leaves open. This script uses its own values of them, so
+an HO round may rarely end with another plan than Java's; dynamic_validator.py tells such rounds apart.
+
 Usage: python3 scripts/dynamic_model.py CONFIG OUTPUT_DIRECTORY
 """
 import argparse
@@ -18,11 +22,13 @@ from pathlib import Path
 import re
 import sys
 
-from scenario_runner import CONFIG_NAME, INT_MAX, LONG_MAX, LONG_MIN, ConfigError, load_config
+from scenario_runner import CONFIG_NAME, INT_MAX, LONG_MAX, LONG_MIN, OPTIMIZER_KEYS, ConfigError, load_config
+import search_replay
 from statistics_validator import JavaRandom, seed
 
 PHASE = 'dynamic'
-REPLANNERS = ('None', 'Drain')
+SEARCHES = ('HO', 'GA', 'RandomSearch')
+REPLANNERS = ('None', 'Drain', *SEARCHES)
 ARRIVAL_RULES = ('FirstFit', 'BestFit', 'Greedy')
 MAX_TIME_MS = 2678400000
 MAX_ROUNDS = 10000
@@ -35,7 +41,7 @@ DEFAULT_SLOWDOWN = 10
 
 TOP_KEYS = ('config_version', 'name', 'master_seed', 'replications', 'horizon_ms', 'unused_hosts', 'arrival_rule',
             'max_wait_ms', 'replanners', 'replan_every_ms', 'max_moves_per_round', 'move_price_j_per_gib',
-            'migration_slowdown_percent', 'hosts', 'trace', 'generate')
+            'migration_slowdown_percent', 'optimizer', 'hosts', 'trace', 'generate')
 REPLAN_BOUNDS = {'replan_every_ms': (1000, 86400000), 'max_moves_per_round': (1, 1000),
                  'move_price_j_per_gib': (0, 1000000000), 'migration_slowdown_percent': (0, 90)}
 HOST_BOUNDS = {'count': (1, MAX_HOSTS), 'pes': (1, INT_MAX), 'mips_per_pe': (1, INT_MAX), 'ram_mib': (1, INT_MAX),
@@ -46,6 +52,8 @@ SIZES = ('pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib')
 DRAWS = {'gap_ms': (0, MAX_TIME_MS), 'run_ms': (1, MAX_TIME_MS), **{size: (1, INT_MAX) for size in SIZES}}
 TRACE_FIELDS = ('vm_id', 'arrival_ms', 'run_ms', *SIZES)
 TRACE_BOUNDS = {'arrival_ms': (0, MAX_TIME_MS), **{field: DRAWS[field] for field in TRACE_FIELDS[2:]}}
+# The longest valid trace: the header, and in every row a VM ID, seven other numbers and eight separators.
+MAX_TRACE_BYTES = len(','.join(TRACE_FIELDS)) + 1 + MAX_VMS * (5 + 7 * 10 + 8)
 WHOLE_NUMBER = re.compile('0|[1-9][0-9]*')
 
 HEADERS = {
@@ -145,6 +153,29 @@ def _generate(value):
     return resolved
 
 
+def round_limit(resolved):
+    """The largest possible number of planning rounds in one case."""
+    return (resolved['horizon_ms'] - 1) // resolved['replan_every_ms']
+
+
+def search_budget(optimizer):
+    """Evaluations of one search, without the one for "move nothing"."""
+    return optimizer['population'] * (1 + 3 * optimizer['iterations'])
+
+
+def _optimizer(value, resolved):
+    given = _fields(value, OPTIMIZER_KEYS, 'optimizer')
+    optimizer = {'population': _number(given, 'population', (2, INT_MAX), 'optimizer'),
+                 'iterations': _number(given, 'iterations', (1, INT_MAX), 'optimizer')}
+    if optimizer['population'] % 2:
+        raise ConfigError('optimizer.population must be even')
+    searches = resolved['replications'] * sum(name in SEARCHES for name in resolved['replanners'])
+    # One search must fit too, as in scenario documents: this only matters when there is no round at all.
+    if max(1, searches * round_limit(resolved)) * search_budget(optimizer) > INT_MAX:
+        raise ConfigError(f'optimizer must not lead to more than {INT_MAX} evaluations in one search or the whole run')
+    return optimizer
+
+
 def resolve(document):
     """The document with defaults filled in and re-planners in canonical order, or a ConfigError naming the field."""
     given = _fields(document, TOP_KEYS, '')
@@ -171,14 +202,20 @@ def resolve(document):
             resolved[key] = _number({**optional, **given}, key, bounds)
         elif key in given:
             raise ConfigError(f'{key} is only allowed when replanners has more than None')
-    if len(names) > 1 and (resolved['horizon_ms'] - 1) // resolved['replan_every_ms'] > MAX_ROUNDS:
+    if len(names) > 1 and round_limit(resolved) > MAX_ROUNDS:
         raise ConfigError(f'replan_every_ms must not give more than {MAX_ROUNDS} rounds before horizon_ms')
+    if any(name in SEARCHES for name in names):
+        if 'optimizer' not in given:
+            raise ConfigError('optimizer is required when replanners has ' + ', '.join(SEARCHES))
+        resolved['optimizer'] = _optimizer(given['optimizer'], resolved)
+    elif 'optimizer' in given:
+        raise ConfigError('optimizer is only allowed when replanners has ' + ', '.join(SEARCHES))
     resolved['hosts'] = _host_classes(given.get('hosts'), resolved['unused_hosts'])
     if ('trace' in given) == ('generate' in given):
         raise ConfigError('exactly one of trace and generate is required')
     if 'trace' in given:
         file = _fields(given['trace'], ('file',), 'trace').get('file')
-        if not isinstance(file, str) or not file or '\0' in file:
+        if not isinstance(file, str) or not file or '\0' in file or any('\ud800' <= letter <= '\udfff' for letter in file):
             raise ConfigError('trace.file must be a file name')
         if resolved['replications'] != 1:
             raise ConfigError('replications must be 1 with trace')
@@ -391,14 +428,94 @@ def fits(demand, free):
     return all(map(le, demand, free))
 
 
-class Simulation:
-    """One case. `on_round` and `on_move` receive each row of rounds.csv and moves.csv as soon as it is known."""
+class SearchRound:
+    """One round of HO, GA or RandomSearch: what may move, and the plan and score of any genes.
 
-    def __init__(self, resolved, requests, replanner, on_round=lambda row: None, on_move=lambda row: None):
+    A plan is a list of (VM, target host) in VM ID order. `place`, `score` and `by_power` are what search_replay needs.
+    """
+    by_power = True
+
+    def __init__(self, case, algorithm):
+        self.case, self.algorithm, self.number = case, algorithm, case.round
+        self.targets = [host for host in case.hosts if host.state == ON]
+        self.vms = [vm for vm in map(case.vms.__getitem__, sorted(vm_id for host in self.targets for vm_id in host.vms))
+                    if vm.move is None]
+        self.final = case.mips_after_moves()
+        self.parts = list(map(case.host_score, case.hosts, self.final))
+        self.stay = sum(self.parts)
+        self.possible = bool(self.vms) and len(self.targets) > 1
+
+    def place(self, low, high, choose=None):
+        """The plan of these genes; low and high are the ends of what each gene may be on another Java platform."""
+        count, limit, plan, room = len(self.targets), self.case.max_moves, [], {}
+        for vm, lowest, highest in zip(self.vms, low, high):
+            if highest < 0.5:
+                continue
+            if len(plan) == limit:
+                break
+            last = min(count - 1, int((highest - 0.5) * 2 * count))
+            first = last if lowest == highest else min(count - 1, int((lowest - 0.5) * 2 * count)) if lowest >= 0.5 else -1
+            if first != last:
+                # Certain only if the VM stays whatever the gene really is.
+                if any(self.allowed(vm, self.targets[at], room) for at in range(max(0, first), last + 1)):
+                    raise search_replay.Inconclusive('last-bit differences between Java platforms may change a move')
+                continue
+            target = self.targets[last]
+            if self.allowed(vm, target, room):
+                self.add(vm, target, plan, room)
+        return plan
+
+    @staticmethod
+    def allowed(vm, target, room):
+        """Whether the VM may move there; `room` holds what the plan so far leaves on its targets."""
+        return target is not vm.host and fits(vm.demand, room.get(target.id, target.free))
+
+    @staticmethod
+    def add(vm, target, plan, room):
+        free = room.get(target.id, target.free)
+        room[target.id] = (free[0], *(have - need for have, need in zip(free[1:], vm.demand[1:])))
+        plan.append((vm, target))
+
+    def exact_score(self, plan):
+        """The plan's score in mJ; only hosts that take part in a move are scored again."""
+        mips, ram = {}, 0
+        for vm, target in plan:
+            source = vm.host.id
+            mips[source] = mips.get(source, self.final[source]) - vm.mips
+            mips[target.id] = mips.get(target.id, self.final[target.id]) + vm.mips
+            ram += vm.request.ram_mib
+        case = self.case
+        return (self.stay + sum(case.host_score(case.hosts[at], value) - self.parts[at] for at, value in mips.items())
+                + 1000 * case.price * ram // 1024)
+
+    def score(self, plan):
+        """Power and objective are both the plan's score, rounded to the nearest double."""
+        value = float(self.exact_score(plan))
+        return value, 0.0, 0.0, value
+
+    def search(self, ranges=True):
+        """The plan of this round's search. With ranges, search_replay.Inconclusive if another platform may differ."""
+        case = self.case
+        random = search_replay.SearchRandom(seed(*case.identity, 'optimizer', f'{self.algorithm}:{self.number}'))
+        best = search_replay.run(self.algorithm, case.optimizer['population'], case.optimizer['iterations'], len(self.vms),
+                                 random, self, lambda *evaluation: None, ranges=ranges)
+        return best.plan if self.exact_score(best.plan) < self.stay else []
+
+
+class Simulation:
+    """One case. `on_round` and `on_move` receive each row of rounds.csv and moves.csv as soon as it is known.
+
+    `choose` gives the plan of a SearchRound in which a search runs.
+    """
+
+    def __init__(self, resolved, requests, replanner, on_round=lambda row: None, on_move=lambda row: None, replication=0,
+                 choose=lambda search_round: search_round.search(ranges=False)):
         self.horizon, self.max_wait = resolved['horizon_ms'], resolved['max_wait_ms']
         self.switch_off = resolved['unused_hosts'] == 'off'
         self.rule = resolved['arrival_rule']
-        self.replans = replanner != 'None'
+        self.replanner, self.replans = replanner, replanner != 'None'
+        self.identity = resolved['master_seed'], PHASE, resolved['name'], replication
+        self.optimizer, self.choose = resolved.get('optimizer'), choose
         if self.replans:
             self.every, self.max_moves = resolved['replan_every_ms'], resolved['max_moves_per_round']
             self.price, self.slowdown = resolved['move_price_j_per_gib'], resolved['migration_slowdown_percent']
@@ -626,7 +743,7 @@ class Simulation:
             move.vm.move = None
             self.decide(move, 'DROPPED')
         self.round += 1
-        stay, score, evaluations, chosen = self.drain()
+        stay, score, evaluations, chosen = self.drain() if self.replanner == 'Drain' else self.search()
         self.planned = [Move(self.round, order, vm, target, self.now) for order, (vm, target) in enumerate(chosen, 1)]
         for move in self.planned:
             move.vm.move = move
@@ -668,11 +785,22 @@ class Simulation:
         kind = host.type
         return kind.idle_w * self.every + (kind.max_w - kind.idle_w) * self.every * mips // host.total
 
+    def mips_after_moves(self):
+        """MIPS on each host once the active moves are done; a host takes part in at most one."""
+        return [host.reserved - (host.move.vm.mips if host.move is not None and host.move.source is host else 0)
+                for host in self.hosts]
+
+    def search(self):
+        """Like drain, for HO, GA and RandomSearch."""
+        search_round = SearchRound(self, self.replanner)
+        if not search_round.possible:
+            return search_round.stay, search_round.stay, 1, []
+        plan = self.choose(search_round)
+        return search_round.stay, search_round.exact_score(plan), 1 + search_budget(self.optimizer), plan
+
     def drain(self):
         """Score of staying, score of the plan, evaluations, and the planned (VM, target) pairs in order."""
-        # MIPS on each host once the active moves are done; a host takes part in at most one.
-        final = [host.reserved - (host.move.vm.mips if host.move is not None and host.move.source is host else 0)
-                 for host in self.hosts]
+        final = self.mips_after_moves()
         power = stay = score = sum(map(self.host_score, self.hosts, final))
         evaluations, moved_ram, plan, received = 1, 0, [], set()
         # Room as negative numbers, so "at most minus the demand" means "enough room".
@@ -774,7 +902,7 @@ def write_results(resolved, directory, supplied=None):
                 def write(path, row):
                     files[path].write(csv_line(replication, replanner, row))
                 case = Simulation(resolved, requests, replanner, lambda row: write('raw/rounds.csv', row),
-                                  lambda row: write('raw/moves.csv', row)).run()
+                                  lambda row: write('raw/moves.csv', row), replication).run()
                 for row in case.vm_rows():
                     write('raw/vms.csv', row)
                 for row in case.host_rows():
@@ -795,7 +923,7 @@ def main():
         supplied = (args.config.parent / resolved['trace']['file']).read_bytes() if 'trace' in resolved else None
         args.output.mkdir()
         write_results(resolved, args.output, supplied)
-    except (ConfigError, OSError) as error:
+    except (ConfigError, OSError, search_replay.Inconclusive) as error:
         print(f'ERROR: {error}', file=sys.stderr)
         return 1
     return 0

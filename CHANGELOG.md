@@ -3,6 +3,15 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.3.0 (2026-12-30)
+
+**New: does moving running VMs pay off?**
+
+- `lattora run --profile dynamic` runs VMs that arrive, finish and move, from your own list or drawn from your settings. It then checks the run and shows energy, delays and moves for each planner. See [the guide](EXPERIMENTS.md#dynamic-workloads).
+- Four ready examples, such as `--preset day-hosts-off`: one day on 12 servers where moving VMs saves 1.9 to 3.9 % energy.
+- `HO`, `GA` and `RandomSearch` can now plan moves too, each with the same number of tries. In the example `day-planners` the simple `Drain` rule still saves the most in total.
+- `lattora validate` and the results list work for these runs. The checker repeats every case, and every search in small runs.
+
 ## 2.2.0 (2026-12-30)
 
 **New: your own scenarios**

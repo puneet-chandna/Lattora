@@ -200,6 +200,20 @@ class PlatformRangeTest(unittest.TestCase):
                     differing += gene != elsewhere
         self.assertGreater(differing, 0)
 
+    def test_a_search_without_ranges_keeps_the_same_genes_and_goes_on(self):
+        resolved = runner.resolve_config(mixed({'kind': 'power'}))
+        placements = replay.Placements(runner.generated_spec(resolved, 0)['inputs'], resolved['objective'])
+
+        def genes(**options):
+            found = []
+            replay.run('HO', 10, 20, resolved['vms']['count'], replay.SearchRandom(5), placements,
+                       lambda *row: found.append((row[5].genes, row[5].plan)), **options)
+            return found
+        expected = genes()
+        with patch.object(replay, 'ULPS', 1 << 40):
+            with self.assertRaises(replay.Inconclusive): genes()
+            self.assertEqual(expected, genes(ranges=False))
+
     def test_a_range_across_a_host_boundary_or_a_tie_is_never_guessed(self):
         inputs = runner.generated_spec(runner.resolve_config(runner.preset_config('known-answer-feasible')), 0)['inputs']
         placements = replay.Placements(inputs, {'kind': 'power', 'weights': {'power': 1.0, 'utilization': 0.0}})

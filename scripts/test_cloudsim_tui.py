@@ -455,6 +455,28 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('running',str(app.query_one('#results-detail').render()).lower())
             app.set_busy(False)
 
+    async def test_dynamic_runs_are_listed_opened_and_can_be_validated(self):
+        from test_dynamic_runner import DynamicRunnerTest
+        fixture=DynamicRunnerTest(); fixture.setUp(); self.addCleanup(fixture.doCleanups)
+        _,_,campaign,_=fixture.run_with('complete','--config',str(fixture.write()))
+        app=CloudSimApp(output_parent=fixture.output)
+        async with app.run_test(size=(120,34)) as pilot:
+            await self.settled(app,pilot)
+            app.action_tab('results');await pilot.pause()
+            table=app.query_one('#recent',DataTable)
+            table.move_cursor(row=table.get_row_index(str(campaign)));await pilot.pause()
+            self.assertFalse(app.query_one('#validate-selected',Button).disabled)
+            app.query_one('#result-details-button',Button).press();await pilot.pause()
+            self.assertEqual(str(app.query_one('#outcome').render()),'Dynamic complete')
+            means=self.rendered_result(app,'#algorithm-means')
+            for text in ('None','Drain','0.0'): self.assertIn(text,means)
+            self.assertIn('Drain against None',str(app.query_one('#result-notes').render()))
+            await pilot.resize_terminal(60,18);await pilot.pause()
+            app.action_tab('results');await pilot.pause()
+            app.query_one('#validate-selected',Button).press();await pilot.pause()
+            await self.settled(app,pilot)
+            self.assertEqual((app.outcome.get('action'),app.outcome.get('validation')),('validate','PASS'),app.outcome.get('error'))
+
     async def test_validation_report_displays_explicit_pass(self):
         app=CloudSimApp(output_parent=self.root/'results')
         async with app.run_test() as pilot:

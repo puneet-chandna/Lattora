@@ -41,7 +41,7 @@ class DynamicIntervalTest {
         }
         String rule=List.of("FirstFit","BestFit","Greedy").get(random.nextInt(3));
         return "{\"config_version\":1,\"name\":\"intervals\",\"master_seed\":"+run+",\"replications\":1,\"horizon_ms\":120000,\"unused_hosts\":\""+(idle?"idle":"off")
-            +"\",\"arrival_rule\":\""+rule+"\",\"max_wait_ms\":"+random.nextInt(4)*4000+",\"replanners\":[\"None\",\"Drain\"],\"replan_every_ms\":"
+            +"\",\"arrival_rule\":\""+rule+"\",\"max_wait_ms\":"+random.nextInt(4)*4000+",\"replanners\":[\"None\",\"Drain\",\"HO\",\"GA\",\"RandomSearch\"],\"optimizer\":{\"population\":4,\"iterations\":3},\"replan_every_ms\":"
             +(1+random.nextInt(10))*2000+",\"max_moves_per_round\":"+(1+random.nextInt(8))+",\"move_price_j_per_gib\":"+random.nextInt(3)*20
             +",\"migration_slowdown_percent\":"+random.nextInt(91)+",\"hosts\":["+String.join(",",hosts)+"],\"generate\":{\"vms\":30,\"gap_ms\":[0,0,1000,2500,4000]"
             +",\"run_ms\":{\"min\":1,\"max\":150000},\"pes\":[1,1,2,3],\"mips_per_pe\":[500,777,1000],\"ram_mib\":{\"min\":100,\"max\":2500},\"bw_mbps\":[50,300],\"storage_mib\":[500,1500]}}";

@@ -278,9 +278,9 @@ def defense(predator, incumbent, gaussians, f, c, d, g, noise=None):
 
 class Search:
     """One bounded search: evaluates, accepts and reports candidates in the engine's order."""
-    def __init__(self, algorithm, population, iterations, size, draws, placements, sink, seen):
+    def __init__(self, algorithm, population, iterations, size, draws, placements, sink, seen, ranges):
         self.population, self.iterations, self.size = population, iterations, size
-        self.draws, self.placements, self.sink, self.seen = draws, placements, sink, seen
+        self.draws, self.placements, self.sink, self.seen, self.ranges = draws, placements, sink, seen, ranges
         self.budget = population + 3 * population * iterations
         self.evaluations = 0
         self.choose = draws.integer if algorithm == 'RandomRepair' else None
@@ -292,6 +292,8 @@ class Search:
 
     def evaluate(self, genes, iteration, stage, member, dominant=-1, incumbent=None, eligible=True):
         """genes is a list, or (genes, low, high) when a platform may hold other values. Mirrors Search.evaluate."""
+        if isinstance(genes, tuple) and not self.ranges:
+            genes = genes[0]
         genes, low, high = genes if isinstance(genes, tuple) else (genes, genes, genes)
         plan = score = wanted = None
         # A gene that is not finite on every platform rejects the candidate on every platform.
@@ -471,12 +473,13 @@ SEARCHES = {'HO': _hippopotamus, 'GA': _genetic, 'RandomSearch': _independent, '
             'RuleStartHO': lambda search: _hippopotamus(search, search.placements.rule_starts())}
 
 
-def run(algorithm, population, iterations, size, draws, placements, sink, seen=lambda branch: None):
+def run(algorithm, population, iterations, size, draws, placements, sink, seen=lambda branch: None, ranges=True):
     """Best candidate of one search, whose plan is None without a placement.
 
     sink receives every evaluation in order; seen receives the name of every branch taken, for coverage checks.
+    Without ranges HO follows this Python's own pow, sin, cos and exp, right or wrong, and stops only when a branch or divisor is in doubt.
     """
-    search = Search(algorithm, population, iterations, size, draws, placements, sink, seen)
+    search = Search(algorithm, population, iterations, size, draws, placements, sink, seen, ranges)
     best = SEARCHES[algorithm](search)
     if search.evaluations != search.budget:
         raise ValueError(f'{algorithm} replay spent {search.evaluations} of {search.budget} evaluations')

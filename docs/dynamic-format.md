@@ -21,11 +21,12 @@ Engine and checker must accept and reject the same documents. Messages need not 
 | `unused_hosts` | yes | `off` or `idle` |
 | `arrival_rule` | yes | `FirstFit`, `BestFit` or `Greedy` |
 | `max_wait_ms` | yes | 0..2678400000 |
-| `replanners` | yes | non-empty list without duplicates from `None`, `Drain`; must contain `None`; recorded in that order |
+| `replanners` | yes | non-empty list without duplicates from `None`, `Drain`, `HO`, `GA`, `RandomSearch`; must contain `None`; recorded in that order |
 | `replan_every_ms` | iff `replanners` has more than `None` | 1000..86400000, and at most 10000 rounds: `(horizon_ms - 1) / replan_every_ms`, rounded down |
 | `max_moves_per_round` | iff the same | 1..1000 |
 | `move_price_j_per_gib` | iff the same | 0..1000000000 |
 | `migration_slowdown_percent` | optional, only with the same; default 10 | 0..90 |
+| `optimizer` | iff `replanners` has `HO`, `GA` or `RandomSearch` | `{"population": N, "iterations": T}`, below |
 | `hosts` | yes | 1..16 classes, at most 1000 hosts in total, IDs in file order from 0 |
 | `trace` or `generate` | exactly one | below |
 
@@ -37,7 +38,12 @@ and at most 2147483647; `pes * mips_per_pe` at most 1000000), `idle_w` 1..10000,
 `migration_mib_per_s` 1..1000000. With `unused_hosts: off` also `boot_ms` 0..86400000 and `boot_w`
 0..10000, both required. With `idle` these two are errors.
 
-**`trace`:** `{"file": "vms.csv"}`, relative to the configuration file's folder. Absolute paths and `..` are allowed.
+**`optimizer`:** `population` N is an even number of at least 2 and `iterations` T is at least 1, as in `scenario` documents.
+A search spends `N + 3 * N * T` evaluations per round. Replications, times the number of search planners, times the largest
+possible number of rounds, times `N + 3 * N * T` must not exceed 2147483647. `N + 3 * N * T` must not exceed it either, even
+if the run has no round.
+
+**`trace`:** `{"file": "vms.csv"}`, relative to the configuration file's folder. The name must not be empty. Absolute paths and `..` are allowed.
 A file that cannot be read is an I/O error (exit code 1), not a configuration error (exit code 2).
 
 **`generate`:** `vms` 1..100000, and `gap_ms`, `run_ms`, `pes`, `mips_per_pe`, `ram_mib`, `bw_mbps`, `storage_mib`.
@@ -118,16 +124,23 @@ exactly, not as floating point.
 | `BestFit` | `free MIPS after placing / total MIPS` |
 | `Greedy` | `(max_w - idle_w) * VM MIPS / total MIPS`, plus `idle_w` if the host is `OFF` |
 
-## 6. `Drain`
+## 6. Re-planners
 
-**Score** of a set of planned moves, in mJ, with `T = replan_every_ms`:
+### Score
+
+The score of a set of planned moves, in mJ, with `T = replan_every_ms`:
 
 - For each host take the MIPS reserved once all active and planned moves are done. If it is 0, the host adds 0 with
   `unused_hosts: off` and `idle_w * T` with `idle`. Otherwise it adds
   `idle_w * T + floor((max_w - idle_w) * T * reserved MIPS / total MIPS)`. Booting hosts count as on.
 - Add `floor(1000 * move_price_j_per_gib * M / 1024)`, where `M` is the summed `ram_mib` of the planned moves.
 
-**Algorithm.** The plan starts empty; score it (one evaluation). Sort the hosts once, at the start of the round, by
+"Move nothing" is always scored first and counts as one evaluation. A plan is used only if its score is strictly lower.
+Otherwise the round plans no moves and `score_plan_mj` equals `score_stay_mj`. Scores are compared exactly.
+
+### `Drain`
+
+The plan starts empty; score it (one evaluation). Sort the hosts once, at the start of the round, by
 `reserved MIPS / total MIPS` (reservations held now, so an active move counts on both hosts), then ID. For each host in that order:
 
 1. Skip it unless it is `ON`, has at least one VM that runs there and is not moving, has no active move coming in,
@@ -141,6 +154,35 @@ exactly, not as floating point.
    than the current one. The host then counts as emptied and its targets as having received a VM.
 
 Moves are planned in the order they were chosen.
+
+### `HO`, `GA` and `RandomSearch`
+
+**Dimensions.** One gene per VM that runs on an `ON` host and is not moving, in VM ID order. The hosts to choose from are all
+`K` hosts that are `ON`, in ID order. If there is no such VM or `K` is below 2, no search runs and only "move nothing" is scored.
+
+**Search.** The same algorithms, draws and order as in static runs (`Search.java`, repeated by `scripts/search_replay.py`), with
+these differences:
+
+- The seed is `Seeds.derive(master_seed, "dynamic", name, replication, "optimizer", "<re-planner>:<round>")`, for example
+  `HO:3`, with rounds counted from 1. Each round starts a new search. Nothing is carried over.
+- A candidate becomes a plan by the rule below instead of a complete placement. A candidate with only finite genes is always feasible.
+- Its objective and its power are both the plan's score, converted to the nearest 64-bit floating-point number.
+
+**From genes to moves.** The plan starts empty. For each VM in ID order, with gene `g` after limiting it to 0..1:
+
+1. `g < 0.5`: the VM stays.
+2. Otherwise its target is the host at position `min(K - 1, floor((g - 0.5) * 2 * K))`, calculated in floating point from left to right.
+3. It stays if the target is its own host, if the plan already has `max_moves_per_round` moves, or if it does not fit on
+   the target on top of everything reserved now and every move planned so far. Planned moves free nothing on their source.
+4. Otherwise the move is added.
+
+**Result.** The best candidate of the search, as static runs choose it, gives the plan if its exact score is strictly lower than
+that of "move nothing". Its moves are planned in VM ID order. The round has `1 + N + 3 * N * T` evaluations.
+
+**Repeating a search.** `HO` uses `pow`, `sin`, `cos` and `exp`, whose last bit Java leaves open, so the checker cannot always
+repeat a round with certainty. Repeating very large searches would also take too long. For such rounds it takes the recorded plan
+and checks that every move is allowed by the rules above, that the plan has the recorded score, and that this is strictly lower than
+"move nothing". It reports how many rounds it repeated and how many it only checked.
 
 ## 7. Results
 
@@ -208,8 +250,9 @@ case is finished and flushed.
 ```sh
 java -jar <Lattora JAR> --profile dynamic --config my-config.json --output-dir results/dynamic
 python3 scripts/dynamic_validator.py results/dynamic/dynamic-<uuid>
+python3 scripts/dynamic_validator.py results/dynamic/dynamic-<uuid> --replay   # repeat every search round, slow
 ```
 
-The checker draws generated traces again, repeats every case with its own simulation, compares every row, and adds
+The checker draws generated traces again, repeats every case (see [section 6](#6-re-planners) for the searches) with its own simulation, compares every row, and adds
 up energy, work, capacity and SLA counts a second way. It prints `VALID dynamic ...`, or `INVALID: ...` with exit code 1.
 It cannot check a supplied trace against your original file, only against the copy in the run.

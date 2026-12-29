@@ -65,6 +65,24 @@ class ResultSummaryTests(unittest.TestCase):
         self.assertIn('descriptive',' '.join(result['notes']).lower())
         self.assertIn('reused',str(result['checks']).lower())
 
+    def test_dynamic_summary_shows_totals_and_the_recorded_comparison(self):
+        from test_dynamic_runner import DynamicRunnerTest
+        fixture=DynamicRunnerTest(); fixture.setUp(); self.addCleanup(fixture.doCleanups)
+        _,_,campaign,metadata=fixture.run_with('complete','--config',str(fixture.write()))
+        result=self.summary(metadata); self.assertIsNone(result['error'])
+        self.assertEqual([(r['algorithm'],r['cases'],r['runtime_ms']) for r in result['algorithms']],[('None',1,None),('Drain',1,None)])
+        self.assertEqual(result['algorithms'][0]['energy_j'],metadata['results']['totals'][0]['energy_mj']/1000)
+        self.assertEqual(result['algorithms'][0]['sla_text'],'0.0')
+        self.assertIn('2 VMs / 1 hosts',str(result['overview']))
+        self.assertIn('Replication 0, Drain against None',str(result['notes']))
+        self.assertIn('REPEATED 2 of 2 cases',result['checks'][0]['detail'])
+        self.assertNotIn('Lowest',str(result['notes']))
+        metadata['results']['totals'][0]['energy_mj']+=1
+        self.assertIn('totals disagree',self.summary(metadata)['error'])
+        metadata['results']['totals'][0]['energy_mj']-=1
+        path=Path(metadata['run_directory'])/'raw/cases.csv'; path.write_text(path.read_text().replace('Drain','drain'))
+        changed=self.summary(metadata); self.assertIn('changed',changed['error']); self.assertEqual(changed['algorithms'],[])
+
     def scenario(self):
         """A minimal complete scenario campaign mirroring the stress fixture shape."""
         self.manifest.update(experiment_kind='static_scenario',profile='scenario')

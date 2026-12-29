@@ -13,6 +13,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+PRESET_FOR = {'scenario': ['--preset', 'known-answer-tight'], 'dynamic': ['--preset', 'slow-moves']}
 
 
 class LauncherTests(unittest.TestCase):
@@ -39,9 +40,8 @@ class LauncherTests(unittest.TestCase):
         for arguments, action in [([], None), (['--check'], 'check'), (['--build'], 'build'),
                                   (['--test'], 'test'), (['--validate', str(self.base)], 'validate')]:
             self.assertEqual(self.cli.parse_args(arguments).action, action)
-        for profile in ('smoke', 'explore', 'research', 'stress', 'scenario'):
-            args = self.cli.parse_args(['--profile', profile, '--preset', 'known-answer-tight'] if profile == 'scenario'
-                                       else ['--profile', profile])
+        for profile in ('smoke', 'explore', 'research', 'stress', *PRESET_FOR):
+            args = self.cli.parse_args(['--profile', profile, *PRESET_FOR.get(profile, [])])
             self.assertEqual((args.action, args.profile), ('profile', profile))
 
     def test_workers_are_runtime_controls_and_force_build_is_explicit(self):
@@ -121,6 +121,12 @@ class LauncherTests(unittest.TestCase):
                    ['--profile', 'smoke', '--preset', 'known-answer-tight'],
                    ['--profile', 'scenario', '--preset', 'known-answer-tight', '--preset', 'resource-pressure'],
                    ['--profile', 'scenario', '--config', 'small'],
+                   ['--profile', 'dynamic'], ['--profile', 'dynamic', '--preset', 'micro'],
+                   ['--profile', 'dynamic', '--preset', 'known-answer-tight'],
+                   ['--profile', 'scenario', '--preset', 'slow-moves'], ['--profile', 'stress', '--preset', 'slow-moves'],
+                   ['--profile', 'dynamic', '--preset', 'slow-moves', '--config', 'x.json'],
+                   ['--profile', 'dynamic', '--preset', 'slow-moves', '--workers', '2'],
+                   ['--profile', 'dynamic', '--preset', 'slow-moves', '--seed', '2'],
                    ['--profile', 'explore', '--preset', 'small'], ['--profile', 'research', '--vms', '3'],
                    ['--profile', 'stress', '--population', '3'], ['--profile', 'smoke', '--heap-mib', '511'],
                    ['--profile', 'smoke', '--output-dir', ' '], ['--check', '--config', 'missing']]
@@ -250,12 +256,37 @@ class LauncherTests(unittest.TestCase):
                               else 'config file is missing or unreadable', errors.getvalue())
         self.assertFalse((self.base/'config.json').exists())
 
+    def test_dynamic_preview_reports_cases_vms_hosts_and_rounds_without_children(self):
+        folder = self.base/'my workload'; folder.mkdir()
+        (folder/'vms.csv').write_text('vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib\n'
+                                      '0,0,60000,2,1000,1024,100,1000\n1,5000,60000,1,1000,1024,100,1000\n')
+        document = self.cli.dynamic.preset_config('day-hosts-idle'); del document['generate']
+        document.update(replications=1, trace={'file': 'vms.csv'}, horizon_ms=1800001)
+        path = folder/'dynamic.json'; path.write_text(json.dumps(document))
+        args = self.cli.parse_args(['--profile', 'dynamic', '--config', str(path), '--dry-run', '--time-limit', '5m',
+                                    '--output-dir', str(self.base/'results')])
+        # macOS reads its memory with a system command.
+        with patch.object(self.cli.shared, 'physical_memory', return_value=8*1024**3), \
+             patch.object(self.cli.shared, 'usable_memory', return_value=4*1024**3), \
+             patch.object(self.cli.subprocess, 'Popen', side_effect=AssertionError('child launched')):
+            data = self.cli.preview(args)
+        self.assertEqual(data['planned_work'], {'expected_cases': 2, 'replications': 1, 'replanners': ['None', 'Drain'], 'vms': 2,
+                                                'hosts': 12, 'unused_hosts': 'idle', 'horizon_ms': 1800001,
+                                                'planning_rounds': {'None': 0, 'Drain': 2}, 'replan_every_ms': 900000,
+                                                'evaluations_per_search': 0, 'max_search_evaluations': 0})
+        self.assertEqual(data['resolved_config']['trace'], {'file': 'vms.csv'})
+        self.assertEqual(data['effective_config']['config'], str(path))
+        self.assertEqual(data['commands']['java'][0][-2:], ['--config', str(path)])
+        self.assertEqual(self.cli.runner_args(args)[-4:], ['--config', str(path), '--time-limit', '300'])
+        self.assertFalse((self.base/'results').exists())
+        (folder/'vms.csv').write_text('vm_id\n')
+        self.rejected(['--profile', 'dynamic', '--config', str(path)])
+
     def test_runner_dispatch_once_and_original_invocation(self):
-        for profile in ('smoke', 'explore', 'research', 'stress', 'scenario'):
-            args = self.cli.parse_args((['--profile', profile, '--preset', 'known-answer-tight']
-                                        if profile == 'scenario' else ['--profile', profile])
+        for profile in ('smoke', 'explore', 'research', 'stress', *PRESET_FOR):
+            args = self.cli.parse_args(['--profile', profile, *PRESET_FOR.get(profile, [])]
                                        + ['--skip-build', '--output-dir', str(self.base)])
-            target = (self.cli.scenario if profile == 'scenario'
+            target = (getattr(self.cli, profile) if profile in PRESET_FOR
                       else self.cli.stress if profile == 'stress' else self.cli.shared)
             with patch.object(target, 'main', return_value=7) as run:
                 self.assertEqual(self.cli.execute(args), 7)

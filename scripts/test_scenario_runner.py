@@ -391,6 +391,19 @@ class ConfigurationLoading(unittest.TestCase):
             runner.resolve_config(runner.load_config(path))
         self.assertEqual(str(caught.exception), 'master_seed must be a signed 64-bit integer')
 
+    def test_extreme_exponents_are_read_like_the_engine_does(self):
+        for literal in ('0e2147483648', '0e2147483649', '-0.0E-2147483648', '0e' + '9' * 1021, '0e+000000000001', '0'):
+            self.assertEqual(runner._parse(f'{{"a":{literal}}}'), {'a': 0}, literal[:20])
+        for literal in ('1e1000000000', '-2.5E-2147483648', '1e' + '9' * 1021):
+            with self.assertRaisesRegex(runner.ConfigError, '^invalid JSON: number out of range$'):
+                runner._parse(f'{{"a":{literal}}}')
+        # A number that is only too large is rejected with its field, quickly and without a traceback.
+        for literal in ('1e999999999', '9' * 1023):
+            self.assertFalse(runner._integer(runner._parse(f'{{"a":{literal}}}')['a'], 0, 2 ** 63), literal[:20])
+        self.assertEqual(runner._parse('{"a":1e0000000000002}'), {'a': 100})
+        with self.assertRaisesRegex(runner.ConfigError, 'more than 1023 characters'):
+            runner._parse('{"a":' + '9' * 1024 + '}')
+
     def test_validate_config_matches_resolve_config(self):
         config = runner.preset_config('known-answer-tight')
         self.assertEqual(runner.validate_config(config), config)

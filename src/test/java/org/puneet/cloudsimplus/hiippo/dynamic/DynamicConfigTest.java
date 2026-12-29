@@ -62,13 +62,33 @@ class DynamicConfigTest {
         sets("config_version","0","2","\"1\"","null","1.5"); sets("name","\"\"","\"Upper\"","1","null"); sets("master_seed","9223372036854775808","1.5","null","true");
         sets("replications","0","1001","null"); sets("horizon_ms","0","2678400001","null"); sets("unused_hosts","null","\"on\"","true");
         sets("arrival_rule","null","\"HO\""); sets("max_wait_ms","-1","2678400001","null");
-        sets("replanners","null","[]","[\"Drain\"]","[\"None\",\"None\"]","[\"None\",\"HO\"]","[\"None\",null]","\"None\"","[\"None\",1]");
+        sets("replanners","null","[]","[\"Drain\"]","[\"None\",\"None\"]","[\"None\",\"RandomRepair\"]","[\"None\",null]","\"None\"","[\"None\",1]");
         sets("replan_every_ms","null","999","86400001"); sets("max_moves_per_round","null","0","1001"); sets("move_price_j_per_gib","null","-1","1000000001");
         sets("migration_slowdown_percent","-1","91","\"10\""); sets("hosts","null","[]","{}","[1]");
         // 10000 rounds are allowed, 10001 are not.
         rejects("replan_every_ms",d->{ d.addProperty("replan_every_ms",1000); d.addProperty("horizon_ms",10001001); });
         assertDoesNotThrow(()->load(GENERATE.replace("\"replan_every_ms\":10000","\"replan_every_ms\":1000").replace("\"horizon_ms\":100000","\"horizon_ms\":10001000")));
         rejects("trace",d->d.remove("generate")); rejects("trace",d->d.add("trace",JsonParser.parseString("{\"file\":\"vms.csv\"}")));
+    }
+    @Test void searchesNeedAnOptimizerWithinTheEvaluationLimit() throws Exception {
+        String searches=GENERATE.replace("[\"None\",\"Drain\"]","[\"RandomSearch\",\"None\",\"HO\"]");
+        String good=searches.replace("\"hosts\"","\"optimizer\":{\"population\":4,\"iterations\":2},\"hosts\"");
+        var config=load(good); assertEquals(4,config.population()); assertEquals(2,config.iterations());
+        var resolved=JsonParser.parseString(config.resolvedJson()).getAsJsonObject();
+        assertEquals("[\"None\",\"HO\",\"RandomSearch\"]",resolved.get("replanners").toString()); assertEquals("{\"population\":4,\"iterations\":2}",resolved.get("optimizer").toString());
+        rejects("optimizer",searches); rejects("optimizer",searches.replace("\"hosts\"","\"optimizer\":null,\"hosts\""));
+        rejects("optimizer is unused",d->d.add("optimizer",JsonParser.parseString("{\"population\":4,\"iterations\":2}")));
+        var none=none(generated()); none.add("optimizer",JsonParser.parseString("{\"population\":4,\"iterations\":2}")); rejects("optimizer is unused",none.toString());
+        for(String value:List.of("0","3","null","\"4\"","2.5","2147483648")) rejects("optimizer.population",good.replace("\"population\":4","\"population\":"+value));
+        for(String value:List.of("0","null","1.5","2147483648")) rejects("optimizer.iterations",good.replace("\"iterations\":2","\"iterations\":"+value));
+        rejects("unknown field: optimizer.seed",good.replace("\"iterations\":2","\"iterations\":2,\"seed\":1"));
+        // 2 replications, 2 searches and 9 rounds: 59652320 evaluations per round are allowed, 59652326 are not.
+        assertDoesNotThrow(()->load(good.replace("\"population\":4","\"population\":2").replace("\"iterations\":2","\"iterations\":9942053")));
+        rejects("optimizer",good.replace("\"population\":4","\"population\":2").replace("\"iterations\":2","\"iterations\":9942054"));
+        rejects("optimizer",good.replace("\"population\":4","\"population\":2147483646").replace("\"iterations\":2","\"iterations\":2147483647"));
+        // One search must fit even if no round fits in the run.
+        String noRound=good.replace("\"replan_every_ms\":10000","\"replan_every_ms\":86400000"); assertNotEquals(good,noRound);
+        rejects("in one search",noRound.replace("\"population\":4","\"population\":2147483646"));
     }
     @Test void planningKeysNeedAReplannerAndNullCountsAsMissing() throws Exception {
         for(String key:List.of("replan_every_ms","max_moves_per_round","move_price_j_per_gib","migration_slowdown_percent")) {

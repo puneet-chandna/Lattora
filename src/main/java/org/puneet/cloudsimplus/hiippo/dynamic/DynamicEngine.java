@@ -121,7 +121,7 @@ final class DynamicEngine {
     private void replan() throws IOException {
         rounds++; dropPlanned();
         long started=System.nanoTime();
-        var plan=replanner.plan(Collections.unmodifiableList(hosts));
+        var plan=replanner.plan(rounds,Collections.unmodifiableList(hosts));
         long nanos=System.nanoTime()-started;
         for(var step:plan.steps()) {
             var move=new Move(rounds,planned.size()+1,step.vm(),step.target(),now);
