@@ -620,9 +620,9 @@ class EffectiveAndPlannedWork(unittest.TestCase):
         self.assertEqual(runner.POWER_NORMALIZATION, 'sum_host_max_w')
         self.assertEqual(runner.UTILIZATION_NORMALIZATION, 'reserved_peak_fraction')
         self.assertEqual(runner.SLA_MODEL, 'unsupported_constant_full')
-        self.assertEqual(','.join(runner.ALGORITHMS), 'HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair')
+        self.assertEqual(','.join(runner.ALGORITHMS), 'HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair,RuleStartHO')
         self.assertEqual(runner.DEFAULT_ALGORITHMS, ('HO', 'GA', 'FirstFit', 'BestFit'))
-        self.assertEqual(runner.SEARCH_ALGORITHMS, ('HO', 'GA', 'RandomSearch', 'RandomRepair'))
+        self.assertEqual(runner.SEARCH_ALGORITHMS, ('HO', 'GA', 'RandomSearch', 'RandomRepair', 'RuleStartHO'))
         self.assertEqual(runner.LIMITS, {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_VMS': 100000,
                                          'MAX_REPLICATIONS': 10000, 'MAX_DECLARED_VALUES': 4096, 'MIN_SECONDS': 1,
                                          'MAX_SECONDS': 1440})

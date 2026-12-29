@@ -74,15 +74,37 @@ def defense_equation(predator, incumbent, levy, f, c, d, g, noise=None):
             for jump, p, distance in zip(levy, predator, reciprocal_divisors)]
 
 
+def rule_members():
+    """FirstFit, BestFit, Greedy and GreedyDecreasing on the fixture as genes; None where a rule repeats an earlier one."""
+    rules = (lambda mapping, h: h,
+             lambda mapping, h: ((HOSTS[h][0] - mapping.count(h) - 1) / HOSTS[h][0], h),
+             lambda mapping, h: (power(mapping + [h]) - power(mapping), h))
+    placements = []
+    for cost in (*rules, rules[2]):  # Equal VMs: largest first is VM id order, so both greedy rules agree here.
+        mapping = []
+        for _ in range(4):
+            mapping.append(min((h for h in range(3) if feasible(mapping + [h])), key=lambda h: cost(mapping, h)))
+        placements.append(None if mapping in placements else mapping)
+    return [mapping and [(h + .5) / 3 for h in mapping] for mapping in placements]
+
+
 def reference(algorithm, n, iterations, offset):
     tape, rows, coverage = Tape(offset), [], set()
     size, budget = 4, n + 3 * n * iterations
     vector = lambda: [tape.u() for _ in range(size)]
+    wanted = lambda values: [min(2, math.floor(g * 3)) for g in values]
+    herd = []  # Members whose wanted hosts RuleStartHO refuses to repeat; empty for every other algorithm.
     key = lambda a: (a['fitness'], a['x'], a['id'])
 
     def evaluate(values, t, phase, member, dominant=-1, incumbent=None, eligible=True):
         finite = all(map(math.isfinite, values))
         bounded = [min(1, max(0, g)) for g in values] if finite else values
+        for _ in range(3 if finite else 0):
+            if wanted(bounded) not in [wanted(m['x']) for m in herd]:
+                break
+            coverage.add('repeat')
+            position = tape.integer(size)
+            bounded[position] = tape.u()
         mapping = repair(bounded, tape.integer if algorithm == 'RandomRepair' else None)
         fitness = power(mapping) if mapping is not None else math.inf
         candidate = dict(x=bounded, mapping=mapping, fitness=fitness, id=len(rows))
@@ -101,7 +123,10 @@ def reference(algorithm, n, iterations, offset):
         for index in range(budget):
             incumbent = accept(evaluate(vector(), 0, 'RANDOM', index, incumbent=incumbent), incumbent)
         return rows, incumbent, (tape.u_index, tape.g_index), coverage
-    population = [evaluate(vector(), 0, 'INITIAL', i) for i in range(n)]
+    start = rule_members() if algorithm == 'RuleStartHO' else []
+    population = [evaluate((start[i:i+1] or [None])[0] or vector(), 0, 'INITIAL', i) for i in range(n)]
+    if algorithm == 'RuleStartHO':
+        herd = population
     if algorithm == 'GA':
         generation = 0
         while len(rows) < budget:
@@ -219,13 +244,16 @@ def self_check():
     assert not math.isfinite(defense_equation([.5], [0], [1], 2, 2*math.cos(2*math.pi*g), 2, g)[0])
     assert repair([0, 0, 0, 0], lambda count: count-1) == [0, 0, 2, 2]
     coverage = set()
-    for algo in ('HO', 'GA', 'RandomSearch', 'RandomRepair'):
+    for algo in ('HO', 'GA', 'RandomSearch', 'RandomRepair', 'RuleStartHO'):
         for offset in (0, 17, 49):
             rows, best, _, covered = reference(algo, 4, 4, offset)
             coverage.update(covered)
             assert best['mapping'] in valid and best['fitness'] >= 250
             assert not any(r['accepted'] for r in rows if r['phase'] == 'PREDATOR')
-    required = {'warm', 'cool-near', 'cool-restart', 'gaussian-redraw',
+            assert algo == 'RuleStartHO' or 'repeat' not in covered
+            if algo == 'RuleStartHO':
+                assert (rows[0]['plan'], rows[2]['plan']) == ([0, 0, 1, 1], [1, 1, 1, 1]) and best['fitness'] == 250
+    required = {'warm', 'cool-near', 'cool-restart', 'gaussian-redraw', 'repeat',
                 ('predator-better', True), ('predator-better', False)}
     required.update(('h', k) for k in range(5))
     required.update(('escape', k) for k in range(3))

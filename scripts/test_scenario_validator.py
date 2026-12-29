@@ -147,7 +147,7 @@ class ScenarioValidatorTest(unittest.TestCase):
 
     def test_cases_without_a_placement_are_valid_results(self):
         statuses=self.order_sensitive()
-        self.assertEqual(statuses,{**dict.fromkeys(('HO','GA','GreedyDecreasing','RandomSearch','RandomRepair'),'RUN_OK'),
+        self.assertEqual(statuses,{**dict.fromkeys(('HO','GA','GreedyDecreasing','RandomSearch','RandomRepair','RuleStartHO'),'RUN_OK'),
                                    **dict.fromkeys(('FirstFit','BestFit','Greedy'),'NO_PLACEMENT')})
         validator.validate(self.directory)
 
@@ -195,6 +195,22 @@ class ScenarioValidatorTest(unittest.TestCase):
         self.mutate_csv('raw/evaluations.csv',accept)
         with self.assertRaisesRegex(ValueError,'slot acceptance'): validator.validate(self.directory)
 
+    def test_rule_started_members_must_match_their_rules(self):
+        # Only GreedyDecreasing places these VMs, so it alone fixes a member: the fourth.
+        self.order_sensitive()
+        def lose(member):
+            def change(rows):
+                header=rows[0]; row=[row for row in rows if row[5]=='RuleStartHO'][member]
+                for field in ('objective_score','predicted_power_w','predicted_reserved_peak_utilization','normalized_power','normalized_utilization'):
+                    row[header.index(field)]=''
+                row[header.index('feasible')]='false'
+            return change
+        self.mutate_csv('raw/evaluations.csv',lose(3))
+        with self.assertRaisesRegex(ValueError,'declared rule'): validator.validate(self.directory)
+        # A random member is not tied to a rule; losing it is only caught by its later proposals.
+        self.order_sensitive(); self.mutate_csv('raw/evaluations.csv',lose(4))
+        with self.assertRaisesRegex(ValueError,'slot acceptance'): validator.validate(self.directory)
+
     def test_altered_algorithm_definitions_are_rejected(self):
         self.mutate_json('run.json',lambda data:data['algorithm_definitions'].__setitem__('HO','another rule'))
         with self.assertRaises(ValueError): validator.validate(self.directory)
@@ -213,6 +229,7 @@ class ScenarioValidatorTest(unittest.TestCase):
         text=placement_comparison.report(result,'scenario-fixture')
         self.assertIn('HO never improved on GreedyDecreasing',text)
         self.assertIn('only GreedyDecreasing placed every VM in 1',text)
+        self.assertIn('RuleStartHO against HO: better in 0, equal in 1, worse in 0',text)
         output=Path(self.temp.name)/'compared'; output.mkdir()
         placement_comparison.write(result,self.directory,output)
         manifest=json.loads((output/'comparison.json').read_text())

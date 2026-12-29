@@ -1,0 +1,96 @@
+diff --git a/scripts/scenario_runner.py b/scripts/scenario_runner.py
+index 52b75cd..d1564b5 100755
+--- a/scripts/scenario_runner.py
++++ b/scripts/scenario_runner.py
+@@ -37,10 +37,10 @@ SLA_MODEL = 'unsupported_constant_full'
+ SLA_UNSUPPORTED = ('objective.kind sla is unsupported: constant full utilization predicts zero SLA violations for '
+                    'every feasible placement; use power, utilization or weighted until a contention model is supported')
+ ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing', 'RandomSearch', 'RandomRepair',
+-              'RuleStartHO')
++              'RuleStartHO', 'DistinctHO', 'StartHO', 'StartGA')
+ # Used when a document omits algorithms; the added baselines and controls are opt-in.
+ DEFAULT_ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit')
+-SEARCH_ALGORITHMS = ('HO', 'GA', 'RandomSearch', 'RandomRepair', 'RuleStartHO')
++SEARCH_ALGORITHMS = ('HO', 'GA', 'RandomSearch', 'RandomRepair', 'RuleStartHO', 'DistinctHO', 'StartHO', 'StartGA')
+ _UNIFORM = 'uniform random genes in VM id order'
+ _CHEAPEST = 'least added objective cost, lowest host id on ties'
+ # Method, start and repair of every competitor; the engine records the same texts.
+@@ -55,7 +55,8 @@ ALGORITHM_DEFINITIONS = {
+     'RandomSearch': ('independent random candidates, best kept', _UNIFORM, _CHEAPEST),
+     'RandomRepair': ('independent random candidates, best kept', _UNIFORM, 'uniform random feasible host'),
+     'RuleStartHO': ('population search (Hippopotamus Optimization), no repeated placement requests',
+-                    'FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes', _CHEAPEST)}
++                    'FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes', _CHEAPEST),
++    **dict.fromkeys(('DistinctHO', 'StartHO', 'StartGA'), ('study only',) * 3)}
+ CONFIG_NAME = '[a-z][a-z0-9._-]{0,63}'
+ LIMITS = {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_VMS': 100000, 'MAX_REPLICATIONS': 10000,
+           'MAX_DECLARED_VALUES': 4096, 'MIN_SECONDS': 1, 'MAX_SECONDS': 1440}
+diff --git a/scripts/stress_validator.py b/scripts/stress_validator.py
+index 2eb63ee..e556e91 100644
+--- a/scripts/stress_validator.py
++++ b/scripts/stress_validator.py
+@@ -119,7 +119,7 @@ def placement_metrics(spec,placements):
+ 
+ def trace_order(algorithm,n,t):
+     for member in range(n):yield 0,'INITIAL',member
+-    if algorithm=='GA':
++    if algorithm in ('GA','StartGA'):
+         for offset in range(3*n*t):yield 1+offset//(n-1),'CHILD',1+offset%(n-1)
+     else:
+         for iteration in range(1,t+1):
+diff --git a/src/main/java/org/puneet/cloudsimplus/hiippo/placement/Search.java b/src/main/java/org/puneet/cloudsimplus/hiippo/placement/Search.java
+index 9bba0ee..13bd922 100644
+--- a/src/main/java/org/puneet/cloudsimplus/hiippo/placement/Search.java
++++ b/src/main/java/org/puneet/cloudsimplus/hiippo/placement/Search.java
+@@ -11,7 +11,7 @@ public final class Search {
+      * RuleStartHO is HO whose first members are the placements of the four simple rules, and whose later proposals never
+      * repeat the wanted hosts of a current member.
+      */
+-    public enum Algorithm { HO, GA, RandomSearch, RandomRepair, RuleStartHO }
++    public enum Algorithm { HO, GA, RandomSearch, RandomRepair, RuleStartHO, DistinctHO, StartHO, StartGA }
+     /** True when the algorithm spends the declared search budget instead of building one placement. */
+     public static boolean searches(String algorithm) {
+         for(var candidate:Algorithm.values()) if(candidate.name().equals(algorithm)) return true;
+@@ -117,10 +117,10 @@ public final class Search {
+         Objects.requireNonNull(algorithm);
+         if(algorithm==Algorithm.RandomSearch || algorithm==Algorithm.RandomRepair) return independent(algorithm);
+         var population=new ArrayList<Candidate>();
+-        List<Optional<double[]>> start=algorithm==Algorithm.RuleStartHO?ruleMembers():List.of();
++        List<Optional<double[]>> start=List.of(Algorithm.RuleStartHO,Algorithm.StartHO,Algorithm.StartGA).contains(algorithm)?ruleMembers():List.of();
+         for(int i=0;i<n;i++) population.add(evaluate(i<start.size() && start.get(i).isPresent()?start.get(i).get():uniform(),0,"INITIAL",i,-1,null,true));
+-        if(algorithm==Algorithm.RuleStartHO) members=population;
+-        if(algorithm==Algorithm.GA) ga(population); else ho(population,t);
++        if(algorithm==Algorithm.RuleStartHO || algorithm==Algorithm.DistinctHO) members=population;
++        if(algorithm==Algorithm.GA || algorithm==Algorithm.StartGA) ga(population); else ho(population,t);
+         var best=Collections.min(population,ORDER);
+         Optional<Solution> solution=best.plan==null?Optional.empty():Optional.of(new Solution(box(best.genes),best.plan,best.score,best.creation));
+         if(evaluations!=budget) throw new IllegalStateException("Evaluation budget mismatch");
+diff --git a/src/main/java/org/puneet/cloudsimplus/hiippo/runtime/ScenarioConfig.java b/src/main/java/org/puneet/cloudsimplus/hiippo/runtime/ScenarioConfig.java
+index 7121ada..247e4b7 100644
+--- a/src/main/java/org/puneet/cloudsimplus/hiippo/runtime/ScenarioConfig.java
++++ b/src/main/java/org/puneet/cloudsimplus/hiippo/runtime/ScenarioConfig.java
+@@ -28,12 +28,12 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
+     public static final String PHASE="scenario";
+     public static final String PROTOCOL="static_scenario_v3";
+     public static final String CONFIG_NAME="[a-z][a-z0-9._-]{0,63}";
+-    public static final List<String> CANONICAL_ALGORITHMS=List.of("HO","GA","FirstFit","BestFit","Greedy","GreedyDecreasing","RandomSearch","RandomRepair","RuleStartHO");
++    public static final List<String> CANONICAL_ALGORITHMS=List.of("HO","GA","FirstFit","BestFit","Greedy","GreedyDecreasing","RandomSearch","RandomRepair","RuleStartHO","DistinctHO","StartHO","StartGA");
+     /** Used when a document omits {@code algorithms}; the added baselines and controls are opt-in. */
+     public static final List<String> DEFAULT_ALGORITHMS=List.of("HO","GA","FirstFit","BestFit");
+     private static final String UNIFORM="uniform random genes in VM id order", CHEAPEST="least added objective cost, lowest host id on ties";
+     /** What each competitor does, recorded for every configured algorithm so budgets and repair rules can be compared. */
+-    public static final Map<String,List<String>> ALGORITHM_DEFINITIONS=Map.of(
++    public static final Map<String,List<String>> ALGORITHM_DEFINITIONS=new HashMap<>(Map.of(
+         "HO",List.of("population search (Hippopotamus Optimization)",UNIFORM,CHEAPEST),
+         "GA",List.of("population search (genetic algorithm)",UNIFORM,CHEAPEST),
+         "FirstFit",List.of("constructive rule: first feasible host","VM id order","none"),
+@@ -43,7 +43,8 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
+         "RandomSearch",List.of("independent random candidates, best kept",UNIFORM,CHEAPEST),
+         "RandomRepair",List.of("independent random candidates, best kept",UNIFORM,"uniform random feasible host"),
+         "RuleStartHO",List.of("population search (Hippopotamus Optimization), no repeated placement requests",
+-            "FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes",CHEAPEST));
++            "FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes",CHEAPEST)));
++    static { for(String study:List.of("DistinctHO","StartHO","StartGA")) ALGORITHM_DEFINITIONS.put(study,List.of("study only","study only","study only")); }
+     public static final String MODEL_LIMITS="Only constant full utilization (1.0), one cloudlet per VM, VmSchedulerSpaceShared, "
+         +"CloudletSchedulerSpaceShared, no migrations, no overcommit, a single simultaneous release and a linear idle-to-max power "
+         +"curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation "

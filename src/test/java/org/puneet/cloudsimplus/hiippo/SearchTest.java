@@ -88,7 +88,7 @@ class SearchTest {
             assertTrue(process.waitFor(60,java.util.concurrent.TimeUnit.SECONDS),"bounded streaming check timed out");
             var output=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
             assertEquals(0,process.exitValue(),output);
-            assertTrue(output.contains("bounded streaming PASS: 1200008 scalar evaluations"),output);
+            assertTrue(output.contains("bounded streaming PASS: "),output);
         } finally { process.destroyForcibly(); }
     }
     public static void main(String[] args) throws IOException {
@@ -102,6 +102,7 @@ class SearchTest {
                 throw new AssertionError("stream result");
             result.best().orElseThrow().plan().validate(tiny()); total+=count[0];
         }
+        if(total!=300002*Search.Algorithm.values().length) throw new AssertionError("total");
         System.out.println("bounded streaming PASS: "+total+" scalar evaluations");
     }
     @Test void fullFixedDrawFixturesMatchIndependentPythonEquations() throws Exception {
@@ -129,12 +130,63 @@ class SearchTest {
                 assertEquals(250.0,b.watts());
                 assertEquals(8,result.trace().getLast().iteration());
             }
-            if(algorithm==Search.Algorithm.HO) {
+            if(algorithm==Search.Algorithm.HO || algorithm==Search.Algorithm.RuleStartHO) {
                 assertTrue(result.trace().stream().anyMatch(r->r.iteration()>0 && r.accepted()));
                 assertTrue(result.trace().stream().anyMatch(r->r.phase().equals("RIVER_FEMALE") && !r.accepted()));
                 assertTrue(result.trace().stream().filter(r->r.phase().equals("PREDATOR")).noneMatch(Search.Trace::accepted));
             }
         }
+    }
+    private static List<Integer> wanted(List<Double> genes,int hosts) {
+        return genes.stream().map(g->Math.min(hosts-1,(int)(g*hosts))).toList();
+    }
+    /** Replays the trace: how many proposals after the first herd ask for the same hosts as a member of that moment. */
+    private static long repeats(Search.Result result,int n,int hosts) {
+        var herd=new ArrayList<List<Double>>(); List<Double> male=null; long repeats=0;
+        for(var row:result.trace()) {
+            var genes=row.genes().orElseThrow();
+            if(row.phase().equals("INITIAL")) { herd.add(genes); continue; }
+            if(herd.stream().anyMatch(member->wanted(member,hosts).equals(wanted(genes,hosts)))) repeats++;
+            // The female is proposed before the male result enters the herd.
+            if(row.phase().equals("RIVER_MALE")) male=row.accepted()?genes:null;
+            else if(row.accepted()) herd.set(row.member(),genes);
+            else if(row.phase().equals("RIVER_FEMALE") && male!=null) herd.set(row.member(),male);
+        }
+        assertEquals(n,herd.size()); return repeats;
+    }
+    @Test void ruleStartHoBeginsWithTheFourRulesAndNeverEndsWorseThanThem() {
+        for(var objective:List.of(Objective.power(),Objective.utilization(),Objective.weighted(0.4,0.6))) for(int replication=0;replication<5;replication++) {
+            var input=org.puneet.cloudsimplus.hiippo.scenario.ScenarioGenerator.inputs(123456,"main","Small",replication);
+            var rules=java.util.stream.Stream.of(BaselinePlanner.firstFit(input),BaselinePlanner.bestFit(input),BaselinePlanner.greedy(input,objective,false),
+                BaselinePlanner.greedy(input,objective,true)).map(r->r.orElseThrow().plan()).toList();
+            var result=Search.run(input,Search.Algorithm.RuleStartHO,10,4,replication,objective);
+            assertEquals(Search.budget(10,4),result.trace().size()); // Start members are paid for from the same budget.
+            var seen=new HashSet<PlacementPlan>();
+            for(int i=0;i<4;i++) {
+                assertEquals(seen.add(rules.get(i)),result.trace().get(i).plan().orElseThrow().equals(rules.get(i)));
+                assertTrue(result.best().orElseThrow().score().objective()<=PlacementObjective.score(input,rules.get(i),objective).objective());
+            }
+        }
+    }
+    @Test void ruleStartHoFillsMissingRulesAndTinyHerds() {
+        // VMs of 4, 4, 6 and 6 on two hosts of 10: only largest first places them, so three slots start at random.
+        var input=PlacementTest.input(List.of(PlacementTest.host(0,8,3000,10,100,100),PlacementTest.host(1,8,3000,10,100,100)),
+            List.of(PlacementTest.vm(0,1,1000,4,10,10),PlacementTest.vm(1,1,1000,4,10,10),PlacementTest.vm(2,1,1000,6,10,10),PlacementTest.vm(3,1,1000,6,10,10)));
+        assertTrue(BaselinePlanner.firstFit(input).isEmpty()); assertTrue(BaselinePlanner.greedy(input,Objective.power(),false).isEmpty());
+        var largest=BaselinePlanner.greedy(input,Objective.power(),true).orElseThrow().plan();
+        assertEquals(largest,Search.run(input,Search.Algorithm.RuleStartHO,4,2,1).trace().get(3).plan().orElseThrow());
+        assertEquals(Search.budget(2,3),Search.run(input,Search.Algorithm.RuleStartHO,2,3,1).trace().size());
+    }
+    @Test void ruleStartHoAlmostNeverRepeatsARequestTheHerdHolds() {
+        var input=org.puneet.cloudsimplus.hiippo.scenario.ScenarioGenerator.inputs(123456,"main","Small",0); int hosts=input.hosts().size();
+        for(long seed=1;seed<=5;seed++) {
+            // A redraw keeps the same host once in ten, so about one repeat in a thousand survives all three.
+            long published=repeats(Search.run(input,Search.Algorithm.HO,20,20,seed),20,hosts),started=repeats(Search.run(input,Search.Algorithm.RuleStartHO,20,20,seed),20,hosts);
+            assertTrue(published>100); assertTrue(started*50<published,()->published+" -> "+started);
+        }
+        // One host allows a single request, so every proposal repeats it; the budget must still be spent exactly.
+        var single=PlacementTest.input(List.of(PlacementTest.host(0,4,3000,40,40,40)),tiny().vms());
+        assertEquals(Search.budget(4,4),Search.run(single,Search.Algorithm.RuleStartHO,4,4,42).trace().size());
     }
     @Test void allProfileBudgetsAndFailureAreExplicit() {
         var impossible=PlacementTest.input(List.of(PlacementTest.host(0,1,3000,10,10,10)),tiny().vms());

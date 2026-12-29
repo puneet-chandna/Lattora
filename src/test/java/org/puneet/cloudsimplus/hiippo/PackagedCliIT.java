@@ -222,7 +222,7 @@ class PackagedCliIT {
         }
         // Every algorithm, three of which find no placement: the independent validator must accept the engine's record.
         Files.writeString(temp.resolve("order.json"),"{\"config_version\":1,\"name\":\"order-sensitive\",\"master_seed\":31,\"replications\":1,"
-            +"\"algorithms\":[\"HO\",\"GA\",\"FirstFit\",\"BestFit\",\"Greedy\",\"GreedyDecreasing\",\"RandomSearch\",\"RandomRepair\"],"
+            +"\"algorithms\":[\"HO\",\"GA\",\"FirstFit\",\"BestFit\",\"Greedy\",\"GreedyDecreasing\",\"RandomSearch\",\"RandomRepair\",\"RuleStartHO\"],"
             +"\"optimizer\":{\"population\":10,\"iterations\":4},"
             +"\"hosts\":[{\"count\":2,\"pes\":8,\"mips_per_pe\":3000,\"ram_mib\":10240,\"bw_mbps\":4000,\"storage_mib\":40000,\"idle_w\":100,\"max_w\":200}],"
             +"\"vms\":{\"count\":4,\"pes\":[1],\"mips_per_pe\":[2000],\"ram_mib\":[4096,6144],\"bw_mbps\":[1000],\"storage_mib\":[10000]},"
@@ -231,7 +231,7 @@ class PackagedCliIT {
         try(var dirs=Files.list(temp.resolve("order results"))) {
             var directory=dirs.findFirst().orElseThrow();
             var manifest=JsonParser.parseString(Files.readString(directory.resolve("run.json"))).getAsJsonObject();
-            assertEquals(5,manifest.get("successful_cases").getAsInt()); assertEquals(3,manifest.get("no_placement_cases").getAsInt());
+            assertEquals(6,manifest.get("successful_cases").getAsInt()); assertEquals(3,manifest.get("no_placement_cases").getAsInt());
             validate(directory,"scenario_validator.py");
         }
         Files.writeString(temp.resolve("unknown.json"),Files.readString(temp.resolve("tight.json")).replace("\"replications\":1,","\"replications\":1,\"bogus\":2,"));

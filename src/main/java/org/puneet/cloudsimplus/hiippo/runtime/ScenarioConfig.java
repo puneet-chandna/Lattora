@@ -28,7 +28,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     public static final String PHASE="scenario";
     public static final String PROTOCOL="static_scenario_v3";
     public static final String CONFIG_NAME="[a-z][a-z0-9._-]{0,63}";
-    public static final List<String> CANONICAL_ALGORITHMS=List.of("HO","GA","FirstFit","BestFit","Greedy","GreedyDecreasing","RandomSearch","RandomRepair");
+    public static final List<String> CANONICAL_ALGORITHMS=List.of("HO","GA","FirstFit","BestFit","Greedy","GreedyDecreasing","RandomSearch","RandomRepair","RuleStartHO");
     /** Used when a document omits {@code algorithms}; the added baselines and controls are opt-in. */
     public static final List<String> DEFAULT_ALGORITHMS=List.of("HO","GA","FirstFit","BestFit");
     private static final String UNIFORM="uniform random genes in VM id order", CHEAPEST="least added objective cost, lowest host id on ties";
@@ -41,7 +41,9 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         "Greedy",List.of("constructive rule: least added objective cost","VM id order","none"),
         "GreedyDecreasing",List.of("constructive rule: least added objective cost","total MIPS then RAM, largest first, VM id on ties","none"),
         "RandomSearch",List.of("independent random candidates, best kept",UNIFORM,CHEAPEST),
-        "RandomRepair",List.of("independent random candidates, best kept",UNIFORM,"uniform random feasible host"));
+        "RandomRepair",List.of("independent random candidates, best kept",UNIFORM,"uniform random feasible host"),
+        "RuleStartHO",List.of("population search (Hippopotamus Optimization), no repeated placement requests",
+            "FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes",CHEAPEST));
     public static final String MODEL_LIMITS="Only constant full utilization (1.0), one cloudlet per VM, VmSchedulerSpaceShared, "
         +"CloudletSchedulerSpaceShared, no migrations, no overcommit, a single simultaneous release and a linear idle-to-max power "
         +"curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation "

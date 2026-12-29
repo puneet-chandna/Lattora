@@ -5,7 +5,7 @@ Nothing recorded is trusted: the request digest, the resolved document, the
 effective map, per-replication generation, feasibility classes, the case matrix
 and its seeds, the final placements with the host-relative power/energy model,
 the selected objective and its declared normalization, scalar trace order and
-the eligible-best chains, the constructive baselines' exact placements (or lack
+the eligible-best chains, the rule-started members, the constructive baselines' exact placements (or lack
 of one), the summary means and every counter are re-derived from the request bytes and the configuration model. Predicted objective
 components are checked separately from post-simulation observed outcomes.
 Scalar traces establish budgets/order/eligible-best consistency, not optimizer
@@ -100,6 +100,18 @@ def candidate_order(algorithm, population, iterations):
     if algorithm in ('RandomSearch', 'RandomRepair'):
         return ((0, 'RANDOM', index) for index in range(population + 3 * population * iterations))
     return trace_order(algorithm, population, iterations)
+
+
+def rule_members(algorithm, spec, objective, population):
+    """Predicted components each rule-started member must show; None where the start is a random member."""
+    members, seen = {}, []
+    if algorithm == 'RuleStartHO':
+        for member, rule in enumerate(placement_reference.CONSTRUCTIVE[:population]):
+            placement = placement_reference.constructive_placement(rule, spec['inputs'], objective)
+            if placement is not None and placement not in seen:
+                seen.append(placement)
+                members[member] = placement_metrics(spec, placement, objective)
+    return members
 
 
 def identity(row, expected):
@@ -293,6 +305,7 @@ def _validate(directory):
                 if search:
                     best_objective = best_power = None
                     incumbents = [None] * resolved['optimizer']['population']
+                    started = rule_members(algorithm, spec, objective, len(incumbents))
                     for evaluation, (iteration, stage, member) in enumerate(
                             candidate_order(algorithm, resolved['optimizer']['population'], resolved['optimizer']['iterations']), 1):
                         trace = take(trace_rows, 'evaluation')
@@ -305,6 +318,11 @@ def _validate(directory):
                         score = None if components is None else components[0]
                         power = None if components is None else components[1]
                         accepted = trace['accepted'] == 'true'
+                        if stage == 'INITIAL' and member in started:
+                            require(components is not None, 'Start member differs from its declared rule')
+                            for value, key in zip(components, ('objective', 'power', 'reserved_peak_utilization',
+                                                               'normalized_power', 'normalized_utilization')):
+                                close(value, started[member][key], 'Start member of its declared rule: ' + key)
                         # Random controls keep one incumbent; population searches keep one per member.
                         slot = 0 if stage == 'RANDOM' else member
                         if stage in ('INITIAL', 'CHILD'):

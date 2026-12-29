@@ -138,7 +138,7 @@ def findings(result):
     """Plain statements, each a restatement of the tables. A simple rule may come out ahead."""
     names = result['resolved']['algorithms']
     rules = [name for name in names if name in placement_reference.CONSTRUCTIVE]
-    searches = [name for name in names if name in ('HO', 'GA')]
+    searches = [name for name in names if name in ('HO', 'GA', 'RuleStartHO')]
     lines = []
     for search in searches:
         unbeaten = []
@@ -154,6 +154,8 @@ def findings(result):
             lines.append('Same budget and repair, no learning: ' + _sentence(result['pairs'], search, 'RandomSearch'))
     if {'Greedy', 'GreedyDecreasing'} <= set(names):
         lines.append('Effect of VM order: ' + _sentence(result['pairs'], 'GreedyDecreasing', 'Greedy'))
+    if {'HO', 'RuleStartHO'} <= set(names):
+        lines.append('Effect of starting from the simple rules without repeated requests: ' + _sentence(result['pairs'], 'RuleStartHO', 'HO'))
     if {'RandomSearch', 'RandomRepair'} <= set(names):
         lines.append('Effect of the repair rule: ' + _sentence(result['pairs'], 'RandomSearch', 'RandomRepair'))
     return lines
