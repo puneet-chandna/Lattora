@@ -11,10 +11,10 @@ import java.util.concurrent.CancellationException;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.puneet.cloudsimplus.hiippo.dynamic.DynamicRuns.*;
 
-/** HO, GA and RandomSearch as re-planners: budgets, tiny rounds compared with every allowed plan, and repeatable files. */
+/** HO, GA, RandomSearch and RuleStartHO as re-planners: budgets, tiny rounds compared with every allowed plan, and repeatable files. */
 class DynamicSearchTest {
     @TempDir Path temp;
-    private static final List<String> SEARCHES=List.of("HO","GA","RandomSearch");
+    private static final List<String> SEARCHES=List.of("HO","GA","RandomSearch","RuleStartHO");
     private static final int N=10, T=60, BUDGET=N+3*N*T;
 
     private DynamicConfig settings(boolean idle,int maxMoves,long price) throws Exception {
@@ -153,6 +153,35 @@ class DynamicSearchTest {
         return score(config,hosts,best).compareTo(score(config,hosts,List.of()))<0?best:List.of();
     }
 
+    @Test void ruleStartHoIsNeverWorseThanDrainEvenWithTheSmallestSearch() throws Exception {
+        Files.writeString(temp.resolve("vms.csv"),trace(vm(0,1,1,1))); var random=new Random(9); int drained=0, better=0, onlyWithTheStart=0;
+        for(int run=0;run<300;run++) {
+            boolean idle=random.nextInt(4)==0;
+            var config=DynamicConfig.load(Files.writeString(temp.resolve("smallest.json"),
+                config(100000,idle?"idle":"off",0,searching(60000,1+random.nextInt(6),random.nextInt(2)*20,2,1),host(1,idle?null:0))));
+            // More hosts and VMs than two random members can sort out.
+            var hosts=new ArrayList<HostState>(); int count=2+random.nextInt(12);
+            for(int host=0;host<count;host++) {
+                int idleW=50+random.nextInt(100);
+                hosts.add(new HostState(host,new HostClass(1,8,1000,16384,100,100,idleW,idleW+random.nextInt(150),100,0,0),
+                    !idle && host>1 && random.nextInt(5)==0?HostState.Power.BOOTING:HostState.Power.ON));
+            }
+            var on=hosts.stream().filter(host->host.power()==HostState.Power.ON).toList();
+            for(int id=0;id<count;id++) place(id,on.get(random.nextInt(on.size())),1,1024);
+            var movable=hosts.stream().flatMap(host->host.vms.stream()).findFirst().orElseThrow();
+            if(random.nextBoolean()) for(var target:on) if(target!=movable.host) { startMove(movable,target); break; }
+            var drain=new Drain(config).plan(run,hosts); var plan=planner(config,"RuleStartHO").plan(run,hosts); String message="round "+run;
+            assertTrue(plan.scorePlan().compareTo(drain.scorePlan())<=0,message); assertEquals(score(config,hosts,plan.steps()),plan.scorePlan(),message);
+            assertTrue(allowed(config,new ArrayList<>(plan.steps())),message);
+            if(plan.evaluations()>1) assertEquals(1+2+3*2,plan.evaluations(),message);
+            if(drain.steps().isEmpty()) continue;
+            drained++;
+            if(plan.scorePlan().compareTo(drain.scorePlan())<0) better++;
+            if(planner(config,"HO").plan(run,hosts).scorePlan().compareTo(drain.scorePlan())>0) onlyWithTheStart++;
+        }
+        assertTrue(drained>=100 && better>=5 && onlyWithTheStart>=50,drained+" "+better+" "+onlyWithTheStart);
+    }
+
     @Test void twoFullHostsCannotSwapAndTheLimitStopsEmptyingAHost() throws Exception {
         // Each VM would be cheaper on the other host, but both hosts are full while the VMs still hold their space.
         var small=new HostClass(1,2,1000,8192,100,100,10,1000,100,0,0); var big=new HostClass(1,4,1000,8192,100,100,10,20,100,0,0);
@@ -175,7 +204,7 @@ class DynamicSearchTest {
 
     private static final String GENERATED="""
         {"config_version":1,"name":"searches","master_seed":3,"replications":2,"horizon_ms":300000,"unused_hosts":"off","arrival_rule":"FirstFit",
-         "max_wait_ms":30000,"replanners":["RandomSearch","HO","None","GA"],"replan_every_ms":20000,"max_moves_per_round":3,"move_price_j_per_gib":10,
+         "max_wait_ms":30000,"replanners":["RuleStartHO","RandomSearch","HO","None","GA"],"replan_every_ms":20000,"max_moves_per_round":3,"move_price_j_per_gib":10,
          "optimizer":{"population":6,"iterations":4},
          "hosts":[{"count":4,"pes":8,"mips_per_pe":2000,"ram_mib":16384,"bw_mbps":10000,"storage_mib":1000000,"idle_w":100,"max_w":250,"migration_mib_per_s":100,"boot_ms":5000,"boot_w":120}],
          "generate":{"vms":30,"gap_ms":{"min":0,"max":12000},"run_ms":[90000,30000,60000],"pes":[4,1,2],"mips_per_pe":[1500,2000],"ram_mib":[1024,4096],"bw_mbps":[100],"storage_mib":[1000]}}
@@ -184,10 +213,10 @@ class DynamicSearchTest {
         var first=run(temp.resolve("first"),GENERATED,null); var second=run(temp.resolve("second"),GENERATED,null);
         for(String file:List.of("config/resolved.json","raw/cases.csv","raw/hosts.csv","raw/vms.csv","raw/rounds.csv","raw/moves.csv"))
             assertEquals(-1,Files.mismatch(first.resolve(file),second.resolve(file)),file);
-        assertEquals(List.of("None","HO","GA","RandomSearch","None","HO","GA","RandomSearch"),
+        assertEquals(List.of("None","HO","GA","RandomSearch","RuleStartHO","None","HO","GA","RandomSearch","RuleStartHO"),
             Files.readAllLines(first.resolve("raw/cases.csv")).stream().skip(1).map(line->line.split(",")[1]).toList());
         // The searches must really differ, or equal files prove nothing about their seeds.
-        assertEquals(3,SEARCHES.stream().map(name->{
+        assertEquals(4,SEARCHES.stream().map(name->{
             try { return columns(rows(first,"raw/moves.csv",name),"replication","round","vm_id","target"); } catch(Exception error) { throw new AssertionError(error); }
         }).distinct().count());
     }

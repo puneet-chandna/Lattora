@@ -15,7 +15,7 @@ import java.util.*;
 
 /** Supported executable entry point. Parsing has no output side effects. */
 public final class App {
-    private static final String USAGE = "Usage: java -jar lattora.jar --profile smoke|explore|research [--config file.properties] [--output-dir directory] [--debug]\n       --profile stress (see ./run-stress.sh --help)\n       --profile scenario --config scenario.json (see SCENARIOS.md)\n       --profile dynamic --config dynamic.json [--output-dir directory] (re-planners None, Drain, HO, GA, RandomSearch; see docs/dynamic-format.md)\n       --help | --version";
+    private static final String USAGE = "Usage: java -jar lattora.jar --profile smoke|explore|research [--config file.properties] [--output-dir directory] [--debug]\n       --profile stress (see ./run-stress.sh --help)\n       --profile scenario --config scenario.json (see SCENARIOS.md)\n       --profile dynamic --config dynamic.json [--output-dir directory] (re-planners None, Drain, HO, GA, RandomSearch, RuleStartHO; see docs/dynamic-format.md)\n       --help | --version";
     private static final Set<String> CONFIGURED_FLAGS=Set.of("--profile","--config","--output-dir");
     public static void main(String[] args) { System.exit(run(args)); }
     static int run(String[] args) {
