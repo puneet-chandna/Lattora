@@ -119,6 +119,7 @@ Use `lattora run --help` for all experiment options.
 | `lattora inventory --vms CSV --hosts CSV --output FILE` | Turn your own VM and host lists into a scenario document |
 | `lattora validate DIRECTORY` | Independently validate retained results; small scenario runs also have their searches replayed (`--replay` for any size), and dynamic runs are repeated in full |
 | `lattora compare DIRECTORY` | Compare a scenario run's algorithms with simple rules, random search and proven optimums |
+| `lattora report DIRECTORY` | Turn a finished scenario or dynamic run into tables, charts and a readable report ([guide](EXPERIMENTS.md#turn-a-run-into-a-report)) |
 | `lattora doctor` | Check installation, runtimes, memory and data paths |
 | `lattora --version` | Print the installed version |
 | `lattora update --check` | Check for a newer stable release |

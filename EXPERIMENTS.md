@@ -251,6 +251,38 @@ round and move under `production/artifacts/`. The independent checker repeats ev
 after another, so `--workers` is refused; `--time-limit` and `--heap-mib` work as usual. The results list of the terminal
 app shows dynamic runs, but you start them from the command line.
 
+## Turn a run into a report
+
+```sh
+lattora report DIRECTORY
+lattora report DIRECTORY --baseline BestFit --output "./my report"
+```
+
+`DIRECTORY` is a finished `scenario` or `dynamic` experiment. In a source checkout, `python3 scripts/run_report.py` does
+the same with the same arguments. The command checks the run with its independent validator, reads it, and writes a new
+folder next to it, `<experiment>-report`:
+
+- `report.html`: the report with charts, in one file. Open it in a browser. It needs no network.
+- `report.md`: the same facts as plain text.
+- `tables/`: one CSV file for every table and chart, with all digits.
+- `evidence.json`: the main facts, each with the file, row and column of its numbers.
+- `manifest.json`: hashes of all input and output files, the versions and all settings.
+
+The run itself is never changed, and an existing folder is replaced only with `--overwrite`. The same run and settings
+give the same files. An incomplete or invalid run gives an explanation and no report. Smoke, Explore, Research and
+Stress runs are refused, because they already have their own fixed analysis.
+
+**How to read the comparisons.** Scenario runs compare each algorithm with a baseline: the first of `FirstFit`,
+`BestFit`, `Greedy` and `GreedyDecreasing` in the run, unless you choose one with `--baseline`. Dynamic runs compare each
+re-planner with `None`. The result is `LOWER`, `HIGHER` or `NO_CLAIM`. A claim needs at least 10 independent workloads,
+an interval that does not include zero, a sign test that agrees, and a mean difference of at least 1 %. Several searches
+on the same workload count as one workload. In dynamic runs there is no energy comparison if the two did not finish the
+same VMs in every replication; the report then shows energy and work side by side. `NO_CLAIM` does not mean that two
+methods are equal. The presets for dynamic runs have only 3 replications, so they always end in `NO_CLAIM`.
+
+The report uses no language model. If you give `evidence.json` to one, its text is an interpretation and not evidence:
+compare each number and conclusion with the file.
+
 ## Configuration and paths
 
 Use `--output-dir DIRECTORY` to choose a parent for unique retained runs, or
