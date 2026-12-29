@@ -420,8 +420,8 @@ class Searches:
             previous = vm_id
         score = search_round.exact_score(plan)
         require(not plan or score < search_round.stay, f'{moves_file}: the plan is not better than no moves')
-        # The search compares scores as doubles, so only those are ordered. An empty plan can be worse as well.
-        require(search_round.algorithm != 'RuleStartHO' or float(score) <= float(search_round.drained[0]),
+        # An empty plan can be worse as well.
+        require(search_round.algorithm != 'RuleStartHO' or score <= search_round.drained[0],
                 f"{moves_file}: the plan is worse than Drain's")
         return plan
 

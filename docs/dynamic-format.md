@@ -191,7 +191,8 @@ that of "move nothing". Its moves are planned in VM ID order. The round has `1 +
   A later candidate with the same choice for every VM as a current member gets one VM's gene redrawn, up to three times,
   with the same draws as in static runs.
 
-So its plan is never worse than that of `Drain` in the same round, when both scores are taken as the nearest 64-bit floating-point numbers.
+So its plan is never worse than that of `Drain` in the same round. This is exact: a plan that is used scores less than "move nothing", which is at
+most 8.64e14 mJ (1000 hosts, 10,000 W, one day), and 64-bit floating-point numbers hold every whole number up to 2^53.
 This says nothing about the whole run, because the two planners soon see different states.
 
 **Repeating a search.** `HO` uses `pow`, `sin`, `cos` and `exp`, whose last bit Java leaves open, so the checker cannot always

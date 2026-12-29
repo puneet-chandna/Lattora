@@ -215,7 +215,7 @@ def resolve(document):
         raise ConfigError('exactly one of trace and generate is required')
     if 'trace' in given:
         file = _fields(given['trace'], ('file',), 'trace').get('file')
-        if not isinstance(file, str) or not file or '\0' in file:
+        if not isinstance(file, str) or not file or '\0' in file or any('\ud800' <= letter <= '\udfff' for letter in file):
             raise ConfigError('trace.file must be a file name')
         if resolved['replications'] != 1:
             raise ConfigError('replications must be 1 with trace')
