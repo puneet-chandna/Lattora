@@ -16,7 +16,8 @@ with `./lattora.sh`; see the [development guide](DEVELOPMENT.md).
 All four algorithms run in every main replication. Research additionally runs
 HO on Small with nine distinct one-at-a-time (OAT) N/T settings and ten paired
 sensitivity replications. The shared (30,40) setting is counted once. These
-settings and the **100-VM ceiling** are fixed; larger frozen scenarios, GPU, Pareto optimization, overcommit and migrations are future work.
+settings and the **100-VM ceiling** are fixed; larger frozen scenarios, GPU, Pareto optimization and overcommit are future work.
+Arrivals and migrations have a [separate profile](docs/dynamic-format.md#9-running-and-checking), so far only in the engine JAR and not in the `lattora` command.
 
 ```sh
 lattora run --profile smoke

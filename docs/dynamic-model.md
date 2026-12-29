@@ -1,6 +1,8 @@
 # Dynamic workloads: the model
 
-Status: **approved on 29 December 2026 for issue #13, not implemented yet.**
+Status: **approved on 29 December 2026 for issue #13.** Steps 1 to 3 of the [plan](#12-implementation-plan) work:
+arrivals, energy, waiting, moves and `Drain`. Re-planning by `HO`, `GA` and `RandomSearch`, `lattora run` and reports are
+not implemented yet. [The format document](dynamic-format.md) has the exact rules and files, and how to run it.
 [Section 13](#13-decisions) lists the five decisions.
 
 ## 1. What it is for
@@ -79,7 +81,7 @@ vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib
   The gaps are not a Poisson process; supply your own trace if you need one.
 - **Seeds:** the existing SHA-256 seed rule with a new phase name, `dynamic`. Separate
   streams cover VM sizes, timing, and each algorithm's re-planning round.
-- **Hashes:** SHA-256 of the configuration and of the exact trace bytes, on every result row.
+- **Hashes:** SHA-256 of the configuration in `run.json`, and of the exact trace bytes on every case row.
 
 The public [Azure packing trace](https://github.com/Azure/AzurePublicDataset/blob/master/AzureTracesForPacking2020.md)
 (CC-BY) has VM start and end times, but its sizes are fractions of a machine. Converting it
@@ -218,8 +220,8 @@ work is never counted as done.
 ## 9. Metrics and fair comparison
 
 **Per run:** energy (idle, CPU, boot), work done and left, finished/rejected/unfinished
-counts, mean and 95th percentile of wait and slowdown, SLA range, moves by result, GiB
-moved, and boots.
+counts, SLA range, moves by result, GiB moved, and boots. The report (step 5) adds the mean and
+95th percentile of wait and slowdown from the VM rows.
 
 All policies get the same trace bytes, hosts, arrival rule, horizon and settings; searches
 get the same budget per round. `None` is always included. Results are paired per trace.
@@ -324,8 +326,8 @@ For `HO`, `GA` and `RandomSearch` it checks the plan, its score and the budget, 
 search from its seed, as `scripts/search_replay.py` already does for static runs. Runs too large
 to repeat are only checked, and the report says so.
 
-**Proposed limits** (targets, not measurements): 1000 hosts, 100,000 VMs per trace, 10,000
-re-planning rounds, 31 days, and 1,000,000 MIPS per host so that totals fit in 64-bit integers.
+**Limits:** 1000 hosts, 100,000 VMs per trace, 10,000
+re-planning rounds, 31 days, and 1,000,000 MIPS per host so that totals per host fit in 64-bit integers.
 Settings above a limit are rejected before the run.
 
 **Memory** should grow with hosts plus VMs, not with time: results and per-round summaries are
@@ -364,5 +366,7 @@ Barroso and Hölzle 2007; Azure Trace for Packing 2020.
 
 **Not checked:** the extra 10% CPU on the target is an assumption. [Strunk and Dargie (2013)](https://doi.org/10.1109/AINA.2013.137)
 report that migration costs energy, but I saw only summaries, so no number comes from them.
-I did not look for typical boot times and powers, so they have no defaults. The limits in
-section 11 are untested.
+I did not look for typical boot times and powers, so they have no defaults.
+
+**Size, measured once on a 12-thread laptop** (1000 hosts, 100,000 VMs, one day, `BestFit`, `None` and `Drain`): the
+engine took 10 s and 454 MB, the Python checker 83 s and 141 MB. 31 days and 10,000 rounds are not tested at this size.

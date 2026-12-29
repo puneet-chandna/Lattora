@@ -8,8 +8,8 @@ All quantities are whole numbers. Every division below says how it rounds. Produ
 ## 1. Configuration
 
 A strict JSON document, read like `scenario` documents: duplicate or unknown keys, non-integers
-and trailing content are errors. Engine and checker must accept and reject the same documents. Messages
-need not be equal, but must name the field.
+and trailing content are errors, and so is a byte order mark. `1e5` and `100000.0` are whole numbers.
+Engine and checker must accept and reject the same documents. Messages need not be equal, but must name the field.
 
 | Key | Required | Rule |
 | --- | --- | --- |
@@ -29,14 +29,16 @@ need not be equal, but must name the field.
 | `hosts` | yes | 1..16 classes, at most 1000 hosts in total, IDs in file order from 0 |
 | `trace` or `generate` | exactly one | below |
 
-"iff" means the key is an error when its condition does not hold. A key set to `null` counts as missing.
+"iff" means the key is an error when its condition does not hold. A known key set to `null` counts as
+missing; an unknown key is always an error.
 
 **Host class:** `count` 1..1000, `pes`, `mips_per_pe`, `ram_mib`, `bw_mbps`, `storage_mib` (each at least 1
 and at most 2147483647; `pes * mips_per_pe` at most 1000000), `idle_w` 1..10000, `max_w` `idle_w`..10000,
 `migration_mib_per_s` 1..1000000. With `unused_hosts: off` also `boot_ms` 0..86400000 and `boot_w`
 0..10000, both required. With `idle` these two are errors.
 
-**`trace`:** `{"file": "vms.csv"}`, relative to the configuration file's folder.
+**`trace`:** `{"file": "vms.csv"}`, relative to the configuration file's folder. Absolute paths and `..` are allowed.
+A file that cannot be read is an I/O error (exit code 1), not a configuration error (exit code 2).
 
 **`generate`:** `vms` 1..100000, and `gap_ms`, `run_ms`, `pes`, `mips_per_pe`, `ram_mib`, `bw_mbps`, `storage_mib`.
 Each of these seven is either a non-empty list of at most 4096 values in any order, or `{"min": a, "max": b}`
@@ -52,20 +54,21 @@ vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib
 
 Values match `0|[1-9][0-9]*`. `vm_id` counts from 0. `arrival_ms` never decreases and is below `horizon_ms`.
 The other limits are those of `generate`. Every VM must fit at least one empty host. Anything else
-is a configuration error that names the row (the first VM is row 2) and the field.
+is a configuration error that names the row (the header is row 1, the first VM row 2) and the field.
 
 **Fit:** the VM's `mips_per_pe` is at most the host's, and `pes`, `pes * mips_per_pe`, `ram_mib`, `bw_mbps` and
 `storage_mib` are each at most what is free on the host.
 
 **Generation.** Seeds are `Seeds.derive(master_seed, "dynamic", name, replication, component)` with components
-`sizes` and `timing`, each feeding one `java.util.Random`. For each VM in ID order:
+`sizes` and `timing` and replications counted from 0, each feeding one `java.util.Random`. For each VM in ID order:
 
 1. from `timing`: `gap_ms`, then `run_ms`;
 2. from `sizes`: `pes`, `mips_per_pe`, `ram_mib`, `bw_mbps`, `storage_mib`.
 
 A list draws `list[nextInt(length)]`. A range draws `min + nextInt(max - min + 1)`; a wider span than
 2147483647 values is an error. One draw is made even if only one value is possible. `arrival_ms` is the sum of
-all gaps so far, including the VM's own. The generated file must pass the same checks as a supplied one.
+all gaps so far, including the VM's own. The generated file must pass the same checks as a supplied one,
+and every replication is checked before the run starts. So a long list of gaps can make a configuration invalid.
 
 All re-planners of a replication use the same trace bytes.
 
@@ -95,7 +98,7 @@ during the steps for this same instant, such as the end of a boot with `boot_ms`
 | 5 Place | Every waiting VM in ID order (which is arrival order). See section 5. A VM placed on an `ON` host starts now. An `OFF` host starts booting, which counts as one boot; with `boot_ms` 0 it is `ON` at once and the VM starts now |
 | 6 Give up | By VM ID: waiting VMs with `now >= arrival_ms + max_wait_ms` are `REJECTED` |
 | 7 Re-plan | If due. All moves of the last plan that have not started become `DROPPED`, in plan order. Then plan (section 6) |
-| 8 Start moves | Go once through the planned moves in plan order. Skip one if its source or target takes part in an active move; it stays planned. Otherwise, if the target is `ON` and the VM fits, start it; if not, it is `REJECTED`. A later move may overtake one that waits |
+| 8 Start moves | Go once through the planned moves in plan order. Skip one if its source or target takes part in an active move; it stays planned. Otherwise, if the target is `ON` and the VM fits, start it; if not (full, off or booting again), it is `REJECTED`. A later move may overtake one that waits |
 | 9 Switch off | With `unused_hosts: off`: every `ON` host with nothing reserved becomes `OFF` |
 
 A move takes `ceil(1000 * ram_mib / min(source, target migration_mib_per_s))` ms. A started move blocks both hosts for
@@ -125,11 +128,12 @@ exactly, not as floating point.
 - Add `floor(1000 * move_price_j_per_gib * M / 1024)`, where `M` is the summed `ram_mib` of the planned moves.
 
 **Algorithm.** The plan starts empty; score it (one evaluation). Sort the hosts once, at the start of the round, by
-`reserved MIPS / total MIPS` (reservations held now), then ID. For each host in that order:
+`reserved MIPS / total MIPS` (reservations held now, so an active move counts on both hosts), then ID. For each host in that order:
 
 1. Skip it unless it is `ON`, has at least one VM that runs there and is not moving, has no active move coming in,
    and has received no VM in this plan.
-2. For each such VM in ID order, the possible targets are other `ON` hosts that this plan has not emptied, where the VM fits
+2. For each such VM in ID order, the possible targets are other `ON` hosts that this plan has not emptied (also one with nothing reserved, which
+   switches off only in step 9), where the VM fits
    on top of everything reserved now and every move planned so far, including this step. Planned moves free nothing
    on their source. Choose the lowest `(max_w - idle_w) / total MIPS`, then the lower ID.
 3. If a VM has no target, or the plan would exceed `max_moves_per_round`, forget this step. No evaluation is counted.
@@ -160,7 +164,7 @@ They are written while the run proceeds, so memory does not grow with time.
 | File | Rows |
 | --- | --- |
 | `config/requested.json` | The request, byte for byte |
-| `config/resolved.json` | The same document with defaults filled in and `replanners` in canonical order; compared as JSON |
+| `config/resolved.json` | The same document with defaults filled in, `null` keys left out and `replanners` in canonical order; compared as JSON |
 | `traces/replication-<r>.csv` | The exact trace bytes |
 | `raw/cases.csv` | One per case |
 | `raw/hosts.csv` | One per host, by ID |
@@ -182,11 +186,30 @@ decisions: replication,replanner,round,wall_ns
 - `status` is `FINISHED`, `REJECTED` or `UNFINISHED`; `sla` is `OK`, `VIOLATION` or `UNDECIDED`.
 - `end_ms` of a VM is its finish or rejection time, empty when unfinished. For a move it is the time its
   result was decided; `start_ms` is empty if it never started.
+- `first_host` is the host that placed the VM, even if it never started. `last_host` is where it ran or waited for
+  the boot last; after an `ABORTED` or `CUT` move that is the source. Both are empty if it was never placed.
+- `remaining_percent_ms` and `moves_done` are always given: `100 * run_ms` and 0 for a VM that never started.
 - `round` and `plan_order` count from 1. `ram_moved_mib` sums `DONE` moves only.
 - `work_total_mips_ms` is the sum of `MIPS * run_ms` over all VMs. `work_done_mips_ms` is
-  `floor(sum of MIPS * (100 * run_ms - remaining) / 100)`. 1000 MIPS-ms are 1 MI.
+  `floor(sum of MIPS * (100 * run_ms - remaining) / 100)`. 1000 MIPS-ms are 1 MI. Both can exceed 64 bits in the largest allowed runs.
 
 `run.json` has `experiment_kind` `dynamic`, `dynamic_schema_version` 1, `protocol` `dynamic_v1`, `run_id`, `config_name`,
 `config_sha256`, `master_seed`, `resolved_config`, `state`, `error`, `started_at`, `finished_at`, `expected_cases`, `completed_cases`,
-`model_limits`, `evidence_limit`, the same provenance fields as `scenario` runs, and `files`: the SHA-256 of every file
-except `run.json` and `progress.json`. `state` is `COMPLETE` only when every case is finished and flushed.
+`model_limits`, `evidence_limit`, `source_version`, `artifact_sha256`, `git_revision`, `git_dirty`, `java_version`,
+`cloudsim_version`, `os`, `arch`, `max_heap_bytes`, `execution_workers`, and `files`: the SHA-256 of every file
+except `run.json` and `progress.json`. `state` is `RUNNING`, `FAILED`, or `COMPLETE`, which it becomes only when every
+case is finished and flushed.
+
+`progress.json` has `experiment_kind`, `dynamic_schema_version`, `run_id`, `state`, `error`, `expected_cases`,
+`completed_cases` and `current_case`, which is `null` in a complete run.
+
+## 9. Running and checking
+
+```sh
+java -jar <Lattora JAR> --profile dynamic --config my-config.json --output-dir results/dynamic
+python3 scripts/dynamic_validator.py results/dynamic/dynamic-<uuid>
+```
+
+The checker draws generated traces again, repeats every case with its own simulation, compares every row, and adds
+up energy, work, capacity and SLA counts a second way. It prints `VALID dynamic ...`, or `INVALID: ...` with exit code 1.
+It cannot check a supplied trace against your original file, only against the copy in the run.
