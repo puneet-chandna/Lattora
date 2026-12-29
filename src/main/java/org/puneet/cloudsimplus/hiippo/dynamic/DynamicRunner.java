@@ -1,5 +1,6 @@
 package org.puneet.cloudsimplus.hiippo.dynamic;
 
+import org.puneet.cloudsimplus.hiippo.placement.Search;
 import java.nio.file.Path;
 
 /** Runs every re-planner on every trace, one case after another, and returns the finished run directory. */
@@ -13,7 +14,7 @@ public final class DynamicRunner {
                     var trace=config.trace(replication); output.trace(replication,trace);
                     for(String name:config.replanners()) {
                         output.begin(name);
-                        var engine=new DynamicEngine(config,trace.vms(),name.equals("Drain")?new Drain(config):null,output);
+                        var engine=new DynamicEngine(config,trace.vms(),replanner(config,name,replication),output);
                         engine.run(); output.finish(engine);
                     }
                 }
@@ -23,5 +24,12 @@ public final class DynamicRunner {
                 throw error;
             }
         }
+    }
+    private static Replanner replanner(DynamicConfig config,String name,int replication) {
+        return switch(name) {
+            case "None" -> null;
+            case "Drain" -> new Drain(config);
+            default -> new SearchReplanner(config,Search.Algorithm.valueOf(name),replication);
+        };
     }
 }

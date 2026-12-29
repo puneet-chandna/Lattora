@@ -12,5 +12,6 @@ interface Replanner {
     /** Moves in the order they should start. Scores are in mJ; both are equal when nothing moves. */
     record Plan(List<Step> steps,int evaluations,BigInteger scoreStay,BigInteger scorePlan) {}
 
-    Plan plan(List<HostState> hosts);
+    /** Rounds count from 1. */
+    Plan plan(int round,List<HostState> hosts);
 }

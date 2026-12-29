@@ -1,27 +1,30 @@
 package org.puneet.cloudsimplus.hiippo.dynamic;
 
 import com.google.gson.GsonBuilder;
+import org.puneet.cloudsimplus.hiippo.placement.Search;
 import org.puneet.cloudsimplus.hiippo.runtime.ScenarioConfig;
 import org.puneet.cloudsimplus.hiippo.runtime.StrictJson;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.file.*;
 import java.util.*;
 import static org.puneet.cloudsimplus.hiippo.runtime.StrictJson.*;
 
 /**
  * A checked dynamic configuration, as docs/dynamic-format.md defines it. {@code suppliedTrace} is null when traces are
- * generated, and {@code generator} is null when one is supplied. Without a re-planner the four planning values are 0.
+ * generated, and {@code generator} is null when one is supplied. Without a re-planner the four planning values
+ * are 0, and without a search {@code population} and {@code iterations} are 0.
  */
 public record DynamicConfig(String name,long masterSeed,int replications,long horizonMs,boolean unusedHostsIdle,
                             ArrivalRule arrivalRule,long maxWaitMs,List<String> replanners,long replanEveryMs,
-                            int maxMovesPerRound,long movePriceJPerGiB,int slowdownPercent,List<HostClass> hosts,
+                            int maxMovesPerRound,long movePriceJPerGiB,int slowdownPercent,int population,int iterations,List<HostClass> hosts,
                             Trace suppliedTrace,Trace.Generator generator,byte[] request,String sha256,String resolvedJson) {
     static final int MAX_HOSTS=1000, MAX_HOST_MIPS=1000000, MAX_ROUNDS=10000;
-    static final List<String> REPLANNERS=List.of("None","Drain");
+    static final List<String> REPLANNERS=List.of("None","Drain","HO","GA","RandomSearch");
     private static final List<String> PLANNING=List.of("replan_every_ms","max_moves_per_round","move_price_j_per_gib","migration_slowdown_percent");
     private static final List<String> TOP=List.of("config_version","name","master_seed","replications","horizon_ms","unused_hosts","arrival_rule",
-        "max_wait_ms","replanners","replan_every_ms","max_moves_per_round","move_price_j_per_gib","migration_slowdown_percent","hosts","trace","generate");
+        "max_wait_ms","replanners","replan_every_ms","max_moves_per_round","move_price_j_per_gib","migration_slowdown_percent","optimizer","hosts","trace","generate");
     private static final List<String> BOOT=List.of("boot_ms","boot_w");
     private static final List<String> HOST=List.of("count","pes","mips_per_pe","ram_mib","bw_mbps","storage_mib","idle_w","max_w","migration_mib_per_s","boot_ms","boot_w");
     private static final List<String> SIZES=List.of("pes","mips_per_pe","ram_mib","bw_mbps","storage_mib");
@@ -72,11 +75,25 @@ public record DynamicConfig(String name,long masterSeed,int replications,long ho
             document.putIfAbsent("migration_slowdown_percent",BigDecimal.TEN);
             slowdown=(int)whole(document,"","migration_slowdown_percent",0,90); resolved.put("migration_slowdown_percent",slowdown);
         }
+        int population=0, iterations=0; long searches=replanners.stream().filter(Search::searches).count();
+        if(searches==0) {
+            if(document.containsKey("optimizer")) throw new IllegalArgumentException("optimizer is unused: replanners has no HO, GA or RandomSearch");
+        } else {
+            var optimizer=object(document.get("optimizer"),List.of("population","iterations"),"optimizer");
+            population=(int)whole(optimizer,"optimizer","population",2,Integer.MAX_VALUE);
+            if(population%2!=0) throw new IllegalArgumentException("optimizer.population must be an even integer of at least 2");
+            iterations=(int)whole(optimizer,"optimizer","iterations",1,Integer.MAX_VALUE);
+            // The product can pass 64 bits.
+            var perRound=BigInteger.valueOf(3L*population).multiply(BigInteger.valueOf(iterations)).add(BigInteger.valueOf(population));
+            if(perRound.multiply(BigInteger.valueOf(replications*searches*((horizon-1)/every))).compareTo(BigInteger.valueOf(Integer.MAX_VALUE))>0)
+                throw new IllegalArgumentException("optimizer must give at most "+Integer.MAX_VALUE+" evaluations over all replications, search planners and rounds");
+            var record=new LinkedHashMap<String,Object>(); record.put("population",(long)population); record.put("iterations",(long)iterations); resolved.put("optimizer",record);
+        }
         var hosts=hosts(document.get("hosts"),unused.equals("idle"),resolved);
         Trace trace=null; Trace.Generator generator=null;
         if(supplied) trace=supplied(document.get("trace"),folder,horizon,hosts,resolved); else generator=generator(document.get("generate"),resolved);
         return new DynamicConfig(name,seed,replications,horizon,unused.equals("idle"),ArrivalRule.valueOf(rule),maxWait,replanners,every,maxMoves,
-            price,slowdown,hosts,trace,generator,bytes,StrictJson.sha256(bytes),new GsonBuilder().setPrettyPrinting().create().toJson(resolved)+"\n");
+            price,slowdown,population,iterations,hosts,trace,generator,bytes,StrictJson.sha256(bytes),new GsonBuilder().setPrettyPrinting().create().toJson(resolved)+"\n");
     }
     private static List<String> replanners(Object value) {
         var error=new IllegalArgumentException("replanners must be a non-empty list without duplicates from "+String.join(",",REPLANNERS)+" and must contain None");
