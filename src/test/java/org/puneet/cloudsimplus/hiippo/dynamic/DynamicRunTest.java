@@ -188,6 +188,13 @@ class DynamicRunTest {
             vm(0,40,2,1024),vm(0,300,1,1024),vm(0,40,3,1024),vm(0,300,3,1024));
         assertEquals(List.of("1 1 0 0 2 60000 60000 68000 DONE","1 3 3 1 3 60000 60000 68000 DONE","1 2 1 0 2 60000 68000 76000 DONE"),moves(run));
     }
+    @Test void aHostThatReceivesAVmIsNotEmptiedInTheSamePlan() throws Exception {
+        // VM 0 fits only host 1. VM 2 could then move from host 1 to the cheaper host 2, but host 1 must stay as it is.
+        String hosts=host(1,16,100,200,0)+","+host(1,4,50,150,0)+","+host(1,4,50,60,0);
+        var run=execute(config(100000,"off",0,planning(60000,10,0),hosts),vm(0,300,3,1024),vm(0,40,13,1024),vm(0,300,1,1024),vm(0,40,3,1024),vm(0,300,3,1024));
+        assertEquals(List.of("1 1 0 0 1 60000 60000 68000 DONE"),moves(run));
+        assertEquals("2",summary(run,"Drain").get("evaluations"));
+    }
     @Test void arrivalRulesCompareExactlyAndPreferTheLowerId() throws Exception {
         String hosts=host(1,8,100,200,0)+","+host(1,4,10,60,0)+","+host(1,4,10,60,0);
         for(var expected:Map.of("FirstFit",List.of("0","0","0"),"BestFit",List.of("1","1","1"),"Greedy",List.of("1","1","1")).entrySet()) {
