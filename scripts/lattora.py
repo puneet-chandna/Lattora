@@ -5,6 +5,7 @@ from contextlib import nullcontext
 import importlib.metadata
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -57,6 +58,16 @@ def show_help(command):
     if command != 'rollback': parser.add_argument('--output-dir',help='parent for the new folder with the logs')
     if command == 'validate': parser.add_argument('--plain',action='store_true',help='plain progress; automatic for nonterminal output')
     parser.print_help()
+
+
+def in_this_folder(arguments, error):
+    """The same command, with its results in the current folder."""
+    kept = []; skip = False
+    for argument in arguments:
+        if not skip and argument != error.option and not argument.startswith(error.option+'='): kept.append(argument)
+        skip = not skip and argument == error.option
+    launcher = 'lattora' if context.get_context().bundled else str(context.ROOT/'lattora.sh')
+    return shlex.join([launcher,*kept,error.option,error.value])
 
 
 def _main(arguments):
@@ -133,7 +144,13 @@ def _main(arguments):
 
 
 def main(argv=None):
-    try: return _main(list(sys.argv[1:] if argv is None else argv))
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    try: return _main(arguments)
+    except context.ReadOnlyFolder as error:
+        print('Lattora: '+cloudsim.shared.sanitize(error),file=sys.stderr)
+        if Path(error.value).resolve() == error.path: print('Run the command in a folder that can be written.',file=sys.stderr)
+        else: print('Use: '+in_this_folder(arguments,error),file=sys.stderr)
+        return 1
     except (OSError,ValueError,KeyError,tarfile.TarError,subprocess.SubprocessError) as error:
         print('Lattora: '+cloudsim.shared.sanitize(error),file=sys.stderr); return 1
     except KeyboardInterrupt:

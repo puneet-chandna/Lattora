@@ -162,6 +162,8 @@ def main(argv=None):
     output = args.output.absolute() if args.output else root.with_name(root.name + '-report')
     output = output.parent.resolve()/output.name
     check_target(output, root, args.overwrite)
+    if not lattora_context.writable(output.parent):
+        raise lattora_context.ReadOnlyFolder(output, '--output', './'+output.name)
     lattora_context.get_context().verify()
     print('Checking the run with its independent validator...', flush=True)
     files = build(run, kind, args.baseline, args.replay)

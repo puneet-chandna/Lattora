@@ -107,3 +107,38 @@ class InstalledTests(unittest.TestCase):
         with patch('run_validation.validate_existing',side_effect=lambda *arguments:(self.hashed.assert_called_once(),result)[1]):
             self.assertEqual(self.call('validate','run')[0],0)
         self.hashed.assert_called_once()
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_read_only_results_folder_stops_with_the_command_to_use(self):
+        self.home.chmod(0o555); self.addCleanup(self.home.chmod,0o755)
+        targets=[(self.work/'my run','scenario')]
+        fix=' --output-dir ./lattora-results'
+        with patch('run_validation.validation_targets',return_value=targets):
+            for arguments,expected in ((['run','--profile','smoke','--config','my seed.properties'],"lattora run --profile smoke --config 'my seed.properties'"+fix),
+                                       (['run','--output-dir',str(self.home/'a b'),'--profile','smoke'],'lattora run --profile smoke'+fix),
+                                       (['run','--profile','stress','--output-dir='+str(self.home),'--plain'],'lattora run --profile stress --plain'+fix),
+                                       (['validate',"it's here"],"lattora validate 'it'\"'\"'s here'"+fix),
+                                       (['compare','my run'],"lattora compare 'my run'"+fix)):
+                (self.work/'my seed.properties').write_text('master.seed=1\n')
+                with self.subTest(arguments=arguments):
+                    code,output,errors=self.call(*arguments)
+                    self.assertEqual((code,output),(1,'')); message,use=errors.splitlines()
+                    self.assertIn('Results cannot be written to '+str(self.home),message); self.assertEqual(use,'Use: '+expected)
+        with patch('run_report.locate',return_value=(self.home/'run','scenario',self.home/'run')):
+            self.assertIn('Use: lattora report x --output ./run-report\n',self.call('report','x')[2])
+        self.hashed.assert_not_called()
+        self.assertEqual([path.name for path in self.work.iterdir()],['my seed.properties'])
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_read_only_current_folder_does_not_suggest_the_same_command_again(self):
+        self.work.chmod(0o555); self.addCleanup(self.work.chmod,0o755)
+        errors=self.call('run','--profile','smoke','--output-dir','./lattora-results')[2]
+        self.assertIn('Run the command in a folder that can be written.',errors); self.assertNotIn('Use:',errors)
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_doctor_works_without_a_results_folder(self):
+        self.home.chmod(0o555); self.addCleanup(self.home.chmod,0o755)
+        with patch('lattora.health'),patch('cloudsim.shared.check_environment',return_value=(Path('/java'),4*1024**3)):
+            code,output,_=self.call('doctor')
+        self.assertEqual(code,0); self.assertIn('PASS: Java 21',output); self.assertIn('--output-dir ./lattora-results',output)
+        self.assertNotIn('Retained logs',output)

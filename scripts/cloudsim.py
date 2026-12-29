@@ -298,6 +298,7 @@ def execute(options: argparse.Namespace, *, dashboard=None, on_complete=None, in
     if options.action == 'profile':
         if options.dry_run:
             print(json.dumps(preview(options), indent=2)); return 0
+        if not lattora_context.writable(options.output_dir): raise lattora_context.ReadOnlyFolder(options.output_dir)
         runner = stress if options.profile == 'stress' else CONFIGURED.get(options.profile, shared)
         keywords = {'dashboard': dashboard, 'on_complete': on_complete, 'invocation': original}
         if runner is shared: keywords['profile'] = options.profile
@@ -306,6 +307,11 @@ def execute(options: argparse.Namespace, *, dashboard=None, on_complete=None, in
 
 
 def _maintenance(options, dashboard, on_complete, invocation):
+    output_parent = options.output_dir
+    if options.action == 'validate' and output_parent.is_relative_to(options.validate): output_parent = options.validate.parent
+    # A check has no results, so without a folder it only leaves out its log.
+    retained = lattora_context.writable(output_parent)
+    if not retained and options.action != 'check': raise lattora_context.ReadOnlyFolder(output_parent)
     supplied = dashboard is not None
     dashboard = dashboard if supplied else shared.Dashboard(plain=options.plain, heap_mib=options.heap_mib, title=options.action.upper(), total=1)
     control = shared.ProcessControl(dashboard, ROOT)
@@ -316,19 +322,15 @@ def _maintenance(options, dashboard, on_complete, invocation):
     code = 1
     control.install()
     try:
-        output_parent = options.output_dir
-        if options.action == 'validate':
-            selected = options.validate.resolve()
-            if output_parent.resolve().is_relative_to(selected):
-                if any(arg.split('=',1)[0]=='--output-dir' for arg in options.arguments):
-                    raise ValueError('Validation output directory must be outside selected evidence')
-                output_parent = selected.parent
-        output_parent.mkdir(parents=True, exist_ok=True)
-        outer = Path(tempfile.mkdtemp(prefix=options.action+'-', dir=output_parent))
-        control.root = outer
-        console = (outer/'console.log').open('a'); dashboard.console = console
-        metadata['output_directory'] = str(outer)
-        shared.save_metadata(outer, metadata)
+        if output_parent != options.output_dir and any(arg.split('=',1)[0]=='--output-dir' for arg in options.arguments):
+            raise ValueError('Validation output directory must be outside selected evidence')
+        if retained:
+            output_parent.mkdir(parents=True, exist_ok=True)
+            outer = Path(tempfile.mkdtemp(prefix=options.action+'-', dir=output_parent))
+            control.root = outer
+            console = (outer/'console.log').open('a'); dashboard.console = console
+            metadata['output_directory'] = str(outer)
+            shared.save_metadata(outer, metadata)
         if options.action == 'validate':
             try: from run_validation import validate_existing
             except ImportError as error: raise ValueError('Standalone validation backend is not yet available') from error
@@ -344,7 +346,11 @@ def _maintenance(options, dashboard, on_complete, invocation):
             metadata.update(java=str(java), usable_memory_bytes=available)
             if options.action == 'check':
                 metadata['status'] = 'checked'; code = 0
-                control.render('checked', {'detail': f'PASS: Java 21; {available//shared.MIB} MiB usable memory. No experiment executed.'}, force=True)
+                progress = {'detail': f'PASS: Java 21; {available//shared.MIB} MiB usable memory. No experiment executed.'}
+                if not retained:
+                    progress['extra_lines'] = [f'Results cannot be written to {output_parent} from here: '
+                                               'add --output-dir ./lattora-results to a run in a folder that can be written.']
+                control.render('checked', progress, force=True)
             else:
                 if options.action == 'test':
                     code = control.run(['git', 'status', '--porcelain'], outer/'source-status.log', 'provenance', cwd=ROOT,

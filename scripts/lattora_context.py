@@ -28,6 +28,13 @@ def writable(path):
     except OSError as error: return error.errno not in READ_ONLY
 
 
+class ReadOnlyFolder(ValueError):
+    """Results cannot be written to a folder; option and value would put them in the current folder instead."""
+    def __init__(self, path, option='--output-dir', value='./lattora-results'):
+        super().__init__(f'Results cannot be written to {path}, because this folder is read-only here.')
+        self.path, self.option, self.value = path, option, value
+
+
 def version_tuple(value):
     if not isinstance(value, str) or not re.fullmatch(VERSION_PATTERN, value):
         raise ValueError('Invalid stable version: '+str(value))
