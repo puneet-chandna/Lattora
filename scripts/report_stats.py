@@ -21,7 +21,7 @@ REASONS = {
     'NO_PAIRS': 'No workload has a value for both.',
     'SAME_WORKLOAD': 'All replications are the same workload, so there is only one independent observation.',
     'MISSING_PAIRS': 'At least one workload has no value for one of the two, so the rest is not a fair sample.',
-    'UNEQUAL_WORK': 'They did not finish the same VMs in every replication, so energy and delay are not comparable.',
+    'UNEQUAL_WORK': 'Not every VM ended the same way under both in every replication, so energy and delay are not comparable.',
     'ALL_EQUAL': 'Both have the same value on every workload.',
     'SMALL_SAMPLE': f'Fewer than {MIN_WORKLOADS} independent workloads.',
     'ZERO_VARIANCE': 'The difference is the same on every workload, so no interval can be calculated.',

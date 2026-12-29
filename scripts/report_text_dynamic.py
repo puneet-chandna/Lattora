@@ -20,8 +20,8 @@ def build(data):
                    Block('columns', (planners, ('replanner', 'replications', 'energy_idle_kj_mean', 'energy_cpu_kj_mean', 'energy_boot_kj_mean',
                                                 'energy_kj_mean', 'work_done_percent_mean', 'finished', 'rejected', 'unfinished'))))
     if data['others']:
-        report.section('Each replication against None', 'A difference in energy is given only if both re-planners finished the same VMs in that '
-                       'replication. Otherwise both energies and the work done stand side by side, because refusing or not finishing '
+        report.section('Each replication against None', 'A difference in energy is given only if every VM ended the same way (finished, rejected or '
+                       'unfinished) under both re-planners in that replication. Otherwise both energies and the work done stand side by side, because refusing or not finishing '
                        'work also saves energy. A negative difference is less energy.', *charts.dynamic_differences(data),
                        tables['pairs'], text.decisions(data, MEASURES) if len(tables['comparisons'].rows) > text.SHORT_LIST else None,
                        tables['comparisons'], text.REASON_CODES)
@@ -46,8 +46,8 @@ def unequal(data):
     names = list(dict.fromkeys(pair['replanner'] for pair in data['unequal']))
     if not names:
         return None
-    return (f'**{", ".join(names)} and None did not finish the same VMs in every replication.** For these there is no overall saving. '
-            'The replications where the finished VMs are the same are listed one by one below.')
+    return (f'**{", ".join(names)} against None: not every VM ended the same way in every replication.** So there is no overall saving. '
+            'The replications in which every VM ended the same way are listed one by one below.')
 
 
 def delay_text(data, planners):

@@ -136,8 +136,15 @@ def write(files, output):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding='utf-8', newline='\n')
         if output.exists():
-            output.rename(Path(temporary)/'old')
-        new.rename(output)
+            old = Path(temporary)/'old'
+            output.rename(old)
+            try:
+                new.rename(output)
+            except OSError:
+                old.rename(output)
+                raise
+        else:
+            new.rename(output)
 
 
 def main(argv=None):

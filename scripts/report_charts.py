@@ -102,8 +102,8 @@ def energy_split(data):
 def dynamic_differences(data):
     tables = data['tables']
     for measure, column, title in (('energy_kj', 'energy_difference_percent', 'Energy'), ('slowdown_mean', 'slowdown_difference_percent', 'Mean slowdown')):
-        yield difference_strip(tables, f'{title} against None, same VMs finished', 'Difference from None (%), negative is lower and better',
-                               measure, column, 'replanner', data['others'], 'replication with the same finished VMs')
+        yield difference_strip(tables, f'{title} against None, same outcome for every VM', 'Difference from None (%), negative is lower and better',
+                               measure, column, 'replanner', data['others'], 'replication in which every VM ended the same way')
 
 
 def sla(data):

@@ -1,7 +1,7 @@
 """Tables of a `dynamic` run for `lattora report`: energy, work, delay and moves, paired against `None`.
 
 Large files are read one row at a time. Memory grows with the VMs of one case and with the number of cases,
-not with rounds or moves. Which VMs finished, the totals and the sentence of each pair come from dynamic_runner,
+not with rounds or moves. How each VM ended, the totals and the sentence of each pair come from dynamic_runner,
 so the report and `lattora run` cannot disagree about a saving.
 """
 from array import array
@@ -89,20 +89,20 @@ def collect(run, baseline=None, validation=None):
     resolved, manifest = load(run/'config/resolved.json'), load(run/'run.json')
     names = resolved['replanners']
     raw = list(rows(run/'raw/cases.csv'))
-    finished = runner.finished_vms(run/'raw/vms.csv')
+    outcomes = runner.vm_outcomes(run/'raw/vms.csv')
     delay, counts = delays(run)
     cases = [case_row(row, delay[row['replication'], row['replanner']]) for row in raw]
     by_key = {(case['replication'], case['replanner']): case for case in cases}
     others = [name for name in names if name != BASELINE]
     workloads = len({case['trace_sha256'] for case in cases})
-    pairs = pair_rows(raw, finished, by_key)
+    pairs = pair_rows(raw, outcomes, by_key)
     tables = [run_table(resolved, manifest, cases, workloads, validation), planner_table(runner.totals(raw), cases), case_table(cases),
               move_table(names, cases), slowdown_table(names, counts)]
     if others:
         tables += [pair_table(pairs), comparison_table(others, pairs, by_key), decision_times(run, others, resolved['replan_every_ms'])]
     return {'tables': {table.name: table for table in tables}, 'resolved': resolved, 'manifest': manifest, 'names': names,
             'others': others, 'baseline': BASELINE, 'workloads': workloads,
-            'unequal': [pair for pair in pairs if not pair['same_vms_finished']]}
+            'unequal': [pair for pair in pairs if not pair['same_outcome']]}
 
 
 def case_row(row, delay):
@@ -202,20 +202,20 @@ def slowdown_table(names, counts):
         result)
 
 
-def pair_rows(raw, finished, by_key):
-    """One row per replication and re-planner. Without the same finished VMs there is no saving, only both values."""
-    sentences = iter(runner.comparisons(raw, finished))
+def pair_rows(raw, outcomes, by_key):
+    """One row per replication and re-planner. Unless every VM ended the same way there is no saving, only both values."""
+    sentences = iter(runner.comparisons(raw, outcomes))
     result = []
     for row in raw:
         if row['replanner'] == BASELINE:
             continue
         key, base_key = (row['replication'], row['replanner']), (row['replication'], BASELINE)
         case, base = by_key[int(key[0]), key[1]], by_key[int(key[0]), BASELINE]
-        same = finished.get(key) == finished.get(base_key)
+        same = outcomes[key] == outcomes[base_key]
         energy, percent = stats.difference(case['energy_kj'], base['energy_kj']) if same else (None, None)
         slowdown = stats.difference(case['slowdown_mean'], base['slowdown_mean'])[1] if same else None
         result.append({'replication': case['replication'], 'replanner': case['replanner'], 'trace_sha256': case['trace_sha256'],
-                       'same_vms_finished': same, 'finished': case['finished'], 'finished_none': base['finished'],
+                       'same_outcome': same, 'finished': case['finished'], 'finished_none': base['finished'],
                        'energy_kj': case['energy_kj'], 'energy_none_kj': base['energy_kj'],
                        'work_done_percent': case['work_done_percent'], 'work_done_none_percent': base['work_done_percent'],
                        'energy_difference_kj': energy, 'energy_difference_percent': percent, 'slowdown_difference_percent': slowdown,
@@ -226,12 +226,12 @@ def pair_rows(raw, finished, by_key):
 def pair_table(pairs):
     return Table('pairs', 'Each replication against None', ('replication', 'replanner'), [
         Column('replication', 'Replication'), Column('replanner', 'Re-planner'), Column('trace_sha256', 'Trace hash'),
-        Column('same_vms_finished', 'Same VMs finished'), Column('finished', 'Finished'), Column('finished_none', 'Finished, None'),
+        Column('same_outcome', 'Same outcome for every VM'), Column('finished', 'Finished'), Column('finished_none', 'Finished, None'),
         Column('energy_kj', 'Energy (kJ)', 1), Column('energy_none_kj', 'Energy, None (kJ)', 1),
         Column('work_done_percent', 'Work done (%)', 2), Column('work_done_none_percent', 'Work done, None (%)', 2),
         Column('energy_difference_kj', 'Energy difference (kJ)', 1), Column('energy_difference_percent', 'Energy difference (%)', 2),
         Column('slowdown_difference_percent', 'Mean slowdown difference (%)', 3), Column('statement', 'In words')], pairs,
-        ('replication', 'replanner', 'same_vms_finished', 'finished', 'finished_none', 'energy_kj', 'energy_none_kj', 'work_done_percent',
+        ('replication', 'replanner', 'same_outcome', 'finished', 'finished_none', 'energy_kj', 'energy_none_kj', 'work_done_percent',
          'work_done_none_percent', 'energy_difference_percent'))
 
 
@@ -241,9 +241,9 @@ def comparison_table(others, pairs, by_key):
     for measure in MEASURES:
         for name in others:
             own = [pair for pair in pairs if pair['replanner'] == name]
-            values = [(pair['trace_sha256'], *((by_key[pair['replication'], who][measure] if pair['same_vms_finished'] else None)
+            values = [(pair['trace_sha256'], *((by_key[pair['replication'], who][measure] if pair['same_outcome'] else None)
                                               for who in (name, BASELINE))) for pair in own]
-            blocked = None if all(pair['same_vms_finished'] for pair in own) else 'UNEQUAL_WORK'
+            blocked = None if all(pair['same_outcome'] for pair in own) else 'UNEQUAL_WORK'
             result.append({'measure': measure, 'replanner': name, 'baseline': BASELINE,
                            **stats.compare(values, (measure, name), 2 * len(others), blocked=blocked)})
     return Table('comparisons', 'Paired comparisons with None', ('measure', 'replanner'), comparison_columns('replanner', MEASURES),

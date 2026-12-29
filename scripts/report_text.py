@@ -38,7 +38,7 @@ def decisions(data, measures):
 
 
 def answer(data, measures):
-    """The comparisons in short: each one if there are few, otherwise the names behind each decision."""
+    """The comparisons in short: each one if there are few, otherwise the names behind each decision and reason."""
     table = data['tables'].get('comparisons')
     if table is None:
         return 'There is nothing to compare: the run contains only one method.'
@@ -46,10 +46,14 @@ def answer(data, measures):
         return decisions(data, measures)
     lines = []
     for measure, title in measures.items():
+        groups = {}
+        for key, row in table.index.items():
+            if key[0] == measure:
+                groups.setdefault((row['decision'], row['reason']), []).append(key[1])
         for decision, start in (('LOWER', ' lower (better) than'), ('HIGHER', ' higher (worse) than'), ('NO_CLAIM', ', NO_CLAIM against')):
-            found = [key[1] for key, row in table.index.items() if key[0] == measure and row['decision'] == decision]
-            if found:
-                lines.append(f'{title}{start} {data["baseline"]}: {names(found)}.')
+            for (_, reason), found in ((group, found) for group, found in groups.items() if group[0] == decision):
+                why = ' ' + stats.REASONS[reason] if decision == 'NO_CLAIM' else ''
+                lines.append(f'{title}{start} {data["baseline"]}: {names(found)}.{why}')
     return Block('list', lines)
 
 

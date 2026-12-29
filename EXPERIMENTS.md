@@ -283,8 +283,9 @@ Stress runs are refused, because they already have their own fixed analysis.
 `BestFit`, `Greedy` and `GreedyDecreasing` in the run, unless you choose one with `--baseline`. Dynamic runs compare each
 re-planner with `None`. The result is `LOWER`, `HIGHER` or `NO_CLAIM`. A claim needs at least 10 independent workloads,
 an interval that does not include zero, a sign test that agrees, and a mean difference of at least 1 %. Several searches
-on the same workload count as one workload. In dynamic runs there is no energy comparison if the two did not finish the
-same VMs in every replication; the report then shows energy and work side by side. `NO_CLAIM` does not mean that two
+on the same workload count as one workload. In dynamic runs there is no energy comparison unless every
+VM ended the same way under both in every replication; otherwise the report shows energy and work side by side.
+`NO_CLAIM` does not mean that two
 methods are equal. The presets for dynamic runs have only 3 replications, so they always end in `NO_CLAIM`.
 
 The report uses no language model. If you give `evidence.json` to one, its text is an interpretation and not evidence:

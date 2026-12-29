@@ -47,10 +47,10 @@ class DynamicTableTest(Folder):
         self.assertEqual({'exactly 1': 1, 'above 2': 1, 'unfinished': 1, 'rejected': 1}, {key: count for key, count in groups.items() if count})
         self.assertNotIn('comparisons', data['tables'])
 
-    def test_a_move_that_costs_energy_with_the_same_finished_vms(self):
+    def test_a_move_that_costs_energy_when_every_vm_ends_the_same_way(self):
         data = self.dynamic(config(2, (0, 0), {}, horizon_ms=120000), *HandCaseTest.REJECTED_MOVE)
         pair, = data['tables']['pairs'].rows
-        self.assertTrue(pair['same_vms_finished'])
+        self.assertTrue(pair['same_outcome'])
         self.assertEqual((32.74, 32.5), (pair['energy_kj'], pair['energy_none_kj']))
         self.assertAlmostEqual(100 * 0.24 / 32.5, pair['energy_difference_percent'])
         moves = data['tables']['moves'].index[('Drain',)]
@@ -58,15 +58,15 @@ class DynamicTableTest(Folder):
         row = data['tables']['comparisons'].index['energy_kj', 'Drain']
         self.assertEqual(('NO_CLAIM', 'SMALL_SAMPLE'), (row['decision'], row['reason']))
 
-    def test_a_saving_with_the_same_finished_vms(self):
+    def test_a_saving_when_every_vm_ends_the_same_way(self):
         data = self.dynamic(config(2, (0, 0), {}, horizon_ms=220000), *HandCaseTest.MOVE_THAT_PAYS)
         self.assertAlmostEqual(-100 * (58 - 45.84) / 58, data['tables']['pairs'].rows[0]['energy_difference_percent'])
 
-    def test_no_saving_without_the_same_finished_vms(self):
+    def test_no_saving_when_a_vm_ends_differently(self):
         """The move delays VM 1 past this horizon: less energy, but also less work, so no percent anywhere."""
         data = self.dynamic(config(2, (0, 0), {}, horizon_ms=201000), *HandCaseTest.MOVE_THAT_PAYS)
         pair, = data['tables']['pairs'].rows
-        self.assertEqual((False, 2, 3), tuple(pair[key] for key in ('same_vms_finished', 'finished', 'finished_none')))
+        self.assertEqual((False, 2, 3), tuple(pair[key] for key in ('same_outcome', 'finished', 'finished_none')))
         self.assertLess(pair['energy_kj'], pair['energy_none_kj'])
         self.assertLess(pair['work_done_percent'], pair['work_done_none_percent'])
         self.assertIsNone(pair['energy_difference_percent'])
@@ -74,6 +74,12 @@ class DynamicTableTest(Folder):
         for row in data['tables']['comparisons'].rows:
             self.assertEqual(('UNEQUAL_WORK', None), (row['reason'], row['mean_percent']))
         self.assertIn('UNEQUAL_WORK', report_markdown.markdown(report_text_dynamic.build(data)))
+
+    def test_the_short_answer_names_the_reason_when_there_are_many_comparisons(self):
+        data = self.dynamic(config(2, (0, 0), {}, horizon_ms=220000, replanners=['None', 'Drain', 'HO', 'GA'],
+                                   optimizer={'population': 2, 'iterations': 1}), *HandCaseTest.MOVE_THAT_PAYS)
+        shown = report_markdown.markdown(report_text_dynamic.build(data)).split('## The run')[0]
+        self.assertRegex(shown, r'Energy, NO_CLAIM against None: .*Drain.*\. Fewer than 10 independent workloads\.')
 
     def test_only_none_is_a_baseline(self):
         write_run(self.run_directory, config(), trace((0, 1000, 1, 10)))
