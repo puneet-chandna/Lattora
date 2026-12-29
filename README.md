@@ -9,13 +9,14 @@
   <strong>Reproducible VM placement experiments, in your terminal.</strong>
 </p>
 <p align="center">
-  2.1.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
+  2.2.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#your-first-experiment">Quickstart</a> ·
   <a href="#commands">Commands</a> ·
   <a href="EXPERIMENTS.md">Experiment guide</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 

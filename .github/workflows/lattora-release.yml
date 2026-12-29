@@ -6,13 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing stable tag to verify (for example v2.1.0)
+        description: Existing stable tag whose draft release should be built again (for example v2.2.0)
         required: true
         type: string
-      create_draft:
-        description: Create or update a draft after all native archives pass
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -22,13 +18,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  packages:
-    uses: ./.github/workflows/lattora-packages.yml
-    with:
-      source_ref: ${{ inputs.tag || github.ref }}
-  assemble:
-    needs: packages
+  draft:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
     outputs:
       tag: ${{ steps.identity.outputs.tag }}
     steps:
@@ -39,68 +33,78 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.14.8'
-      - name: Require the tag and POM to have the same stable version
+      - name: Require the tag, every version number and the changelog to agree
         id: identity
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          python3 -B - <<'PY'
-          import os,sys
-          sys.path.insert(0,'scripts')
-          from lattora_context import ExecutionContext,version_tuple
-          tag=os.environ['RELEASE_TAG']; version=ExecutionContext().version
-          version_tuple(version)
-          assert tag=='v'+version, 'Tag does not match pom.xml version'
-          with open(os.environ['GITHUB_OUTPUT'],'a') as output: output.write('tag='+tag+'\n')
-          PY
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          pattern: lattora-*
-          path: target/distribution
-          merge-multiple: true
-      - name: Require three passing native reports and generate the installer
-        run: python3 -B scripts/build_lattora.py --release-metadata
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: lattora-release-candidate
-          path: |
-            target/distribution/*.tar.gz
-            target/distribution/acceptance-*.json
-            target/distribution/install.sh
-            target/distribution/release.json
-            target/distribution/SHA256SUMS
-          compression-level: 0
-          retention-days: 7
-          if-no-files-found: error
-  draft:
-    if: github.event_name == 'push' || inputs.create_draft
-    needs: assemble
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: lattora-release-candidate
-          path: candidate
-      - name: Prepare a draft only; publication requires launch approval
+          version=$(python3 -B scripts/release_version.py check)
+          test "$RELEASE_TAG" = "v$version" || { echo "Tag $RELEASE_TAG does not match version $version"; exit 1; }
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+      - name: Prepare a draft only; a person publishes it
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.assemble.outputs.tag }}
+          RELEASE_TAG: ${{ steps.identity.outputs.tag }}
         run: |
+          python3 -B scripts/release_version.py notes > release-notes.md
+          cat >> release-notes.md <<'TEXT'
+
+          ## Install or update
+
+          On Linux x86-64, Linux ARM64 and Apple Silicon macOS. No Python, Java or Git is needed.
+
+          ```sh
+          curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash
+          ```
+
+          Lattora 2.1.0 or newer can also run `lattora update`.
+
+          Each archive was built and accepted on its own kind of machine. `release.json`, `SHA256SUMS` and the three acceptance reports have the evidence. The `lattora-*-sources.tar.gz` file has the matching sources and licenses.
+          TEXT
           if gh release view "$RELEASE_TAG" --json isDraft > release-state.json 2>/dev/null; then
             python3 -c 'import json; assert json.load(open("release-state.json"))["isDraft"], "Refusing to alter a published release"'
+            gh release edit "$RELEASE_TAG" --draft --notes-file release-notes.md
           else
-            cat > release-notes.md <<'TEXT'
-          Lattora standalone terminal application for Linux x86-64, Linux ARM64 and Apple Silicon macOS.
-
-          Python, Textual, Java 21, the simulation engine and independent validators are included. See release.json, SHA256SUMS and the native acceptance reports for verification evidence.
-
-          Matching source and build materials: the lattora-*-sources.tar.gz asset (SHA-256 in SHA256SUMS). See its SOURCES.md and the SOURCES.md included in each standalone archive.
-
-          This is a reviewable draft. Publish only after reviewing all native acceptance reports and receiving launch approval.
-          TEXT
             gh release create "$RELEASE_TAG" --draft --verify-tag --title "Lattora ${RELEASE_TAG#v}" --notes-file release-notes.md
           fi
-          gh release upload "$RELEASE_TAG" candidate/* --clobber
+  packages:
+    needs: draft
+    permissions:
+      contents: write
+    uses: ./.github/workflows/lattora-packages.yml
+    with:
+      source_ref: ${{ needs.draft.outputs.tag }}
+      release_tag: ${{ needs.draft.outputs.tag }}
+  assemble:
+    needs: [draft, packages]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.draft.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.draft.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.8'
+      - name: Get the archives and reports from the draft
+        run: |
+          gh release download "$RELEASE_TAG" --dir target/distribution --pattern '*-linux-x86_64.*' --pattern '*-linux-arm64.*' \
+            --pattern '*-macos-arm64.*' --pattern 'linux-*.json' --pattern 'macos-*.json'
+          ls -l target/distribution
+      - name: Require three passing native reports and generate the installer
+        run: python3 -B scripts/build_lattora.py --release-metadata
+      - name: Complete the draft
+        run: |
+          (cd target/distribution && sha256sum --check SHA256SUMS)
+          gh release upload "$RELEASE_TAG" --clobber target/distribution/*-sources.tar.gz target/distribution/install.sh \
+            target/distribution/release.json target/distribution/SHA256SUMS
+          # These three are in release.json; only the assembly above needs them as files.
+          for target in linux-x86_64 linux-arm64 macos-arm64; do gh release delete-asset "$RELEASE_TAG" "$target.json" --yes; done

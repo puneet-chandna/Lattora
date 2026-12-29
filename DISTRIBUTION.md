@@ -1,7 +1,9 @@
 # Lattora distribution
 
 The public version comes from the direct project version in `pom.xml`. CLI,
-engine manifest, archive names and release manifests use it. Protocol and output
+engine manifest, archive names and release manifests use it. A few documents repeat it, so
+change it with `python3 scripts/release_version.py set X.Y.Z` and describe the release in
+[CHANGELOG.md](CHANGELOG.md). A test fails if they disagree. Protocol and output
 schema versions remain independent. Internal Java packages and the existing
 GitHub repository are retained.
 
@@ -17,7 +19,7 @@ Python 3.14.8 so the commands below use that interpreter:
 ./lattora.sh --test --plain
 .cloudsim/venv/bin/python -B scripts/build_lattora.py --target linux-x86_64
 .cloudsim/venv/bin/python -B scripts/accept_lattora.py \
-  --archive target/distribution/lattora-2.1.0-linux-x86_64.tar.gz \
+  --archive target/distribution/lattora-2.2.0-linux-x86_64.tar.gz \
   --report target/distribution/acceptance-linux-x86_64.json
 ```
 
@@ -57,9 +59,13 @@ release. Logs identify which checks use fixtures.
 Reports bind their platform, version, source revision and status to the archive's
 SHA-256. All three reports must pass before `build_lattora.py --release-metadata`
 can generate `install.sh`, `release.json` and `SHA256SUMS`. A tag must match the
-POM version. The release workflow retains downloadable review artifacts and
-optionally creates a **draft** GitHub release. It refuses to change a published
-release. There is no automatic publication step.
+POM version.
+
+To release, merge the version change, then push the tag `vX.Y.Z` of that commit. The release
+workflow creates a **draft** GitHub release with the changelog text, builds and accepts the
+three archives, and adds them and the installer to the draft. It refuses to change a published
+release, and a person publishes the draft. If a job fails for a reason outside the code, start the workflow by hand
+with the same tag. The archives do not use workflow artifact storage.
 
 Review the three reports, archive hashes, licenses and draft assets before launch
 approval. Project source uses MIT; bundled dependencies retain their own licenses,
@@ -78,7 +84,7 @@ Once the stable release is published, choose a pinned version or leave shell
 configuration untouched by passing options after `bash -s --`:
 
 ```sh
-curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --version 2.1.0
+curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --version 2.2.0
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --no-modify-path
 ```
 

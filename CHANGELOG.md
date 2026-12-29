@@ -1,0 +1,36 @@
+# Changelog
+
+The middle number goes up for new features, the last one for fixes and small changes.
+Frozen Research results are the same as in 2.1.0.
+
+## 2.2.0 (2026-12-30)
+
+**New: your own scenarios**
+
+- `lattora run --profile scenario` runs an experiment that you describe in a JSON file, or one of the ready presets. See [SCENARIOS.md](SCENARIOS.md).
+- `lattora inventory` builds such a file from CSV lists of the VMs and servers you really have.
+- Choose what to optimize: power, highest CPU use, or a weighted mix of both.
+- Empty servers can count as switched off or as idling. This can change which placement is best.
+- A workload is refused only if it is proven that no placement exists.
+
+**New: fairer comparisons**
+
+- `lattora compare` shows how far each algorithm is from the best known or proven placement, on the same workloads.
+- More competitors: two greedy rules, two kinds of random search with the same budget, and `RuleStartHO`, an HO that starts from the simple rules.
+- Validation repeats every search from its recorded seed, so changed results are found.
+
+**New: workloads that change over time (first part)**
+
+- VMs arrive, wait, run and leave, servers switch off and boot, and running VMs can move. It answers how much energy moving VMs saves and what it costs in delay. See [the model](docs/dynamic-model.md).
+- For now this runs only from the engine JAR, with one planner called `Drain`. See [how to run and check it](docs/dynamic-format.md#9-running-and-checking).
+
+**Fixed**
+
+- Server settings that the simulator cannot run are refused before the start.
+- Configuration files that start with a byte order mark get a clear message.
+- A JAR built in a linked Git worktree records the right commit.
+
+## 2.1.0 (2026-10-05)
+
+- First standalone app: the terminal workbench with Java, Python and all checks included, for Linux x86-64, Linux ARM64 and Apple Silicon macOS.
+- Smoke, Explore and frozen Research profiles, and configurable Stress runs.
