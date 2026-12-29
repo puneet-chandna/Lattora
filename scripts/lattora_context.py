@@ -112,6 +112,9 @@ def jar_provenance(jar):
     return dict(line.split(': ', 1) for line in text.splitlines() if ': ' in line)
 
 
+_verified = {}
+
+
 @dataclass
 class ExecutionContext:
     root: Path = ROOT
@@ -150,7 +153,14 @@ class ExecutionContext:
         if self.bundled: return load_json(self.root/'distribution.json')['version']
         return ET.parse(self.root/'pom.xml').findtext('{http://maven.apache.org/POM/4.0.0}version')
 
-    def manifest(self): return verify_distribution(self.root)
+    def manifest(self):
+        """The manifest, after one check of the whole application in this process."""
+        if self.root not in _verified: _verified[self.root] = verify_distribution(self.root)
+        return _verified[self.root]
+
+    def verify(self):
+        """Needed before Java or a validator starts. It takes seconds, so commands that only read or plan skip it."""
+        if self.bundled: self.manifest()
 
     def release_metadata(self):
         manifest = self.manifest()

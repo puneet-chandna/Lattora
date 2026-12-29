@@ -305,8 +305,8 @@ def update(version=None, *, check=False, env=None):
             archive = Path(temporary)/'bundle.tar.gz'
             download(RELEASE_URL+'v'+manifest['version']+'/'+asset['name'],archive,asset)
             staged = extract_bundle(archive,Path(temporary)/'extracted')
-            distribution = verify_distribution(staged)
-            if distribution['version'] != manifest['version']: raise ValueError('Downloaded distribution version mismatch')
+            # The installation below checks every file.
+            if load_json(staged/'distribution.json').get('version') != manifest['version']: raise ValueError('Downloaded distribution version mismatch')
             destination = _install_locked(staged,base,env,health_check,False)
             print('Installed Lattora '+destination.name+'. New commands use this version; running sessions keep theirs.')
             return destination.name

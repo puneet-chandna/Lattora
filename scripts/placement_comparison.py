@@ -13,6 +13,7 @@ from pathlib import Path
 import sys
 import tempfile
 
+import lattora_context
 import placement_reference
 import run_validation
 import scenario_runner
@@ -245,6 +246,7 @@ def main(argv=None, *, default_output=None):
     run = targets[0][0].resolve()
     parent = (args.output_dir or default_output or scenario_runner.ROOT/'results').resolve()
     require(not parent.is_relative_to(args.directory.resolve()), 'Comparison output must be outside the selected experiment')
+    lattora_context.get_context().verify()
     result = analyze(run, args.state_limit)
     parent.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix='compare-', dir=parent))

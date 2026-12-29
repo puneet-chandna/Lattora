@@ -50,9 +50,11 @@ class RuntimeTests(unittest.TestCase):
         outer = Path(self.temp.name).resolve()/'output'; outer.mkdir()
         control = runner.ProcessControl(Dashboard(),self.root)
         metadata = {}; args = type('Args',(),{'skip_build':False,'force_build':False})()
-        with patch.object(control,'run',side_effect=AssertionError('No build or Git permitted')):
+        with patch.object(control,'run',side_effect=AssertionError('No build or Git permitted')), \
+             patch.object(lattora_context,'verify_distribution',wraps=lattora_context.verify_distribution) as hashed:
             runner.capture_provenance(control,metadata,outer,root=self.root)
             retained, source = runner.prepare_artifact(args,metadata,control,outer,'smoke',root=self.root)
+        hashed.assert_called_once()
         self.assertEqual(retained.read_bytes(),self.jar.read_bytes())
         self.assertEqual(metadata['tests'],'NOT_RUN')
         self.assertEqual(metadata['release_verification']['java'],'PASS')

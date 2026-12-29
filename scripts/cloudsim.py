@@ -333,6 +333,7 @@ def _maintenance(options, dashboard, on_complete, invocation):
             try: from run_validation import validate_existing
             except ImportError as error: raise ValueError('Standalone validation backend is not yet available') from error
             metadata['status'] = 'validation'; shared.save_metadata(outer, metadata)
+            lattora_context.get_context(ROOT).verify()
             result = validate_existing(options.validate, control, outer, options.replay)
             metadata['validation_result'] = result
             metadata.update(status='complete', validation='PASS'); code = 0

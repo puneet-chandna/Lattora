@@ -1,9 +1,14 @@
 import io
+import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 import lattora
+import lattora_context
 import release_version
 
 
@@ -31,21 +36,74 @@ class CliTests(unittest.TestCase):
         with patch('lattora.cloudsim.main',return_value=0), patch('lattora.install.discover_release',side_effect=AssertionError('unexpected network')):
             self.assertEqual(lattora.main([]),0)
 
-    def test_installed_validate_rejects_missing_metadata_and_altered_validator(self):
-        import json
-        from pathlib import Path
-        import tempfile
-        import lattora_context
-        with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary); ctx=lattora_context.ExecutionContext(root,bundled=True,env={'HOME':temporary})
-            with patch('lattora.context.get_context',return_value=ctx),patch('lattora.cloudsim.main',return_value=0) as validate:
-                self.assertEqual(lattora.main(['validate','evidence']),1)
-                validate.assert_not_called()
-                validator=root/'validator.py'; validator.write_text('original')
-                manifest={'schema':1,'product':'lattora','version':'2.1.0','platform':lattora_context.target_platform(),
-                          'source_revision':'a'*40,'source_dirty':False,'verification':{'java':'PASS','python':'PASS'},
-                          'files':{'validator.py':{'sha256':lattora_context.sha256(validator),'size':8}}}
-                (root/'distribution.json').write_text(json.dumps(manifest))
-                validator.write_text('modified')
-                self.assertEqual(lattora.main(['validate','evidence']),1)
-                validate.assert_not_called()
+
+class InstalledTests(unittest.TestCase):
+    """A small fake installation. Its Java and its validators must only start after the whole application was hashed."""
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        base=Path(self.temp.name).resolve(); self.home=base/'home'; self.home.mkdir()
+        self.root=base/'app'; (self.root/'src/main/resources').mkdir(parents=True)
+        (self.root/'src/main/resources/protocol.properties').write_text('master.seed=123456\n')
+        self.payload=self.root/'payload'; self.payload.write_text('original')
+        files={path.relative_to(self.root).as_posix():{'sha256':lattora_context.sha256(path),'size':path.stat().st_size}
+               for path in self.root.rglob('*') if path.is_file()}
+        (self.root/'distribution.json').write_text(json.dumps({
+            'schema':1,'product':'lattora','version':'2.1.0','platform':lattora_context.target_platform(),'source_revision':'a'*40,
+            'source_dirty':False,'verification':{'java':'PASS','python':'PASS'},'files':files}))
+        self.work=base/'work folder'; self.work.mkdir()
+        self.addCleanup(os.chdir,os.getcwd()); os.chdir(self.work)
+        context=lattora_context.ExecutionContext(self.root,bundled=True,env={'HOME':str(self.home)})
+        for change in (patch('lattora_context.get_context',return_value=context),
+                       patch('lattora_context.verify_distribution',wraps=lattora_context.verify_distribution)):
+            started=change.start(); self.addCleanup(change.stop)
+        self.hashed=started
+
+    def call(self,*arguments):
+        output,errors=io.StringIO(),io.StringIO()
+        with redirect_stdout(output),redirect_stderr(errors):
+            try: code=lattora.main(list(arguments))
+            except SystemExit as stop: code=stop.code
+        return code,output.getvalue(),errors.getvalue()
+
+    def test_every_command_has_help_without_hashing_or_starting_anything(self):
+        with patch('subprocess.Popen',side_effect=AssertionError('unexpected process')):
+            for command in lattora.COMMANDS.split():
+                for flag in ('--help','-h'):
+                    with self.subTest(command=command,flag=flag):
+                        code,output,errors=self.call(command,flag)
+                        self.assertEqual((code,errors),(0,'')); self.assertIn('usage: ',output)
+        self.assertIn('--replay',self.call('validate','--help')[1])
+        self.hashed.assert_not_called()
+
+    def test_planning_commands_do_not_hash(self):
+        for arguments in (['run','--profile','smoke'],['run','--profile','stress','--preset','micro'],
+                          ['run','--profile','scenario','--preset','resource-pressure'],['run','--profile','dynamic','--preset','day-hosts-off']):
+            self.assertEqual(self.call(*arguments,'--dry-run')[0],0)
+        (self.work/'vms.csv').write_text('pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds\n1,1000,1024,100,1000,10\n')
+        (self.work/'hosts.csv').write_text('pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w\n4,1000,8192,1000,10000,100,200\n')
+        code,_,errors=self.call('inventory','--vms','vms.csv','--hosts','hosts.csv','--output','scenario.json')
+        self.assertEqual((code,errors),(0,'')); self.assertEqual(self.call('completion','bash')[0],0)
+        self.hashed.assert_not_called()
+
+    def test_damaged_application_starts_neither_java_nor_a_validator(self):
+        targets=[(self.work/'run','scenario')]
+        with patch('subprocess.Popen',side_effect=AssertionError('unexpected process')), \
+             patch('run_validation.validate_existing',side_effect=AssertionError('validator')), \
+             patch('run_validation.validation_targets',return_value=targets), \
+             patch('run_report.locate',return_value=(self.work/'run','scenario',self.work/'run')), \
+             patch('scenario_validator.validate',side_effect=AssertionError('validator')):
+            for damage,message in ((lambda:self.payload.write_text('modified'),'Distribution integrity failed: payload'),
+                                   ((self.root/'distribution.json').unlink,'Cannot read manifest')):
+                damage()
+                for arguments in (['run','--profile','smoke'],['run','--profile','stress','--preset','micro'],
+                                  ['run','--profile','scenario','--preset','resource-pressure'],['run','--profile','dynamic','--preset','day-hosts-off'],
+                                  ['validate','run'],['doctor'],['compare','run'],['report','run']):
+                    with self.subTest(message=message,arguments=arguments):
+                        code,output,errors=self.call(*arguments)
+                        self.assertEqual(code,1); self.assertIn(message,output+errors)
+
+    def test_validation_hashes_once(self):
+        result={'scope':'campaign','artifact_binding':'verified','limitations':'none'}
+        with patch('run_validation.validate_existing',side_effect=lambda *arguments:(self.hashed.assert_called_once(),result)[1]):
+            self.assertEqual(self.call('validate','run')[0],0)
+        self.hashed.assert_called_once()
