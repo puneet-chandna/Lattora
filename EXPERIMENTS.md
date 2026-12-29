@@ -234,7 +234,7 @@ which is hardly anything. So the simple rule is a good first choice, and a searc
 
 The checker repeats the searches of small runs. In larger runs it repeats some rounds and checks for the others that every
 move was allowed and that the plan was better than moving nothing. The result line gives both counts. To repeat every
-round, run `lattora validate DIRECTORY --replay`. For `day-planners` this takes about two minutes.
+round, run `lattora validate DIRECTORY --replay`. For `day-planners` this takes two to three minutes.
 
 ### Read the result
 
