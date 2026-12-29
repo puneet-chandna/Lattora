@@ -136,10 +136,12 @@
             <plugin>
                 <groupId>io.github.git-commit-id</groupId>
                 <artifactId>git-commit-id-maven-plugin</artifactId>
-                <version>9.0.2</version>
+                <version>10.1.1</version>
                 <executions><execution><goals><goal>revision</goal></goals></execution></executions>
                 <configuration>
                     <failOnNoGitDirectory>true</failOnNoGitDirectory>
+                    <!-- Only native Git, from 10.1, reads the commit of a linked worktree instead of the main checkout. -->
+                    <useNativeGit>true</useNativeGit>
                 </configuration>
             </plugin>
             
