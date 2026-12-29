@@ -95,7 +95,7 @@ public final class ScenarioOutput implements CampaignEvidence {
         int replication=0;
         for(var result:config.feasibility()) {
             var record=new LinkedHashMap<String,Object>();
-            record.put("replication",replication++); record.put("kind",result.kind()); record.put("reason",result.reason());
+            record.put("replication",replication++); record.put("kind",result.kind()); record.put("reason",result.reason()); record.put("witness",result.witness());
             records.add(record);
         }
         return records;

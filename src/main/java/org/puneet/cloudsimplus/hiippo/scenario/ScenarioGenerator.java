@@ -62,7 +62,9 @@ public final class ScenarioGenerator {
     }
     public static ScenarioSpec generateConfigured(long master,String phase,String name,int replication,GenerationSpec spec) {
         var inputs=configuredInputs(master,phase,name,replication,spec);
-        Witness.validateNative(inputs);
+        // Without a witness the algorithms still try; every placement they return is checked natively when it is simulated.
+        var witness=Witness.find(inputs);
+        if(witness!=null) Witness.validateNative(inputs,witness.hostIds());
         var references=ScenarioObjects.measureReferences(inputs,referenceHosts(inputs));
         for(int i=0;i<references.size();i++) if(references.get(i)!=(double)inputs.cloudlets().get(i).lengthMi()/inputs.vms().get(i).mipsPerPe())
             throw new IllegalArgumentException("Measured isolated reference "+references.get(i)+" differs from the declared workload length for VM "+i);

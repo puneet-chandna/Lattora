@@ -1,9 +1,11 @@
 package org.puneet.cloudsimplus.hiippo.scenario;
 
+import java.util.*;
+
 /** Independent constructive feasibility check; never a planner or repair input. */
 public final class Witness {
     private Witness() {}
-    /** First rejected dimension of the constructive witness, in host then dimension order; null when it constructs. */
+    /** First rejected dimension of the round-robin witness, in host then dimension order; null when it constructs. */
     public record Failure(int host,String dimension,long demand,long capacity) {}
     public static void validate(ScenarioSpec.Inputs inputs) {
         var failure=failure(inputs);
@@ -29,11 +31,60 @@ public final class Witness {
         }
         return null;
     }
-    public static void validateNative(ScenarioSpec.Inputs inputs) {
+    /** The rules of {@link #find}, in the order they are tried; the Python model uses the same names. */
+    public static final List<String> RULES=List.of("round_robin","first_fit","first_fit_decreasing_pes","first_fit_decreasing_mips",
+        "first_fit_decreasing_ram_mib","first_fit_decreasing_bw_mbps","first_fit_decreasing_storage_mib");
+    /** A complete placement and the rule that built it; {@code hostIds} is indexed by VM id. */
+    public record Placement(String rule,List<Integer> hostIds) {}
+    /**
+     * First rule that places every VM, or null when none does; null is not a proof of infeasibility.
+     * The decreasing rules take the largest VM first in one dimension and fill the slowest hosts first,
+     * so hosts fast enough for a demanding VM are not used up by the others.
+     */
+    public static Placement find(ScenarioSpec.Inputs inputs) {
+        if(constructs(inputs)) return new Placement(RULES.get(0),roundRobin(inputs));
+        var hostIds=firstFit(inputs.vms(),inputs.hosts());
+        if(hostIds!=null) return new Placement(RULES.get(1),hostIds);
+        var hosts=new ArrayList<>(inputs.hosts()); hosts.sort(Comparator.comparingLong(ScenarioSpec.HostSpec::mipsPerPe));
+        for(int d=0;d<5;d++) {
+            int dimension=d; var vms=new ArrayList<>(inputs.vms());
+            vms.sort(Comparator.comparingLong(vm->-demand(vm)[dimension]));
+            hostIds=firstFit(vms,hosts);
+            if(hostIds!=null) return new Placement(RULES.get(2+d),hostIds);
+        }
+        return null;
+    }
+    private static List<Integer> roundRobin(ScenarioSpec.Inputs inputs) {
+        return inputs.vms().stream().map(vm->vm.id()%inputs.hosts().size()).toList();
+    }
+    private static long[] demand(ScenarioSpec.VmSpec vm) {
+        return new long[]{vm.pes(),vm.totalMips(),vm.ramMiB(),vm.bwMbps(),vm.storageMiB()};
+    }
+    private static List<Integer> firstFit(List<ScenarioSpec.VmSpec> vms,List<ScenarioSpec.HostSpec> hosts) {
+        var free=new long[hosts.size()][]; var hostIds=new Integer[vms.size()];
+        for(int h=0;h<free.length;h++) {
+            var host=hosts.get(h); free[h]=new long[]{host.pes(),host.totalMips(),host.ramMiB(),host.bwMbps(),host.storageMiB()};
+        }
+        for(var vm:vms) {
+            var demand=demand(vm); int h=0;
+            while(h<free.length && (vm.mipsPerPe()>hosts.get(h).mipsPerPe() || !fits(demand,free[h]))) h++;
+            if(h==free.length) return null;
+            for(int d=0;d<5;d++) free[h][d]-=demand[d];
+            hostIds[vm.id()]=hosts.get(h).id();
+        }
+        return List.of(hostIds);
+    }
+    private static boolean fits(long[] demand,long[] free) {
+        for(int d=0;d<5;d++) if(demand[d]>free[d]) return false;
+        return true;
+    }
+    public static void validateNative(ScenarioSpec.Inputs inputs) { validateNative(inputs,roundRobin(inputs)); }
+    /** The simulator's own admission must accept the witness that the integer check accepted. */
+    static void validateNative(ScenarioSpec.Inputs inputs,List<Integer> hostIds) {
         var objects=ScenarioObjects.create(inputs);
         // Native allocations are cumulative and confined to disposable fresh objects.
         for(var vm:objects.vms()) {
-            var host=objects.hosts().get((int)(vm.getId()%objects.hosts().size()));
+            var host=objects.hosts().get(hostIds.get((int)vm.getId()));
             if(!host.createVm(vm).fully()) throw new IllegalArgumentException("Native witness rejected VM "+vm.getId());
         }
     }

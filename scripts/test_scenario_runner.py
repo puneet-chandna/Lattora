@@ -469,6 +469,30 @@ class ResolutionAndGeneration(unittest.TestCase):
         config['name'] = 'mutated'
         self.assertEqual(runner.PRESETS['known-answer-tight']['name'], 'known-answer-tight')
 
+    def test_witness_rules_are_tried_in_order(self):
+        """The same cases and answers are pinned in ConfiguredScenarioTest.java. Hosts and VMs are (pes, MIPS per PE, RAM)."""
+        def inputs(hosts, vms):
+            entry = lambda index, values: dict(zip(('id', 'pes', 'mipsPerPe', 'ramMiB'), (index, *values)))
+            return {'hosts': [{**entry(*item), 'bwMbps': 10000, 'storageMiB': 1000000} for item in enumerate(hosts)],
+                    'vms': [{**entry(*item), 'bwMbps': 1000, 'storageMiB': 10000} for item in enumerate(vms)]}
+        two_fast = [(8, 3000, 10)] * 2
+        for hosts, vms, expected in [
+            (two_fast, [(1, 1000, 4)] * 3, ('round_robin', [0, 1, 0])),
+            (two_fast, [(1, 1000, 4), (1, 1000, 6)] * 2, ('first_fit', [0, 0, 1, 1])),
+            # Only host 0 is fast enough for the last two VMs, so the slow VMs must not take it.
+            ([(2, 3000, 10), (2, 1000, 10)], [(1, 1000, 1)] * 2 + [(1, 3000, 1)] * 2, ('first_fit_decreasing_pes', [1, 1, 0, 0])),
+            (two_fast, [(1, 1000, ram) for ram in (2, 4, 5, 7)], ('first_fit_decreasing_ram_mib', [0, 1, 1, 0])),
+            # 4+2+3 on each host fits exactly, but no rule finds it.
+            ([(8, 3000, 9)] * 2, [(1, 2000, ram) for ram in (4, 4, 2, 3, 2, 3)], None),
+        ]:
+            with self.subTest(expected=expected):
+                self.assertEqual(runner.witness(inputs(hosts, vms)), expected)
+        unproved = inputs(two_fast, [(1, 3000, 6)] * 3)
+        self.assertEqual(runner.feasibility(unproved, 3), {
+            'replication': 3, 'kind': 'UNPROVED', 'witness': None,
+            'reason': 'replication 3 none of the 7 witness rules placed every VM; round_robin: host 0 ram_mib demand 12 '
+                      'exceeds capacity 10'})
+
     def test_preset_classes(self):
         expected = {'known-answer-feasible': [(0, 'CONSTRUCTIBLE', None)],
                     'known-answer-tight': [(0, 'CONSTRUCTIBLE', None)],
@@ -483,8 +507,9 @@ class ResolutionAndGeneration(unittest.TestCase):
         for name, records in expected.items():
             with self.subTest(preset=name):
                 resolved = self.resolved(name)
-                self.assertEqual([(entry['replication'], entry['kind'], entry['reason'])
-                                  for entry in runner.feasibilities(resolved)], records)
+                entries = runner.feasibilities(resolved)
+                self.assertEqual([(entry['replication'], entry['kind'], entry['reason']) for entry in entries], records)
+                self.assertEqual({entry['witness'] for entry in entries}, {None if records[0][2] else 'round_robin'})
 
     def test_family_properties(self):
         heterogeneous = self.resolved('heterogeneous-hosts')
@@ -899,7 +924,7 @@ class DryRun(unittest.TestCase):
         self.assertIn('<CONFIG>', payload['commands'][0])
         self.assertEqual(payload['warnings'], ['No --time-limit: production and its validation may run unbounded.'])
         self.assertIn('Production: 4 cases / 262 evaluations', text)
-        self.assertIn('Replication 0: CONSTRUCTIBLE', text)
+        self.assertIn('Replication 0: CONSTRUCTIBLE (round_robin)', text)
         self.assertEqual(json.loads(json.dumps(payload)), payload)
 
     def test_dry_run_with_a_file_reports_the_request_and_applies_the_time_limit(self):

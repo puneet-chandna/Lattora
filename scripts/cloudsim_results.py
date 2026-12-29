@@ -205,6 +205,7 @@ def build_result_summary(metadata):
             _require(evaluations==_integer(manifest['completed_evaluations'])==_integer(manifest['expected_evaluations']),
                      'Result evaluation counts disagree')
             counts+=f' · {evaluations:,} evaluations'
+            if unplaced: counts+=f' · {unplaced:,} without a placement'
         result['overview'].append(('Completed',counts))
         if all('failed_cloudlets' in r and 'censored_cloudlets' in r for r in placed):
             failures=sum(_integer(r['failed_cloudlets'])+_integer(r['censored_cloudlets']) for r in placed)

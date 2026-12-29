@@ -81,9 +81,9 @@ identical workloads, with evaluation counts, time, ties and failed placements. T
 extra algorithms are controls: a greedy rule in two VM orders, and random search with the
 same budget and two repair rules. A simple rule may come out ahead, and the report says so.
 
-Each replication is classified before it runs: `CONSTRUCTIBLE` (a constructive witness
-placed every VM), `UNPROVED` (the summed demand fits but the witness was rejected; the
-replication fails explicitly instead of being reported as feasible) or
+Each replication is classified before it runs: `CONSTRUCTIBLE` (a fixed rule placed every
+VM), `UNPROVED` (the summed demand fits but no fixed rule placed every VM; the algorithms
+still run, and one that finds nothing is recorded as `NO_PLACEMENT`) or
 `INFEASIBLE_PROVED` (a necessary condition already fails and the run stops before
 simulating it). Malformed documents, unknown and duplicate keys, unsupported utilization
 or release values, impossible demand ranges, unrepresentable per-PE MIPS and unsupported

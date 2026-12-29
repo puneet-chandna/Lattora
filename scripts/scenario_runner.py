@@ -85,6 +85,8 @@ WEIGHT_KEYS = ('power', 'utilization')
 WORKLOAD_KEYS = ('length_seconds', 'utilization', 'release_seconds')
 DEMANDS = ('pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib')
 DIMENSIONS = ('pes', 'mips', 'ram_mib', 'bw_mbps', 'storage_mib')
+# Tried in this order; the first rule that places every VM is recorded as the replication's witness.
+WITNESS_RULES = ('round_robin', 'first_fit', *('first_fit_decreasing_' + dimension for dimension in DIMENSIONS))
 HOST_BOUNDS = {'count': (1, LIMITS['MAX_HOSTS']), 'pes': (1, INT_MAX), 'mips_per_pe': (1, INT_MAX),
                'ram_mib': (1, INT_MAX), 'bw_mbps': (1, INT_MAX), 'storage_mib': (1, INT_MAX),
                'idle_w': (0, INT_MAX), 'max_w': (0, INT_MAX)}
@@ -132,8 +134,8 @@ HETEROGENEOUS = {'config_version': 1, 'name': 'heterogeneous-hosts', 'master_see
                             'storage_mib': 1000000, 'idle_w': 175, 'max_w': 250},
                            {'count': 6, 'pes': 8, 'mips_per_pe': 2000, 'ram_mib': 16384, 'bw_mbps': 4000,
                             'storage_mib': 250000, 'idle_w': 90, 'max_w': 140}],
-                 # The witness places VM i on host i % hostCount, so every declared VM must be admissible on the
-                 # slowest class (1500 MIPS/PE); 1000 and 1400 are both exact multiples of the 8-MIPS event divisor.
+                 # Every declared VM is admissible on the slowest class (1500 MIPS/PE), so any host may take any VM.
+                 # 1000 and 1400 are both exact multiples of the 8-MIPS event divisor.
                  'vms': {'count': 48, 'pes': [1, 2], 'mips_per_pe': [1000, 1400], 'ram_mib': [1024, 2048, 4096],
                          'bw_mbps': [1000], 'storage_mib': [10000]},
                  'workload': {'length_seconds': {'min': 30, 'max': 120}, 'utilization': 1.0, 'release_seconds': 0.0}}
@@ -683,7 +685,7 @@ def _saturating(total, value):
 
 
 def _witness_failure(inputs):
-    """First rejected dimension of the constructive witness, or None when it constructs."""
+    """First rejected dimension of the round-robin witness, or None when it constructs."""
     hosts, vms = inputs['hosts'], inputs['vms']
     for host in hosts:
         totals = [0, 0, 0, 0, 0]
@@ -703,6 +705,44 @@ def _witness_failure(inputs):
     return None
 
 
+def _first_fit(vms, hosts):
+    """Host id per VM id from the given orders, or None when a VM fits nowhere."""
+    free = [[host['pes'], host['pes'] * host['mipsPerPe'], host['ramMiB'], host['bwMbps'], host['storageMiB']]
+            for host in hosts]
+    placement = [None] * len(vms)
+    for vm in vms:
+        demand = _vm_demand(vm)
+        for host, left in zip(hosts, free):
+            if vm['mipsPerPe'] <= host['mipsPerPe'] and all(need <= room for need, room in zip(demand, left)):
+                left[:] = [room - need for need, room in zip(demand, left)]
+                placement[vm['id']] = host['id']
+                break
+        else:
+            return None
+    return placement
+
+
+def _vm_demand(vm):
+    return vm['pes'], vm['pes'] * vm['mipsPerPe'], vm['ramMiB'], vm['bwMbps'], vm['storageMiB']
+
+
+def witness(inputs):
+    """(rule, host id per VM id) of the first rule that places every VM, or None. None proves nothing."""
+    hosts, vms = inputs['hosts'], inputs['vms']
+    if _witness_failure(inputs) is None:
+        return WITNESS_RULES[0], [vm['id'] % len(hosts) for vm in vms]
+    placement = _first_fit(vms, hosts)
+    if placement is not None:
+        return WITNESS_RULES[1], placement
+    # Largest VM first in one dimension, slowest hosts first: fast hosts stay free for the VMs that need them.
+    slowest = sorted(hosts, key=lambda host: host['mipsPerPe'])
+    for index, rule in enumerate(WITNESS_RULES[2:]):
+        placement = _first_fit(sorted(vms, key=lambda vm: -_vm_demand(vm)[index]), slowest)
+        if placement is not None:
+            return rule, placement
+    return None
+
+
 def feasibility(inputs, replication):
     """Necessary-condition proof, constructive witness, or an explicit gap between them."""
     demand = [0, 0, 0, 0, 0]
@@ -718,19 +758,21 @@ def feasibility(inputs, replication):
         if demand[index] > capacity[index]:
             return {'replication': replication, 'kind': 'INFEASIBLE_PROVED',
                     'reason': f'replication {replication} total {dimension} demand {demand[index]} '
-                              f'exceeds total host {dimension} capacity {capacity[index]}'}
+                              f'exceeds total host {dimension} capacity {capacity[index]}', 'witness': None}
     largest = max(host['mipsPerPe'] for host in inputs['hosts'])
     for vm in inputs['vms']:
         if vm['mipsPerPe'] > largest:
             return {'replication': replication, 'kind': 'INFEASIBLE_PROVED',
                     'reason': f'replication {replication} total mips_per_pe demand {vm["mipsPerPe"]} '
-                              f'exceeds total host mips_per_pe capacity {largest}'}
+                              f'exceeds total host mips_per_pe capacity {largest}', 'witness': None}
+    found = witness(inputs)
+    if found is not None:
+        return {'replication': replication, 'kind': 'CONSTRUCTIBLE', 'reason': None, 'witness': found[0]}
     failure = _witness_failure(inputs)
-    if failure is not None:
-        return {'replication': replication, 'kind': 'UNPROVED',
-                'reason': f'replication {replication} witness placement rejected: host {failure["host"]} '
-                          f'{failure["dimension"]} demand {failure["demand"]} exceeds capacity {failure["capacity"]}'}
-    return {'replication': replication, 'kind': 'CONSTRUCTIBLE', 'reason': None}
+    return {'replication': replication, 'kind': 'UNPROVED',
+            'reason': f'replication {replication} none of the {len(WITNESS_RULES)} witness rules placed every VM; round_robin: '
+                      f'host {failure["host"]} {failure["dimension"]} demand {failure["demand"]} exceeds capacity '
+                      f'{failure["capacity"]}', 'witness': None}
 
 
 def feasibilities(resolved):
@@ -900,8 +942,7 @@ def show_planned_work(plan, output=None):
 def show_feasibility(entries, output=None):
     output = output if output is not None else sys.stdout
     for entry in entries:
-        reason = f' ({entry["reason"]})' if entry['reason'] else ''
-        print(f'Replication {entry["replication"]}: {entry["kind"]}{reason}', file=output)
+        print(f'Replication {entry["replication"]}: {entry["kind"]} ({entry["reason"] or entry["witness"]})', file=output)
 
 
 def warnings(args):
@@ -1157,9 +1198,10 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
             or record['artifact_revision'] != metadata['source_revision']
         metadata.update(status='complete', validation='PASS', diagnostic=diagnostic,
                         artifact_revision=record['artifact_revision'], artifact_dirty=record['artifact_dirty'])
+        unplaced = f'{artifact["no_placement_cases"]} found no placement; ' if artifact['no_placement_cases'] else ''
         control.render('complete', {'done': args.expected_cases,
                                     'detail': f'VALIDATED: {args.expected_cases} configured static scenario cases; '
-                                              f'retained: {outer}'}, force=True)
+                                              f'{unplaced}retained: {outer}'}, force=True)
         code = 0
     except shared.Interrupted as error:
         code = 128 + error.signum

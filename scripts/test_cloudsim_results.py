@@ -118,6 +118,7 @@ class ResultSummaryTests(unittest.TestCase):
         result=self.summary();self.assertIsNone(result['error'])
         self.assertNotIn('nan',str(result['algorithms']).lower())
         self.assertIn('FirstFit',str(result['algorithms'])+str(result['notes']))
+        self.assertIn('1 without a placement',str(result['overview']))
 
     def test_scenario_with_stress_schema_keys_is_rejected(self):
         self.scenario();self.manifest['stress_schema_version']=1;self.write_manifest()
