@@ -265,7 +265,10 @@ class LauncherTests(unittest.TestCase):
         path = folder/'dynamic.json'; path.write_text(json.dumps(document))
         args = self.cli.parse_args(['--profile', 'dynamic', '--config', str(path), '--dry-run', '--time-limit', '5m',
                                     '--output-dir', str(self.base/'results')])
-        with patch.object(self.cli.subprocess, 'Popen', side_effect=AssertionError('child launched')):
+        # macOS reads its memory with a system command.
+        with patch.object(self.cli.shared, 'physical_memory', return_value=8*1024**3), \
+             patch.object(self.cli.shared, 'usable_memory', return_value=4*1024**3), \
+             patch.object(self.cli.subprocess, 'Popen', side_effect=AssertionError('child launched')):
             data = self.cli.preview(args)
         self.assertEqual(data['planned_work'], {'expected_cases': 2, 'replications': 1, 'replanners': ['None', 'Drain'], 'vms': 2,
                                                 'hosts': 12, 'unused_hosts': 'idle', 'horizon_ms': 1800001,
