@@ -89,6 +89,9 @@ class ReportCommandTest(unittest.TestCase):
         self.assertNotEqual('old', (self.output / 'report.md').read_text())
         (self.output / 'my notes.txt').write_text('keep')
         self.refused('my notes.txt', '--overwrite')
+        (self.output / 'my notes.txt').unlink()
+        (self.output / 'empty').mkdir()
+        self.refused('empty', '--overwrite')
         other = self.folder / 'other'
         other.mkdir()
         self.refused('not only a report', '--overwrite', '--output', other)
@@ -96,6 +99,32 @@ class ReportCommandTest(unittest.TestCase):
     def test_a_report_never_goes_into_the_run_or_around_it(self):
         for output in (self.run_directory, self.run_directory / 'raw/report', self.folder):
             self.refused('outside the experiment', '--output', output, '--overwrite')
+
+    def test_a_report_never_goes_into_another_run(self):
+        for name in ('run.json', 'runner.json'):
+            other = self.folder / f'other {name}'
+            other.mkdir()
+            (other / name).write_text('{}')
+            self.refused('is another run', '--output', other / 'raw/report')
+            self.refused('is another run', '--output', other, '--overwrite')
+
+    def test_a_stopped_replacement_keeps_the_old_report(self):
+        self.report()
+        (self.output / 'report.md').write_text('old')
+        rename, moved = Path.rename, []
+
+        def stop(path, target):
+            if path.name == 'new' and not moved:
+                moved.append(path)
+                raise KeyboardInterrupt
+            return rename(path, target)
+        with patch.object(Path, 'rename', stop), self.assertRaises(KeyboardInterrupt):
+            self.report('--overwrite')
+        self.assertEqual('old', (self.output / 'report.md').read_text())
+
+    def test_the_printed_command_repeats_a_replayed_report(self):
+        self.report('--replay')
+        self.assertIn('lattora report RUN_DIRECTORY --replay --output', (self.output / 'report.md').read_text())
 
     def test_a_run_inside_an_experiment_gets_its_report_next_to_the_experiment(self):
         campaign = self.folder / 'campaign'

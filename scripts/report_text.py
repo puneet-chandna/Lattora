@@ -24,11 +24,15 @@ def comparison_fact(table, key, measure, who):
     against = f'{who} against {row["baseline"]}, {measure.lower()}'
     if row['decision'] != 'NO_CLAIM':
         return say(f'**{against}: {{decision}}.** {{mean_percent}} % on average, interval {{low_percent}} % to {{high_percent}} %, '
-                   'from {pairs} workloads.', **cells)
+                   'from {pairs} workloads.' + work, **cells)
+    work = ''
+    if row.get('work_difference_percent') is not None and row['mean_percent'] is not None:
+        cells['work'] = table.at(key, 'work_difference_percent')
+        work = ' Mean difference in work done: {work} %.'
     observed = ' Observed mean difference: {mean_percent} % over {pairs} of {workloads} workloads.' if row['mean_percent'] is not None else ''
     if not observed:
         cells = {'decision': cells['decision']}
-    return say(f'{against}: {{decision}}. {stats.REASONS[row["reason"]]}{observed}', **cells)
+    return say(f'{against}: {{decision}}. {stats.REASONS[row["reason"]]}{observed}{work}', **cells)
 
 
 def decisions(data, measures):
@@ -57,13 +61,19 @@ def answer(data, measures):
     return Block('list', lines)
 
 
-def rules_section(report, data):
+def replay(data):
+    return ' --replay' if data.get('replay') else ''
+
+
+def rules_section(report, data, *more):
     family = len(data['tables']['comparisons'].rows) if 'comparisons' in data['tables'] else 0
     report.settings['comparisons_in_family'] = family
+    report.settings['baseline_source'] = 'default' if data['baseline'] == data['default_baseline'] else 'chosen'
     report.section('How a claim is decided',
                    'LOWER and HIGHER compare with the baseline. Lower is better for every measure here. Everything that does not '
                    'meet all rules below is `NO_CLAIM`: this report never picks a winner because one is wanted.',
-                   Block('list', list(stats.RULES)), 'What the methods assume:', Block('list', list(stats.ASSUMPTIONS)),
+                   Block('list', [stats.FIXED_BASELINE if data['baseline'] == data['default_baseline']
+                                  else stats.CHOSEN_BASELINE.format(default=data['default_baseline']), *stats.RULES, *more]), 'What the methods assume:', Block('list', list(stats.ASSUMPTIONS)),
                    'What the reasons mean:', Block('list', [f'`{code}`: {text}' for code, text in stats.REASONS.items()]))
 
 

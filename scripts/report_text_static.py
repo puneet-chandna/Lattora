@@ -18,7 +18,7 @@ def build(data):
     report.section('The run', say('{placed} of {cases} cases have a placement for every VM.', placed=at('placed_cases'), cases=at('cases')),
                    say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), run)
     report.section('Results per algorithm',
-                   'The objective score is what the algorithms minimize; it has no unit. Simulated energy is measured afterwards in the '
+                   'The objective score is what the searches minimize; it has no unit. Simulated energy is measured afterwards in the '
                    'simulation. Means cover placed cases only, so two algorithms with different counts of placed cases are not '
                    'directly comparable here.', algorithms, charts.energy_spread(tables, data['names']), tables['distributions'],
                    'Placement time is real time on the machine of the run and includes writing the search trace. It is shown for '
@@ -41,16 +41,16 @@ def build(data):
     else:
         report.section('Cases without a placement', 'None. Every algorithm placed all VMs in every replication.')
     text.rules_section(report, data)
-    text.closing(report, 'scenario', limits(data, run), f' --baseline {baseline}')
+    text.closing(report, 'scenario', limits(data, run), f' --baseline {baseline}{text.replay(data)}')
     return report
 
 
 def repeated(data, at):
     if data['workloads'] == data['resolved']['replications']:
         return None
-    return say('**The {replications} replications contain only {workloads} different workloads.** Repeating a workload with another search '
-               'seed shows how much a search varies. It is not more evidence about other workloads, so repeated workloads are averaged '
-               'and count once.', replications=at('replications'), workloads=at('independent_workloads'))
+    return say('**All {replications} replications have the same workload.** Repeating it with another search seed shows how much a search '
+               'varies. It is not more evidence about other workloads, so the replications are averaged and count as one.',
+               replications=at('replications'))
 
 
 def missing_baseline(data):

@@ -13,6 +13,8 @@ ALPHA = 0.05
 RESAMPLES, LARGE_SAMPLE, LARGE_RESAMPLES = 10_000, 1000, 2000
 MIN_WORKLOADS = 10
 MIN_EFFECT_PERCENT = 1.0
+# A tenth of the smallest claim: a larger difference in the work done could explain part of an energy difference.
+MAX_WORK_DIFFERENCE_PERCENT = 0.1
 # The tolerance of the validators: two placements with the same power may differ in the last digits.
 REL_TOL, ABS_TOL = 2e-12, 1e-10
 
@@ -28,10 +30,14 @@ REASONS = {
     'INTERVAL_UNDEFINED': 'The bootstrap interval cannot be calculated for these values.',
     'INTERVAL_INCLUDES_ZERO': 'The interval includes zero.',
     'SIGN_TEST': 'The sign test does not support the direction of the mean.',
-    'BELOW_PRACTICAL_SIZE': f'The mean difference is below {MIN_EFFECT_PERCENT:g} %.',
+    'BELOW_PRACTICAL_SIZE': f'The mean difference, before rounding, is below {MIN_EFFECT_PERCENT:g} %.',
+    'UNEQUAL_PROGRESS': 'Every VM ended the same way, but VMs that still ran at the horizon had got further under one of the two, so part of '
+                        'the energy difference comes from unequal work.',
 }
+FIXED_BASELINE = 'The baseline, the measures and these rules are fixed before the results are read. No test is chosen by its result.'
+CHOSEN_BASELINE = ('The baseline was chosen with --baseline and replaces the default, {default}. The measures and these rules are fixed. A claim is only '
+                   'fair if the baseline was chosen before the results were known.')
 RULES = (
-    'The baseline, the measures and these rules are fixed before the results are read. No test is chosen by its result.',
     f'At least {MIN_WORKLOADS} independent workloads, and a value for both sides on every one of them.',
     f'The bootstrap interval of the mean difference (BCa, {RESAMPLES:,} resamples, {LARGE_RESAMPLES:,} above {LARGE_SAMPLE:,} '
     'workloads, fixed seed) does not include zero. It is widened so that all comparisons of the report together keep '
@@ -40,8 +46,11 @@ RULES = (
     'the same way as the mean.',
     f'The mean difference is at least {MIN_EFFECT_PERCENT:g} % of the baseline.',
 )
+WORK_RULE = (f'For energy: the work done differs by at most {MAX_WORK_DIFFERENCE_PERCENT:g} % of that under the baseline, as the mean of the '
+             'differences without their sign.')
 ASSUMPTIONS = (
-    'The workloads are independent draws from one configuration. A repeated workload counts once: its values are averaged first.',
+    'Generated workloads are independent draws from one configuration, so each replication counts, also if two draws are equal. If all '
+    'replications have the same workload, they count as one observation and their values are averaged first.',
     'The interval assumes that the drawn workloads represent the configuration. With few workloads it tends to be too narrow.',
     'The sign test ignores ties and uses only the direction of each difference.',
 )
@@ -50,7 +59,8 @@ ASSUMPTIONS = (
 def settings():
     return {'seed': SEED, 'family_alpha': ALPHA, 'bootstrap': 'BCa of the mean paired difference in percent',
             'resamples': RESAMPLES, 'resamples_above_1000_workloads': LARGE_RESAMPLES, 'min_workloads': MIN_WORKLOADS,
-            'min_effect_percent': MIN_EFFECT_PERCENT, 'tie_relative_tolerance': REL_TOL, 'tie_absolute_tolerance': ABS_TOL,
+            'min_effect_percent': MIN_EFFECT_PERCENT, 'max_work_difference_percent': MAX_WORK_DIFFERENCE_PERCENT,
+            'tie_relative_tolerance': REL_TOL, 'tie_absolute_tolerance': ABS_TOL,
             'quantile': 'type 7 (linear interpolation)', 'interval_correction': 'Bonferroni', 'sign_test_correction': 'Holm'}
 
 
@@ -108,11 +118,16 @@ def interval(values, name, family):
     return plain, wide, 'INTERVAL_UNDEFINED' if None in (*plain, *wide) else None
 
 
-def compare(pairs, name, family, *, blocked=None):
+def observations(hashes):
+    """What counts as one independent workload, per replication: each draw, or all together if there is only one workload."""
+    return [0] * len(hashes) if len(set(hashes)) == 1 else list(range(len(hashes)))
+
+
+def compare(pairs, name, family, *, blocked=None, caution=None):
     """One comparison of [(workload, value, baseline value)]; `finish` adds the corrected test and the decision.
 
     `name` is (measure, method). `blocked` is a reason why the differences must not be summed up at all: then only the
-    counts of replications, workloads and pairs are given.
+    counts of replications, workloads and pairs are given. `caution` is a reason against a claim that is used only if all other rules hold.
     """
     groups = {}
     for workload, value, base in pairs:
@@ -131,7 +146,7 @@ def compare(pairs, name, family, *, blocked=None):
     if blocked:
         return {**counts, **dict.fromkeys(('lower', 'ties', 'higher', 'mean_difference', 'mean_percent', 'median_percent', 'effect_dz',
                 'ci95_low_percent', 'ci95_high_percent', 'low_percent', 'high_percent', 'sign_test_p', 'sign_test_p_holm',
-                'decision')), 'reason': blocked}
+                'decision')), 'reason': blocked, 'caution': None}
     below, above = sum(value < 0 for value in percents), sum(value > 0 for value in percents)
     plain, wide, problem = interval(percents, name, family)
     spread = sd(percents)
@@ -146,7 +161,7 @@ def compare(pairs, name, family, *, blocked=None):
             'mean_percent': centre, 'median_percent': describe(percents)['median'],
             'effect_dz': mean(percents) / spread if spread else None, 'ci95_low_percent': plain[0], 'ci95_high_percent': plain[1],
             'low_percent': wide[0], 'high_percent': wide[1], 'sign_test_p': sign_test(below, above) if below + above else None,
-            'sign_test_p_holm': None, 'decision': None, 'reason': reason}
+            'sign_test_p_holm': None, 'decision': None, 'reason': reason, 'caution': caution}
 
 
 def finish(comparisons):
@@ -162,6 +177,6 @@ def finish(comparisons):
             elif abs(centre) < MIN_EFFECT_PERCENT:
                 row['reason'] = 'BELOW_PRACTICAL_SIZE'
             else:
-                row['reason'] = 'CLAIM_RULES_MET'
+                row['reason'] = row['caution'] or 'CLAIM_RULES_MET'
         row['decision'] = ('LOWER' if row['mean_percent'] < 0 else 'HIGHER') if row['reason'] == 'CLAIM_RULES_MET' else 'NO_CLAIM'
     return comparisons

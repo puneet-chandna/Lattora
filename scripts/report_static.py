@@ -81,7 +81,8 @@ def collect(run, baseline=None, validation=None):
     run = Path(run)
     resolved, manifest = load(run/'config/resolved.json'), load(run/'run.json')
     names = resolved['algorithms']
-    baseline = baseline or default_baseline(names)
+    default = default_baseline(names)
+    baseline = baseline or default
     if baseline not in names:
         raise ValueError(f'The baseline {baseline} is not in this run. Choose one of ' + ', '.join(names))
     searches = [name for name in names if name in scenario.SEARCH_ALGORITHMS]
@@ -97,11 +98,13 @@ def collect(run, baseline=None, validation=None):
                       'evaluations_to_best': traces[key][1] if key in traces else None,
                       'placement_time_ms': int(row['allocation_wall_ns']) / 1e6})
     by_key = {(case['replication'], case['algorithm']): case for case in cases}
-    workloads = len({case['workload'] for case in cases})
+    # Every algorithm has the same workload in a replication, so the cases of the baseline name them all.
+    observed = stats.observations([by_key[number, baseline]['workload'] for number in range(resolved['replications'])])
+    workloads = len(set(observed))
     tables = [run_table(resolved, manifest, workloads, baseline, budget, validation), case_table(cases), algorithm_table(names, cases),
               distribution_table(names, cases)]
     if len(names) > 1:
-        tables.append(comparison_table([name for name in names if name != baseline], baseline, by_key, resolved['replications']))
+        tables.append(comparison_table([name for name in names if name != baseline], baseline, by_key, observed))
         tables.append(pair_table(names, baseline, by_key, resolved['replications']))
     if searches:
         tables.append(convergence_table(searches, points, traces, by_key, resolved['replications']))
@@ -111,7 +114,7 @@ def collect(run, baseline=None, validation=None):
             Column('replication', 'Replication'), Column('algorithm', 'Algorithm'), Column('status', 'Status'),
             Column('error_code', 'Code'), Column('error_message', 'Message')], failed))
     return {'tables': {table.name: table for table in tables}, 'resolved': resolved, 'manifest': manifest, 'names': names,
-            'baseline': baseline, 'searches': searches, 'budget': budget, 'workloads': workloads,
+            'baseline': baseline, 'default_baseline': default, 'searches': searches, 'budget': budget, 'workloads': workloads,
             'listed': scenario.is_listed(resolved), 'unused_idle': scenario.unused_idle(resolved)}
 
 
@@ -189,13 +192,13 @@ COMPARISON_SHOWN = ('decision', 'mean_percent', 'low_percent', 'high_percent', '
                     'higher', 'reason')
 
 
-def comparison_table(names, baseline, by_key, replications):
+def comparison_table(names, baseline, by_key, observed):
     """Every other algorithm against the baseline, on the same workloads, for both measures."""
     result = []
     for measure, column in (('objective_score', 'objective_score'), ('observed_energy_j', 'energy_j')):
         for name in names:
-            pairs = [(by_key[number, name]['workload'], by_key[number, name][column], by_key[number, baseline][column])
-                     for number in range(replications)]
+            pairs = [(workload, by_key[number, name][column], by_key[number, baseline][column])
+                     for number, workload in enumerate(observed)]
             result.append({'measure': measure, 'algorithm': name, 'baseline': baseline,
                            **stats.compare(pairs, (measure, name), len(names) * len(MEASURES))})
     return Table('comparisons', 'Paired comparisons with the baseline', ('measure', 'algorithm'), comparison_columns('algorithm', MEASURES),

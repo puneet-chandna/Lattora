@@ -1,5 +1,6 @@
 """The report of a `dynamic` run."""
 import report_charts as charts
+import report_stats as stats
 from report_dynamic import MEASURES
 from report_tables import Block, say
 import report_text as text
@@ -9,7 +10,7 @@ def build(data):
     tables = data['tables']
     report, run, planners = text.start('dynamic', data), tables['run'], tables['replanners']
     at = lambda fact: run.at(fact, 'value')
-    report.section('Short answer', say(f'This run gives the same VMs to the re-planners {text.names(data["names"])}; None never moves a VM. '
+    report.section('Short answer', say(f'This run gives the same VMs to {text.names(data["names"])}; None never moves a VM. '
                                        'Independent traces: {traces}, each with {vms} VMs on {hosts} hosts over {hours} hours.', traces=at('independent_workloads'),
                                        vms=at('vms_per_replication'), hosts=at('hosts'), hours=at('horizon_h')),
                    unequal(data), text.answer(data, MEASURES),
@@ -22,7 +23,9 @@ def build(data):
     if data['others']:
         report.section('Each replication against None', 'A difference in energy is given only if every VM ended the same way (finished, rejected or '
                        'unfinished) under both re-planners in that replication. Otherwise both energies and the work done stand side by side, because refusing or not finishing '
-                       'work also saves energy. A negative difference is less energy.', *charts.dynamic_differences(data),
+                       'work also saves energy. A negative difference is less energy. VMs that still run at the horizon may have got further under one of '
+                       'the two; the difference in work done shows this. The means here are means of the percentages. `lattora run` divides the '
+                       'summed energies instead, so its total can differ a little.', *charts.dynamic_differences(data),
                        tables['pairs'], text.decisions(data, MEASURES) if len(tables['comparisons'].rows) > text.SHORT_LIST else None,
                        tables['comparisons'], text.REASON_CODES)
     report.section('Waiting, slowdown and SLA', *delay_text(data, planners),
@@ -36,8 +39,8 @@ def build(data):
     if 'decision_times' in tables:
         report.section('Decision time', 'In the simulation a decision takes no time. This table shows the real time on the machine of the run.',
                        *slow(tables['decision_times']), tables['decision_times'])
-    text.rules_section(report, data)
-    text.closing(report, 'dynamic', limits(data), '')
+    text.rules_section(report, data, stats.WORK_RULE)
+    text.closing(report, 'dynamic', limits(data), text.replay(data))
     return report
 
 
@@ -47,7 +50,8 @@ def unequal(data):
     if not names:
         return None
     return (f'**{", ".join(names)} against None: not every VM ended the same way in every replication.** So there is no overall saving. '
-            'The replications in which every VM ended the same way are listed one by one below.')
+            + ('The replications in which every VM ended the same way are listed one by one below.' if data['equal'] else
+               'There is no replication in which every VM ended the same way.'))
 
 
 def delay_text(data, planners):
