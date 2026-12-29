@@ -134,7 +134,7 @@ class ScenarioConfigTest {
         rejects("hosts[0].count must be an integer from 1 to 100000",d->host(d).put("count",0));
         rejects("hosts[0].pes must be an integer from 1 to 2147483647",d->host(d).put("pes",0));
         rejects("hosts[0].mips_per_pe must be an integer from 1 to 2147483647",d->host(d).remove("mips_per_pe"));
-        rejects("hosts[0].idle_w must be an integer from 0 to 2147483647",d->host(d).put("idle_w",-1));
+        rejects("hosts[0].idle_w must be an integer from 1 to 2147483647",d->host(d).put("idle_w",0));
         rejects("hosts[0].max_w must be an integer from 100 to 2147483647",d->host(d).put("max_w",99));
         rejects("vms.count must be an integer from 1 to 100000",d->map(d,"vms").put("count",0));
         rejects("vms.count must be an integer from 1 to 100000",d->d.remove("vms"));
@@ -165,9 +165,10 @@ class ScenarioConfigTest {
         rejects("total expected evaluations must not exceed 2147483647",d->{
             d.put("replications",10000); map(d,"optimizer").put("population",2); map(d,"optimizer").put("iterations",357913940); });
         rejects("a VM's workload length in MI does not fit a signed 64-bit integer",d->{
-            host(d).put("pes",2147483647); host(d).put("mips_per_pe",2147483640); host(d).put("ram_mib",65536);
+            host(d).put("count",1); host(d).put("pes",4000000); host(d).put("mips_per_pe",2147483640); host(d).put("ram_mib",65536);
             host(d).put("bw_mbps",20000); host(d).put("storage_mib",2000000);
-            map(d,"vms").put("count",1); map(d,"vms").put("pes",new ArrayList<>(List.of(2147483647)));
+            map(d,"vms").put("count",1); map(d,"vms").put("pes",new ArrayList<>(List.of(4000000)));
+            map(d,"workload").put("length_seconds",new ArrayList<>(List.of(1440)));
             map(d,"vms").put("mips_per_pe",new ArrayList<>(List.of(2147483640))); });
     }
     @Test void malformedDocumentsAreRejectedBeforeAnyValueRule() {
@@ -309,7 +310,8 @@ class ScenarioConfigTest {
         rejects(malformed,d->d.put("objective",new LinkedHashMap<String,Object>(Map.of("kind","weighted","weights",Map.of("power",0.4,"utilization",0.4)))));
         rejects(malformed,d->d.put("objective",new LinkedHashMap<String,Object>(Map.of("kind","weighted","weights",Map.of("power",-0.1,"utilization",1.1)))));
         rejects(malformed,d->d.put("objective",new LinkedHashMap<String,Object>(Map.of("kind","weighted","weights",Map.of("power",0.6,"utilization",0.5)))));
-        rejects("hosts must declare a positive total max_w power ceiling",d->{host(d).put("idle_w",0); host(d).put("max_w",0);});
+        rejects("total host PE count must not exceed 4000000",d->{host(d).put("count",1); host(d).put("pes",4000001);});
+        rejects("total host PE count must not exceed 4000000",d->{host(d).put("count",2); host(d).put("pes",2000001);});
     }
     @Test void knownAnswerPresetsClassifyAsDocumented() {
         assertEquals("CONSTRUCTIBLE",resolve(tight()).feasibility().getFirst().kind());

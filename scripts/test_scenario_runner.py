@@ -146,8 +146,12 @@ class ConfigurationRules(unittest.TestCase):
              f'hosts[0].bw_mbps must be an integer from 1 to {INT_MAX}'),
             ('class storage zero', lambda c: c['hosts'][0].update(storage_mib=0),
              f'hosts[0].storage_mib must be an integer from 1 to {INT_MAX}'),
-            ('class idle negative', lambda c: c['hosts'][0].update(idle_w=-1),
-             f'hosts[0].idle_w must be an integer from 0 to {INT_MAX}'),
+            ('class idle zero', lambda c: c['hosts'][0].update(idle_w=0),
+             f'hosts[0].idle_w must be an integer from 1 to {INT_MAX}'),
+            ('too many PEs in one host', lambda c: c['hosts'][0].update(count=1, pes=4000001),
+             'total host PE count must not exceed 4000000'),
+            ('too many PEs in total', lambda c: c['hosts'][0].update(count=2, pes=2000001),
+             'total host PE count must not exceed 4000000'),
             ('class max below idle', lambda c: c['hosts'][0].update(max_w=99),
              f'hosts[0].max_w must be an integer from 100 to {INT_MAX}'),
             ('class field missing', lambda c: c['hosts'][0].pop('mips_per_pe'),
@@ -288,9 +292,9 @@ class ConfigurationRules(unittest.TestCase):
                       f'vms.count multiplied by total host count must not exceed {INT_MAX}')
 
     def test_cross_product_guards_stay_unreachable_at_the_declared_limits(self):
-        # 2147483647**2 < 2**63-1 and 10000*4 < 2**31-1, so both guards are defensive only.
+        # 4000000*2147483647 < 2**63-1 and 10000*4 < 2**31-1, so both guards are defensive only.
         config = deepcopy(self.tight)
-        config['hosts'] = [dict(config['hosts'][0], count=100000, pes=INT_MAX, mips_per_pe=INT_MAX,
+        config['hosts'] = [dict(config['hosts'][0], count=1, pes=4000000, mips_per_pe=INT_MAX,
                                 ram_mib=INT_MAX, bw_mbps=INT_MAX, storage_mib=INT_MAX)]
         config['vms'] = {'count': 1, 'pes': [1], 'mips_per_pe': [8], 'ram_mib': [1], 'bw_mbps': [1], 'storage_mib': [1]}
         config['replications'] = runner.LIMITS['MAX_REPLICATIONS']
@@ -721,7 +725,7 @@ class EffectiveAndPlannedWork(unittest.TestCase):
         self.assertEqual(','.join(runner.ALGORITHMS), 'HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair,RuleStartHO')
         self.assertEqual(runner.DEFAULT_ALGORITHMS, ('HO', 'GA', 'FirstFit', 'BestFit'))
         self.assertEqual(runner.SEARCH_ALGORITHMS, ('HO', 'GA', 'RandomSearch', 'RandomRepair', 'RuleStartHO'))
-        self.assertEqual(runner.LIMITS, {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_VMS': 100000,
+        self.assertEqual(runner.LIMITS, {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_HOST_PES': 4000000, 'MAX_VMS': 100000,
                                          'MAX_REPLICATIONS': 10000, 'MAX_DECLARED_VALUES': 4096, 'MIN_SECONDS': 1,
                                          'MAX_SECONDS': 1440})
         self.assertEqual(runner.EXACT_EVENT_DIVISOR, 8)
@@ -1023,10 +1027,11 @@ class DryRun(unittest.TestCase):
                                     'total expected evaluations must not exceed 2147483647'):
             runner.resolve_config(runner.request_json(document))
         overflowing = dict(runner.PRESETS['known-answer-tight'],
-                           hosts=[{'count': 4, 'pes': 2147483647, 'mips_per_pe': 2147483640, 'ram_mib': 65536,
+                           hosts=[{'count': 1, 'pes': 4000000, 'mips_per_pe': 2147483640, 'ram_mib': 65536,
                                    'bw_mbps': 20000, 'storage_mib': 2000000, 'idle_w': 220, 'max_w': 380}],
-                           vms={'count': 1, 'pes': [2147483647], 'mips_per_pe': [2147483640],
-                                'ram_mib': [1024], 'bw_mbps': [1000], 'storage_mib': [10000]})
+                           vms={'count': 1, 'pes': [4000000], 'mips_per_pe': [2147483640],
+                                'ram_mib': [1024], 'bw_mbps': [1000], 'storage_mib': [10000]},
+                           workload={'length_seconds': [1440], 'utilization': 1.0, 'release_seconds': 0.0})
         with self.assertRaisesRegex(runner.ConfigError,
                                     "a VM's workload length in MI does not fit a signed 64-bit integer"):
             runner.resolve_config(runner.request_json(overflowing))

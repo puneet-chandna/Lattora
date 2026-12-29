@@ -58,7 +58,7 @@ ALGORITHM_DEFINITIONS = {
                     'FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes', _CHEAPEST)}
 CONFIG_NAME = '[a-z][a-z0-9._-]{0,63}'
 VM_LABEL = '[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}'
-LIMITS = {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_VMS': 100000, 'MAX_REPLICATIONS': 10000,
+LIMITS = {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_HOST_PES': 4000000, 'MAX_VMS': 100000, 'MAX_REPLICATIONS': 10000,
           'MAX_DECLARED_VALUES': 4096, 'MIN_SECONDS': 1, 'MAX_SECONDS': 1440}
 # The 0.125 s minimum event interval only divides declared per-PE MIPS exactly for multiples of 8.
 EXACT_EVENT_DIVISOR = 8
@@ -93,7 +93,7 @@ DIMENSIONS = ('pes', 'mips', 'ram_mib', 'bw_mbps', 'storage_mib')
 WITNESS_RULES = ('round_robin', 'first_fit', *('first_fit_decreasing_' + dimension for dimension in DIMENSIONS))
 HOST_BOUNDS = {'count': (1, LIMITS['MAX_HOSTS']), 'pes': (1, INT_MAX), 'mips_per_pe': (1, INT_MAX),
                'ram_mib': (1, INT_MAX), 'bw_mbps': (1, INT_MAX), 'storage_mib': (1, INT_MAX),
-               'idle_w': (0, INT_MAX), 'max_w': (0, INT_MAX)}
+               'idle_w': (1, INT_MAX), 'max_w': (0, INT_MAX)}
 NONFINITE = ('NaN', 'Infinity', '-Infinity')
 ESCAPES = {'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
 
@@ -677,8 +677,9 @@ def _resolve(document):
     if not 1 <= host_count <= LIMITS['MAX_HOSTS']:
         raise ConfigError(f"total host count must be from 1 to {LIMITS['MAX_HOSTS']}")
     power_max_w_sum = sum(host_class['count'] * host_class['max_w'] for host_class in host_classes)
-    if power_max_w_sum < 1:
-        raise ConfigError('hosts must declare a positive total max_w power ceiling')
+    # The simulator holds one object per PE; four million fit in a 512 MiB heap.
+    if sum(host_class['count'] * host_class['pes'] for host_class in host_classes) > LIMITS['MAX_HOST_PES']:
+        raise ConfigError(f"total host PE count must not exceed {LIMITS['MAX_HOST_PES']}")
     if isinstance(document.get('vms'), list) and document['vms']:
         vms = _listed_vms(document['vms'], host_classes)
         workload = _listed_workload(document.get('workload'))

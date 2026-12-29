@@ -68,13 +68,13 @@ optional; unknown and duplicate keys are rejected.
 | `optimizer.iterations` | iterations | iff a search algorithm is configured | integer ≥ 1; `population + 3*population*iterations` ≤ 2147483647 |
 | `hosts` | array of classes | yes | at most 16 classes, 1..100000 hosts in total, emitted in file order with sequential ids |
 | `hosts[i].count` | hosts | yes | 1..100000 |
-| `hosts[i].pes` | PEs | yes | 1..2147483647; `pes * mips_per_pe` must fit a signed 64-bit integer |
+| `hosts[i].pes` | PEs | yes | at least 1; the total `count * pes` over all classes must not exceed 4000000; `pes * mips_per_pe` must fit a signed 64-bit integer |
 | `hosts[i].mips_per_pe` | MIPS per PE | yes | 1..2147483647 |
 | `hosts[i].ram_mib` | MiB | yes | 1..2147483647 |
 | `hosts[i].bw_mbps` | Mb/s | yes | 1..2147483647 |
 | `hosts[i].storage_mib` | MiB | yes | 1..2147483647 |
-| `hosts[i].idle_w` | W | yes | 0..2147483647 |
-| `hosts[i].max_w` | W | yes | `idle_w`..2147483647; the total `count * max_w` over all classes must be positive (it is the power normalizer) |
+| `hosts[i].idle_w` | W | yes | 1..2147483647; the simulator refuses less than 1 W |
+| `hosts[i].max_w` | W | yes | `idle_w`..2147483647; the total `count * max_w` over all classes is the power normalizer |
 | `vms.count` | VMs | yes | 1..100000; `vms.count * total host count` ≤ 2147483647 |
 | `vms.pes` | PEs | yes | non-empty non-decreasing positive list (duplicates are weights) or `{"min":a,"max":b}`, at most 4096 values |
 | `vms.mips_per_pe` | MIPS per PE | yes | same shape; every value must be a multiple of 8 |

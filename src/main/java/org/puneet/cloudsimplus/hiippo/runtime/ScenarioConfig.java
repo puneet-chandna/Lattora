@@ -54,7 +54,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         +"not pure CPU or directly comparable to frozen allocation timing.";
     public static final int OBJECTIVE_VERSION=Objective.VERSION;
     public static final String SLA_UNSUPPORTED="objective.kind sla is unsupported: constant full utilization predicts zero SLA violations for every feasible placement; use power, utilization or weighted until a contention model is supported";
-    public static final int MAX_HOST_CLASSES=16, MAX_HOSTS=100000, MAX_VMS=100000, MAX_REPLICATIONS=10000,
+    public static final int MAX_HOST_CLASSES=16, MAX_HOSTS=100000, MAX_HOST_PES=4000000, MAX_VMS=100000, MAX_REPLICATIONS=10000,
         MAX_DECLARED_VALUES=4096, MIN_SECONDS=1, MAX_SECONDS=1440, EXACT_EVENT_DIVISOR=8;
 
     /** Even candidate count and positive iterations; both present only when a search algorithm is configured. */
@@ -73,7 +73,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         Map.entry("count",new int[]{1,MAX_HOSTS}), Map.entry("pes",new int[]{1,Integer.MAX_VALUE}),
         Map.entry("mips_per_pe",new int[]{1,Integer.MAX_VALUE}), Map.entry("ram_mib",new int[]{1,Integer.MAX_VALUE}),
         Map.entry("bw_mbps",new int[]{1,Integer.MAX_VALUE}), Map.entry("storage_mib",new int[]{1,Integer.MAX_VALUE}),
-        Map.entry("idle_w",new int[]{0,Integer.MAX_VALUE}));
+        Map.entry("idle_w",new int[]{1,Integer.MAX_VALUE}));
     private static final List<String> HOST_KEYS=List.of("count","pes","mips_per_pe","ram_mib","bw_mbps","storage_mib","idle_w","max_w");
     private static final List<String> TOP_KEYS=List.of("config_version","name","master_seed","replications","algorithms","objective","unused_hosts","optimizer","hosts","vms","workload");
     private static final List<String> OPTIMIZER_KEYS=List.of("population","iterations");
@@ -131,15 +131,17 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         Objective objective=objective(document.get("objective")).withUnusedHostsIdle(unusedHostsIdle(document.get("unused_hosts")));
         SearchEffort optimizer=optimizer(document.get("optimizer"),algorithms);
         List<GenerationSpec.HostClass> hostClasses=hostClasses(document.get("hosts"));
-        int hostCount=0; long powerMaxWSum=0;
+        int hostCount=0; long powerMaxWSum=0, hostPes=0;
         for(var hostClass:hostClasses) {
             hostCount=Math.addExact(hostCount,hostClass.count());
             powerMaxWSum=Math.addExact(powerMaxWSum,Math.multiplyExact((long)hostClass.count(),hostClass.maxW()));
+            hostPes+=(long)hostClass.count()*hostClass.pes();
         }
         if(hostCount<1 || hostCount>MAX_HOSTS)
             throw new IllegalArgumentException("total host count must be from 1 to "+MAX_HOSTS);
-        if(powerMaxWSum<1)
-            throw new IllegalArgumentException("hosts must declare a positive total max_w power ceiling");
+        // CloudSim Plus holds one object per PE; four million fit in a 512 MiB heap.
+        if(hostPes>MAX_HOST_PES)
+            throw new IllegalArgumentException("total host PE count must not exceed "+MAX_HOST_PES);
         boolean list=document.get("vms") instanceof List<?> entries && !entries.isEmpty();
         final GenerationSpec spec;
         if(list) {
