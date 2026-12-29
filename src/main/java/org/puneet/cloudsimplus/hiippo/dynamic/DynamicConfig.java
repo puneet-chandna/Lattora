@@ -83,10 +83,10 @@ public record DynamicConfig(String name,long masterSeed,int replications,long ho
             population=(int)whole(optimizer,"optimizer","population",2,Integer.MAX_VALUE);
             if(population%2!=0) throw new IllegalArgumentException("optimizer.population must be an even integer of at least 2");
             iterations=(int)whole(optimizer,"optimizer","iterations",1,Integer.MAX_VALUE);
-            // The product can pass 64 bits.
+            // The product can pass 64 bits. One search must fit even if the run has no round.
             var perRound=BigInteger.valueOf(3L*population).multiply(BigInteger.valueOf(iterations)).add(BigInteger.valueOf(population));
-            if(perRound.multiply(BigInteger.valueOf(replications*searches*((horizon-1)/every))).compareTo(BigInteger.valueOf(Integer.MAX_VALUE))>0)
-                throw new IllegalArgumentException("optimizer must give at most "+Integer.MAX_VALUE+" evaluations over all replications, search planners and rounds");
+            if(perRound.multiply(BigInteger.valueOf(Math.max(1,replications*searches*((horizon-1)/every)))).compareTo(BigInteger.valueOf(Integer.MAX_VALUE))>0)
+                throw new IllegalArgumentException("optimizer must give at most "+Integer.MAX_VALUE+" evaluations in one search and over all replications, search planners and rounds");
             var record=new LinkedHashMap<String,Object>(); record.put("population",(long)population); record.put("iterations",(long)iterations); resolved.put("optimizer",record);
         }
         var hosts=hosts(document.get("hosts"),unused.equals("idle"),resolved);

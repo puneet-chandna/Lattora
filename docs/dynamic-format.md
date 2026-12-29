@@ -40,7 +40,8 @@ and at most 2147483647; `pes * mips_per_pe` at most 1000000), `idle_w` 1..10000,
 
 **`optimizer`:** `population` N is an even number of at least 2 and `iterations` T is at least 1, as in `scenario` documents.
 A search spends `N + 3 * N * T` evaluations per round. Replications, times the number of search planners, times the largest
-possible number of rounds, times `N + 3 * N * T` must not exceed 2147483647.
+possible number of rounds, times `N + 3 * N * T` must not exceed 2147483647. `N + 3 * N * T` must not exceed it either, even
+if the run has no round.
 
 **`trace`:** `{"file": "vms.csv"}`, relative to the configuration file's folder. Absolute paths and `..` are allowed.
 A file that cannot be read is an I/O error (exit code 1), not a configuration error (exit code 2).
@@ -249,6 +250,7 @@ case is finished and flushed.
 ```sh
 java -jar <Lattora JAR> --profile dynamic --config my-config.json --output-dir results/dynamic
 python3 scripts/dynamic_validator.py results/dynamic/dynamic-<uuid>
+python3 scripts/dynamic_validator.py results/dynamic/dynamic-<uuid> --replay   # repeat every search round, slow
 ```
 
 The checker draws generated traces again, repeats every case (see [section 6](#6-re-planners) for the searches) with its own simulation, compares every row, and adds

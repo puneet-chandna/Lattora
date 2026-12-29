@@ -86,6 +86,9 @@ class DynamicConfigTest {
         assertDoesNotThrow(()->load(good.replace("\"population\":4","\"population\":2").replace("\"iterations\":2","\"iterations\":9942053")));
         rejects("optimizer",good.replace("\"population\":4","\"population\":2").replace("\"iterations\":2","\"iterations\":9942054"));
         rejects("optimizer",good.replace("\"population\":4","\"population\":2147483646").replace("\"iterations\":2","\"iterations\":2147483647"));
+        // One search must fit even if no round fits in the run.
+        String noRound=good.replace("\"replan_every_ms\":10000","\"replan_every_ms\":86400000"); assertNotEquals(good,noRound);
+        rejects("in one search",noRound.replace("\"population\":4","\"population\":2147483646"));
     }
     @Test void planningKeysNeedAReplannerAndNullCountsAsMissing() throws Exception {
         for(String key:List.of("replan_every_ms","max_moves_per_round","move_price_j_per_gib","migration_slowdown_percent")) {
