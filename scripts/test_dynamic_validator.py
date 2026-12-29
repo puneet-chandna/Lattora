@@ -374,6 +374,31 @@ class SearchRunTest(TamperTest):
                 name = self.forge(change)
                 self.refused(f'^raw/moves.csv: round {name}: .*{message}')
 
+    def forge_rule_start(self, name, change):
+        """As forge, for the first round of this search in which Drain plans moves; change also receives Drain's score and moves."""
+        def other(search_round, plan):
+            _, score, _, moves = search_round.case.drain()
+            return change(search_round, plan, score, moves) if search_round.algorithm == name and moves else None
+        return self.forge(other)
+
+    @staticmethod
+    def between(search_round, plan, score, moves):
+        """One allowed move that is better than none, but worse than the plan of Drain."""
+        return next(([(vm, target)] for vm in search_round.vms for target in search_round.targets if search_round.allowed(vm, target, {})
+                     and score < search_round.exact_score([(vm, target)]) < search_round.stay), None)
+
+    def test_a_plan_worse_than_that_of_drain(self):
+        for change in (self.between, lambda search_round, plan, score, moves: []):
+            name = self.forge_rule_start('RuleStartHO', change)
+            self.refused(f"^raw/moves.csv: round {name}: the plan is worse than Drain's")
+            with self.assertRaisesRegex(ValueError, f'raw/rounds.csv: row .*{name},'):
+                validator.validate(self.directory, replay=True)
+            with patch.dict(search_replay.SEARCHES, RuleStartHO=undecided), self.assertRaisesRegex(ValueError, "worse than Drain's"):
+                validator.validate(self.directory, replay=True)
+            # The same is allowed for HO.
+            self.forge_rule_start('HO', change)
+            self.assertIn('; search rounds: 0 repeated', validator.validate(self.directory))
+
     def test_a_plan_with_too_many_moves(self):
         with patch.object(model.SearchRound, 'search', lambda search_round, ranges=True: []):
             document = {**search_config(), 'max_moves_per_round': 1}
