@@ -311,6 +311,7 @@ class PackagedCliIT {
             assertTrue(manifest.get("git_revision").getAsString().matches("[a-f0-9]{40}"));
             assertEquals(config,Files.readString(directory.resolve("config/requested.json"))); assertEquals(trace,Files.readString(directory.resolve("traces/replication-0.csv")));
             assertEquals(List.of("None 58000000","Drain 45840000"),scientificRows(directory,"raw/cases.csv").stream().map(row->row.get("replanner")+" "+row.get("energy_mj")).toList());
+            validate(directory,"dynamic_validator.py");
         }
         Files.writeString(folder.resolve("vms.csv"),trace.replace("1,0,200000,1,","1,0,200000,5,"));
         assertEquals(2,run("--profile","dynamic","--config","inputs/dynamic.json","--output-dir","invalid results"));
