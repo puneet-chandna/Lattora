@@ -11,6 +11,7 @@ import report_dynamic
 import report_html
 import report_markdown
 import report_static
+import report_svg
 import report_text_dynamic
 import report_text_static
 import scenario_runner
@@ -181,6 +182,13 @@ class TraceabilityTest(Folder):
         self.assertIsNone(re.search(r'<script|<link|@import|url\(|\bsrc=|href="(?!#|tables/|report|evidence|manifest)', page))
         self.assertIn('<svg', page)
         self.assertIn('prefers-color-scheme:dark', page)
+
+    def test_axis_ticks_cover_the_values_and_one_value_is_central(self):
+        for low, high in ((0, 1), (-12.4, 0), (17000, 27500), (24, 24), (0, 0), (-3, -3)):
+            values, _ = report_svg.ticks(low, high)
+            self.assertTrue(values[0] <= low and high <= values[-1], (low, high, values))
+            if low == high:
+                self.assertAlmostEqual(0.5, (low - values[0]) / (values[-1] - values[0]), delta=0.2)
 
     def test_a_name_from_the_run_cannot_add_markup(self):
         data = self.dynamic(config(), (0, 1000, 1, 10))

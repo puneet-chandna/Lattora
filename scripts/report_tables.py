@@ -28,6 +28,8 @@ def show(value, digits=None):
     if isinstance(value, int):
         return f'{value:,}'
     if isinstance(value, float):
+        if digits is None and value.is_integer():
+            digits = 0
         if digits == AUTO:
             digits = 0 if abs(value) >= 1000 else 2 if abs(value) >= 10 else 4
         digits = 2 if digits is None else digits

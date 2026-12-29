@@ -18,8 +18,9 @@ def number(value):
 
 def ticks(low, high, count=5):
     """Round tick values that cover low..high."""
-    if high <= low:
-        high = low + (abs(low) or 1)
+    if high <= low:             # one value only: keep it in the middle
+        space = abs(low) / 4 or 1
+        low, high = low - space, high + space
     raw = (high - low) / count
     power = 10.0 ** math.floor(math.log10(raw))
     step = next(factor * power for factor in (1, 2, 2.5, 5, 10) if factor * power >= raw * 0.999)
