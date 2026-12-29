@@ -101,7 +101,10 @@ def interval(values, name, family):
     result = bca(values, JavaRandom(seed(SEED, 'report', name[0], 0, 'bootstrap', name[1])), draws)
     if result['reason']:
         return (None, None), (None, None), 'ZERO_VARIANCE' if result['reason'] == 'ZERO_VARIANCE' else 'INTERVAL_UNDEFINED'
-    plain, wide = ((endpoint(result, alpha / 2), endpoint(result, 1 - alpha / 2)) for alpha in (ALPHA, ALPHA / family))
+    # Python versions differ in the last digits of the normal distribution; 9 digits keep the report the same everywhere.
+    plain, wide = (tuple(None if limit is None else float(f'{limit:.9g}')
+                         for limit in (endpoint(result, alpha / 2), endpoint(result, 1 - alpha / 2)))
+                   for alpha in (ALPHA, ALPHA / family))
     return plain, wide, 'INTERVAL_UNDEFINED' if None in (*plain, *wide) else None
 
 

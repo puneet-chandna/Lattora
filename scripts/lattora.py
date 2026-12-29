@@ -13,14 +13,15 @@ import cloudsim
 import lattora_context as context
 import lattora_install as install
 import placement_comparison
+import run_report
 import scenario_inventory
 
-COMMANDS = 'run validate compare inventory doctor update rollback uninstall completion'
+COMMANDS = 'run validate compare report inventory doctor update rollback uninstall completion'
 PROFILES = 'smoke explore research stress scenario dynamic'
 
 
 def completion(shell):
-    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay'
+    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay --baseline --overwrite'
     if shell == 'bash':
         return '_lattora() { COMPREPLY=( $(compgen -W "'+words+'" -- "${COMP_WORDS[COMP_CWORD]}") ); }\ncomplete -F _lattora lattora'
     if shell == 'zsh':
@@ -56,6 +57,7 @@ def _main(arguments):
               '  lattora run --profile PROFILE  smoke | explore | research | stress | scenario | dynamic\n'+
               '  lattora validate DIRECTORY    Independently validate retained evidence (--replay for large scenarios)\n'+
               '  lattora compare DIRECTORY     Compare a scenario run with proven optimums\n'+
+              '  lattora report DIRECTORY      Turn a finished scenario or dynamic run into tables, charts and a report\n'+
               '  lattora inventory             Turn your own VM and host CSV files into a scenario\n'+
               '  lattora doctor                Check runtime, memory and installation\n'+
               '  lattora update [VERSION]      Install a stable release (--check to inspect)\n'+
@@ -108,6 +110,7 @@ def _main(arguments):
             return cloudsim.main(arguments[1:])
         if arguments and arguments[0] == 'compare':
             return placement_comparison.main(arguments[1:],default_output=ctx.results if ctx.bundled else None)
+        if arguments and arguments[0] == 'report': return run_report.main(arguments[1:])
         if arguments and arguments[0] == 'inventory': return scenario_inventory.main(arguments[1:])
         if arguments and arguments[0] == 'validate': return cloudsim.main(['--validate',*arguments[1:]])
         if arguments and not arguments[0].startswith('-'): raise ValueError('Unknown command: '+arguments[0])
