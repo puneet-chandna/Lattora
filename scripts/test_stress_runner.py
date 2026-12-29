@@ -426,7 +426,9 @@ sys.exit(9 if os.environ.get('MODE')=='validator_fail' else 0)
             with self.subTest(action=action):
                 master,slave=pty.openpty()
                 parent=subprocess.Popen([str(ROOT/'run-stress.sh'),'--interactive','--output-dir',str(self.base/action)],
-                                        stdin=slave,stdout=slave,stderr=slave)
+                                        stdin=slave,stdout=slave,stderr=slave,
+                                        # A shell's background job ignores SIGINT, and children inherit that.
+                                        preexec_fn=lambda:signal.signal(signal.SIGINT,signal.SIG_DFL))
                 os.close(slave); self.addCleanup(lambda p=parent:p.kill() if p.poll() is None else None)
                 try:
                     captured=b''; until=time.monotonic()+30  # An upper bound for a busy machine, not a wait.
