@@ -56,6 +56,52 @@ class ScenarioConfigTest {
         document.put("algorithms",new ArrayList<>(List.of(names)));
     }
 
+    static Map<String,Object> listedVm(int pes,int mips,int ram,int bw,int storage,int seconds) {
+        var vm=new LinkedHashMap<String,Object>(); vm.put("pes",pes); vm.put("mips_per_pe",mips); vm.put("ram_mib",ram);
+        vm.put("bw_mbps",bw); vm.put("storage_mib",storage); vm.put("length_seconds",seconds); return vm;
+    }
+    /** Two hosts of 2 PE x 3000 MIPS and 8192 MiB; the second entry is the one the cases below change. */
+    private static Map<String,Object> listed() {
+        var document=tight(); var web=listedVm(1,2000,4096,500,5000,60); web.put("count",2); web.put("label","web");
+        document.put("vms",new ArrayList<>(List.of(listedVm(2,3000,8192,1000,20000,120),web)));
+        map(document,"workload").remove("length_seconds"); return document;
+    }
+    private static void rejectsListed(String expected,java.util.function.Consumer<Map<String,Object>> mutate) {
+        var document=listed(); mutate.accept(document); assertEquals(expected,message(document));
+    }
+    @SuppressWarnings("unchecked") private static Map<String,Object> second(Map<String,Object> document) {
+        return (Map<String,Object>)((List<?>)document.get("vms")).get(1);
+    }
+    /** The same sentences are pinned in test_scenario_runner.py. */
+    @Test void listedVmsAreCheckedEntryByEntry() {
+        rejectsListed("unknown field: vms[1].bogus",d->second(d).put("bogus",1));
+        rejectsListed("vms[1].count must be an integer from 1 to 100000",d->second(d).put("count",0));
+        rejectsListed("total VM count must be from 1 to 100000",d->second(d).put("count",100000));
+        rejectsListed("vms[1].label must be a string matching [A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}",d->second(d).put("label","a,b"));
+        rejectsListed("vms[1].pes must be an integer from 1 to 2147483647",d->second(d).put("pes",0));
+        rejectsListed("vms[1].mips_per_pe value 1001 must be a multiple of 8: the 0.125 s event interval must stay exact",d->second(d).put("mips_per_pe",1001));
+        rejectsListed("vms[1].ram_mib value 8193 exceeds every host class ram_mib (8192)",d->second(d).put("ram_mib",8193));
+        rejectsListed("vms[1].length_seconds must be an integer from 1 to 1440",d->second(d).put("length_seconds",1441));
+        for(String field:List.of("pes","mips_per_pe","ram_mib","bw_mbps","storage_mib"))
+            rejectsListed("vms[1]."+field+" must be an integer from 1 to 2147483647",d->second(d).remove(field));
+        rejectsListed("vms[1].length_seconds must be an integer from 1 to 1440",d->second(d).remove("length_seconds"));
+        rejectsListed("vms.count must be an integer from 1 to 100000",d->d.put("vms",List.of()));
+        rejectsListed("vms[0] must be an object",d->d.put("vms",List.of(5)));
+        rejectsListed("workload.length_seconds is unused: every listed VM declares its own length_seconds",d->map(d,"workload").put("length_seconds",List.of(60)));
+        rejectsListed("workload must be an object with utilization and release_seconds",d->d.remove("workload"));
+        rejectsListed("workload.utilization must be 1.0: constant full utilization is the only simulated model",d->map(d,"workload").put("utilization",0.5));
+    }
+    @Test void listedVmsReachTheScenarioUnchangedAndUseNoRandomness() {
+        var document=listed(); document.put("replications",2); var config=resolve(document);
+        assertEquals(3,config.vmCount()); assertEquals("60,120",config.effective().get("workload.length.seconds"));
+        var first=config.specFor(new Profile.CaseKey("scenario","known-answer-tight",0,"HO",10,4)); var second=config.specFor(new Profile.CaseKey("scenario","known-answer-tight",1,"HO",10,4));
+        assertEquals(List.of(new org.puneet.cloudsimplus.hiippo.scenario.ScenarioSpec.VmSpec(0,2,3000,8192,1000,20000),
+            new org.puneet.cloudsimplus.hiippo.scenario.ScenarioSpec.VmSpec(1,1,2000,4096,500,5000),
+            new org.puneet.cloudsimplus.hiippo.scenario.ScenarioSpec.VmSpec(2,1,2000,4096,500,5000)),first.inputs().vms());
+        assertEquals(List.of(360000L,120000L,120000L),first.inputs().cloudlets().stream().map(c->c.lengthMi()).toList());
+        assertEquals(first.fingerprint(),second.fingerprint()); assertNotEquals(first.inputs().seeds(),second.inputs().seeds());
+    }
+
     @Test void everyDeclarationRuleProducesItsExactMessage() {
         rejects("config_version must be the integer 1",d->d.put("config_version",2));
         rejects("config_version must be the integer 1",d->d.remove("config_version"));

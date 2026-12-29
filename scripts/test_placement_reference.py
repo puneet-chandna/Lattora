@@ -74,7 +74,7 @@ class ProvenOptimums(unittest.TestCase):
     def test_known_answer_fixtures(self):
         # tight: both hosts full, 400 of 400 W. feasible: one host opened at half load. tradeoff: the 20 W host.
         for name, score, status in [('known-answer-tight', 1.0, 'PROVEN'), ('known-answer-tradeoff', 20 / 220, 'PROVEN'),
-                                    ('known-answer-infeasible', None, 'INFEASIBLE')]:
+                                    ('known-answer-inventory', 26 / 31, 'PROVEN'), ('known-answer-infeasible', None, 'INFEASIBLE')]:
             with self.subTest(preset=name):
                 inputs, objective = preset(name)
                 result, _ = reference.optimum(inputs, objective)

@@ -234,6 +234,25 @@ class PackagedCliIT {
             assertEquals(6,manifest.get("successful_cases").getAsInt()); assertEquals(3,manifest.get("no_placement_cases").getAsInt());
             validate(directory,"scenario_validator.py");
         }
+        // A listed inventory with one possible placement: the database only fits the second server.
+        Files.writeString(temp.resolve("listed.json"),"{\"config_version\":1,\"name\":\"listed\",\"master_seed\":1,\"replications\":1,"
+            +"\"optimizer\":{\"population\":10,\"iterations\":4},\"hosts\":["
+            +"{\"count\":1,\"pes\":4,\"mips_per_pe\":2000,\"ram_mib\":16384,\"bw_mbps\":10000,\"storage_mib\":1000000,\"idle_w\":100,\"max_w\":200},"
+            +"{\"count\":1,\"pes\":2,\"mips_per_pe\":3000,\"ram_mib\":8192,\"bw_mbps\":10000,\"storage_mib\":1000000,\"idle_w\":50,\"max_w\":110}],"
+            +"\"vms\":[{\"label\":\"db\",\"pes\":2,\"mips_per_pe\":3000,\"ram_mib\":8192,\"bw_mbps\":1000,\"storage_mib\":100000,\"length_seconds\":120},"
+            +"{\"count\":2,\"label\":\"web\",\"pes\":1,\"mips_per_pe\":2000,\"ram_mib\":4096,\"bw_mbps\":500,\"storage_mib\":20000,\"length_seconds\":60}],"
+            +"\"workload\":{\"utilization\":1.0,\"release_seconds\":0.0}}");
+        assertEquals(0,run("--profile","scenario","--config","listed.json","--output-dir","listed results"));
+        try(var dirs=Files.list(temp.resolve("listed results"))) {
+            var directory=dirs.findFirst().orElseThrow(); var cases=scientificRows(directory,"raw/cases.csv");
+            assertEquals(4,cases.size());
+            for(var row:cases) {
+                // Watts: 100+100*4000/8000 and 50+60*6000/6000. Joules: 100*120+50*60 and 110*120.
+                assertEquals("260.0",row.get("predicted_power_w")); assertEquals("28200.0",row.get("observed_energy_j"));
+            }
+            for(var row:scientificRows(directory,"raw/placements.csv")) assertEquals(row.get("vm_id").equals("0")?"1":"0",row.get("host_id"));
+            validate(directory,"scenario_validator.py");
+        }
         // No placement exists and no proof is recorded: the campaign completes without a single placed case.
         Files.writeString(temp.resolve("none.json"),Files.readString(temp.resolve("order.json")).replace("order-sensitive","none")
             .replace("\"count\":4","\"count\":3").replace("[4096,6144]","[6144]"));

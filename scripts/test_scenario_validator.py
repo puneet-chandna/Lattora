@@ -170,6 +170,19 @@ class ScenarioValidatorTest(unittest.TestCase):
             self.build(); self.mutate_json('run.json',lambda data:data['feasibility'][0].update(witness=witness))
             with self.subTest(witness=witness),self.assertRaisesRegex(ValueError,'feasibility differs'): validator.validate(self.directory)
 
+    def test_listed_vms_are_checked_against_the_declared_values(self):
+        def listed(): self.build('known-answer-inventory',(1,0,0))
+        listed(); validator.validate(self.directory)
+        with (self.directory/'raw/cases.csv').open(newline='') as stream: row=next(csv.DictReader(stream))
+        # Watts: 100+100*4000/8000 and 50+60*6000/6000. Joules: 100*120+50*60 and 110*120.
+        self.assertEqual((float(row['predicted_power_w']),float(row['observed_energy_j'])),(260.0,28200.0))
+        self.mutate_json('scenarios/replication-0.json',lambda data:data['inputs']['vms'][1].update(ramMiB=2048))
+        with self.assertRaises(ValueError): validator.validate(self.directory)
+        listed(); self.mutate_json('config/resolved.json',lambda data:data['vms'][1].update(count=1))
+        with self.assertRaises(ValueError): validator.validate(self.directory)
+        listed(); report=placement_comparison.report(placement_comparison.analyze(self.directory),'scenario-fixture')
+        self.assertIn('every replication is the same workload',report); self.assertIn('(3 VMs, 2 hosts)',report)
+
     def test_misreported_missing_placements_are_rejected(self):
         def set_first_fit(column,value):
             def change(rows): next(row for row in rows if row[5]=='FirstFit')[rows[0].index(column)]=value

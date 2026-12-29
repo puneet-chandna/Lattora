@@ -24,7 +24,7 @@ class CliTests(unittest.TestCase):
         for shell in ('bash','zsh','fish'):
             output = io.StringIO()
             with redirect_stdout(output): self.assertEqual(lattora.main(['completion',shell]),0)
-            self.assertIn('update',output.getvalue()); self.assertIn('research',output.getvalue())
+            self.assertIn('update',output.getvalue()); self.assertIn('research',output.getvalue()); self.assertIn('inventory',output.getvalue())
 
     def test_launch_does_not_check_network(self):
         with patch('lattora.cloudsim.main',return_value=0), patch('lattora.install.discover_release',side_effect=AssertionError('unexpected network')):

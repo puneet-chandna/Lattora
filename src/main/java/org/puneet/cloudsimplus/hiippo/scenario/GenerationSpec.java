@@ -2,11 +2,16 @@ package org.puneet.cloudsimplus.hiippo.scenario;
 
 import java.util.*;
 
-/** Resolved, RNG-free generation inputs for configured static scenarios: what to emit, not how to draw it. */
-public record GenerationSpec(List<HostClass> hostClasses,VmDemands vms,Workload workload) {
+/**
+ * Resolved, RNG-free generation inputs for configured static scenarios: what to emit, not how to draw it.
+ * VMs are either sampled ({@code vms} and {@code workload}) or listed one by one; the other form is null or empty.
+ */
+public record GenerationSpec(List<HostClass> hostClasses,VmDemands vms,Workload workload,List<ListedVm> listed) {
+    public GenerationSpec(List<HostClass> hostClasses,VmDemands vms,Workload workload) { this(hostClasses,vms,workload,List.of()); }
     public GenerationSpec {
-        Objects.requireNonNull(hostClasses); Objects.requireNonNull(vms); Objects.requireNonNull(workload);
-        hostClasses=List.copyOf(hostClasses);
+        hostClasses=List.copyOf(hostClasses); listed=List.copyOf(listed);
+        if((vms==null)!=(workload==null) || (vms==null)==listed.isEmpty())
+            throw new IllegalArgumentException("VMs must be either sampled or listed");
         if(hostClasses.isEmpty()) throw new IllegalArgumentException("At least one host class is required");
     }
     /** One emitted host class repeated {@code count} times in file order; no RNG is consumed. */
@@ -19,6 +24,20 @@ public record GenerationSpec(List<HostClass> hostClasses,VmDemands vms,Workload 
             Math.multiplyExact(pes,mipsPerPe);
         }
         public long totalMips() { return Math.multiplyExact(pes,mipsPerPe); }
+    }
+    /** {@code count} equal VMs with exactly these values; {@code label} is null when the entry has none. No RNG is consumed. */
+    public record ListedVm(int count,String label,int pes,long mipsPerPe,long ramMiB,long bwMbps,long storageMiB,int lengthSeconds) {
+        public ListedVm {
+            if(count<1 || pes<1 || mipsPerPe<1 || ramMiB<1 || bwMbps<1 || storageMiB<1 || lengthSeconds<1)
+                throw new IllegalArgumentException("Listed VM values must be positive");
+        }
+    }
+    public int vmCount() { return vms!=null?vms.count():Math.toIntExact(listed.stream().mapToLong(ListedVm::count).sum()); }
+    public int shortestSeconds() {
+        return vms!=null?workload.lengthSeconds().getFirst():listed.stream().mapToInt(ListedVm::lengthSeconds).min().orElseThrow();
+    }
+    public int longestSeconds() {
+        return vms!=null?workload.lengthSeconds().getLast():listed.stream().mapToInt(ListedVm::lengthSeconds).max().orElseThrow();
     }
     /** Ascending candidate values; duplicates act as weights. Each VM draws one value per field, in field order. */
     public record VmDemands(int count,List<Integer> pes,List<Long> mipsPerPe,List<Long> ramMiB,

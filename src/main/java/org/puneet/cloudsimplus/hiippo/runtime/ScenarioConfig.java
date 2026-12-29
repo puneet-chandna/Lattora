@@ -27,7 +27,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     public static final int SCHEMA_VERSION=3;
     public static final String PHASE="scenario";
     public static final String PROTOCOL="static_scenario_v3";
-    public static final String CONFIG_NAME="[a-z][a-z0-9._-]{0,63}";
+    public static final String CONFIG_NAME="[a-z][a-z0-9._-]{0,63}", VM_LABEL="[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}";
     public static final List<String> CANONICAL_ALGORITHMS=List.of("HO","GA","FirstFit","BestFit","Greedy","GreedyDecreasing","RandomSearch","RandomRepair","RuleStartHO");
     /** Used when a document omits {@code algorithms}; the added baselines and controls are opt-in. */
     public static final List<String> DEFAULT_ALGORITHMS=List.of("HO","GA","FirstFit","BestFit");
@@ -79,6 +79,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     private static final List<String> OPTIMIZER_KEYS=List.of("population","iterations");
     private static final List<String> OBJECTIVE_KEYS=List.of("kind","weights");
     private static final List<String> WEIGHT_KEYS=List.of("power","utilization");
+    private static final List<String> LISTED_KEYS=List.of("count","label","pes","mips_per_pe","ram_mib","bw_mbps","storage_mib","length_seconds");
     private static final List<String> WORKLOAD_KEYS=List.of("length_seconds","utilization","release_seconds");
 
     public ScenarioConfig {
@@ -139,19 +140,23 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             throw new IllegalArgumentException("total host count must be from 1 to "+MAX_HOSTS);
         if(powerMaxWSum<1)
             throw new IllegalArgumentException("hosts must declare a positive total max_w power ceiling");
-        var vms=demands(document.get("vms"),hostClasses);
-        var workload=workload(document.get("workload"));
-        if((long)vms.count()*hostCount>Integer.MAX_VALUE)
+        boolean list=document.get("vms") instanceof List<?> entries && !entries.isEmpty();
+        final GenerationSpec spec;
+        if(list) {
+            spec=new GenerationSpec(hostClasses,null,null,listed((List<?>)document.get("vms"),hostClasses));
+            if(!(document.get("workload") instanceof Map<?,?> raw)) throw new IllegalArgumentException("workload must be an object with utilization and release_seconds");
+            var declared=unknown(raw,WORKLOAD_KEYS,"workload");
+            if(declared.get("length_seconds")!=null) throw new IllegalArgumentException("workload.length_seconds is unused: every listed VM declares its own length_seconds");
+            constants(declared);
+        } else spec=new GenerationSpec(hostClasses,demands(document.get("vms"),hostClasses),workload(document.get("workload")));
+        if((long)spec.vmCount()*hostCount>Integer.MAX_VALUE)
             throw new IllegalArgumentException("vms.count multiplied by total host count must not exceed "+Integer.MAX_VALUE);
         if((long)replications*algorithms.size()>Integer.MAX_VALUE)
             throw new IllegalArgumentException("replications multiplied by algorithms must not exceed "+Integer.MAX_VALUE);
-        long worstMips=0, worstSeconds=0, worstPes=0;
-        for(long value:vms.mipsPerPe()) worstMips=Math.max(worstMips,value);
-        for(long value:workload.lengthSeconds()) worstSeconds=Math.max(worstSeconds,value);
-        for(int value:vms.pes()) worstPes=Math.max(worstPes,value);
         try {
-            for(long mips:vms.mipsPerPe()) for(long seconds:workload.lengthSeconds()) Math.multiplyExact(mips,seconds);
-            for(int pes:vms.pes()) Math.multiplyExact((long)pes,Math.multiplyExact(worstMips,worstSeconds));
+            // Values are ascending, so the last of each sampled field is the largest demand any VM can draw.
+            if(!list) Math.multiplyExact((long)spec.vms().pes().getLast(),Math.multiplyExact(spec.vms().mipsPerPe().getLast(),spec.longestSeconds()));
+            for(var vm:spec.listed()) Math.multiplyExact((long)vm.pes(),Math.multiplyExact(vm.mipsPerPe(),vm.lengthSeconds()));
         } catch(ArithmeticException error) {
             throw new IllegalArgumentException("a VM's workload length in MI does not fit a signed 64-bit integer",error);
         }
@@ -162,10 +167,9 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             if((long)replications*(search*budget+baseline)>Integer.MAX_VALUE)
                 throw new IllegalArgumentException("total expected evaluations must not exceed "+Integer.MAX_VALUE);
         }
-        var spec=new GenerationSpec(hostClasses,vms,workload);
         return new ScenarioConfig(name,seed.longValueExact(),replications,algorithms,optimizer,objective,powerMaxWSum,
             spec,request,sha256,canonical(name,seed.longValueExact(),replications,algorithms,optimizer,objective,
-            powerMaxWSum,hostClasses,vms,workload));
+            powerMaxWSum,spec));
     }
 
     private static Objective objective(Object value) {
@@ -271,18 +275,51 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             var resolved=values(declared.get(field),1,Integer.MAX_VALUE,"vms."+field,
                 "vms."+field+" must be a non-empty non-decreasing integer list or a min/max integer range",
                 "vms."+field+" must not declare more than "+MAX_DECLARED_VALUES+" values");
-            if(field.equals("mips_per_pe")) for(long declaredValue:resolved) if(declaredValue%EXACT_EVENT_DIVISOR!=0)
-                throw new IllegalArgumentException("vms.mips_per_pe value "+declaredValue+" must be a multiple of "+EXACT_EVENT_DIVISOR
-                    +": the 0.125 s event interval must stay exact");
-            long largest=0; for(var hostClass:hostClasses) largest=Math.max(largest,hostField(hostClass,field));
-            long demanded=resolved.getLast();
-            if(demanded>largest)
-                throw new IllegalArgumentException("vms."+field+" value "+demanded+" exceeds every host class "+field+" ("+largest+")");
+            if(field.equals("mips_per_pe")) for(long declaredValue:resolved) exact("vms",declaredValue);
+            admissible("vms",field,resolved.getLast(),hostClasses);
             lists.add(resolved);
         }
         var pes=new ArrayList<Integer>(); for(long drawn:lists.get(0)) pes.add((int)drawn);
         return new GenerationSpec.VmDemands(number(declared.get("count")).intValueExact(),List.copyOf(pes),lists.get(1),
             lists.get(2),lists.get(3),lists.get(4));
+    }
+    /** The simulator advances in 0.125 s steps, so per-PE speeds must divide them exactly. */
+    private static void exact(String path,long mips) {
+        if(mips%EXACT_EVENT_DIVISOR!=0) throw new IllegalArgumentException(path+".mips_per_pe value "+mips+" must be a multiple of "
+            +EXACT_EVENT_DIVISOR+": the 0.125 s event interval must stay exact");
+    }
+    private static void admissible(String path,String field,long demanded,List<GenerationSpec.HostClass> hostClasses) {
+        long largest=0; for(var hostClass:hostClasses) largest=Math.max(largest,hostField(hostClass,field));
+        if(demanded>largest)
+            throw new IllegalArgumentException(path+"."+field+" value "+demanded+" exceeds every host class "+field+" ("+largest+")");
+    }
+    private static int bounded(Map<String,Object> declared,String path,String field,int minimum,int maximum) {
+        if(!integer(declared.get(field),minimum,maximum))
+            throw new IllegalArgumentException(path+"."+field+" must be an integer from "+minimum+" to "+maximum);
+        return number(declared.get(field)).intValueExact();
+    }
+    /** The user's own VMs, in file order; {@code count} defaults to 1 and {@code label} is only recorded. */
+    private static List<GenerationSpec.ListedVm> listed(List<?> entries,List<GenerationSpec.HostClass> hostClasses) {
+        var result=new ArrayList<GenerationSpec.ListedVm>(); long total=0;
+        for(int index=0;index<entries.size();index++) {
+            String path="vms["+index+"]";
+            if(!(entries.get(index) instanceof Map<?,?> raw)) throw new IllegalArgumentException(path+" must be an object");
+            var declared=unknown(raw,LISTED_KEYS,path);
+            int count=declared.get("count")==null?1:bounded(declared,path,"count",1,MAX_VMS);
+            String label=string(declared.get("label"));
+            if(declared.get("label")!=null && (label==null || !label.matches(VM_LABEL)))
+                throw new IllegalArgumentException(path+".label must be a string matching "+VM_LABEL);
+            int[] values=new int[DEMANDS.size()];
+            for(int field=0;field<values.length;field++) {
+                values[field]=bounded(declared,path,DEMANDS.get(field),1,Integer.MAX_VALUE);
+                if(DEMANDS.get(field).equals("mips_per_pe")) exact(path,values[field]);
+                admissible(path,DEMANDS.get(field),values[field],hostClasses);
+            }
+            int seconds=bounded(declared,path,"length_seconds",MIN_SECONDS,MAX_SECONDS);
+            result.add(new GenerationSpec.ListedVm(count,label,values[0],values[1],values[2],values[3],values[4],seconds)); total+=count;
+        }
+        if(total>MAX_VMS) throw new IllegalArgumentException("total VM count must be from 1 to "+MAX_VMS);
+        return result;
     }
     private static GenerationSpec.Workload workload(Object value) {
         if(!(value instanceof Map<?,?>))
@@ -292,11 +329,14 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         var seconds=new ArrayList<Integer>();
         for(long drawn:values(declared.get("length_seconds"),MIN_SECONDS,MAX_SECONDS,"workload.length_seconds",message,message))
             seconds.add((int)drawn);
+        constants(declared);
+        return new GenerationSpec.Workload(List.copyOf(seconds));
+    }
+    private static void constants(Map<String,Object> declared) {
         if(!equalsNumber(declared.get("utilization"),1))
             throw new IllegalArgumentException("workload.utilization must be 1.0: constant full utilization is the only simulated model");
         if(!equalsNumber(declared.get("release_seconds"),0))
             throw new IllegalArgumentException("workload.release_seconds must be 0.0: a single simultaneous release is the only simulated model");
-        return new GenerationSpec.Workload(List.copyOf(seconds));
     }
     private static boolean equalsNumber(Object value,long expected) {
         return value instanceof BigDecimal declared && declared.compareTo(BigDecimal.valueOf(expected))==0;
@@ -333,8 +373,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         };
     }
     private static String canonical(String name,long masterSeed,int replications,List<String> algorithms,SearchEffort optimizer,
-                                    Objective objective,long powerMaxWSum,List<GenerationSpec.HostClass> hostClasses,
-                                    GenerationSpec.VmDemands vms,GenerationSpec.Workload workload) {
+                                    Objective objective,long powerMaxWSum,GenerationSpec spec) {
         var document=new LinkedHashMap<String,Object>();
         document.put("config_version",CONFIG_VERSION); document.put("name",name); document.put("master_seed",masterSeed);
         document.put("replications",replications); document.put("algorithms",algorithms);
@@ -353,19 +392,32 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             document.put("optimizer",record);
         }
         var hosts=new ArrayList<Map<String,Object>>();
-        for(var hostClass:hostClasses) {
+        for(var hostClass:spec.hostClasses()) {
             var record=new LinkedHashMap<String,Object>();
             record.put("count",hostClass.count()); record.put("pes",hostClass.pes()); record.put("mips_per_pe",hostClass.mipsPerPe());
             record.put("ram_mib",hostClass.ramMiB()); record.put("bw_mbps",hostClass.bwMbps()); record.put("storage_mib",hostClass.storageMiB());
             record.put("idle_w",hostClass.idleW()); record.put("max_w",hostClass.maxW()); hosts.add(record);
         }
         document.put("hosts",hosts);
-        var demands=new LinkedHashMap<String,Object>();
-        demands.put("count",vms.count()); demands.put("pes",vms.pes()); demands.put("mips_per_pe",vms.mipsPerPe());
-        demands.put("ram_mib",vms.ramMiB()); demands.put("bw_mbps",vms.bwMbps()); demands.put("storage_mib",vms.storageMiB());
-        document.put("vms",demands);
-        var length=new LinkedHashMap<String,Object>();
-        length.put("length_seconds",workload.lengthSeconds()); length.put("utilization",1.0); length.put("release_seconds",0.0);
+        var length=new LinkedHashMap<String,Object>(); var vms=spec.vms();
+        if(vms!=null) {
+            var demands=new LinkedHashMap<String,Object>();
+            demands.put("count",vms.count()); demands.put("pes",vms.pes()); demands.put("mips_per_pe",vms.mipsPerPe());
+            demands.put("ram_mib",vms.ramMiB()); demands.put("bw_mbps",vms.bwMbps()); demands.put("storage_mib",vms.storageMiB());
+            document.put("vms",demands);
+            length.put("length_seconds",spec.workload().lengthSeconds());
+        } else {
+            var entries=new ArrayList<Map<String,Object>>();
+            for(var vm:spec.listed()) {
+                var record=new LinkedHashMap<String,Object>(); record.put("count",vm.count());
+                if(vm.label()!=null) record.put("label",vm.label());
+                record.put("pes",vm.pes()); record.put("mips_per_pe",vm.mipsPerPe()); record.put("ram_mib",vm.ramMiB());
+                record.put("bw_mbps",vm.bwMbps()); record.put("storage_mib",vm.storageMiB()); record.put("length_seconds",vm.lengthSeconds());
+                entries.add(record);
+            }
+            document.put("vms",entries);
+        }
+        length.put("utilization",1.0); length.put("release_seconds",0.0);
         document.put("workload",length);
         return new com.google.gson.GsonBuilder().serializeNulls().setPrettyPrinting().create().toJson(document)+"\n";
     }
@@ -389,7 +441,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     }
     public Integer population() { return searchPopulation(); }
     public Integer iterations() { return searchIterations(); }
-    public int vmCount() { return generationSpec.vms().count(); }
+    public int vmCount() { return generationSpec.vmCount(); }
     public int hostClassCount() { return generationSpec.hostClasses().size(); }
     public int hostCount() {
         int total=0; for(var hostClass:generationSpec.hostClasses()) total=Math.addExact(total,hostClass.count());
@@ -439,7 +491,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         map.put("host.count",Integer.toString(hostCount())); map.put("host.classes",Integer.toString(hostClassCount()));
         map.put("expected.cases",Integer.toString(expectedCases())); map.put("expected.evaluations",Integer.toString(expectedEvaluations()));
         map.put("utilization.model","constant_full"); map.put("utilization.value","1.0");
-        map.put("workload.length.seconds",generationSpec.workload().lengthSeconds().getFirst()+","+generationSpec.workload().lengthSeconds().getLast());
+        map.put("workload.length.seconds",generationSpec.shortestSeconds()+","+generationSpec.longestSeconds());
         if(optimizer!=null) {
             map.put("evaluation.budget",Integer.toString(evaluationBudget()));
             map.put("optimizer.population",Integer.toString(optimizer.population()));

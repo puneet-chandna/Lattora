@@ -183,10 +183,12 @@ def report(result, run_id):
     number = lambda value, digits: '-' if value is None else f'{value:,.{digits}f}'
     lines = [f'# Placement comparison: {resolved["name"]}', '',
              f'Run `{run_id}` · objective `{resolved["objective"]["kind"]}` · {resolved["replications"]} paired workloads '
-             f'({resolved["vms"]["count"]} VMs, {sum(host["count"] for host in resolved["hosts"])} hosts) · master seed {resolved["master_seed"]}', '',
+             f'({scenario_runner.vm_count(resolved)} VMs, {sum(host["count"] for host in resolved["hosts"])} hosts) · master seed {resolved["master_seed"]}', '',
              f'Best possible placement proven for **{proven} of {len(references)}** workloads. '
              + ('Gaps use only those.' if proven else 'No gap is reported, because no optimum is known.'), '',
-             *(_unsolved(result)), '## Findings', '', *['- ' + line for line in findings(result)], '', '## Algorithms', '',
+             *(_unsolved(result)),
+             *(['The VMs are an explicit list, so every replication is the same workload; only the search seed differs.', '']
+               if scenario_runner.is_listed(resolved) else []), '## Findings', '', *['- ' + line for line in findings(result)], '', '## Algorithms', '',
              *_table(('Algorithm', 'Placed', 'Optimal', 'Mean gap', 'Worst gap', 'Evaluations', 'Until best', 'Feasible candidates', 'Time ms'),
                      [(row['algorithm'], f'{row["placed"]}/{row["cases"]}', f'{row["optimal"]}/{row["proven_placed"]}',
                        percent(row['mean_gap']), percent(row['max_gap']), f'{row["evaluations_per_case"]:,}',
