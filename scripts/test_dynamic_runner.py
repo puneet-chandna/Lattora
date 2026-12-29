@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import sys
 import tempfile
@@ -162,18 +163,47 @@ class DynamicRunnerTest(unittest.TestCase):
         runner.preset_config('slow-moves')['generate'].clear()
         self.assertTrue(runner.PRESETS['slow-moves']['generate'])
 
-    def test_presets_show_what_they_promise(self):
-        energy, moves = {}, {}
-        for name in runner.PRESETS:
-            resolved = model.resolve(runner.preset_config(name))
-            requests = model.parse_trace(model.generate_trace(resolved, 0), resolved)
+    def simulate(self, document):
+        """Case rows as text and the finished VMs, computed by the Python model."""
+        resolved, cases, finished = model.resolve(document), [], {}
+        for replication in range(resolved['replications']):
+            requests = model.parse_trace(model.generate_trace(resolved, replication), resolved)
             for replanner in resolved['replanners']:
-                row = model.Simulation(resolved, requests, replanner, lambda row: None, lambda row: None).run().case_row('')
-                row = dict(zip(model.HEADERS['raw/cases.csv'].split(',')[2:], row))
-                energy[name, replanner], moves[name, replanner] = row['energy_mj'], row['moves_done']
-        self.assertLess(energy['day-hosts-off', 'Drain'], energy['day-hosts-off', 'None'])
-        self.assertEqual((moves['day-hosts-idle', 'Drain'], energy['day-hosts-idle', 'Drain']), (0, energy['day-hosts-idle', 'None']))
-        self.assertGreater(energy['slow-moves', 'Drain'], energy['slow-moves', 'None'])
+                case = model.Simulation(resolved, requests, replanner, lambda row: None, lambda row: None).run()
+                line = model.csv_line(replication, replanner, case.case_row('')).strip().split(',')
+                cases.append(dict(zip(model.HEADERS['raw/cases.csv'].split(','), line)))
+                finished[str(replication), replanner] = [vm.id for vm in case.vms if vm.state == model.FINISHED]
+        return cases, finished
+
+    def test_presets_show_what_the_guide_says(self):
+        guide = (runner.ROOT/'EXPERIMENTS.md').read_text(encoding='utf-8')
+        for name, word in (('day-hosts-off', 'less'), ('slow-moves', 'more')):
+            lines = runner.comparisons(*self.simulate(runner.preset_config(name)))
+            shares = [float(re.search(rf'\(([0-9.]+) %\) {word} energy \(same', line)[1]) for line in lines]
+            row = next(line for line in guide.splitlines() if line.startswith(f'| `{name}`'))
+            self.assertIn(f'{min(shares):.1f} to {max(shares):.1f} % {word}', row)
+        totals = runner.totals(self.simulate(runner.preset_config('day-hosts-off'))[0])
+        self.assertIn(f'{totals[1]["moves_done"]} moves and {totals[1]["boots"]} boots instead of {totals[0]["boots"]}', guide)
+        cases, finished = self.simulate(runner.preset_config('day-hosts-idle'))
+        self.assertTrue(all('the same energy (same VMs finished)' in line for line in runner.comparisons(cases, finished)))
+        self.assertEqual({case['moves_planned'] for case in cases}, {'0'})
+        cases, finished = self.simulate({**runner.preset_config('slow-moves'), 'move_price_j_per_gib': 2000})
+        self.assertEqual({case['moves_planned'] for case in cases}, {'0'})
+
+    def test_the_guide_example_can_be_copied(self):
+        guide = (runner.ROOT/'EXPERIMENTS.md').read_text(encoding='utf-8').partition('## Dynamic workloads')[2]
+        rows, document, generate = (re.search(pattern, guide, re.S)[1] for pattern in (
+            r'```csv\n(.*?)```', r'```json\n(\{.*?)```', r'```json\n("generate".*?)```'))
+        path = self.write(json.loads(document))
+        (path.parent/'vms.csv').write_text(rows)
+        code, printed, _, metadata = self.run_with('complete', '--config', str(path))
+        self.assertEqual(code, 0, metadata.get('error'))
+        self.assertIn(re.search(r'```text\n(.*?)```', guide, re.S)[1], printed)
+        path.write_text(document.replace('"trace": {"file": "vms.csv"}', generate).replace('"replications": 1', '"replications": 3'))
+        self.assertEqual(runner.parse_args(['--config', str(path)]).planned_work['expected_cases'], 6)
+        lines = runner.comparisons(*self.simulate(json.loads(path.read_text())))
+        for line, expected in zip(lines, ('the same energy', '(4.68 %) less energy', '(3.27 %) more energy'), strict=True):
+            self.assertIn(expected, line)
 
     # Results
 

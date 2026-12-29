@@ -24,6 +24,7 @@ FirstFit and BestFit for static VM placement with **CloudSim Plus 8.5.7**.
 Plan, run and inspect experiments in one terminal workbench.
 
 - Choose frozen Research or configurable, descriptive Stress.
+- Run VMs that arrive, finish and move, and see [what migration saves or costs](EXPERIMENTS.md#dynamic-workloads).
 - Follow live progress; inspect units and recorded validation.
 - Work offline with bundled runtimes, engine and independent validators.
 - Update manually or roll back; keep your experiments and settings.
@@ -88,6 +89,7 @@ launching Lattora never checks for updates.
 | `research` | Run the frozen protocol and sensitivity analysis | 10, 50, 100 | 450 |
 | `stress` | Measure a configurable static campaign | User selected | Depends on settings |
 | `scenario` | Run a versioned configured static campaign | User configured | User selected |
+| `dynamic` | Compare energy and delay with and without moving running VMs | User configured, or a preset | User selected |
 
 ```sh
 lattora run --profile explore
@@ -109,10 +111,12 @@ Use `lattora run --help` for all experiment options.
 | Command | What it does |
 | --- | --- |
 | `lattora` | Open the terminal workbench |
-| `lattora run --profile PROFILE` | Run Smoke, Explore, Research, Stress or Scenario |
+| `lattora run --profile PROFILE` | Run Smoke, Explore, Research, Stress, Scenario or Dynamic |
 | `lattora run --profile scenario --config FILE` | Run a configured static scenario from a versioned document |
+| `lattora run --profile dynamic --preset day-hosts-off` | Run a ready example with arriving and moving VMs |
+| `lattora run --profile dynamic --config FILE` | Run your own VM trace, or let Lattora draw one |
 | `lattora inventory --vms CSV --hosts CSV --output FILE` | Turn your own VM and host lists into a scenario document |
-| `lattora validate DIRECTORY` | Independently validate retained results; small scenario runs also have their searches replayed (`--replay` for any size) |
+| `lattora validate DIRECTORY` | Independently validate retained results; small scenario runs also have their searches replayed (`--replay` for any size), and dynamic runs are repeated in full |
 | `lattora compare DIRECTORY` | Compare a scenario run's algorithms with simple rules, random search and proven optimums |
 | `lattora doctor` | Check installation, runtimes, memory and data paths |
 | `lattora --version` | Print the installed version |
@@ -145,7 +149,7 @@ Linux respects `XDG_DATA_HOME`, `XDG_CONFIG_HOME` and `XDG_CACHE_HOME`. Explicit
 the command. See [storage and recovery](DISTRIBUTION.md#installation-and-recovery)
 for cache paths and installation layout.
 
-Results are conditional on a synthetic, static simulator model. Lattora claims
+Results are conditional on a synthetic simulator model. Lattora claims
 no algorithm winner or real datacenter saving. Research reports `NO_CLAIM`
 when the required statistical inference is degenerate. Only complete,
 independently validated datasets are eligible evidence; pre-v2 results and

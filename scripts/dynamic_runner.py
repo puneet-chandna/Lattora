@@ -131,6 +131,8 @@ def progress(parent, plan, deadline):
                               + ('none' if remaining is None else f'{remaining:.0f}s')],
               'deadline_remaining': remaining, 'deadline_unlimited': deadline is None}
     try:
+        if not parent.is_dir():
+            return {**result, 'detail': 'The engine starts and checks the configuration and traces'}
         path, = parent.glob('dynamic-*/progress.json')
         data = json.loads(path.read_text())
         done, active = data['completed_cases'], data['current_case']
