@@ -28,6 +28,14 @@ def rows(path):
         yield from csv.DictReader(stream)
 
 
+def provenance(manifest, validation):
+    """Which run and engine the numbers come from, for the table of run facts."""
+    return {'run_id': manifest['run_id'], 'config_name': manifest['config_name'], 'config_sha256': manifest['config_sha256'],
+            'engine_version': manifest['source_version'], 'engine_sha256': manifest['artifact_sha256'],
+            'engine_revision': manifest['git_revision'], 'engine_from_changed_source': manifest['git_dirty'],
+            'independent_check': validation}
+
+
 def checkpoints(budget):
     """At most about CHECKPOINTS evaluation counts, denser at the start, always with 1 and the full budget."""
     points = {1, budget}
@@ -56,7 +64,7 @@ def convergence(path, budget):
     return points, found
 
 
-def collect(run, baseline=None):
+def collect(run, baseline=None, validation=None):
     """Every table of the report, in a dictionary by name, plus the facts about the run the text needs."""
     run = Path(run)
     resolved, manifest = load(run/'config/resolved.json'), load(run/'run.json')
@@ -78,7 +86,7 @@ def collect(run, baseline=None):
                       'placement_time_ms': int(row['allocation_wall_ns']) / 1e6})
     by_key = {(case['replication'], case['algorithm']): case for case in cases}
     workloads = len({case['workload'] for case in cases})
-    tables = [run_table(resolved, manifest, workloads, baseline, budget), case_table(cases), algorithm_table(names, cases),
+    tables = [run_table(resolved, manifest, workloads, baseline, budget, validation), case_table(cases), algorithm_table(names, cases),
               distribution_table(names, cases)]
     if len(names) > 1:
         tables.append(comparison_table([name for name in names if name != baseline], baseline, by_key, resolved['replications']))
@@ -95,7 +103,7 @@ def collect(run, baseline=None):
             'listed': scenario.is_listed(resolved), 'unused_idle': scenario.unused_idle(resolved)}
 
 
-def run_table(resolved, manifest, workloads, baseline, budget):
+def run_table(resolved, manifest, workloads, baseline, budget, validation):
     feasibility = [entry['kind'] for entry in manifest['feasibility']]
     values = {'cases': manifest['expected_cases'], 'placed_cases': manifest['successful_cases'],
               'cases_without_placement': manifest['no_placement_cases'], 'replications': resolved['replications'],
@@ -103,7 +111,8 @@ def run_table(resolved, manifest, workloads, baseline, budget):
               'hosts': sum(host['count'] for host in resolved['hosts']), 'evaluation_budget': budget,
               'workloads_constructible': feasibility.count('CONSTRUCTIBLE'), 'workloads_unproved': feasibility.count('UNPROVED'),
               'objective': resolved['objective']['kind'], 'unused_hosts': 'idle' if scenario.unused_idle(resolved) else 'off',
-              'baseline': baseline, 'master_seed': str(resolved['master_seed'])}
+              'baseline': baseline, 'master_seed': str(resolved['master_seed']),
+              **provenance(manifest, validation)}
     return Table('run', 'The run', ('fact',), [Column('fact', 'Fact'), Column('value', 'Value')],
                  [{'fact': key, 'value': value} for key, value in values.items()])
 

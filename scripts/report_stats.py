@@ -108,7 +108,8 @@ def interval(values, name, family):
 def compare(pairs, name, family, *, blocked=None):
     """One comparison of [(workload, value, baseline value)]; `finish` adds the corrected test and the decision.
 
-    `name` is (measure, method). `blocked` is a reason that forbids a claim whatever the numbers are.
+    `name` is (measure, method). `blocked` is a reason why the differences must not be summed up at all: then only the
+    counts of replications, workloads and pairs are given.
     """
     groups = {}
     for workload, value, base in pairs:
@@ -123,17 +124,22 @@ def compare(pairs, name, family, *, blocked=None):
             percents.append(percent)
     if percents and all(math.isclose(value, percents[0], rel_tol=1e-9) for value in percents):
         percents = percents[:1] * len(percents)     # rounding is not variation
+    counts = {'replications': len(pairs), 'workloads': len(groups), 'pairs': len(percents)}
+    if blocked:
+        return {**counts, **dict.fromkeys(('lower', 'ties', 'higher', 'mean_difference', 'mean_percent', 'median_percent', 'effect_dz',
+                'ci95_low_percent', 'ci95_high_percent', 'low_percent', 'high_percent', 'sign_test_p', 'sign_test_p_holm',
+                'decision')), 'reason': blocked}
     below, above = sum(value < 0 for value in percents), sum(value > 0 for value in percents)
     plain, wide, problem = interval(percents, name, family)
     spread = sd(percents)
     centre = average(percents)
-    reason = (blocked or ('NO_PAIRS' if not percents else None)
+    reason = (('NO_PAIRS' if not percents else None)
               or ('MISSING_PAIRS' if len(percents) < len(groups) else None)
               or ('ALL_EQUAL' if not below + above else None)
               or ('SAME_WORKLOAD' if len(groups) == 1 and len(pairs) > 1 else None)
               or ('SMALL_SAMPLE' if len(percents) < MIN_WORKLOADS else None) or problem)
-    return {'replications': len(pairs), 'workloads': len(groups), 'pairs': len(percents), 'lower': below,
-            'ties': len(percents) - below - above, 'higher': above, 'mean_difference': average(differences),
+    return {**counts, 'lower': below, 'ties': len(percents) - below - above, 'higher': above,
+            'mean_difference': average(differences),
             'mean_percent': centre, 'median_percent': describe(percents)['median'],
             'effect_dz': mean(percents) / spread if spread else None, 'ci95_low_percent': plain[0], 'ci95_high_percent': plain[1],
             'low_percent': wide[0], 'high_percent': wide[1], 'sign_test_p': sign_test(below, above) if below + above else None,
