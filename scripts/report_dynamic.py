@@ -154,7 +154,7 @@ def planner_table(totals, cases):
         Column('replanner', 'Re-planner'), Column('replications', 'Replications'), Column('vms', 'VMs'), Column('finished', 'Finished'),
         Column('rejected', 'Rejected'), Column('unfinished', 'Unfinished'), Column('violations', 'SLA violations'),
         Column('undecided', 'SLA undecided'), Column('sla_low_percent', 'SLA violations, at least (%)', 1),
-        Column('sla_high_percent', 'SLA violations, at most (%)', 1), Column('sla_range', 'SLA violations'),
+        Column('sla_high_percent', 'SLA violations, at most (%)', 1), Column('sla_range', 'SLA violations, range'),
         Column('energy_idle_kj_mean', 'Idle energy (kJ)', 1), Column('energy_cpu_kj_mean', 'CPU energy (kJ)', 1),
         Column('energy_boot_kj_mean', 'Boot energy (kJ)', 1), Column('energy_kj_mean', 'Total energy (kJ)', 1),
         Column('work_done_million_mi_mean', 'Work done (million MI)', 2), Column('work_done_percent_mean', 'Work done (%)', 2),

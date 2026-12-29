@@ -12,7 +12,8 @@ SHOWN_ROWS = 40
 Column = namedtuple('Column', 'key label digits', defaults=(None,))
 Cell = namedtuple('Cell', 'table row column value text')
 Fact = namedtuple('Fact', 'text cells')
-Block = namedtuple('Block', 'kind value')      # kind: text, fact, list, table, chart, code
+# Kinds: text, fact, list, code, table, columns (a table and the keys to print), data (a table only as a file), chart.
+Block = namedtuple('Block', 'kind value')
 Section = namedtuple('Section', 'title blocks')
 
 
@@ -64,9 +65,9 @@ class Table:
             writer.writerow('' if value is None else str(value).lower() if isinstance(value, bool) else value for value in row.values())
         return stream.getvalue()
 
-    def printed(self):
+    def printed(self, shown=None):
         """(labels, which columns are numbers, rows of text, number of rows left out)."""
-        columns = [self.by_key[key] for key in self.shown]
+        columns = [self.by_key[key] for key in shown or self.shown]
         numeric = [any(isinstance(row[column.key], (int, float)) for row in self.rows) for column in columns]
         rows = [[show(row[column.key], column.digits) for column in columns] for row in self.rows[:SHOWN_ROWS]]
         return [column.label for column in columns], numeric, rows, max(0, len(self.rows) - SHOWN_ROWS)

@@ -21,7 +21,7 @@ REASONS = {
     'NO_PAIRS': 'No workload has a value for both.',
     'SAME_WORKLOAD': 'All replications are the same workload, so there is only one independent observation.',
     'MISSING_PAIRS': 'At least one workload has no value for one of the two, so the rest is not a fair sample.',
-    'UNEQUAL_WORK': 'They did not finish the same VMs in every replication, so the energies are not comparable.',
+    'UNEQUAL_WORK': 'They did not finish the same VMs in every replication, so energy and delay are not comparable.',
     'ALL_EQUAL': 'Both have the same value on every workload.',
     'SMALL_SAMPLE': f'Fewer than {MIN_WORKLOADS} independent workloads.',
     'ZERO_VARIANCE': 'The difference is the same on every workload, so no interval can be calculated.',
@@ -84,11 +84,11 @@ def sign_test(below, above):
 
 
 def holm(probabilities):
-    """Holm-adjusted probabilities in the given order; None stays None and does not count."""
+    """Holm-adjusted probabilities in the given order. An untested comparison stays None but still counts."""
     order = sorted((p, index) for index, p in enumerate(probabilities) if p is not None)
     adjusted, previous = [None] * len(probabilities), 0.0
     for rank, (p, index) in enumerate(order):
-        previous = max(previous, min(1.0, (len(order) - rank) * p))
+        previous = max(previous, min(1.0, (len(probabilities) - rank) * p))
         adjusted[index] = previous
     return adjusted
 

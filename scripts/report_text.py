@@ -1,0 +1,73 @@
+"""The sections of a report in plain words. Every number in a statement comes from a table cell (see report_tables.say)."""
+import report_stats as stats
+from report_tables import Block, Report, say
+
+DYNAMIC_MEASURES = {'energy_kj': 'Energy', 'slowdown_mean': 'Mean slowdown'}
+PERCENTILE = ('The 95th percentile is the value that 95 % of the sorted values do not exceed. Between two values it is '
+              'interpolated linearly (type 7).')
+REASON_CODES = 'The reason codes of the table are explained under "How a claim is decided".'
+LLM = ('This report was made without a language model, and it does not need one. `evidence.json` holds its facts in a short, '
+       'structured form with the table cell behind every number. You may give that file to a model of your choice. Text from a '
+       'model is an interpretation, not evidence and not a second check: compare every number and every conclusion in it with '
+       '`evidence.json`, and keep the name of the model, its settings and the file together with the text. Lattora sends nothing '
+       'to any service.')
+
+
+def names(values):
+    return ', '.join(values[:-1]) + (' and ' if len(values) > 1 else '') + values[-1]
+
+
+def comparison_fact(table, key, measure, who):
+    """One comparison as one sentence: a claim, or NO_CLAIM with its reason and what was observed."""
+    row = table.index[key]
+    cells = {name: table.at(key, name) for name in ('mean_percent', 'low_percent', 'high_percent', 'pairs', 'decision', 'workloads')}
+    against = f'{who} against {row["baseline"]}, {measure.lower()}'
+    if row['decision'] != 'NO_CLAIM':
+        return say(f'**{against}: {{decision}}.** {{mean_percent}} % on average, interval {{low_percent}} % to {{high_percent}} %, '
+                   'from {pairs} workloads.', **cells)
+    observed = ' Observed mean difference: {mean_percent} % over {pairs} of {workloads} workloads.' if row['mean_percent'] is not None else ''
+    if not observed:
+        cells = {'decision': cells['decision']}
+    return say(f'{against}: {{decision}}. {stats.REASONS[row["reason"]]}{observed}', **cells)
+
+
+def decisions(data, measures):
+    """All comparisons in table order."""
+    table = data['tables'].get('comparisons')
+    if table is None:
+        return ['There is nothing to compare: the run contains only one method.']
+    return [comparison_fact(table, key, measures[key[0]], key[1]) for key in table.index]
+
+
+def rules_section(report, data):
+    family = len(data['tables']['comparisons'].rows) if 'comparisons' in data['tables'] else 0
+    report.settings['comparisons_in_family'] = family
+    report.section('How a claim is decided',
+                   'LOWER and HIGHER compare with the baseline. Lower is better for every measure here. Everything that does not '
+                   'meet all rules below is `NO_CLAIM`: this report never picks a winner because one is wanted.',
+                   Block('list', list(stats.RULES)), 'What the methods assume:', Block('list', list(stats.ASSUMPTIONS)),
+                   'What the reasons mean:', Block('list', [f'`{code}`: {text}' for code, text in stats.REASONS.items()]))
+
+
+def closing(report, kind, limits, options):
+    report.section('Limits', Block('list', limits))
+    report.section('Repeat this report', 'Use the run directory that this report describes. The first command checks the run with the '
+                   'independent validator, the second writes the report again.',
+                   Block('code', f'lattora validate RUN_DIRECTORY\nlattora report RUN_DIRECTORY{options} --output NEW_DIRECTORY'),
+                   'In a source checkout the second command is also `python3 scripts/run_report.py`, with the same arguments. The same '
+                   'input and settings give the same bytes: compare the `outputs` hashes in the two `manifest.json` files.',
+                   'To repeat the experiment itself, use the recorded request and the engine version from the table "The run":',
+                   Block('code', f'lattora run --profile {kind} --config RUN_DIRECTORY/config/requested.json'),
+                   *(['A request with your own trace names a file. Put a copy of `traces/replication-0.csv` under that name, next to the '
+                      'request file.'] if kind == 'dynamic' else []),
+                   'A repeated experiment has another run ID and other measured times. All other results must be equal.')
+    report.section('Files', Block('list', [f'`{table.file}`: {table.title}' for table in report.tables.values()]),
+                   '`manifest.json` has the SHA-256 of every input and output file, the analysis version and all settings. The tables '
+                   'keep all digits; this text rounds. The original run was only read.', LLM)
+
+
+def start(kind, data):
+    report = Report(kind, f'Analysis of {kind} run {data["resolved"]["name"]}', data['manifest']['run_id'])
+    for table in data['tables'].values():
+        report.add(table)
+    return report
