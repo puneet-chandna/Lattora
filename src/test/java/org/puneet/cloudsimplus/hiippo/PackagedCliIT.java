@@ -60,6 +60,7 @@ class PackagedCliIT {
                 assertTrue(help.contains("--profile stress"));
                 assertTrue(help.contains("./run-stress.sh --help"));
                 assertTrue(help.contains("--profile scenario"));
+                assertTrue(help.contains("--profile dynamic"));
             }
             try(var paths = Files.list(temp)) { assertEquals(List.of("console.txt"), paths.map(p -> p.getFileName().toString()).toList()); }
         }
@@ -289,6 +290,39 @@ class PackagedCliIT {
         assertEquals(1,run("--profile","scenario","--config","missing.json","--output-dir","invalid results"));
         assertEquals(2,run("--profile","scenario","--config","tight.json","--bogus","1","--output-dir","invalid results"));
         assertEquals(2,run("--profile","scenario","--output-dir","invalid results"));
+        assertFalse(Files.exists(temp.resolve("invalid results")));
+    }
+    @Test void dynamicDispatchRunsAHandCaseAndRejectsBadInputBeforeAnyOutput() throws Exception {
+        // Case 3 of docs/dynamic-model.md: one move saves 12,160 J.
+        String config="{\"config_version\":1,\"name\":\"case-3\",\"master_seed\":1,\"replications\":1,\"horizon_ms\":220000,\"unused_hosts\":\"off\",\"arrival_rule\":\"FirstFit\","
+            +"\"max_wait_ms\":60000,\"replanners\":[\"Drain\",\"None\"],\"replan_every_ms\":60000,\"max_moves_per_round\":10,\"move_price_j_per_gib\":0,"
+            +"\"hosts\":[{\"count\":2,\"pes\":4,\"mips_per_pe\":1000,\"ram_mib\":8192,\"bw_mbps\":1000,\"storage_mib\":10000,\"idle_w\":100,\"max_w\":200,\"migration_mib_per_s\":128,\"boot_ms\":0,\"boot_w\":0}],"
+            +"\"trace\":{\"file\":\"vms.csv\"}}";
+        String trace="vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib\n0,0,40000,3,1000,1024,100,1000\n1,0,200000,1,1000,2048,100,1000\n2,0,200000,2,1000,4096,100,1000\n";
+        // The trace is found next to the configuration, not in the working directory.
+        var folder=Files.createDirectory(temp.resolve("inputs")); Files.writeString(folder.resolve("dynamic.json"),config); Files.writeString(folder.resolve("vms.csv"),trace);
+        assertEquals(0,run("--profile","dynamic","--config","inputs/dynamic.json"),Files.readString(temp.resolve("console.txt")));
+        assertTrue(Files.readString(temp.resolve("console.txt")).startsWith("COMPLETE: run retained at "));
+        try(var dirs=Files.list(temp.resolve("results/dynamic"))) {
+            var directory=dirs.findFirst().orElseThrow(); var manifest=JsonParser.parseString(Files.readString(directory.resolve("run.json"))).getAsJsonObject();
+            assertTrue(directory.getFileName().toString().startsWith("dynamic-"));
+            assertEquals("COMPLETE",manifest.get("state").getAsString()); assertEquals(2,manifest.get("completed_cases").getAsInt());
+            assertEquals(org.puneet.cloudsimplus.hiippo.runtime.RunOutput.sha256(jar()),manifest.get("artifact_sha256").getAsString());
+            assertTrue(manifest.get("git_revision").getAsString().matches("[a-f0-9]{40}"));
+            assertEquals(config,Files.readString(directory.resolve("config/requested.json"))); assertEquals(trace,Files.readString(directory.resolve("traces/replication-0.csv")));
+            assertEquals(List.of("None 58000000","Drain 45840000"),scientificRows(directory,"raw/cases.csv").stream().map(row->row.get("replanner")+" "+row.get("energy_mj")).toList());
+            validate(directory,"dynamic_validator.py");
+        }
+        Files.writeString(folder.resolve("vms.csv"),trace.replace("1,0,200000,1,","1,0,200000,5,"));
+        assertEquals(2,run("--profile","dynamic","--config","inputs/dynamic.json","--output-dir","invalid results"));
+        assertTrue(Files.readString(temp.resolve("console.txt")).startsWith("CONFIG_ERROR: trace row 3: pes "));
+        Files.delete(folder.resolve("vms.csv"));
+        assertEquals(1,run("--profile","dynamic","--config","inputs/dynamic.json","--output-dir","invalid results"));
+        assertEquals(1,run("--profile","dynamic","--config","inputs/missing.json","--output-dir","invalid results"));
+        Files.writeString(folder.resolve("bad.json"),config.replace("\"max_wait_ms\":60000","\"max_wait_ms\":-1"));
+        assertEquals(2,run("--profile","dynamic","--config","inputs/bad.json","--output-dir","invalid results"));
+        assertTrue(Files.readString(temp.resolve("console.txt")).startsWith("CONFIG_ERROR: max_wait_ms "));
+        assertEquals(2,run("--profile","dynamic","--output-dir","invalid results")); assertEquals(2,run("--profile","dynamic","--config","inputs/dynamic.json","--debug","1"));
         assertFalse(Files.exists(temp.resolve("invalid results")));
     }
     @Test void invalidPropertyOverlayIsConfigFailureWithoutOutput() throws Exception {

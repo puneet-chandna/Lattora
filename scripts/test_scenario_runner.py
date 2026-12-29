@@ -349,6 +349,7 @@ class ConfigurationLoading(unittest.TestCase):
         for label, text, message in [
             ('syntax', '{"name": }', 'invalid JSON: unexpected token } at name'),
             ('trailing comma', '{"name":"x",}', 'invalid JSON: expected a string key at root'),
+            ('byte order mark', '\ufeff{"name":"x"}', 'invalid JSON: remove the byte order mark at the start'),
             ('trailing content', '{"name":"x"} {}', 'invalid JSON: trailing content after the root object'),
             ('root array', '[1]', 'invalid JSON: the root value must be an object'),
             ('non-finite number', '{"master_seed":NaN}', 'invalid JSON: non-finite number'),

@@ -184,6 +184,7 @@ class ScenarioConfigTest {
         rejectsText("invalid JSON: ","{\"config_version\": 1}{}");
         rejectsText("invalid JSON: ","[1, 2]");
         rejectsText("invalid JSON: ","{\"config_version\": 1,}");
+        rejectsText("invalid JSON: remove the byte order mark","\uFEFF"+new String(bytes(tight()),StandardCharsets.UTF_8));
         var error=assertThrows(IllegalArgumentException.class,()->ScenarioConfig.resolve("{\"name\": \"\u00f8\",}".getBytes(StandardCharsets.ISO_8859_1)));
         assertTrue(error.getMessage().startsWith("config must contain valid UTF-8"),error.getMessage());
     }

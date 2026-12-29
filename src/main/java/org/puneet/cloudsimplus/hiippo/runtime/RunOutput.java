@@ -42,6 +42,22 @@ public final class RunOutput implements AutoCloseable {
         String value=RunOutput.class.getPackage().getImplementationVersion();
         return value==null?"development (unpackaged)":value;
     }
+    /** Which artifact, Java and machine produced a run; shared by the configured profiles. */
+    public static Map<String,Object> provenance(int workers) throws Exception {
+        var m=new LinkedHashMap<String,Object>(); m.put("source_version",version());
+        var artifact=Path.of(RunOutput.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        m.put("artifact_sha256",Files.isRegularFile(artifact)?sha256(artifact):null);
+        String revision="unknown"; boolean dirty=true;
+        if(Files.isRegularFile(artifact)) try(var jar=new JarFile(artifact.toFile())) {
+            var attributes=jar.getManifest().getMainAttributes();
+            revision=attributes.getValue("Git-Revision"); dirty=!"false".equals(attributes.getValue("Git-Dirty"));
+        }
+        m.put("git_revision",revision); m.put("git_dirty",dirty); m.put("java_version",System.getProperty("java.runtime.version"));
+        m.put("cloudsim_version","8.5.7"); m.put("os",System.getProperty("os.name")+" "+System.getProperty("os.version"));
+        m.put("arch",System.getProperty("os.arch")); m.put("max_heap_bytes",Runtime.getRuntime().maxMemory());
+        m.put("execution_workers",workers);
+        return m;
+    }
     public static RunOutput create(RunConfig config) throws Exception {
         int workers=CaseExecutor.workers();
         var effective=config.effective();
