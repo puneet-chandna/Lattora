@@ -41,7 +41,7 @@ def build(data):
     else:
         report.section('Cases without a placement', 'None. Every algorithm placed all VMs in every replication.')
     text.rules_section(report, data)
-    text.closing(report, 'scenario', limits(data, run), f' --baseline {baseline}{text.replay(data)}')
+    text.closing(report, 'scenario', data, limits(data, run), f' --baseline {baseline}{text.replay(data)}')
     return report
 
 
@@ -90,7 +90,7 @@ def limits(data, run):
         result.append('Hosts without a VM count as switched off, without time or energy for switching.')
     if data['resolved']['objective']['kind'] != 'power':
         result.append('The searches did not minimize power alone, so their energy is a side effect and not what they aimed at.')
-    if run.index[('workloads_unproved',)]['value']:
-        result.append(say('For {n} workloads no simple rule proved that a placement exists. An algorithm without a placement may have failed '
-                          'or the workload may be impossible; `lattora compare` can prove small cases.', n=run.at('workloads_unproved', 'value')))
+    if run.index[('replications_unproved',)]['value']:
+        result.append(say('In {n} replications no simple rule proved that a placement exists. An algorithm without a placement may have failed '
+                          'or the workload may be impossible; `lattora compare` can prove small cases.', n=run.at('replications_unproved', 'value')))
     return result

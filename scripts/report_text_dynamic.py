@@ -40,7 +40,7 @@ def build(data):
         report.section('Decision time', 'In the simulation a decision takes no time. This table shows the real time on the machine of the run.',
                        *slow(tables['decision_times']), tables['decision_times'])
     text.rules_section(report, data, stats.WORK_RULE)
-    text.closing(report, 'dynamic', limits(data), text.replay(data))
+    text.closing(report, 'dynamic', data, limits(data), text.replay(data))
     return report
 
 

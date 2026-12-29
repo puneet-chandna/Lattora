@@ -212,6 +212,10 @@ class TraceabilityTest(Folder):
         self.assertIn('<svg', page)
         self.assertIn('prefers-color-scheme:dark', page)
 
+    def test_the_box_of_many_values_has_the_quartiles_of_the_tables(self):
+        drawing = report_svg.strips('T', 'axis', [{'name': 'a', 'values': [(float(value), 'tip') for value in range(1, 101)]}])
+        self.assertIn('middle half 25.75 to 75.25', drawing)
+
     def test_axis_ticks_cover_the_values_and_one_value_is_central(self):
         for low, high in ((0, 1), (-12.4, 0), (17000, 27500), (24, 24), (0, 0), (-3, -3)):
             values, _ = report_svg.ticks(low, high)

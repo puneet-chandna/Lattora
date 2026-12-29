@@ -124,7 +124,7 @@ def run_table(resolved, manifest, workloads, baseline, budget, validation):
               'cases_without_placement': manifest['no_placement_cases'], 'replications': resolved['replications'],
               'independent_workloads': workloads, 'vms': scenario.vm_count(resolved),
               'hosts': sum(host['count'] for host in resolved['hosts']), 'evaluation_budget': budget,
-              'workloads_constructible': feasibility.count('CONSTRUCTIBLE'), 'workloads_unproved': feasibility.count('UNPROVED'),
+              'replications_with_a_known_placement': feasibility.count('CONSTRUCTIBLE'), 'replications_unproved': feasibility.count('UNPROVED'),
               'objective': resolved['objective']['kind'], 'unused_hosts': 'idle' if scenario.unused_idle(resolved) else 'off',
               'baseline': baseline, 'master_seed': str(resolved['master_seed']),
               **provenance(manifest, validation)}

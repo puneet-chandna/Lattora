@@ -77,7 +77,7 @@ def rules_section(report, data, *more):
                    'What the reasons mean:', Block('list', [f'`{code}`: {text}' for code, text in stats.REASONS.items()]))
 
 
-def closing(report, kind, limits, options):
+def closing(report, kind, data, limits, options):
     report.section('Limits', Block('list', limits))
     report.section('Repeat this report', 'Use the run directory that this report describes. The first command checks the run with the '
                    'independent validator, the second writes the report again.',
@@ -86,8 +86,9 @@ def closing(report, kind, limits, options):
                    'input and settings give the same bytes: compare the `outputs` hashes in the two `manifest.json` files.',
                    'To repeat the experiment itself, use the recorded request and the engine version from the table "The run":',
                    Block('code', f'lattora run --profile {kind} --config RUN_DIRECTORY/config/requested.json'),
-                   *(['A request with your own trace names a file. Put a copy of `traces/replication-0.csv` under that name, next to the '
-                      'request file.'] if kind == 'dynamic' else []),
+                   *(['This run used your own trace, which is not part of the request. Copy `config/requested.json` and '
+                      '`traces/replication-0.csv` to a new folder, set `trace.file` in the copied request to `replication-0.csv`, and run that request.']
+                     if 'trace' in data['resolved'] else []),
                    'A repeated experiment has another run ID and other measured times. All other results must be equal.')
     report.section('Files', Block('list', [f'`{table.file}`: {table.title}' for table in report.tables.values()]),
                    '`manifest.json` has the SHA-256 of every input and output file, the analysis version and all settings. The tables '
