@@ -59,7 +59,7 @@ optional; unknown and duplicate keys are rejected.
 | `name` | – | yes | `[a-z][a-z0-9._-]{0,63}`; also the scenario identity in every recorded row |
 | `master_seed` | – | yes | signed 64-bit integer |
 | `replications` | – | yes | 1..10000; each replication has its own draws |
-| `algorithms` | – | optional | non-empty, no duplicates, from the eight [algorithms](#algorithms-and-controls); default `HO`,`GA`,`FirstFit`,`BestFit`; always recorded in canonical order |
+| `algorithms` | – | optional | non-empty, no duplicates, from the nine [algorithms](#algorithms-and-controls); default `HO`,`GA`,`FirstFit`,`BestFit`; always recorded in canonical order |
 | `objective` | – | optional | `{"kind":"power"}` (default), `{"kind":"utilization"}` or `{"kind":"weighted","weights":{"power":0.4,"utilization":0.6}}`; see [objectives](#objectives-and-normalization) |
 | `objective.weights.power`, `objective.weights.utilization` | – | iff `objective.kind` is `weighted` | finite numbers from 0.0 to 1.0 whose exact decimal sum is 1.0; `sla` weights are rejected |
 | `optimizer.population` | candidates | iff a search algorithm is configured | even integer ≥ 2 |
@@ -126,7 +126,7 @@ apart from `run_id` and measured wall-clock columns.
 
 ## Algorithms and controls
 
-Eight algorithms run through the same engine, evidence and validation path. `HO`, `GA`,
+Nine algorithms run through the same engine, evidence and validation path. `HO`, `GA`,
 `FirstFit` and `BestFit` are the default; add the others by name in `algorithms`.
 
 | Name | How it places | VM order | Repair when the wanted host is full | Evaluations per case |
@@ -139,20 +139,51 @@ Eight algorithms run through the same engine, evidence and validation path. `HO`
 | `GreedyDecreasing` | as `Greedy` | total MIPS, then RAM, largest first; VM id on ties | none | 1 |
 | `RandomSearch` | independent random candidates, best kept | VM id | cheapest feasible host | `N + 3NT` |
 | `RandomRepair` | independent random candidates, best kept | VM id | random feasible host | `N + 3NT` |
+| `RuleStartHO` | `HO` started from the four simple rules, without repeated requests | VM id | cheapest feasible host | `N + 3NT` |
 
 `N` is `optimizer.population` and `T` is `optimizer.iterations`. A search candidate names a
-wanted host for every VM, starting from uniform random draws; repair picks another host only
+wanted host for every VM, starting from uniform random draws (`RuleStartHO` also starts from the rules); repair picks another host only
 where the wanted one is full. Equal hosts are resolved to
 the lowest id. Every run records these definitions and its budgets in
 `run.json` under `algorithm_definitions`, so a result says what was actually compared.
 
 The pairs isolate one difference at a time:
 
+* `RuleStartHO` against `HO`: same equations and budget, different start and no repeats.
 * `HO` or `GA` against `RandomSearch`: same budget and repair, but no learning between
   candidates. What remains is the value of the search itself.
 * `RandomSearch` against `RandomRepair`: same budget and candidate distribution (each has its
   own optimizer seed), different repair.
 * `Greedy` against `GreedyDecreasing`: same rule, different VM order.
+
+### RuleStartHO
+
+`RuleStartHO` is `HO` with two changes that are not in the paper:
+
+1. **Start.** The first four members are the placements of `FirstFit`, `BestFit`, `Greedy` and
+   `GreedyDecreasing`. A rule that places nothing, or repeats an earlier rule's placement, leaves a random
+   member. Each start member costs one evaluation. With `N = 2` only the first two rules are used.
+2. **No repeats.** A later proposal that wants exactly the hosts a current member wants gets one random
+   VM redrawn, up to three times, before repair.
+
+Everything else, including the budget, is `HO`. With `N` of at least 4 its result is never worse than any of the
+four rules under the chosen objective.
+
+### What the HO search adds
+
+Measured on synthetic workloads only; method, seeds, every change tried and all results are in the
+[study](docs/ho-improvement.md).
+
+* **`RuleStartHO` against `HO`:** 2.6% better at N10/T4 (95% interval 2.1% to 3.0%) and 0.8% better at N20/T20 (0.5%
+  to 1.0%), over 360 held-out workloads in six families.
+* **At N10/T4 most of that gain comes from the start, not from the HO equations.** Where HO is weak, the rules supply the answer:
+  `GreedyDecreasing`, with one evaluation, beat HO in 54 of 60 weighted workloads on mixed hosts at N10/T4, and in all
+  60 on identical hosts at both budgets. On identical hosts `RuleStartHO` then hardly improved on the best rule.
+* **GA with the same start is close.** `RuleStartHO` was 3% better on average, but nearly all of that comes from one
+  family (mixed hosts, power objective, 16% to 19%). Without it the difference is 0.5% at N10/T4 and nothing at N20/T20.
+  GA was better on tight RAM at N20/T20, by 0.5%, and it needed 29% to 84% of the time.
+* **`HO` against `GA`:** HO was 14% better at N10/T4 and 9% at N20/T20. With the power objective most of this is repair, not learning: the
+  defence step sends most genes to the first or last host, those fill up, and the repair packs the rest.
 
 ### Cases without a placement
 
@@ -392,7 +423,7 @@ replications; `resource-pressure` fills one class to 90% of its RAM.
 }
 ```
 
-`order-sensitive` and `provable-optimum` run all eight algorithms and are meant for
+`order-sensitive` and `provable-optimum` run all nine algorithms and are meant for
 `lattora compare`. In `order-sensitive`, VMs arrive as 4, 4, 6 and 6 GiB on two 10 GiB
 hosts. Taken in id order the two small VMs share a host and one large VM no longer fits,
 so `FirstFit`, `BestFit` and `Greedy` end as `NO_PLACEMENT`; largest first fits exactly.
@@ -403,7 +434,7 @@ so `FirstFit`, `BestFit` and `Greedy` end as `NO_PLACEMENT`; largest first fits 
   "name": "order-sensitive",
   "master_seed": 31,
   "replications": 1,
-  "algorithms": ["HO", "GA", "FirstFit", "BestFit", "Greedy", "GreedyDecreasing", "RandomSearch", "RandomRepair"],
+  "algorithms": ["HO", "GA", "FirstFit", "BestFit", "Greedy", "GreedyDecreasing", "RandomSearch", "RandomRepair", "RuleStartHO"],
   "optimizer": {"population": 10, "iterations": 4},
   "hosts": [{"count": 2, "pes": 8, "mips_per_pe": 3000, "ram_mib": 10240, "bw_mbps": 4000, "storage_mib": 40000, "idle_w": 100, "max_w": 200}],
   "vms": {"count": 4, "pes": [1], "mips_per_pe": [2000], "ram_mib": [4096, 6144], "bw_mbps": [1000], "storage_mib": [10000]},
@@ -420,7 +451,7 @@ optimums is proven and also enumerated over all 65,536 assignments.
   "name": "provable-optimum",
   "master_seed": 123456,
   "replications": 10,
-  "algorithms": ["HO", "GA", "FirstFit", "BestFit", "Greedy", "GreedyDecreasing", "RandomSearch", "RandomRepair"],
+  "algorithms": ["HO", "GA", "FirstFit", "BestFit", "Greedy", "GreedyDecreasing", "RandomSearch", "RandomRepair", "RuleStartHO"],
   "optimizer": {"population": 10, "iterations": 4},
   "hosts": [
     {"count": 2, "pes": 16, "mips_per_pe": 3000, "ram_mib": 32768, "bw_mbps": 10000, "storage_mib": 1000000, "idle_w": 175, "max_w": 250},
@@ -447,8 +478,8 @@ power objective the score equals `normalized_power`.
 | `known-answer-infeasible` | `INFEASIBLE_PROVED` | 1 attempted, 3 unattempted | run `FAILED`, `error.code = SCENARIO_INFEASIBLE`, reason `replication 0 total ram_mib demand 8192 exceeds total host ram_mib capacity 4096`, no `analysis/` |
 | `heterogeneous-hosts` | `CONSTRUCTIBLE` (both replications) | 8 | 18 hosts in 3 classes, 48 VMs, `horizon_s` 119-120, `sla_rate = 0.0`, distinct per-algorithm objective scores under the default power objective |
 | `resource-pressure` | `CONSTRUCTIBLE` | 4 | 10 hosts, 36 VMs, `predicted_power_w = 1800.0`, `predicted_reserved_peak_utilization = 0.333333...`, `normalized_power = 0.72`, `horizon_s = 120.0`, 4 VMs per used host and 90% of total RAM reserved |
-| `order-sensitive` | `CONSTRUCTIBLE` | 8 | `FirstFit`, `BestFit`, `Greedy`: `NO_PLACEMENT`; every other algorithm reaches the proven optimum, one 4 GiB and one 6 GiB VM per host |
-| `provable-optimum` | `CONSTRUCTIBLE` (all ten) | 80 | all ten optimums `PROVEN`; no constructive rule reaches one, GA reaches 5 and HO 1 at N10/T4 |
+| `order-sensitive` | `CONSTRUCTIBLE` | 9 | `FirstFit`, `BestFit`, `Greedy`: `NO_PLACEMENT`; every other algorithm reaches the proven optimum, one 4 GiB and one 6 GiB VM per host |
+| `provable-optimum` | `CONSTRUCTIBLE` (all ten) | 90 | all ten optimums `PROVEN`; no constructive rule reaches one, `RuleStartHO` reaches 6, GA 5 and HO 1 at N10/T4 |
 
 ## Recorded request, resolution and hashes
 

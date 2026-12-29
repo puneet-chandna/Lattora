@@ -36,10 +36,11 @@ UTILIZATION_NORMALIZATION = 'reserved_peak_fraction'
 SLA_MODEL = 'unsupported_constant_full'
 SLA_UNSUPPORTED = ('objective.kind sla is unsupported: constant full utilization predicts zero SLA violations for '
                    'every feasible placement; use power, utilization or weighted until a contention model is supported')
-ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing', 'RandomSearch', 'RandomRepair')
+ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing', 'RandomSearch', 'RandomRepair',
+              'RuleStartHO')
 # Used when a document omits algorithms; the added baselines and controls are opt-in.
 DEFAULT_ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit')
-SEARCH_ALGORITHMS = ('HO', 'GA', 'RandomSearch', 'RandomRepair')
+SEARCH_ALGORITHMS = ('HO', 'GA', 'RandomSearch', 'RandomRepair', 'RuleStartHO')
 _UNIFORM = 'uniform random genes in VM id order'
 _CHEAPEST = 'least added objective cost, lowest host id on ties'
 # Method, start and repair of every competitor; the engine records the same texts.
@@ -52,7 +53,9 @@ ALGORITHM_DEFINITIONS = {
     'GreedyDecreasing': ('constructive rule: least added objective cost',
                          'total MIPS then RAM, largest first, VM id on ties', 'none'),
     'RandomSearch': ('independent random candidates, best kept', _UNIFORM, _CHEAPEST),
-    'RandomRepair': ('independent random candidates, best kept', _UNIFORM, 'uniform random feasible host')}
+    'RandomRepair': ('independent random candidates, best kept', _UNIFORM, 'uniform random feasible host'),
+    'RuleStartHO': ('population search (Hippopotamus Optimization), no repeated placement requests',
+                    'FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes', _CHEAPEST)}
 CONFIG_NAME = '[a-z][a-z0-9._-]{0,63}'
 LIMITS = {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_VMS': 100000, 'MAX_REPLICATIONS': 10000,
           'MAX_DECLARED_VALUES': 4096, 'MIN_SECONDS': 1, 'MAX_SECONDS': 1440}

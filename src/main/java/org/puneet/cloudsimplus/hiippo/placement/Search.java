@@ -6,8 +6,12 @@ import java.util.*;
 
 /** Protocol v2 pure bounded search. Draw order is checked by scripts/optimizer_oracle.py. */
 public final class Search {
-    /** RandomSearch and RandomRepair are search controls: independent uniform candidates with no learning between them. */
-    public enum Algorithm { HO, GA, RandomSearch, RandomRepair }
+    /**
+     * RandomSearch and RandomRepair are search controls: independent uniform candidates with no learning between them.
+     * RuleStartHO is HO whose first members are the placements of the four simple rules, and whose later proposals never
+     * repeat the wanted hosts of a current member.
+     */
+    public enum Algorithm { HO, GA, RandomSearch, RandomRepair, RuleStartHO }
     /** True when the algorithm spends the declared search budget instead of building one placement. */
     public static boolean searches(String algorithm) {
         for(var candidate:Algorithm.values()) if(candidate.name().equals(algorithm)) return true;
@@ -77,7 +81,10 @@ public final class Search {
     private final long powerNormalizer;
     private final List<Trace> trace;
     private final EvaluationSink sink;
+    private static final int REPEAT_REDRAWS=3;
     private boolean randomRepair;
+    /** Current members whose requests must not be repeated; null unless the algorithm avoids repeats. */
+    private List<Candidate> members;
     private int evaluations;
     private Double bestWatts;
     private Double bestObjectiveScore;
@@ -110,8 +117,10 @@ public final class Search {
         Objects.requireNonNull(algorithm);
         if(algorithm==Algorithm.RandomSearch || algorithm==Algorithm.RandomRepair) return independent(algorithm);
         var population=new ArrayList<Candidate>();
-        for(int i=0;i<n;i++) population.add(evaluate(uniform(),0,"INITIAL",i,-1,null,true));
-        if(algorithm==Algorithm.HO) ho(population,t); else ga(population);
+        List<Optional<double[]>> start=algorithm==Algorithm.RuleStartHO?ruleMembers():List.of();
+        for(int i=0;i<n;i++) population.add(evaluate(i<start.size() && start.get(i).isPresent()?start.get(i).get():uniform(),0,"INITIAL",i,-1,null,true));
+        if(algorithm==Algorithm.RuleStartHO) members=population;
+        if(algorithm==Algorithm.GA) ga(population); else ho(population,t);
         var best=Collections.min(population,ORDER);
         Optional<Solution> solution=best.plan==null?Optional.empty():Optional.of(new Solution(box(best.genes),best.plan,best.score,best.creation));
         if(evaluations!=budget) throw new IllegalStateException("Evaluation budget mismatch");
@@ -130,7 +139,7 @@ public final class Search {
         var ledger=new PlacementLedger(inputs); var ids=new ArrayList<Integer>(); int hosts=inputs.hosts().size();
         for(int vm=0;vm<genes.length;vm++) {
             if(Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Case search cancelled");
-            int host=Math.min(hosts-1,(int)Math.floor(Math.clamp(genes[vm],0,1)*hosts));
+            int host=wantedHost(genes[vm],hosts);
             if(!ledger.canPlace(vm,host)) {
                 host=-1; double least=Double.POSITIVE_INFINITY;
                 if(hostChoice!=null) host=randomHost(ledger,vm,hosts,hostChoice);
@@ -144,6 +153,18 @@ public final class Search {
         }
         return Optional.of(new PlacementPlan(ids));
     }
+    private static int wantedHost(double gene,int hosts) {
+        return Math.min(hosts-1,(int)Math.floor(Math.clamp(gene,0,1)*hosts));
+    }
+    /** One slot per rule, as genes that decode to exactly its placement; empty when it places nothing or repeats an earlier rule. */
+    private List<Optional<double[]>> ruleMembers() {
+        var plans=new HashSet<PlacementPlan>(); var genes=new ArrayList<Optional<double[]>>(); double hosts=inputs.hosts().size();
+        for(var rule:List.of(BaselinePlanner.firstFit(inputs),BaselinePlanner.bestFit(inputs),
+                BaselinePlanner.greedy(inputs,objective,false),BaselinePlanner.greedy(inputs,objective,true)))
+            genes.add(rule.map(BaselinePlanner.Result::plan).filter(plans::add)
+                .map(plan->plan.hostIds().stream().mapToDouble(host->(host+0.5)/hosts).toArray()));
+        return genes;
+    }
     private static int randomHost(PlacementLedger ledger,int vm,int hosts,Random random) {
         int[] feasible=new int[hosts]; int count=0;
         for(int h=0;h<hosts;h++) if(ledger.canPlace(vm,h)) feasible[count++]=h;
@@ -153,11 +174,27 @@ public final class Search {
     private double[] uniform() {
         double[] x=new double[dimensions]; for(int j=0;j<dimensions;j++) x[j]=random.nextDouble(); return x;
     }
+    /** Redraws one VM's wanted host at a time, before repair, so an evaluation still costs one repair and one score. */
+    private void avoidRepeat(double[] x) {
+        for(int redraw=0;redraw<REPEAT_REDRAWS && requested(x);redraw++) {
+            int vm=random.nextInt(dimensions); x[vm]=random.nextDouble();
+        }
+    }
+    private boolean requested(double[] x) {
+        int hosts=inputs.hosts().size();
+        for(var member:members) {
+            int vm=0;
+            while(vm<dimensions && wantedHost(member.genes[vm],hosts)==wantedHost(x[vm],hosts)) vm++;
+            if(vm==dimensions) return true;
+        }
+        return false;
+    }
     private Candidate evaluate(double[] proposal,int iteration,String phase,int member,long dominant,Candidate incumbent,boolean eligible) throws IOException {
         if(Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Case search cancelled");
         if(evaluations>=budget) throw new IllegalStateException("Budget exhausted");
         double[] x=proposal.clone(); boolean finite=true;
         for(int j=0;j<x.length;j++) { if(!Double.isFinite(x[j])) finite=false; else x[j]=Math.clamp(x[j],0,1); }
+        if(finite && members!=null) avoidRepeat(x);
         var plan=finite?repair(inputs,x,objective,randomRepair?random:null):Optional.<PlacementPlan>empty();
         var score=plan.map(p->PlacementObjective.score(inputs,p,objective)).orElse(null);
         var candidate=new Candidate(x,plan.orElse(null),score,evaluations++);

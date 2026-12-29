@@ -297,7 +297,7 @@ class ScenarioRunTest {
         // Two 10 GiB hosts and VMs of 4, 4, 6 and 6 GiB: only the order separates a placement from none.
         var config=config("order-sensitive","""
             { "config_version": 1, "name": "order-sensitive", "master_seed": 31, "replications": 1,
-              "algorithms": ["HO","GA","FirstFit","BestFit","Greedy","GreedyDecreasing","RandomSearch","RandomRepair"],
+              "algorithms": ["HO","GA","FirstFit","BestFit","Greedy","GreedyDecreasing","RandomSearch","RandomRepair","RuleStartHO"],
               "optimizer": {"population": 10, "iterations": 4},
               "hosts": [{"count": 2, "pes": 8, "mips_per_pe": 3000, "ram_mib": 10240, "bw_mbps": 4000, "storage_mib": 40000, "idle_w": 100, "max_w": 200}],
               "vms": {"count": 4, "pes": [1], "mips_per_pe": [2000], "ram_mib": [4096, 6144], "bw_mbps": [1000], "storage_mib": [10000]},
@@ -309,9 +309,9 @@ class ScenarioRunTest {
         var counters=new LinkedHashMap<String,Integer>();
         for(String name:List.of("expected_cases","attempted_cases","successful_cases","no_placement_cases","failed_cases","unattempted_cases",
             "completed_evaluations","completed_simulations")) counters.put(name,manifest.get(name).getAsInt());
-        assertEquals(Map.of("expected_cases",8,"attempted_cases",8,"successful_cases",5,"no_placement_cases",3,"failed_cases",0,"unattempted_cases",0,
-            "completed_evaluations",4*130+4,"completed_simulations",5),counters);
-        assertEquals(8,manifest.getAsJsonObject("algorithm_definitions").size());
+        assertEquals(Map.of("expected_cases",9,"attempted_cases",9,"successful_cases",6,"no_placement_cases",3,"failed_cases",0,"unattempted_cases",0,
+            "completed_evaluations",5*130+4,"completed_simulations",6),counters);
+        assertEquals(9,manifest.getAsJsonObject("algorithm_definitions").size());
         var cases=rows(dir,"raw/cases.csv",CASE);
         assertEquals(List.of("FirstFit","BestFit","Greedy"),cases.stream().filter(r->r.get("status").equals("NO_PLACEMENT")).map(r->r.get("algorithm")).toList());
         for(var row:cases) {
@@ -320,7 +320,7 @@ class ScenarioRunTest {
             assertEquals(placed?"1":"0",row.get("simulations")); assertEquals(!placed,row.get("objective_score").isEmpty());
             assertEquals(!placed,row.get("observed_energy_j").isEmpty());
         }
-        assertEquals(5*4,rows(dir,"raw/placements.csv",PLACE).size());
+        assertEquals(6*4,rows(dir,"raw/placements.csv",PLACE).size());
         // Largest first: both 6 GiB VMs are placed before the 4 GiB ones, on separate hosts.
         assertEquals(List.of("0","1","0","1"),rows(dir,"raw/placements.csv",PLACE).stream().filter(r->r.get("algorithm").equals("GreedyDecreasing"))
             .map(r->r.get("host_id")).toList());

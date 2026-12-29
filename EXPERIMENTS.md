@@ -59,7 +59,7 @@ lattora compare "/path/to/retained/scenario-<uuid>"
 Eight presets ship with the app: four minimal known-answer instances
 (`known-answer-feasible`, `known-answer-tight`, `known-answer-tradeoff`,
 `known-answer-infeasible`), two families (`heterogeneous-hosts`,
-`resource-pressure`) and two comparison sets that run all eight algorithms
+`resource-pressure`) and two comparison sets that run all nine algorithms
 (`order-sensitive`, `provable-optimum`). They state what a configuration can express and what the engine
 answers with. The tradeoff preset is the hand-checkable case where changing only the
 objective changes the selected placement.
