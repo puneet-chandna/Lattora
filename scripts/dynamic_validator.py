@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Independent check of a finished dynamic run (stdlib only).
 
-Usage: python3 scripts/dynamic_validator.py RUN_DIRECTORY
+Usage: python3 scripts/dynamic_validator.py [--replay] RUN_DIRECTORY
 
 Nothing recorded is trusted. The configuration is resolved again, generated traces are drawn again,
 and every case is simulated again by dynamic_model, whose rows must equal the recorded files byte for
@@ -9,11 +9,17 @@ byte. `Intervals` then rebuilds reservations, capacity, boots, energy, work and 
 recorded VM and move times alone, without an event loop, and must reach the same numbers.
 Raw files are read one row at a time; memory grows with hosts and VMs, not with rounds or moves.
 
+The rounds of HO, GA and RandomSearch are searched again from their seed. A round is only checked when
+last-bit differences between Java platforms leave its search open, or when repeating it would take too
+long (--replay repeats those too). Then its recorded plan must consist of allowed moves and beat moving
+nothing, and the simulation goes on with it, so every row is still compared exactly. The output says how
+many rounds were repeated and how many only checked.
+
 A trace the user supplied is checked against its recorded copy only; the original file is not in the
 run. Recorded provenance identifies the engine; it does not prove which engine wrote the files.
 """
 import argparse
-from collections import deque, namedtuple
+from collections import Counter, deque, namedtuple
 import hashlib
 from heapq import heapify, heappop, heappush
 import json
@@ -23,6 +29,7 @@ import sys
 
 import dynamic_model as model
 from scenario_runner import load_config
+from search_replay import Inconclusive
 from statistics_validator import require, utc_instant
 from stress_validator import digest
 
@@ -41,6 +48,9 @@ PROGRESS_KEYS = ('experiment_kind', 'dynamic_schema_version', 'run_id', 'state',
                  'completed_cases')
 VmRow = namedtuple('VmRow', HEADERS['raw/vms.csv'].split(',')[2:])
 MoveRow = namedtuple('MoveRow', HEADERS['raw/moves.csv'].split(',')[2:])
+# Search steps repeated without --replay. A step took 0.7 to 2.1 microseconds here, so this is at most about 40 seconds.
+STEP_LIMIT = 20_000_000
+TOO_LARGE = 'above the step limit, --replay repeats them'
 RELEASE, PLACE, MOVE_START = range(3)       # order of reservation changes on one host at one instant
 
 
@@ -87,6 +97,15 @@ class Rows:
         line = self.line().decode()
         require(line.endswith('\n') and line.count(',') == len(self.columns) - 1, f'{self.path}: malformed row {self.number}')
         return line[:-1].split(',')[2:]
+
+    def ahead(self, prefix):
+        """The following lines while they start with prefix, without moving on. Nothing is kept in memory."""
+        position = self.file.tell()
+        try:
+            while (line := self.file.readline()).startswith(prefix):
+                yield line
+        finally:
+            self.file.seek(position)
 
     def finished(self):
         require(not self.file.readline(), f'{self.path}: extra row {self.number + 1}')
@@ -324,7 +343,96 @@ class Intervals:
         return host_rows, case
 
 
-def check_case(resolved, requests, trace_sha256, replication, replanner, files, second_moves):
+class Searches:
+    """Which search rounds of a run are repeated, and the check of the recorded plans of all others."""
+
+    def __init__(self, resolved, files, replay):
+        self.files, self.replay = files, replay
+        self.repeated, self.checked = 0, Counter()
+        self.repeated_cases = self.open_cases = 0
+        self.budget = model.search_budget(resolved['optimizer']) if 'optimizer' in resolved else 0
+        rounds = resolved['replications'] * model.round_limit(resolved) * sum(
+            name in model.SEARCHES for name in resolved['replanners']) if self.budget else 0
+        # Half of the limit is there from the start; the rest comes in equal parts per round, so that a long run
+        # is repeated here and there up to its end instead of only at its beginning.
+        self.credit = STEP_LIMIT / 2
+        self.income = self.credit / max(1, rounds)
+
+    def affordable(self, search_round):
+        self.credit += self.income
+        steps = self.budget * (len(search_round.vms) + 8)       # 8 stands for the fixed cost of one evaluation
+        if self.replay:
+            return True
+        if steps > self.credit:
+            return False
+        self.credit -= steps
+        return True
+
+    def plan(self, replication, replanner, search_round):
+        if self.affordable(search_round):
+            try:
+                plan = search_round.search()
+                self.repeated += 1
+                return plan
+            except Inconclusive as doubt:
+                reason = str(doubt)
+        else:
+            reason = TOO_LARGE
+        self.checked[reason] += 1
+        return self.recorded_plan(f'{replication},{replanner},', search_round)
+
+    def recorded_plan(self, case, search_round):
+        """The plan in the files, if every move is allowed. Its rows are compared later, like all others."""
+        name, moves_file = f'{case}{search_round.number}', f'raw/moves.csv: round {case}{search_round.number}'
+        row = next(self.files['raw/rounds.csv'].ahead(f'{name},'.encode()), b'').decode().rstrip('\n').split(',')
+        require(len(row) == 8, f'raw/rounds.csv: round {name} has no valid row')
+        planned, limit = number(row[7]), min(search_round.case.max_moves, len(search_round.vms))
+        require(planned is not None and planned <= limit, f'raw/rounds.csv: round {name} plans more than {limit} moves')
+        moves = {}
+        if planned:
+            # Moves are recorded when their result is known, so those of later rounds may come in between.
+            for line in self.files['raw/moves.csv'].ahead(case.encode()):
+                if line.startswith(f'{name},'.encode()):
+                    cells = line.decode().split(',')
+                    require(len(cells) == 11, f'{moves_file} has a malformed move')
+                    order, vm_id, _, target = map(number, cells[3:7])
+                    require(order not in moves, f'{moves_file} has move {order} twice')
+                    moves[order] = vm_id, target
+                    if len(moves) == planned:
+                        break
+        require(moves.keys() == set(range(1, planned + 1)), f'{moves_file} does not have the {planned} moves of raw/rounds.csv')
+        movable, on = ({entry.id: entry for entry in entries} for entries in (search_round.vms, search_round.targets))
+        plan, room, previous = [], {}, -1
+        for order in range(1, planned + 1):
+            vm_id, target = moves[order]
+            require(vm_id in movable and target in on, f'{moves_file}: move {order} is not of a running VM to a host that is on')
+            require(vm_id > previous, f'{moves_file}: move {order} is not in VM ID order')
+            require(search_round.allowed(movable[vm_id], on[target], room),
+                    f'{moves_file}: move {order} goes to its own host or to one without room')
+            search_round.add(movable[vm_id], on[target], plan, room)
+            previous = vm_id
+        require(not plan or search_round.exact_score(plan) < search_round.stay, f'{moves_file}: the plan is not better than no moves')
+        return plan
+
+    def case_finished(self, checked_before):
+        if self.checked.total() == checked_before:
+            self.repeated_cases += 1
+        else:
+            self.open_cases += 1
+
+    def summary(self):
+        cases = self.repeated_cases + self.open_cases
+        text = f'REPEATED {self.repeated_cases} of {cases} cases with equal rows'
+        if self.open_cases:
+            text += f' and {self.open_cases} by following some recorded plans'
+        if self.budget:
+            text += f'; search rounds: {self.repeated} repeated, {self.checked.total()} only checked'
+            if self.checked:
+                text += ' (' + '; '.join(f'{count} {reason}' for reason, count in sorted(self.checked.items())) + ')'
+        return text
+
+
+def check_case(resolved, requests, trace_sha256, replication, replanner, files, second_moves, searches):
     """Repeat one case against its recorded rows, then add it up again from those rows."""
     def moved(row):
         files['raw/moves.csv'].expect(replication, replanner, row)
@@ -336,7 +444,9 @@ def check_case(resolved, requests, trace_sha256, replication, replanner, files, 
         require(re.fullmatch(f'{replication},{replanner},{row[0]},(0|[1-9][0-9]*)\n', line)
                 and int(line.rsplit(',', 1)[1]) <= model.LONG_MAX, f'{DECISIONS}: wrong row {timing.number}')
 
-    case = model.Simulation(resolved, requests, replanner, planned, moved).run()
+    checked = searches.checked.total()
+    case = model.Simulation(resolved, requests, replanner, planned, moved, replication,
+                            lambda search_round: searches.plan(replication, replanner, search_round)).run()
     rows = []
     for row in case.vm_rows():
         files['raw/vms.csv'].expect(replication, replanner, row)
@@ -348,6 +458,7 @@ def check_case(resolved, requests, trace_sha256, replication, replanner, files, 
     files['raw/cases.csv'].expect(replication, replanner, case_row)
     del case
     recount(resolved, requests, rows, (read_move(second_moves) for _ in range(case_row[3])), host_rows, case_row)
+    searches.case_finished(checked)
 
 
 def read_move(rows):
@@ -412,15 +523,15 @@ def check_files(directory, resolved, recorded):
         require(recorded[file] == digest(directory / file), f'Hash mismatch: {file}')
 
 
-def validate(directory):
-    """Raise ValueError unless the whole run checks out; return a one-line summary."""
+def validate(directory, replay=False):
+    """Raise ValueError unless the whole run checks out; return a one-line summary. replay ignores the step limit."""
     try:
-        return _validate(Path(directory))
+        return _validate(Path(directory), replay)
     except (OSError, KeyError, TypeError, OverflowError, RecursionError) as error:
         raise ValueError(f'Invalid or missing dynamic evidence: {error!r}') from error
 
 
-def _validate(directory):
+def _validate(directory, replay):
     requested = (directory / 'config/requested.json').read_bytes()
     resolved = model.read_config(directory / 'config/requested.json')
     manifest = check_manifest(directory, resolved, requested)
@@ -428,6 +539,7 @@ def _validate(directory):
             'config/resolved.json differs from the requested configuration')
     check_files(directory, resolved, manifest['files'])
     files = {}
+    searches = Searches(resolved, files, replay)
     try:
         for path in HEADERS:
             files[path] = Rows(directory, path)
@@ -439,22 +551,24 @@ def _validate(directory):
                         f'{name} differs from the trace drawn from the seed')
                 requests = model.parse_trace(trace, resolved)
                 for replanner in resolved['replanners']:
-                    check_case(resolved, requests, hashlib.sha256(trace).hexdigest(), replication, replanner, files, second_moves)
+                    check_case(resolved, requests, hashlib.sha256(trace).hexdigest(), replication, replanner, files,
+                               second_moves, searches)
         for rows in files.values():
             rows.finished()
     finally:
         for rows in files.values():
             rows.file.close()
     source = 'supplied trace checked as recorded' if 'trace' in resolved else 'traces drawn again'
-    return f"REPEATED {manifest['expected_cases']} of {manifest['expected_cases']} cases with equal rows; {source}"
+    return f'{searches.summary()}; {source}'
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('run_directory', type=Path)
+    parser.add_argument('--replay', action='store_true', help='repeat every search round, however long that takes')
     args = parser.parse_args()
     try:
-        status = validate(args.run_directory)
+        status = validate(args.run_directory, args.replay)
     except ValueError as error:
         print(f'INVALID: {error}', file=sys.stderr)
         return 1
