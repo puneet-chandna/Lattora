@@ -226,8 +226,9 @@ def work_note(work, base):
     """How far apart the work done is: VMs that still run at the end may have got further in one of the two."""
     if work == base:
         return ''
-    part = 100 * abs(work - base) / max(work, base)
-    return f', {"under 0.01" if part < 0.01 else format(part, ".2f")} % {"more" if work > base else "less"} work done'
+    part = 100 * abs(work - base) / base if base else None
+    amount = '' if part is None else 'under 0.01 % ' if part < 0.01 else f'{part:.2f} % '
+    return f', {amount}{"more" if work > base else "less"} work done'
 
 
 def comparisons(cases, outcomes):
