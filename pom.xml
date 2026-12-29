@@ -7,7 +7,7 @@
     
     <groupId>org.puneet.cloudsimplus.hiippo</groupId>
     <artifactId>cloudsim-ho-research-v2</artifactId>
-    <version>2.5.0</version>
+    <version>2.5.1</version>
     <packaging>jar</packaging>
     <name>Lattora</name>
     
