@@ -125,7 +125,7 @@ lattora run --profile dynamic --preset day-hosts-off
 | Preset | Question | Result with the shipped seed (3 replications) |
 | --- | --- | --- |
 | `day-hosts-off` | Does moving VMs save energy over a day if empty hosts switch off? | `Drain` uses 1.9 to 3.9 % less energy than `None`, with 219 moves and 93 boots instead of 22 |
-| `day-planners` | Does a search find better moves than the simple rule? | Only when it starts from that rule, and then barely: over the same three days `RuleStartHO` saves 2.84 %, `Drain` 2.78 %, `RandomSearch` 2.48 %, `GA` 1.85 % and `HO` 1.56 % |
+| `day-planners` | Does a search find better moves than the simple rule? | Not clearly: over the same three days `RuleStartHO` saves 2.84 % and `Drain` 2.78 %, which is about equal. In total the others save less: `RandomSearch` 2.48 %, `GA` 1.85 % and `HO` 1.56 % |
 | `day-hosts-idle` | And if empty hosts stay on? | No difference: with equal hosts there is nothing to save, so `Drain` plans no move |
 | `slow-moves` | Can moving cost more than it saves? | Yes: with short VMs and a slow link, `Drain` uses 3.2 to 6.1 % more energy |
 
@@ -227,10 +227,10 @@ searches get the same number. They see only the VMs that run now, not later arri
 still be a bad plan for the day. More evaluations therefore do not always save more energy.
 
 `RuleStartHO` takes the plan of `Drain` as its first candidate, so in each round its plan is at least as good as that of
-`Drain` in the same state. Over a whole day that is not certain. We tried six invented settings with 4 to 40 servers and
-60 days each, and compared the days on which every VM ended the same way. `RuleStartHO` used 0.5 to 2.0 % less energy than `HO` in five
-settings, with no clear difference in the smallest one. Against `Drain` the mean difference was between 0.02 % more and 0.20 % less energy,
-which is hardly anything. So the simple rule is a good first choice, and a search should start from it.
+`Drain` in the same state. The few evaluations that `Drain` needs for that plan, at most one per server plus one, are not counted. Over a
+whole day the better plan per round is no promise. In [our study](docs/dynamic-planners.md) with six invented settings and 60 days each,
+`RuleStartHO` clearly beat `HO` in five settings and was about equal to `Drain` in all six. So the simple rule is a good first choice, and
+`HO` should start from it.
 
 The checker repeats the searches of small runs. In larger runs it repeats some rounds and checks for the others that every
 move was allowed and that the plan was better than moving nothing. The result line gives both counts. To repeat every
