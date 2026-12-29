@@ -1,5 +1,6 @@
 """Execution paths and integrity for source checkouts and immutable distributions."""
 from dataclasses import dataclass, field
+import errno
 import hashlib
 import json
 import os
@@ -7,12 +8,24 @@ from pathlib import Path
 import platform
 import re
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'puneet-chandna/Lattora'
 VERSION_PATTERN = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
+READ_ONLY = (errno.EROFS, errno.EACCES, errno.EPERM)
+
+
+def writable(path):
+    """Can a file or folder be made in this folder, or where it would be made? Other problems are left to the caller."""
+    path = Path(path).absolute()
+    while not path.exists() and path != path.parent: path = path.parent
+    try:
+        # A real attempt: a sandbox can forbid what the permissions allow.
+        with tempfile.TemporaryFile(dir=path): return True
+    except OSError as error: return error.errno not in READ_ONLY
 
 
 def version_tuple(value):

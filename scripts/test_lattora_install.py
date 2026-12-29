@@ -64,6 +64,71 @@ class InstallTests(unittest.TestCase):
                 install.uninstall(env=self.env)
         self.assertTrue((self.base/'current').exists())
 
+    def access(self, folder, file):
+        for path in (self.base.parent,self.base,self.base/'sessions',self.base/'versions'):
+            if path.exists(): path.chmod(folder)
+        for path in (self.base.parent/'.lattora-install.lock',*(self.base/'sessions').glob('*.lock')):
+            if path.exists(): path.chmod(file)
+
+    def read_only(self):
+        """The installation as a sandbox shows it: everything can be read and nothing can be written."""
+        self.addCleanup(self.writable_again); self.access(0o555,0o444)
+
+    def writable_again(self): self.access(0o755,0o644)
+
+    def test_install_creates_both_lock_files(self):
+        self.install('2.1.0')
+        self.assertTrue((self.base.parent/'.lattora-install.lock').is_file())
+        self.assertTrue((self.base/'sessions/2.1.0.lock').is_file())
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_read_only_session_starts_and_still_blocks_uninstall(self):
+        self.install('2.1.0'); self.read_only()
+        with install.session_lock(self.base/'versions/2.1.0',env=self.env):
+            self.writable_again()
+            with self.assertRaisesRegex(ValueError,'running'): install.uninstall(env=self.env)
+        self.assertTrue((self.base/'current').exists())
+        install.uninstall(env=self.env)
+        self.assertFalse((self.base/'current').exists())
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_read_only_session_waits_for_a_running_installation(self):
+        self.install('2.1.0')
+        with install.installation_lock(self.env):
+            self.read_only()
+            with patch.object(install.time,'monotonic',side_effect=[0,200]), self.assertRaisesRegex(ValueError,'busy'):
+                with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_missing_lock_is_accepted_only_if_nothing_can_be_changed(self):
+        self.install('2.1.0')
+        for missing in (self.base.parent/'.lattora-install.lock',self.base/'sessions/2.1.0.lock'):
+            with self.subTest(missing=missing.name):
+                missing.unlink(); self.read_only()
+                with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
+                (self.base/'versions').chmod(0o755)
+                with self.assertRaises(PermissionError):
+                    with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
+                self.writable_again(); missing.touch()
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_changing_a_read_only_installation_is_refused_clearly(self):
+        self.install('2.1.0'); self.install('2.1.1'); self.read_only()
+        for change in (lambda:install.update(env=self.env),lambda:install.rollback(env=self.env,health=lambda root:None),
+                       lambda:install.uninstall(env=self.env),lambda:self.install('2.1.2')):
+            with patch.object(install,'discover_release',side_effect=AssertionError('unexpected network')):
+                with self.assertRaisesRegex(ValueError,'cannot be changed from here.*read-only'): change()
+        self.assertEqual((self.base/'current').resolve().name,'2.1.1')
+        self.assertTrue((self.home/'.local/bin/lattora').exists())
+
+    def test_symlinked_locks_are_refused(self):
+        self.install('2.1.0')
+        for lock in (self.base.parent/'.lattora-install.lock',self.base/'sessions/2.1.0.lock'):
+            lock.unlink(); lock.symlink_to(self.home/'elsewhere')
+            with self.assertRaisesRegex(ValueError,'symlink'):
+                with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
+            lock.unlink(); lock.touch()
+
     def test_archive_rejects_traversal_and_escaping_symlinks(self):
         for name, link in (('../escape',None),('package/link','../../escape')):
             with self.subTest(name=name):

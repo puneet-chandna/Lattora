@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-from lattora_context import REPOSITORY, get_context, load_json, target_platform, verify_distribution, version_tuple
+from lattora_context import READ_ONLY, REPOSITORY, get_context, load_json, target_platform, verify_distribution, version_tuple, writable
 
 RELEASE_URL = 'https://github.com/'+REPOSITORY+'/releases/download/'
 API_URL = 'https://api.github.com/repos/'+REPOSITORY+'/releases'
@@ -53,13 +53,36 @@ def _check_layout(base):
             raise ValueError('Unrelated current installation path; preserved.')
 
 
+def _require_changeable(base):
+    if not writable(base):
+        raise ValueError('The installation cannot be changed from here, because this folder is read-only: '+str(base)
+                         +'. Run the command where it can be written, for example outside the sandbox.')
+
+
+def _open_lock(path, base, *, shared):
+    """The lock file. A shared lock also works on a read-only stream. None: no lock file, and no way to need one."""
+    if path.is_symlink(): raise ValueError('Lock must not be a symlink: '+str(path))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path.open('a+b')
+    except OSError as error:
+        if error.errno not in READ_ONLY: raise
+        if not shared:
+            _require_changeable(base); raise
+        if path.exists(): return path.open('rb')
+        if writable(base) or writable(base/'versions'): raise
+        return None
+
+
 @contextmanager
 def installation_lock(env=None, *, shared=False):
     base = install_root(env)
-    base.parent.mkdir(parents=True, exist_ok=True)
-    path = base.parent/'.lattora-install.lock'
-    if path.is_symlink(): raise ValueError('Installation lock must not be a symlink.')
-    with path.open('a+b') as stream:
+    stream = _open_lock(base.parent/'.lattora-install.lock', base, shared=shared)
+    if stream is None:
+        _check_layout(base)
+        yield base
+        return
+    with stream:
         deadline = time.monotonic()+120
         while True:
             try:
@@ -70,6 +93,7 @@ def installation_lock(env=None, *, shared=False):
                 time.sleep(.1)
         try:
             _check_layout(base)
+            if not shared: _require_changeable(base)
             yield base
         finally: fcntl.flock(stream, fcntl.LOCK_UN)
 
@@ -82,11 +106,8 @@ def session_lock(root, *, env=None):
         return
     with ExitStack() as stack:
         with installation_lock(env, shared=True):
-            directory = base/'sessions'; directory.mkdir(parents=True, exist_ok=True)
-            path = directory/(root.name+'.lock')
-            if path.is_symlink(): raise ValueError('Session lock must not be a symlink.')
-            stream = stack.enter_context(path.open('a+b'))
-            fcntl.flock(stream, fcntl.LOCK_SH)
+            stream = _open_lock(base/'sessions'/(root.name+'.lock'), base, shared=True)
+            if stream is not None: fcntl.flock(stack.enter_context(stream), fcntl.LOCK_SH)
         yield
 
 
@@ -193,6 +214,8 @@ def _install_locked(staged, base, env, health, modify_path):
             shutil.copytree(staged,payload,symlinks=True)
             verify_distribution(payload); health(payload)
             payload.rename(destination)
+    # A later session may run where this file can be read but not created.
+    _open_lock(base/'sessions'/(version+'.lock'),base,shared=False).close()
     # PATH preparation happens before activation so failure does not switch versions.
     if modify_path: configure_path(env)
     _activate(base,version,old if old != version else state.get('previous'),env)
@@ -271,6 +294,7 @@ def download(url, destination, asset):
 
 def update(version=None, *, check=False, env=None):
     env = dict(os.environ) if env is None else dict(env)
+    if not check: _require_changeable(install_root(env))
     manifest, asset = discover_release(version)
     with installation_lock(env) as base:
         if not (base/'current').exists(): raise ValueError('No managed installation; use the installer first.')
