@@ -24,6 +24,10 @@ on:
       source_ref:
         type: string
         required: true
+      release_tag:
+        description: Draft release that receives the archives
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -33,7 +37,40 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Skip a pull request whose only packaging change is the version number
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          build=true
+          if [ "$EVENT" = pull_request ]; then
+            # Keep this list equal to the paths above, without pom.xml.
+            other=$(git diff --name-only HEAD^1 HEAD -- .github/workflows/lattora-packages.yml packaging mvnw .mvn lattora.sh \
+              scripts/accept_lattora.py scripts/build_lattora.py scripts/cloudsim_build.py scripts/cloudsim_runtime.py \
+              scripts/lattora_context.py scripts/lattora_install.py scripts/requirements-tui.txt)
+            pom=$(git diff -U0 HEAD^1 HEAD -- pom.xml | grep -E '^[-+]' | grep -vE '^(---|\+\+\+) ' \
+              | grep -vE '^[-+]    <version>[0-9]+\.[0-9]+\.[0-9]+</version>$' || true)
+            printf 'Packaging files:\n%s\nOther pom.xml lines:\n%s\n' "$other" "$pom"
+            if [ -z "$other$pom" ]; then build=false; fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
   native:
+    needs: scope
+    if: needs.scope.outputs.build == 'true'
+    # Only the upload to the draft release uses the write permission.
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -104,22 +141,22 @@ jobs:
               assert response.status==200, 'Release API TLS check failed'
           print('PASS: bundled Python can securely fetch release metadata')
           PYTHON
-      # Pull requests build and accept every archive but do not store it: about
-      # 350 MB per push exhausts the account's artifact storage quota.
-      - name: Retain the archive and its native acceptance report
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: lattora-${{ matrix.target }}
-          path: |
-            target/distribution/*.tar.gz
-            target/distribution/${{ matrix.target }}.json
-            target/distribution/acceptance-${{ matrix.target }}.json
-          compression-level: 0
-          retention-days: 7
-          if-no-files-found: error
+      # Archives go straight to the draft release. Three of them as workflow artifacts
+      # (350 MB) would fill the account's artifact storage after a few releases.
+      - name: Add the accepted archive and its report to the draft release
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          gh release upload "$RELEASE_TAG" --clobber target/distribution/lattora-*"$TARGET".tar.gz \
+            "target/distribution/$TARGET.json" "target/distribution/acceptance-$TARGET.json"
       - name: Retain verification and acceptance logs
         if: failure() || (always() && github.event_name != 'pull_request')
+        # Logs help to find a problem; full storage must not stop a release that passed.
+        continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: lattora-logs-${{ matrix.target }}

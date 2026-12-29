@@ -20,7 +20,7 @@ import tempfile
 import time
 import zipfile
 
-from lattora_context import sha256, target_platform, load_json, verify_distribution
+from lattora_context import sha256, target_platform, load_json, verify_distribution, version_tuple
 
 
 def bash_config(home):
@@ -64,7 +64,8 @@ def management(root, workspace):
     import lattora_install as manager
     import lattora
     base = manager.install_root(); original = root.name
-    version = '2.1.1' if original != '2.1.1' else '2.1.2'
+    # The update must be newer than the version under test.
+    major, minor, patch_number = version_tuple(original); version = f'{major}.{minor}.{patch_number+1}'
     fixture = workspace/'diagnostic update fixture'
     fixture_bundle(root,fixture,version)
     archive = workspace/'fixture.tar.gz'

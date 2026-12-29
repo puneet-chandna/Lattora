@@ -83,12 +83,12 @@ class PackagingTests(unittest.TestCase):
         from lattora_context import sha256
         import json
         with tempfile.TemporaryDirectory() as temporary:
-            output=Path(temporary)
+            output=Path(temporary); version=builder.ExecutionContext(builder.ROOT).version
             for target in builder.runtime_lock()['targets']:
-                archive=output/f'lattora-2.1.0-{target}.tar.gz'; archive.write_bytes(b'fixture')
+                archive=output/f'lattora-{version}-{target}.tar.gz'; archive.write_bytes(b'fixture')
                 asset={'name':archive.name,'sha256':sha256(archive),'size':7,'diagnostic':False}
                 (output/(target+'.json')).write_text(json.dumps(asset))
-                report={'status':'PASS','platform':target,'version':'2.1.0','archive':archive.name,
+                report={'status':'PASS','platform':target,'version':version,'archive':archive.name,
                         'sha256':asset['sha256'],'source_revision':'b'*40}
                 (output/('acceptance-'+target+'.json')).write_text(json.dumps(report))
             with patch.object(builder,'_git_revision',return_value='a'*40):
