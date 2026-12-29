@@ -21,12 +21,12 @@ Engine and checker must accept and reject the same documents. Messages need not 
 | `unused_hosts` | yes | `off` or `idle` |
 | `arrival_rule` | yes | `FirstFit`, `BestFit` or `Greedy` |
 | `max_wait_ms` | yes | 0..2678400000 |
-| `replanners` | yes | non-empty list without duplicates from `None`, `Drain`, `HO`, `GA`, `RandomSearch`; must contain `None`; recorded in that order |
+| `replanners` | yes | non-empty list without duplicates from `None`, `Drain`, `HO`, `GA`, `RandomSearch`, `RuleStartHO`; must contain `None`; recorded in that order |
 | `replan_every_ms` | iff `replanners` has more than `None` | 1000..86400000, and at most 10000 rounds: `(horizon_ms - 1) / replan_every_ms`, rounded down |
 | `max_moves_per_round` | iff the same | 1..1000 |
 | `move_price_j_per_gib` | iff the same | 0..1000000000 |
 | `migration_slowdown_percent` | optional, only with the same; default 10 | 0..90 |
-| `optimizer` | iff `replanners` has `HO`, `GA` or `RandomSearch` | `{"population": N, "iterations": T}`, below |
+| `optimizer` | iff `replanners` has `HO`, `GA`, `RandomSearch` or `RuleStartHO` | `{"population": N, "iterations": T}`, below |
 | `hosts` | yes | 1..16 classes, at most 1000 hosts in total, IDs in file order from 0 |
 | `trace` or `generate` | exactly one | below |
 
@@ -155,7 +155,7 @@ The plan starts empty; score it (one evaluation). Sort the hosts once, at the st
 
 Moves are planned in the order they were chosen.
 
-### `HO`, `GA` and `RandomSearch`
+### `HO`, `GA`, `RandomSearch` and `RuleStartHO`
 
 **Dimensions.** One gene per VM that runs on an `ON` host and is not moving, in VM ID order. The hosts to choose from are all
 `K` hosts that are `ON`, in ID order. If there is no such VM or `K` is below 2, no search runs and only "move nothing" is scored.
@@ -179,10 +179,25 @@ these differences:
 **Result.** The best candidate of the search, as static runs choose it, gives the plan if its exact score is strictly lower than
 that of "move nothing". Its moves are planned in VM ID order. The round has `1 + N + 3 * N * T` evaluations.
 
+**`RuleStartHO`** is `HO` with two changes, as in [static runs](../SCENARIOS.md#rulestartho), but with `Drain` as its only rule:
+
+- **Start.** Work out the plan of `Drain` for this round, by its own rules and from the same state. If it has moves, it is the first
+  member of the start population, in place of a random one, and draws no numbers. Its gene is `0.25` for a VM that stays, and
+  `0.5 + (p + 0.5) / (2 * K)` for a VM that moves to the host at position `p` of the `K` hosts, counted from 0. These genes give back exactly
+  the moves of `Drain`: planned moves free nothing, so the moves also fit in VM ID order. If `Drain` plans no move, the first
+  member is random as in `HO`. The first member costs one evaluation like any other. The plans that `Drain` scored on its way
+  are not counted in `evaluations`.
+- **No repeats.** The choice of a gene is "stay", or the position from steps 1 and 2 above, before step 3 looks at whether the move is possible.
+  A later candidate with the same choice for every VM as a current member gets one VM's gene redrawn, up to three times,
+  with the same draws as in static runs.
+
+So its plan is never worse than that of `Drain` in the same round, when both scores are taken as the nearest 64-bit floating-point numbers.
+This says nothing about the whole run, because the two planners soon see different states.
+
 **Repeating a search.** `HO` uses `pow`, `sin`, `cos` and `exp`, whose last bit Java leaves open, so the checker cannot always
 repeat a round with certainty. Repeating very large searches would also take too long. For such rounds it takes the recorded plan
 and checks that every move is allowed by the rules above, that the plan has the recorded score, and that this is strictly lower than
-"move nothing". It reports how many rounds it repeated and how many it only checked.
+"move nothing". For `RuleStartHO` it also checks that the score is not worse than that of `Drain`, as said above. It reports how many rounds it repeated and how many it only checked.
 
 ## 7. Results
 

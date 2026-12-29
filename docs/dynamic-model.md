@@ -133,7 +133,7 @@ before moves do. Finish times round up to the next millisecond.
 | Role | When | Choices | May decide |
 | --- | --- | --- | --- |
 | Arrival rule | Step 5 | `FirstFit`, `BestFit`, `Greedy` | The host for one new VM. Hosts that are off are allowed |
-| Re-planner | Every `replan_every_ms` | `None`, `Drain`, `HO`, `GA`, `RandomSearch` | Which running VMs move, and to which host that is already on |
+| Re-planner | Every `replan_every_ms` | `None`, `Drain`, `HO`, `GA`, `RandomSearch`, `RuleStartHO` | Which running VMs move, and to which host that is already on |
 
 HO and GA only re-plan. For one arriving VM there are only H choices, which a simple rule
 can check completely, so a population search adds nothing. All compared re-planners share
@@ -159,6 +159,8 @@ energy. "Move nothing" is always scored first, and a plan must be strictly bette
   host receives none.
 - **`HO`, `GA`, `RandomSearch`** use one number from 0 to 1 per running VM. Below 0.5 means
   stay; the rest maps to a host. A move that does not fit becomes "stay".
+- **`RuleStartHO`** is `HO` that starts from the plan of `Drain` and does not try the same request twice. In each round its
+  plan is at least as good as that of `Drain`. Added on 30 December 2026 with the owner's agreement.
 
 Every planned move must fit while all current reservations are still held, so two full hosts
 cannot swap VMs. VMs already moving stay fixed. `max_moves_per_round` limits every planner.
