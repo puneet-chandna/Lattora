@@ -16,7 +16,7 @@ import placement_comparison
 import scenario_inventory
 
 COMMANDS = 'run validate compare inventory doctor update rollback uninstall completion'
-PROFILES = 'smoke explore research stress scenario'
+PROFILES = 'smoke explore research stress scenario dynamic'
 
 
 def completion(shell):
@@ -53,7 +53,7 @@ def _main(arguments):
     if arguments and arguments[0] in ('--help','-h'):
         print(__doc__+'\n\nUsage: lattora [COMMAND]\n\n'+
               '  lattora                       Open the terminal workbench\n'+
-              '  lattora run --profile PROFILE  smoke | explore | research | stress | scenario\n'+
+              '  lattora run --profile PROFILE  smoke | explore | research | stress | scenario | dynamic\n'+
               '  lattora validate DIRECTORY    Independently validate retained evidence (--replay for large scenarios)\n'+
               '  lattora compare DIRECTORY     Compare a scenario run with proven optimums\n'+
               '  lattora inventory             Turn your own VM and host CSV files into a scenario\n'+
@@ -64,7 +64,7 @@ def _main(arguments):
               '  lattora completion SHELL      bash | zsh | fish\n'+
               '  lattora --version             Print version\n\n'+
               'Use lattora run --help for experiment options. Updates are manual.\n'+
-              'Engine: CloudSim Plus 8.5.7. Static experiments; no real datacenter saving is claimed.')
+              'Engine: CloudSim Plus 8.5.7. Simulated experiments; no real datacenter saving is claimed.')
         return 0
     if arguments and arguments[0] == 'completion':
         parser = argparse.ArgumentParser(prog='lattora completion',allow_abbrev=False)
@@ -104,7 +104,7 @@ def _main(arguments):
             return cloudsim.main(['--check','--plain',*arguments[1:]])
         if arguments and arguments[0] == 'run':
             if not any(arg == '--profile' or arg.startswith('--profile=') for arg in arguments[1:]) and '--help' not in arguments[1:]:
-                raise ValueError('Select --profile smoke|explore|research|stress|scenario; use lattora run --help.')
+                raise ValueError('Select --profile smoke|explore|research|stress|scenario|dynamic; use lattora run --help.')
             return cloudsim.main(arguments[1:])
         if arguments and arguments[0] == 'compare':
             return placement_comparison.main(arguments[1:],default_output=ctx.results if ctx.bundled else None)

@@ -222,6 +222,24 @@ def accept(archive, report):
                 if profile=='stress': require(metadata['production']['sampled_peak_rss_bytes']>0,'No native RSS samples')
                 run([command,'validate',outputs[0],'--plain'],env,cwd,logs/(profile+'-independent.log'))
                 evidence['checks'].append(profile+' offline execution and independent validation')
+            # A small dynamic run on a supplied trace; its path is relative to the configuration, not to the caller.
+            workload=cwd/'dynamic workload'; workload.mkdir()
+            (workload/'vms.csv').write_text('vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib\n'
+                '0,0,40000,3,1000,1024,100,1000\n1,0,200000,1,1000,2048,100,1000\n2,0,200000,2,1000,4096,100,1000\n')
+            (workload/'dynamic.json').write_text(json.dumps({
+                'config_version':1,'name':'acceptance','master_seed':1,'replications':1,'horizon_ms':220000,'unused_hosts':'off',
+                'arrival_rule':'FirstFit','max_wait_ms':60000,'replanners':['None','Drain'],'replan_every_ms':60000,
+                'max_moves_per_round':10,'move_price_j_per_gib':0,'trace':{'file':'vms.csv'},
+                'hosts':[{'count':2,'pes':4,'mips_per_pe':1000,'ram_mib':8192,'bw_mbps':1000,'storage_mib':10000,'idle_w':100,
+                          'max_w':200,'migration_mib_per_s':128,'boot_ms':0,'boot_w':0}]}))
+            run([command,'run','--profile','dynamic','--config','dynamic workload/dynamic.json','--plain'],env,cwd,logs/'dynamic.log')
+            outputs=list(library.glob('dynamic-*')); require(len(outputs)==1,'Missing retained dynamic')
+            metadata=load_json(outputs[0]/'runner.json')
+            require(metadata['status']=='complete' and metadata['validation']=='PASS','Dynamic run did not validate')
+            # The energies are worked out by hand in docs/dynamic-model.md, case 3.
+            require([row['energy_mj'] for row in metadata['results']['totals']]==[58000000,45840000],'Wrong dynamic energy')
+            run([command,'validate',outputs[0],'--plain'],env,cwd,logs/'dynamic-independent.log')
+            evidence['checks'].append('dynamic offline execution on a supplied trace and independent validation')
             # Execute the same helper with bundled Python, importing installed modules.
             prefix=[python,'-B','-c','import runpy,sys; sys.path.insert(0,sys.argv[1]); sys.argv=sys.argv[2:]; runpy.run_path(sys.argv[0],run_name="__main__")',root/'scripts',Path(__file__).resolve()]
             run([*prefix,'--child','ui','--root',root],env,cwd,logs/'tui.log',timeout=300)

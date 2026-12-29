@@ -1,7 +1,7 @@
 """Revalidate retained runs without changing their scientific evidence.
 
 Campaign validation checks every required block and the retained JAR identity.
-This is not authentication of the producer. Only scenario runs can have their searches replayed.
+This is not authentication of the producer. Only scenario runs take --replay; dynamic runs are always repeated in full.
 """
 import io
 import math
@@ -14,9 +14,12 @@ import sys
 import research_runner as shared
 import stress_runner as stress
 import scenario_runner as scenario
+import dynamic_runner as dynamic
+import dynamic_validator
 from stress_validator import load, require
 
 ROOT = Path(__file__).resolve().parents[1]
+PROFILES = (*shared.FROZEN_PROFILES,'stress','scenario','dynamic')
 
 
 def campaign_selection_error(metadata):
@@ -28,7 +31,7 @@ def campaign_selection_error(metadata):
         return 'This is a validation report. Select the original experiment directory it checked.'
     if action and action!='profile':
         return f'This is a {shared.sanitize(action)} action; select a completed experiment.'
-    if metadata.get('profile') not in (*shared.FROZEN_PROFILES,'stress','scenario'):
+    if metadata.get('profile') not in PROFILES:
         return 'This directory has no supported experiment profile.'
     if metadata.get('status')!='complete' or type(metadata.get('exit_code')) is not int or metadata['exit_code']!=0 or metadata.get('validation')!='PASS':
         return 'The experiment is incomplete or unsuccessful. Select a completed experiment; partial evidence is available in Details.'
@@ -62,6 +65,11 @@ def _kind(run):
                 and data.get('experiment_kind')=='static_scenario' and data.get('profile')=='scenario'
                 and not {'schema_version','stress_schema_version'} & data.keys(), 'Unsupported scenario schema')
         kind = 'scenario'
+    elif 'dynamic_schema_version' in data:
+        require(type(data['dynamic_schema_version']) is int and data['dynamic_schema_version']==dynamic_validator.SCHEMA_VERSION
+                and data.get('experiment_kind')=='dynamic' and data.get('protocol')==dynamic_validator.PROTOCOL
+                and not {'schema_version','stress_schema_version'} & data.keys(), 'Unsupported dynamic schema')
+        kind = 'dynamic'
     elif 'schema_version' in data:
         require(not {'stress_schema_version','scenario_schema_version','experiment_kind','experiment_phase'} & data.keys(), 'Mixed experiment schemas')
         require(type(data['schema_version']) is int and data['schema_version']==2, 'Unsupported research schema')
@@ -111,6 +119,15 @@ def _scenario_config(metadata,request):
     return resolved
 
 
+def _dynamic_config(metadata,request):
+    """Re-resolve the recorded dynamic request and compare it with the campaign's record."""
+    try: resolved=dynamic.model.read_config(request)
+    except scenario.ConfigError as error:
+        raise ValueError(f'Invalid recorded dynamic configuration: {error}') from error
+    require(dynamic_validator.same(resolved,metadata.get('resolved_config')), 'Recorded resolved configuration differs from the Python resolution')
+    return resolved
+
+
 def _inspect(directory):
     directory=Path(directory)
     require(directory.is_dir() and not directory.is_symlink(), 'Select a run or campaign directory, not a file or symlink')
@@ -126,7 +143,7 @@ def _inspect(directory):
     require(metadata.get('status')=='complete' and type(metadata.get('exit_code')) is int
             and metadata['exit_code']==0 and metadata.get('validation')=='PASS', 'Campaign is incomplete or unsuccessful')
     profile=metadata.get('profile')
-    require(profile in (*shared.FROZEN_PROFILES,'stress','scenario'), 'Unsupported campaign profile')
+    require(profile in PROFILES, 'Unsupported campaign profile')
     digest=metadata.get('artifact_sha256')
     require(isinstance(digest,str) and re.fullmatch('[0-9a-f]{64}',digest), 'Missing retained JAR hash')
     jar=_inside(root,profile+'.jar')
@@ -138,22 +155,23 @@ def _inspect(directory):
         require(_inside(root,metadata.get('run_directory'))==run, 'Campaign run path mismatch')
         require(_kind(run)=='statistics', 'Wrong frozen experiment schema')
         targets.append((run,'statistics'))
-    elif profile == 'scenario':
+    elif profile in ('scenario','dynamic'):
         record=metadata.get('production')
-        require(isinstance(record,dict) and record.get('phase')=='scenario' and record.get('validation')=='PASS',
-                'Incomplete scenario campaign block')
-        require(metadata.get('calibration') is None, 'Scenario campaigns do not run calibration blocks')
+        require(isinstance(record,dict) and record.get('phase')==profile and record.get('validation')=='PASS',
+                f'Incomplete {profile} campaign block')
+        require(metadata.get('calibration') is None, f'{profile.capitalize()} campaigns do not run calibration blocks')
         block=_inside(root,'production')
         require(_inside(root,record.get('directory'))==block, 'Campaign block path mismatch')
         parent=_inside(root,block/'artifacts')
         artifacts=[path for path in parent.iterdir()]
         require(len(artifacts)==1 and artifacts[0].is_dir() and not artifacts[0].is_symlink(),
-                'Expected exactly one new scenario artifact')
-        resolved=_scenario_config(metadata,artifacts[0]/'config'/'requested.json')
-        run=scenario.completed_run(parent,digest,resolved)
+                f'Expected exactly one new {profile} artifact')
+        request=artifacts[0]/'config'/'requested.json'
+        if profile=='scenario': run=scenario.completed_run(parent,digest,_scenario_config(metadata,request))
+        else: run=dynamic.completed_run(parent,digest,_dynamic_config(metadata,request),metadata.get('config_sha256'),metadata.get('trace_sha256'))
         require(_inside(root,record.get('run_directory'))==run, 'Campaign run path mismatch')
-        require(_kind(run)=='scenario', 'Wrong scenario experiment schema')
-        targets.append((run,'scenario'))
+        require(_kind(run)==profile, f'Wrong {profile} experiment schema')
+        targets.append((run,profile))
         require(_inside(root,metadata.get('run_directory'))==targets[-1][0], 'Production run path mismatch')
     else:
         config=_stress_config(metadata.get('effective_config'))
@@ -196,6 +214,7 @@ def validate_existing(directory: Path, control: shared.ProcessControl, log_root:
         require(code==0, f'Independent validation failed with exit {code}; see {log}')
         if jar: require(shared.sha256(jar)==digest, 'Retained JAR changed during validation')
         if kind=='scenario': limitations=scenario.replay_status(log)
+        if kind=='dynamic': limitations=scenario.replay_status(log,dynamic_validator.VALID_PREFIX)
     # Recheck completeness and binding after validators, without rewriting input.
     require(_inspect(directory)==(targets,jar,digest), 'Evidence changed during validation')
     return {'scope':'campaign' if jar else 'individual_run','validation':'PASS',

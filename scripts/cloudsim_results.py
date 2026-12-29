@@ -9,7 +9,9 @@ from pathlib import Path
 import re
 import statistics
 
-PROFILES=('smoke','explore','research','stress','scenario')
+import dynamic_runner
+
+PROFILES=('smoke','explore','research','stress','scenario','dynamic')
 # Configured scenarios separate predicted from observed columns; the display uses the shared names.
 SCENARIO_CASE_FIELDS={'observed_energy_j':'energy_j','observed_sla_rate':'sla_rate',
                       'observed_failed_cloudlets':'failed_cloudlets','observed_censored_cloudlets':'censored_cloudlets'}
@@ -62,6 +64,40 @@ def _elapsed(metadata):
     except (KeyError,TypeError,ValueError): return None
 
 
+def _runtime(result,metadata,production,execution):
+    """Elapsed time and memory of any campaign, as recorded."""
+    timing=_elapsed(metadata)
+    if timing:
+        if production.get('wall_seconds') is not None: timing+=f' · {_number(production["wall_seconds"]):.2f}s simulation'
+        if production.get('validation_wall_seconds') is not None: timing+=f' · {_number(production["validation_wall_seconds"]):.2f}s validation'
+        result['overview'].append(('Elapsed',timing))
+    if execution.get('workers') is not None:
+        runtime=f'{_integer(execution["workers"])} workers / {_integer(execution["shared_heap_mib"]):,} MiB shared heap'
+        if production.get('sampled_peak_rss_bytes') is not None: runtime+=f' · {_number(production["sampled_peak_rss_bytes"])/1024**2:,.0f} MiB sampled peak RSS'
+        result['overview'].append(('Runtime',runtime))
+
+
+def _dynamic(result,metadata,root,run,manifest):
+    """Totals of a dynamic run. The comparison with None needs every VM row, so it is shown as recorded by the run."""
+    validator=dynamic_runner.validator
+    _require(manifest['dynamic_schema_version']==validator.SCHEMA_VERSION and manifest['protocol']==validator.PROTOCOL,'Unsupported result schema')
+    config,recorded=manifest['resolved_config'],metadata['results']
+    cases=_csv(root,run,manifest,'raw/cases.csv')
+    _require(len(cases)==_integer(manifest['expected_cases'])==_integer(manifest['completed_cases']),'Result case counts disagree')
+    totals=dynamic_runner.totals(cases)
+    _require(totals==recorded['totals'],'Result totals disagree with the raw cases')
+    vms=sum(totals[0][name] for name in ('finished','rejected','unfinished'))//totals[0]['cases']
+    result['overview']+=[('Experiment',f'{vms:,} VMs / {sum(host["count"] for host in config["hosts"]):,} hosts · R{config["replications"]} · '
+                          f'{config["horizon_ms"]/3600000:g} h · unused hosts {config["unused_hosts"]} · {",".join(config["replanners"])}'),
+                         ('Master seed',str(config['master_seed'])),('Completed',f'{len(cases):,}/{len(cases):,} cases')]
+    _runtime(result,metadata,metadata['production'],metadata['execution'])
+    result['checks'].append({'label':'Result summary','status':'PASS','detail':'Stored hashes and totals agree with completed raw cases.'})
+    result['notes']=[f'{row["replanner"]}: {row["finished"]:,} finished, {row["rejected"]:,} rejected, {row["unfinished"]:,} unfinished · '
+                     f'{row["moves_done"]:,} moves · {row["boots"]:,} boots' for row in totals]+[str(line) for line in recorded['comparisons']]+result['notes']
+    result['algorithms']=[{'algorithm':row['replanner'],'scenario':config['name'],'cases':row['cases'],'energy_j':row['energy_mj']/1000/row['cases'],
+                           'sla':None,'sla_text':dynamic_runner.sla_range(row).removesuffix(' %'),'runtime_ms':None} for row in totals]
+
+
 def _unique(pairs):
     result={}
     for key,value in pairs:
@@ -95,10 +131,11 @@ def build_result_summary(metadata):
                                 'detail':'Release CI verification recorded; local build/tests '+str(tests)+'.'})
     else:
         result['checks'].append({'label':'Build verification','status':str(tests),'detail':build_detail})
-    if profile in ('stress','scenario'):
+    if profile in ('stress','scenario','dynamic'):
+        kind='dynamic' if profile=='dynamic' else 'static'
         result['checks'].append({'label':'Hypothesis tests','status':'NOT_APPLICABLE',
-                                 'detail':'This static campaign is descriptive; BCa, wild-bootstrap and Holm run in frozen Research.'})
-        result['notes'].append('Descriptive results for this static workload; no statistical superiority claim.')
+                                 'detail':f'This {kind} campaign is descriptive; BCa, wild-bootstrap and Holm run in frozen Research.'})
+        result['notes'].append(f'Descriptive results for this {kind} workload; no statistical superiority claim.')
     elif profile in ('smoke','explore'):
         result['checks'].append({'label':'Hypothesis tests','status':'NOT_APPLICABLE',
                                  'detail':'Frozen protocol check; inferential tests belong to Research.'})
@@ -112,14 +149,18 @@ def build_result_summary(metadata):
         root=root.resolve();run=Path(metadata['run_directory'])
         manifest=json.loads(_read(root,run/'run.json',8*1024**2),object_pairs_hook=_unique,
                             parse_constant=lambda value:_require(False,'Nonfinite result manifest'))
-        _require(manifest['state']=='COMPLETE' and manifest.get('error') is None and manifest['profile']==profile,
+        _require(manifest['state']=='COMPLETE' and manifest.get('error') is None and manifest['experiment_kind' if profile=='dynamic' else 'profile']==profile,
                  'Result manifest is incomplete or has a different profile')
         _require(isinstance(metadata.get('artifact_sha256'),str) and re.fullmatch('[a-f0-9]{64}',metadata['artifact_sha256'])
                  and manifest.get('artifact_sha256')==metadata['artifact_sha256'] and isinstance(manifest['files'],dict),
                  'Result artifact does not match its campaign')
         stress=profile=='stress'
         scenario=profile=='scenario'
-        if scenario and production.get('replay'): result['checks'][0]['detail']+=' '+str(production['replay'])+'.'
+        if profile in ('scenario','dynamic') and production.get('replay'): result['checks'][0]['detail']+=' '+str(production['replay'])+'.'
+        if profile=='dynamic':
+            _dynamic(result,metadata,root,run,manifest)
+            if metadata.get('diagnostic'): result['notes'].append('Diagnostic provenance: this is not clean-source research evidence.')
+            return result
         if scenario:
             _require(manifest.get('scenario_schema_version')==3 and manifest.get('experiment_kind')=='static_scenario'
                      and manifest.get('protocol')=='static_scenario_v3'
@@ -211,15 +252,7 @@ def build_result_summary(metadata):
         if all('failed_cloudlets' in r and 'censored_cloudlets' in r for r in placed):
             failures=sum(_integer(r['failed_cloudlets'])+_integer(r['censored_cloudlets']) for r in placed)
             result['overview'].append(('Cloudlets',f'{failures:,} failed or censored'))
-        timing=_elapsed(metadata)
-        if timing:
-            if production.get('wall_seconds') is not None: timing+=f' · {_number(production["wall_seconds"]):.2f}s simulation'
-            if production.get('validation_wall_seconds') is not None: timing+=f' · {_number(production["validation_wall_seconds"]):.2f}s validation'
-            result['overview'].append(('Elapsed',timing))
-        if execution.get('workers') is not None:
-            runtime=f'{_integer(execution["workers"])} workers / {_integer(execution["shared_heap_mib"]):,} MiB shared heap'
-            if production.get('sampled_peak_rss_bytes') is not None: runtime+=f' · {_number(production["sampled_peak_rss_bytes"])/1024**2:,.0f} MiB sampled peak RSS'
-            result['overview'].append(('Runtime',runtime))
+        _runtime(result,metadata,production,execution)
         result['checks'].append({'label':'Result summary','status':'PASS','detail':'Stored hashes and means agree with completed raw cases.'})
         if profile in ('stress','scenario','explore','research'):
             result['checks'].append({'label':'Descriptive analysis','status':'PASS','detail':'Observed means'+(' and sample standard deviations' if not (stress or scenario) else '')+' retained and checked.'})
@@ -254,7 +287,7 @@ def build_result_summary(metadata):
             result['notes'].append('Case time includes scalar trace writing; parallel cases overlap.')
         if metadata.get('diagnostic'): result['notes'].append('Diagnostic provenance: this is not clean-source research evidence.')
         result['algorithms']=algorithms
-    except (OSError,ValueError,KeyError,TypeError,OverflowError,csv.Error) as error:
+    except (OSError,ValueError,KeyError,TypeError,IndexError,OverflowError,csv.Error) as error:
         result['overview']=[];result['algorithms']=[]
         result['checks']=[c for c in result['checks'] if c['label'] in ('Independent validation','Build verification','Release verification')
                           or c['label']=='Hypothesis tests' and c['status']=='NOT_APPLICABLE']
