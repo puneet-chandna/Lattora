@@ -343,4 +343,15 @@ class ScenarioConfigTest {
         assertDoesNotThrow(()->Files.writeString(truncated,"{\"config_version\": 1"));
         assertTrue(assertThrows(IllegalArgumentException.class,()->ScenarioConfig.load(truncated)).getMessage().startsWith("invalid JSON: "));
     }
+
+    @Test void extremeExponentsAreDecidedHereAndNotByBigDecimal() {
+        for(String zero:List.of("0e2147483648","0e2147483649","-0.0E-2147483648","0e"+"9".repeat(1021)))
+            assertEquals(0,StrictJson.number(StrictJson.parse(("{\"a\":"+zero+"}").getBytes(StandardCharsets.UTF_8)).get("a")).signum(),zero);
+        for(String huge:List.of("1e1000000000","-2.5E-2147483648","1e"+"9".repeat(1021)))
+            rejectsText("invalid JSON: number out of range","{\"a\":"+huge+"}");
+        rejectsText("unknown field: a","{\"a\":1e999999999}");
+        // The Python checker relies on where Gson stops reading a number.
+        rejectsText("unknown field: a","{\"a\":"+"9".repeat(1023)+"}");
+        rejectsText("invalid JSON: ","{\"a\":"+"9".repeat(1024)+"}");
+    }
 }

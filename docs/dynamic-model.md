@@ -159,7 +159,8 @@ energy. "Move nothing" is always scored first, and a plan must be strictly bette
   host receives none.
 - **`HO`, `GA`, `RandomSearch`** use one number from 0 to 1 per running VM. Below 0.5 means
   stay; the rest maps to a host. A move that does not fit becomes "stay".
-- **`RuleStartHO`** is `HO` that starts from the plan of `Drain` and does not try the same request twice. In each round its
+- **`RuleStartHO`** is `HO` that starts from the plan of `Drain`. When a proposal asks for the same as
+  a current member, it changes the choice of one VM at random, up to three times. In each round its
   plan is at least as good as that of `Drain`. Added on 30 December 2026 with the owner's agreement.
 
 Every planned move must fit while all current reservations are still held, so two full hosts

@@ -59,7 +59,8 @@ def check_traces(resolved, folder):
     if 'trace' in resolved:
         path = Path(folder)/resolved['trace']['file']
         try:
-            data = path.read_bytes()
+            with path.open('rb') as file:
+                data = file.read(model.MAX_TRACE_BYTES + 1)      # Like the engine: more cannot be a valid trace.
         except OSError as error:
             raise scenario.UnreadableConfig(f'trace file is missing or unreadable: {path}') from error
         return len(model.parse_trace(data, resolved)), hashlib.sha256(data).hexdigest()
