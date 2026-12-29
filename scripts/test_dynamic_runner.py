@@ -230,6 +230,8 @@ class DynamicRunnerTest(unittest.TestCase):
         # Replication 1 must not count in the total: 200 kJ without moves, 191 kJ with them.
         self.assertEqual(runner.summary(cases, finished), ['Drain against None, the 2 of 3 replications with the same outcome '
                                                            'for every VM: 9.00 kJ (4.50 %) less energy, 5.00 % less work done.'])
+        self.assertEqual([runner.work_note(*work) for work in ((5267, 3651), (3651, 5267), (7, 7), (1, 0), (10 ** 6 - 1, 10 ** 6))],
+                         [', 44.26 % more work done', ', 30.68 % less work done', '', ', more work done', ', under 0.01 % less work done'])
         self.assertEqual(runner.summary(cases[:2], finished), [])
         self.assertEqual(runner.summary(cases[:4], {**finished, ('0', 'Drain'): 'z'}),
                          ['Drain against None, no saving: the work differs in every replication.'])
