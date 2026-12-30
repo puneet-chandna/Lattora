@@ -19,7 +19,7 @@ Python 3.14.8 so the commands below use that interpreter:
 ./lattora.sh --test --plain
 .cloudsim/venv/bin/python -B scripts/build_lattora.py --target linux-x86_64
 .cloudsim/venv/bin/python -B scripts/accept_lattora.py \
-  --archive target/distribution/lattora-2.11.1-linux-x86_64.tar.gz \
+  --archive target/distribution/lattora-2.11.2-linux-x86_64.tar.gz \
   --report target/distribution/acceptance-linux-x86_64.json
 ```
 
@@ -84,7 +84,7 @@ Once the stable release is published, choose a pinned version or leave shell
 configuration untouched by passing options after `bash -s --`:
 
 ```sh
-curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --version 2.11.1
+curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --version 2.11.2
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --no-modify-path
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --no-agent-skill
 ```
@@ -138,12 +138,22 @@ The installer stages and health-checks a version, then writes an immutable
 activation record containing the version and rollback history. Replacing the
 `current` symlink commits both together, so an abruptly killed operation cannot
 activate a version without its rollback history. Management operations share a
-filesystem lock. Updates retain every installed version; an update moves the
-unpacked files into place and checks them again there. A killed update or
-installation can leave a download folder (`.download-*`) or a staging folder
-(`versions/.staging-*`). The next `lattora update` removes these folders and
-nothing else, also when there is no new version; `lattora update --check` does
-not. App sessions hold a shared session lock so uninstall cannot remove a running
+filesystem lock. An update moves the unpacked files into place and checks them again
+there. A killed update or installation can leave a download folder (`.download-*`) or
+a staging folder (`versions/.staging-*`). The next `lattora update` removes these
+folders, also when there is no new version; `lattora update --check` does not.
+
+After an update or an installation Lattora keeps the active version and the one that
+`lattora rollback` goes back to. It removes older versions, about 390 MB each, and
+says how much space is free again. A version that is still in use, by an open window
+or a working run in the background, stays until a later update. An update that fails
+removes nothing. Results, settings and logs are never touched. Lattora removes only a
+version that was active here and still has exactly the files that it installed (of the
+few files over 1 MB only the size counts). If you added or changed a file there, the
+folder stays and Lattora names it. If the version for
+`lattora rollback` is missing or not as it was installed, nothing is removed.
+
+App sessions hold a shared session lock so uninstall cannot remove a running
 release. Rollback verifies the previously active version
 before activation. Integrity failures reject experiments before Java execution.
 Release verification records never claim local tests ran in an installed

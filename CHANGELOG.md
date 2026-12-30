@@ -3,6 +3,10 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.11.2 (2026-12-31)
+
+- After an update Lattora removes old versions of itself and says how much space is free again. Each one needed about 390 MB, and until now all of them stayed. The active version and the one that `lattora rollback` goes back to are kept, and so is every version that is still in use. Results, settings and logs are never touched. When you update from an older version, the next `lattora update` does this for the first time.
+
 ## 2.11.1 (2026-12-31)
 
 - Lattora now runs in WSL without systemd. It stopped there with "Cannot verify Linux/cgroup memory", because nothing limits the memory and so one file does not exist.
