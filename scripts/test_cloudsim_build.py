@@ -3,6 +3,7 @@ import hashlib
 import fcntl
 import importlib
 import importlib.metadata
+import io
 import json
 import os
 from pathlib import Path
@@ -406,6 +407,13 @@ class VerifiedBuildTests(unittest.TestCase):
                 self.assertEqual(self.metadata['tests'], 'FAILED')
                 self.assertFalse((self.root/'.cloudsim/verified-build.json').exists())
                 self.next_attempt()
+
+    def test_a_failure_on_a_build_server_shows_the_end_of_its_log(self):
+        self.control.failure = {'python': 1}
+        for ci in ('', 'true'):
+            self.control.env['CI'] = ci
+            with patch('sys.stdout', io.StringIO()) as shown, self.assertRaises(build.BuildFailure): self.verify(force=True)
+            self.assertEqual('Controlled successful verification\n' if ci else '', shown.getvalue())
 
     def test_input_mutation_during_verification_fails_instead_of_recording_stale_pass(self):
         self.control.on_run = lambda _: (self.root/'src/main/App.java').write_text('class Changed {}')

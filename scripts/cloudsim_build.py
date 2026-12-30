@@ -320,6 +320,8 @@ def ensure_verified_build(root, control, metadata, outer, *, force=False, python
             for command, name in commands:
                 code = control.run(command, outer/name, 'build', cwd=root)
                 if code:
+                    if previous_env.get('CI'):      # Nobody can read the file there afterwards.
+                        print(*(outer/name).read_text(errors='replace').splitlines()[-80:],sep='\n',flush=True)
                     raise BuildFailure(f'Build/check failed with exit {code}; see {outer/name}', code)
                 if name == 'build.log':
                     metadata['java_verification'] = _java_reports(root)
