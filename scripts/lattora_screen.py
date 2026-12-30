@@ -304,12 +304,11 @@ class Terminal(Steps):
     def ctrl_z(self, *_):
         """The program stops between two pictures, so that the shell does not write into half of one."""
         self.asked = True
-        if self.stopping or self.stop.is_set(): return          # At the end this thread draws, and stops in its next pause.
-        self.stopping = True
-        try:
-            with self.drawing:
-                while self.asked: self.suspend()
-        finally: self.stopping = False
+        while self.asked and not self.stopping and not self.stop.is_set():          # At the end this thread draws, and stops in its next pause.
+            self.stopping = True
+            try:
+                with self.drawing: self.suspend()
+            finally: self.stopping = False
 
     def suspend(self):
         signal.signal(signal.SIGTSTP,signal.SIG_DFL); self.asked = False
