@@ -90,11 +90,13 @@ class InventoryTests(unittest.TestCase):
             with self.subTest(message), self.assertRaises(ValueError) as caught:
                 inventory.build(*self.files(hosts='name,count,'+header+'\n'+''.join(f'{row},{size}\n' for row in rows)))
             self.assertIn('hosts.csv '+message, str(caught.exception))
-        for name in ('host', 'label', 'Name', 'vm'):
+        for name in ('host', 'label', 'Name', 'vm', 'Host Name'):
             with self.subTest(name), self.assertRaisesRegex(ValueError, f'unknown column: {name}. The name of a host goes into the column name. Columns are count, name, pes'):
                 inventory.build(*self.files(hosts=f'{name},{header}\nx,{size}\n'))
         with self.assertRaisesRegex(ValueError, 'unknown column: name. The name of a VM goes into the column label. Columns are count, label, pes'):
             inventory.build(*self.files(VMS.replace('label', 'name')))
+        with self.assertRaisesRegex(ValueError, 'unknown column: VM Name. The name of a VM goes into the column label'):
+            inventory.build(*self.files(VMS.replace('label', 'VM Name')))
         with self.assertRaisesRegex(ValueError, 'unknown column: rack. Columns are count, name, pes'):
             inventory.build(*self.files(hosts=f'rack,{header}\nx,{size}\n'))
 

@@ -38,7 +38,7 @@ def read_rows(path, kind):
                                    ('duplicate', sorted({name for name in header if header.count(name) > 1})),
                                    ('missing', [name for name in REQUIRED[kind] if name not in header])):
                 if names:
-                    named = problem == 'unknown' and any(name.lower() in OTHER_NAMES for name in names)
+                    named = problem == 'unknown' and any(name.lower().replace(' ', '_') in OTHER_NAMES for name in names)
                     raise CellError(f'{path} row 1', f'{problem} column: {", ".join(names)}. ' + (f'The name of a {kind[:-1].replace("vm", "VM")} goes into the column {NAME[kind]}. ' if named else '')
                                      + f'Columns are {", ".join(known)}; '
                                      f'{" and ".join(OPTIONAL[kind])} may be left out')
