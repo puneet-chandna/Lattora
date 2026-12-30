@@ -81,14 +81,16 @@ def host_classes(rows):
     return classes
 
 
-def with_nearest(error):
-    """The text of an error of the reader. A speed that is no multiple of 8 gets the two nearest that are."""
+def with_nearest(error, hosts):
+    """The text of an error of the reader, which has already accepted the hosts. A speed that is no multiple of 8 gets the two nearest
+    that are and that a host has."""
     found = re.search(r'mips_per_pe value (\d+) must be a multiple of (\d+)', str(error))
     if not found:
         return str(error)
     value, step = map(int, found.groups())
     lower = value // step * step
-    return f'{error}. Use {" or ".join(str(right) for right in (lower, lower + step) if 0 < right <= scenario.INT_MAX)}'
+    possible = [str(right) for right in (lower, lower + step) if 0 < right <= max(host['mips_per_pe'] for host in hosts)]
+    return f'{error}. Use {" or ".join(possible)}' if possible else str(error)
 
 
 def document(name, hosts, vms):
@@ -108,7 +110,7 @@ def build(vms_path, hosts_path, name='inventory', change=lambda config: config, 
     try:
         return config, scenario.resolve_config(config)
     except scenario.ConfigError as error:
-        text = with_nearest(error)
+        text = with_nearest(error, config.get('hosts'))
         found = re.fullmatch(r'(vms|hosts)\[(\d+)\]\.(\w+) (.*)', text, re.DOTALL)
         if not found or found[1] in changed:
             raise scenario.ConfigError(text) from error

@@ -391,12 +391,25 @@ class NewTest(test_lattora_json.Call):
         self.assertEqual('This is missing: hosts[0].migration_mib_per_s, hosts[0].boot_ms, hosts[0].boot_w', self.refused('CONFIG_INVALID', *example)['error']['message'])
         self.assertIn('hosts[0].pes, hosts[0].mips_per_pe', self.refused('CONFIG_INVALID', *example[:3], *example[5:], '--set', 'hosts.0.count=2')['error']['message'], 'no host of a preset')
         self.assertEqual('This is missing: hosts[0].migration_mib_per_s', self.refused('CONFIG_INVALID', *example, '--set', 'unused_hosts=idle')['error']['message'])
+        cut = lambda profile, preset, *paths: self.refused('CONFIG_INVALID', 'config', 'new', profile, '--preset', preset, *(part for path in paths for part in ('--set', path)),
+                                                           '--output', 'a.json')['error']['message']
+        moves = [key for key in model.REPLAN_BOUNDS if key != 'migration_slowdown_percent']
+        self.assertEqual('This is missing: ' + ', '.join(moves), cut('dynamic', 'day-planners', *(key + '=null' for key in moves)))
+        self.assertEqual('This is missing: optimizer', cut('dynamic', 'day-planners', 'optimizer=null'))
+        self.assertEqual('This is missing: optimizer.population, optimizer.iterations', cut('scenario', 'known-answer-inventory', 'algorithms=["GA"]', 'optimizer={}'))
+        self.assertEqual('This is missing: objective.weights.power, objective.weights.utilization',
+                         cut('scenario', 'known-answer-inventory', 'objective={"kind": "weighted", "weights": {}}'))
+        self.assertEqual('This is missing: objective.kind', cut('scenario', 'known-answer-inventory', 'objective={}'))
 
     def test_the_nearest_speeds(self):
         for value, right in ((2500, 'Use 2496 or 2504'), (3, 'Use 8'), (scenario.INT_MAX, f'Use {scenario.INT_MAX - 7}')):
             found = self.refused('CONFIG_INVALID', 'config', 'new', 'scenario', '--host', HOST_OPTION.replace('=1000,ram', f'={scenario.INT_MAX},ram'), '--vm',
                                  VM_OPTION.replace('=1000,ram', f'={value},ram'), '--output', 'a.json')['error']
             self.assertEqual((right, 'vms[0].mips_per_pe'), (found['message'].rpartition('. ')[2], found['field']))
+        for speed, right in ((1000, 'Use 1000'), (4, 'must stay exact')):
+            found = self.refused('CONFIG_INVALID', 'config', 'new', 'scenario', '--host', HOST_OPTION.replace('=1000,ram', f'={speed},ram'), '--vm',
+                                 VM_OPTION.replace('=1000,ram', '=1001,ram'), '--output', 'a.json')['error']['message']
+            self.assertTrue(found.endswith(right), found)
 
     def test_drawn_vms_from_options(self):
         example = ['config', 'new', 'scenario', '--host', HOST_OPTION, '--set', 'vms.count=5', '--output', 'a.json']
@@ -424,7 +437,16 @@ class NewTest(test_lattora_json.Call):
         with patch.object(Path, 'open', autospec=True, side_effect=opened):
             self.refused('DISK_LOW', *full)
         self.assertEqual([], os.listdir())
-        (self.folder/'a.json').write_text('mine')
+
+        def replaced(path, mode='r', *more, **named):
+            broken = opened(path, mode, *more, **named)
+            if mode == 'xb':
+                (self.folder/'other').write_text('mine')
+                os.replace(self.folder/'other', path)
+            return broken
+        with patch.object(Path, 'open', autospec=True, side_effect=replaced):
+            self.refused('DISK_LOW', *full)
+        self.assertEqual('mine', (self.folder/'a.json').read_text(), 'another command put it there')
         self.refused('FILE_EXISTS', *full)
         self.assertEqual('mine', (self.folder/'a.json').read_text())
 
@@ -534,6 +556,7 @@ class EstimateTest(test_lattora_json.Call, test_lattora_runs.RunFolder):
         del times['host']
         self.save(**times)
         self.assertEqual(35, self.estimate(*same)['seconds'])
+        self.assertIsNone(self.estimate(*same, '--heap-mib', '2048')['seconds'], 'another memory size')
         self.assertIsNone(self.estimate(*same, '--set', 'max_wait_ms=1')['seconds'])
         for change in ({'host': 'another-computer'}, {'status': 'failed', 'exit_code': 1}, {'build': 'VERIFIED'}, {'trace_sha256': 'x'}, {'exit_code': None, 'status': 'production'}):
             with self.subTest(change=change):
@@ -548,7 +571,7 @@ class EstimateTest(test_lattora_json.Call, test_lattora_runs.RunFolder):
         for name, more in (('smoke', {'invocation': {'effective_config': {'master.seed': '123456', 'log.level': 'INFO'}}}), ('stress', {'effective_config': {**size, 'seed': 123456}})):
             folder = self.output/f'{name}-20260101T000000Z-aaaaaaaa'
             folder.mkdir()
-            (folder/'runner.json').write_text(json.dumps({**times, 'profile': name, 'execution': {'workers': 1}, **more}))
+            (folder/'runner.json').write_text(json.dumps({**times, 'profile': name, 'execution': {'workers': 1, 'shared_heap_mib': 1024}, **more}))
         self.assertEqual({'seconds': 5.0, 'basis': '1 finished run of the same experiment on this computer'}, self.estimate('--profile', 'smoke', '--workers', '1'))
         self.assertIsNone(self.estimate('--profile', 'explore', '--workers', '1')['seconds'])
         self.assertEqual(5, self.estimate('--profile', 'stress', '--preset', 'tiny', '--workers', '1')['seconds'])

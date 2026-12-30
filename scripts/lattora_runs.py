@@ -265,7 +265,8 @@ def likeness(data):
     settings, names = data.get('effective_config'), (*stress.FIELDS, 'seed') if data['profile'] == 'stress' else ()
     if data['profile'] in shared.FROZEN_PROFILES:
         settings, names = (data.get('invocation') or {}).get('effective_config'), ('master.seed', 'log.level')
-    return (data['profile'], (data.get('execution') or {}).get('workers'), data.get('config_sha256'), data.get('trace_sha256'),
+    execution = data.get('execution') or {}
+    return (data['profile'], execution.get('workers'), execution.get('shared_heap_mib'), data.get('config_sha256'), data.get('trace_sha256'),
             [(settings or {}).get(name) for name in names])
 
 

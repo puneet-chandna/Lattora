@@ -52,7 +52,7 @@ One replication, 32-core hosts as in the example `day-hosts-off`, engine of vers
 | 1 day | 20,000 / 200 | `None`, `Drain`, `RuleStartHO` with population 30, 40 iterations | 17 s | 275 MiB | 5 MiB | 64 s |
 | 1 day | 100,000 / 1,000 | `None`, `Drain` | 5 s | 289 MiB | 17 MiB | 30 s |
 
-Large searches are not repeated in full by default: the check says how many rounds it repeated, and `--replay` repeats all.
+Large searches are not repeated in full by default: the check says how many rounds it repeated, and `--replay` removes this limit.
 
 **Cost of memory cleaning and watching:** the second and the last of these runs were repeated with the installed app on a Linux laptop with 12 threads. Java
 stopped for 0.10 s of 17 s and for 0.05 s of 1.6 s to clean its memory. The longest stop was 5 ms. The whole commands took 44 s and

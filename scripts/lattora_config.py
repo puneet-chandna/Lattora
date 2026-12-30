@@ -5,6 +5,7 @@ the limits come from the constants of the readers, and every document goes throu
 """
 import argparse
 from collections import namedtuple
+from contextlib import suppress
 import errno
 import hashlib
 import json
@@ -394,15 +395,25 @@ def numbers(indexes):
 
 def missing(profile, document):
     """Every key that must be there and is not, all at once. The reader stops at the first one."""
-    vms, found = document.get('vms'), []
+    vms, objective, found = document.get('vms'), document.get('objective'), []
+    field, searches = ('algorithms', scenario.SEARCH_ALGORITHMS) if profile == 'scenario' else ('replanners', model.SEARCHES)
+    names = document.get(field) or (scenario.DEFAULT_ALGORITHMS if profile == 'scenario' else ())
+    names = names if isinstance(names, (list, tuple)) else ()
     needed = {'yes', *(name for name, true in (('if vms is an object', isinstance(vms, dict)), ('if vms is a list', isinstance(vms, list)),
                                              ('if unused_hosts is off', document.get('unused_hosts') == 'off'),
-                                             ('if there is a generate', document.get('generate') is not None)) if true)}
+                                             ('if there is a generate', document.get('generate') is not None),
+                                             ('if there is a trace', document.get('trace') is not None),
+                                             ('if there is an objective', objective is not None),
+                                             ('if objective.kind is weighted', isinstance(objective, dict) and objective.get('kind') == 'weighted'),
+                                             ('if replanners has more than None', profile == 'dynamic' and len(names) > 1),
+                                             (f'if {field} has ' + ', '.join(searches), any(name in searches for name in names))) if true)}
     for key in KEYS[profile]:
         parent, _, name = key.path.rpartition('.')
         if key.required.removesuffix(', else an error') not in needed:
             continue
-        here = document.get(parent.removesuffix('[]')) if parent else document
+        here = document
+        for part in filter(None, parent.removesuffix('[]').split('.')):
+            here = here.get(part) if isinstance(here, dict) else None
         if parent.endswith('[]'):
             absent = [index for index, entry in enumerate(here if isinstance(here, list) else []) if isinstance(entry, dict) and entry.get(name) is None]
             if absent:
@@ -461,7 +472,7 @@ def finish(profile, document, options, chosen, inputs=(), check=True, named=True
         try:
             resolved = scenario.resolve_config(scenario.parse_request(data))
         except scenario.ConfigError as error:
-            raise scenario.ConfigError(scenario_inventory.with_nearest(error)) from error
+            raise scenario.ConfigError(scenario_inventory.with_nearest(error, document.get('hosts'))) from error
         vms, possible = scenario.vm_count(resolved), feasible(scenario.feasibilities(resolved)) if check else None
     else:
         resolved, folder = model.resolve_request(data), Path() if piped else options.output.parent
@@ -508,9 +519,13 @@ def save(data, output, replace, inputs):
         file = output.open('xb')
         try:
             with file:
+                made = os.fstat(file.fileno())
                 file.write(data)
         except BaseException:
-            output.unlink(missing_ok=True)      # This command has made it, and half a file would only block the next try.
+            # Half a file would only block the next try. But meanwhile another command can have put a whole one in its place.
+            with suppress(FileNotFoundError):
+                if os.path.samestat(made, output.lstat()):
+                    output.unlink()
             raise
         return
     if any(output.samefile(path) for path in inputs):

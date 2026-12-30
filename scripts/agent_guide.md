@@ -33,7 +33,7 @@ lattora config new scenario --name web --host count=2,pes=16,mips_per_pe=3000,ra
 - `lattora config new ... --output FILE --json` writes a file. `not_given`: the values that nobody chose. Tell the user.
 - `lattora inventory --vms vms.csv --hosts hosts.csv --output FILE --json`: a scenario from two CSV files.
 
-A dynamic experiment needs a CSV file with this header, sorted by arrival, and three more keys per host:
+`dynamic` takes your VMs from a CSV file with this header, sorted by arrival. Its hosts need three more keys:
 
 ```sh
 cat > vms.csv <<'END'
