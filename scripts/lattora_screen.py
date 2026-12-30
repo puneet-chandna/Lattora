@@ -369,7 +369,8 @@ class Terminal(Steps):
         else: state = f'Lattora {now} is active now.'
         for line in ([state] if state else [])+([advice] if advice else []):
             for part in wrap(line,width-2): self.print(('  '+part,None,False))
-        if now == self.before and not (advice or '').startswith('See'): self.print(('  Try again with: ',MUTED,False),(self.retry,ACCENT,True))
+        # An error before the first step, or a version that does not exist, comes again.
+        if self.now and now == self.before and not (advice or '').startswith('See'): self.print(('  Try again with: ',MUTED,False),(self.retry,ACCENT,True))
         self.print()
 
 

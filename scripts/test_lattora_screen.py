@@ -145,6 +145,8 @@ class ScreenTests(unittest.TestCase):
             self.assertIn('  ✓ Lattora 2.8.0 is newer than the release 2.7.0.',self.terminal(*arguments,version='2.7.0')[2])
 
     def test_rollback_and_a_first_installation_look_the_same(self):
+        code, _, rows = self.terminal('rollback')
+        self.assertEqual((1,['','  Lattora  2.8.0','','  ✗ No previously active version is available.','','  Lattora 2.8.0 still works and was not changed.','','']),(code,rows))
         self.terminal('update')
         with patch.object(install.rollback,'__kwdefaults__',{**install.rollback.__kwdefaults__,'health':lambda root: None}):
             code, _, rows = self.terminal('rollback')
