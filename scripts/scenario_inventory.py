@@ -135,7 +135,7 @@ def build(vms_path, hosts_path, name='inventory', change=lambda config: config, 
         raise CodedError('CONFIG_INVALID', f'{hosts_path} has {len(hosts)} groups of equal hosts, but at most '
                          f'{scenario.LIMITS["MAX_HOST_CLASSES"]} are supported. ' + ('' if 'names' in hosts[0][1] else
                          'Put equal hosts on consecutive rows; this changes their numbers in a placement. Or give every host a name: then the order does not matter. ')
-                         + 'If hosts of the same model differ a little, give them the same numbers: use the smallest value of each column')
+                         + 'If hosts of the same model differ a little, give them the same numbers: the smallest of each size, and typical watts')
     config = change(document(name, [entry for _, entry in hosts], [entry for _, entry in vms]))
     try:
         return config, scenario.resolve_config(config)

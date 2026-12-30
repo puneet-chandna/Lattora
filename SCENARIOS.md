@@ -149,7 +149,7 @@ count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w
   header, so row numbers match a spreadsheet.
 * Equal hosts on neighbouring rows become one class. At most 16 classes are supported, so sort
   the hosts first if there are more groups than that, or give them names. Hosts of the same model that differ a little are
-  other classes: give them the same numbers, the smallest value of each column.
+  other classes: give them the same numbers, the smallest of each size and typical watts.
 * With the column `name`, every row is one host with your own name for it, and equal hosts become one class in any order.
 * The result uses `HO`, `GA`, `FirstFit` and `BestFit`, one replication, N10/T4 and seed
   123456. Change them with `--set`, such as `--set replications=5`, or edit the file: it is an
@@ -192,8 +192,12 @@ The names in `now.csv` must be the names in the other two files, also in upper a
 Lattora puts equal hosts into groups by itself.
 
 **At most 16 groups of equal hosts are possible.** Hosts of the same model often differ a little, for example by a few MiB of memory, and
-are then in different groups. If you get a message about too many groups, give all hosts of the same model the same numbers: the smallest
-value of each column. So no host gets more than it has.
+are then in different groups. If you get a message about too many groups, give all hosts of the same model the same numbers:
+
+* **Sizes** (cores, speed, memory, network, disk): the smallest value of the model. So no host gets more than it has.
+* **Watts** (`idle_w`, `max_w`): a typical value of the model. The smallest one would make the watts of the answer too low.
+* **A host that is almost full:** its VMs may not fit any more with the smaller sizes. Leave the real numbers for that host, so it becomes a
+  group of its own.
 
 **The names of your VMs and hosts are stored** in the configuration and in every run. If you want to share a run and nobody should see
 them, use other names in all three files from the start. You cannot change them in a finished run.
@@ -291,7 +295,8 @@ In a configuration, the same is `"placement": {"file": "now.csv"}` together with
 folder of the configuration. `lattora config new scenario` has the option `--placement` too. `Given` needs the same VMs in every
 replication, so list your VMs, or set `replications` to 1. The run keeps a copy of your file and its hash, and the
 check compares every VM of the result with that copy. The command that repeats a run gives this copy to `lattora run --placement FILE.csv`,
-which reads the placement from there and not from the path in the configuration.
+which reads the placement from there and not from the path in the configuration. The saved configuration still has the old path then:
+what really ran is always `config/placement.csv` in the folder of the run.
 
 ### Draw order and seed identity
 

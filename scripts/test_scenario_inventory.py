@@ -61,7 +61,7 @@ class InventoryTests(unittest.TestCase):
         config, resolved = inventory.build(*self.files(hosts=header+a+a+b+a))
         self.assertEqual([(entry['count'], entry['pes']) for entry in config['hosts']], [(2, 4), (1, 2), (1, 4)])
         self.assertEqual([entry['pes'] for entry in runner.generated_spec(resolved, 0)['inputs']['hosts']], [4, 4, 2, 4])
-        with self.assertRaisesRegex(ValueError, '17 groups of equal hosts, but at most 16 .* consecutive rows.* Or give every host a name.* use the smallest value of each column$'):
+        with self.assertRaisesRegex(ValueError, '17 groups of equal hosts, but at most 16 .* consecutive rows.* Or give every host a name.* the smallest of each size, and typical watts$'):
             inventory.build(*self.files(hosts=header+(a+b)*8+a))
 
     def test_hosts_with_names_are_grouped_in_any_order(self):
@@ -77,7 +77,7 @@ class InventoryTests(unittest.TestCase):
         config, _ = inventory.build(*self.files(hosts='name,'+header+'\n'+''.join(f'esx{number},{(a, b)[number % 2]}\n' for number in range(27))))
         self.assertEqual([14, 13], [kind['count'] for kind in config['hosts']])
         with self.assertRaisesRegex(ValueError, '17 groups of equal hosts, but at most 16 are supported. If hosts of the same model differ a little, give them the same numbers: '
-                                                'use the smallest value of each column$'):
+                                                'the smallest of each size, and typical watts$'):
             inventory.build(*self.files(hosts='name,'+header+'\n'+''.join(f'esx{number},4,2000,16384,10000,1000000,100,{200+number}\n' for number in range(17))))
 
     def test_wrong_names_of_hosts_name_their_row(self):
