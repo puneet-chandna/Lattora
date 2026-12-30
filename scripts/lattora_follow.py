@@ -36,7 +36,7 @@ class Following:
     def __init__(self, folder, profile):
         self.folder, self.profile, self.part = Path(folder), profile, None
         self.cases, self.series, self.at, self.now, self.stage, self.tables = {}, {}, {}, {}, '', {}
-        self.told, self.evaluations, self.done, self.total, self.expected = 0, 0, 0, None, None
+        self.told, self.tried, self.evaluations, self.done, self.total, self.expected = 0, 0, 0, 0, None, None
         self.config, self.power, self.current, self.group = None, {}, None, None
 
     def look(self):
@@ -72,7 +72,11 @@ class Following:
                 if not found or float(value) < found[-1][1]:
                     found.append((int(row['evaluation']), float(value)))
                 self.at[key] = int(row['evaluation'])
-        self.evaluations = max(self.told, self.now.get('completed_evaluations') or 0)     # The rows of a case come when it is finished; the count comes earlier.
+        # The rows of a case come when it is finished; its count comes while it is searching.
+        active = self.now.get('current_case') or {}
+        self.tried = active.get('evaluation') or active.get('computing_evaluation') or 0
+        published = self.now.get('completed_evaluations') or 0
+        self.evaluations = max(self.told, self.evaluations, published + (active.get('computing_evaluation') or 0))
         for key, rows in groupby(self.tables['placements'].rows(), CASE):
             key = key[0], int(key[1]), key[2]
             self.cases.setdefault(key, []).extend(int(row['host_id']) for row in rows)

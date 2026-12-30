@@ -132,8 +132,7 @@ class Run(Page):
             return
         self.draw_search(now, c)
         if not self.drawn:
-            tried = active.get('evaluation')
-            self.query_one('#w-caption').update(Text(f'{active["algorithm"]} has tried {spoken(tried, "placement")}. Its best one appears here when it is finished.' if tried else '', c['muted']))
+            self.query_one('#w-caption').update(Text(f'{active["algorithm"]} has tried {spoken(now.tried, "placement")}. Its best one appears here when it is finished.' if now.tried else '', c['muted']))
         newest = next((key for key in reversed(now.cases) if key in now.power), None)
         if newest and newest != self.drawn and time.monotonic() >= self.calm and not name.startswith('calibration') and (case := now.case(newest)):
             self.query_one(Lattice).show(case.placement(case.resources()[0]), 'move' if self.drawn and self.drawn[:2] == newest[:2] else 'fall')

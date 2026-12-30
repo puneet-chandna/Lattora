@@ -155,7 +155,7 @@ def last_improvements(path):
     best, found = {}, {}
     with path.open(encoding='utf-8', newline='') as file:
         for row in csv.DictReader(file):
-            value = row.get('best_objective_score') or row.get('best_power_w')
+            value = row.get('best_objective_score') or row.get('best_power_w') or row.get('best_fitness_w')
             key = row['scenario'], int(row['replication']), row['algorithm']
             if value and (key not in best or float(value) < best[key]):
                 best[key], found[key] = float(value), int(row['evaluation'])
