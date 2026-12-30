@@ -44,6 +44,7 @@ def shown(written, width):
 class ScreenTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
+        self.addCleanup(signal.signal,signal.SIGINT,signal.signal(signal.SIGINT,signal.default_int_handler))    # A shell turns Ctrl+C off for its background jobs.
         self.folder = Path(folder.name).resolve(); self.home = self.folder/'home'; self.home.mkdir()
         self.env = {'HOME':str(self.home),'PATH':os.environ['PATH'],'TERM':'xterm-256color','COLORTERM':'truecolor','LANG':'en_US.UTF-8','SHELL':'/bin/bash'}
         self.base = self.home/'.local/share/lattora'
