@@ -367,7 +367,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         args.output_dir.mkdir(parents=True, exist_ok=True)
         outer = Path(tempfile.mkdtemp(prefix='dynamic-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-',
                                       dir=args.output_dir))
-        control.own(outer)
+        control.own(outer, metadata)
         console = (outer/'console.log').open('a')
         dashboard.console = console
         request = args.config_path

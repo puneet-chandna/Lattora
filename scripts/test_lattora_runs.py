@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -17,14 +18,21 @@ import research_runner as shared
 import test_cloudsim_results
 import test_dynamic_runner
 
-HOLDER = '''import sys, time
+HOLDER = '''import sys
 sys.path.insert(0, {scripts!r})
 from pathlib import Path
 import research_runner as shared
-control = shared.ProcessControl(None, Path({scripts!r}).parent)
-control.own(Path({folder!r}))
-print("ready", flush=True)
-time.sleep(60)
+folder = Path({folder!r})
+control = shared.ProcessControl(shared.Dashboard(plain=True, stream=sys.stderr), folder)
+control.install()
+control.own(folder, {{}})
+try:
+    control.run([sys.executable, "-c", "import os, time; print(os.getpid(), flush=True); time.sleep({seconds})"], folder/"java.log", "production")
+except shared.Interrupted:
+    pass
+shared.finish(control, {{}}, 0)
+print("released", flush=True)
+sys.stdin.read()
 '''
 
 
@@ -59,30 +67,63 @@ class RunFolder(unittest.TestCase):
 
 
 class StateTest(RunFolder):
-    def hold(self):
-        """Another process that owns the run, as a runner does."""
-        source = HOLDER.format(scripts=str(Path(runs.__file__).parent), folder=str(self.folder))
-        holder = subprocess.Popen([sys.executable, '-B', '-c', source], stdout=subprocess.PIPE, text=True)
-        self.addCleanup(holder.stdout.close)
-        self.addCleanup(holder.wait)
+    def hold(self, seconds=60):
+        """Another process that owns the run and has a child, as a runner with Java. Returns it and the process ID of the child."""
+        log = self.folder/'java.log'
+        log.unlink(missing_ok=True)
+        source = HOLDER.format(scripts=str(Path(runs.__file__).parent), folder=str(self.folder), seconds=seconds)
+        holder = subprocess.Popen([sys.executable, '-B', '-c', source], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.addCleanup(holder.communicate)
         self.addCleanup(holder.kill)
-        self.assertEqual('ready\n', holder.stdout.readline())
-        return holder
+        self.until(lambda: log.is_file() and log.read_text().endswith('\n'))
+        child = int(log.read_text())
+        self.addCleanup(self.end, child)
+        return holder, child
+
+    def end(self, process):
+        try:
+            os.kill(process, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def until(self, true, seconds=20):
+        end = time.monotonic() + seconds
+        while not true():
+            self.assertLess(time.monotonic(), end, 'it took too long')
+            time.sleep(.02)
 
     def test_a_finished_runner_frees_its_lock(self):
         self.assertTrue((self.folder/'run.lock').is_file())
         self.assertIs(False, runs.locked(self.folder))
         self.assertEqual('complete', self.read()['state'])
 
-    def test_a_killed_runner_is_lost(self):
+    def test_a_killed_runner_is_lost_when_its_child_has_ended_too(self):
         self.unfinished()
-        holder = self.hold()
+        holder, child = self.hold()
         self.assertEqual('running', self.read()['state'])
-        self.assertEqual('RUN_NOT_COMPLETE', runs.problem(self.read()).code)
-        holder.send_signal(signal.SIGKILL)
+        holder.kill()
         holder.wait()
-        self.assertEqual('lost', self.read()['state'])
+        self.assertEqual('running', self.read()['state'], 'the child still works')
+        self.assertEqual('RUN_NOT_COMPLETE', runs.problem(self.read()).code)
+        self.end(child)
+        self.until(lambda: self.read()['state'] == 'lost')
         self.assertEqual('RUN_LOST', runs.problem(self.read()).code)
+
+    def test_a_normal_end_and_a_cancel_free_the_lock_at_once(self):
+        for seconds, stop in ((1, lambda holder: None), (60, lambda holder: holder.send_signal(signal.SIGTERM))):
+            with self.subTest(seconds=seconds):
+                holder, _ = self.hold(seconds)
+                self.assertIs(True, runs.locked(self.folder))
+                stop(holder)
+                self.assertEqual('released\n', holder.stdout.readline())
+                self.assertIs(False, runs.locked(self.folder), 'the runner itself still lives')
+
+    def test_a_run_of_another_computer_is_never_called_lost(self):
+        self.unfinished()
+        self.save(host='another-computer')
+        self.assertEqual('unknown', self.read()['state'])
+        self.hold()
+        self.assertEqual('running', self.read()['state'], 'a lock that is held says enough')
 
     def test_the_states_of_a_working_run(self):
         self.hold()

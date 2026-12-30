@@ -1,7 +1,7 @@
 """Finished and unfinished runs, read from their folders: which there are, what they do now and what they found.
 
-Nothing here writes a file. A runner holds the lock of its folder, and the system frees it when the runner dies. So a
-run without an end whose lock is free is `lost`. Numbers come from cloudsim_results and dynamic_runner, never from a second
+Nothing here writes a file. A runner and its Java process hold the lock of the folder, and the system frees it when both have
+ended. So a run without an end whose lock is free is `lost`, if it was made on this computer. Numbers come from cloudsim_results and dynamic_runner, never from a second
 calculation.
 """
 from argparse import Namespace
@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import fcntl
 import json
 from pathlib import Path
+import platform
 import re
 import time
 
@@ -55,7 +56,7 @@ def metadata(folder):
 
 
 def locked(folder):
-    """Does a runner hold the lock? None if there is no lock to look at."""
+    """Does a runner or its Java process hold the lock? None if there is no lock to look at."""
     try:
         with (folder/'run.lock').open('rb') as file:
             fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
@@ -76,7 +77,8 @@ def read(folder):
         if not held:
             data = metadata(folder) or data     # The runner may have finished between the two looks.
         if data.get('exit_code') is None:
-            return {**data, 'state': 'unknown' if held is None else working_state(data) if held else 'lost'}
+            known = held is not None and data.get('host', platform.node()) == platform.node()
+            return {**data, 'state': working_state(data) if held else 'lost' if known else 'unknown'}
     return {**data, 'state': ENDED.get(data.get('status'), 'failed')}
 
 
@@ -312,7 +314,7 @@ def problem(data):
         return None
     if state in WORKING or state == 'unknown':
         return Failure('RUN_NOT_COMPLETE', 'The run still works.' if state in WORKING else
-                       'The run has no end. An older version made it, so nobody can tell if it still works.', run=name)
+                       'The run has no end. An older version or another computer made it, so this computer cannot tell if it still works.', run=name)
     if state == 'lost':
         return Failure('RUN_LOST', f'The runner died during "{data.get("status")}".', run=name)
     if state == 'time_limit':

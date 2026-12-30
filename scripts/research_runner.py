@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import signal
@@ -266,17 +267,22 @@ class ProcessControl:
         self.warning = None
         self.lock = None
 
-    def own(self,outer):
-        """Work in this folder and hold its lock until the end. The system frees the lock of a killed runner, so others can see that."""
+    def own(self,outer,metadata):
+        """Work in this folder and hold its lock until the end. The system frees the lock when the runner and its child have both ended,
+        so others can see that a run was killed. This only works on the same computer, so its name is recorded."""
         self.root = outer
+        metadata['host'] = platform.node()
         try:
             self.lock = (outer/'run.lock').open('ab')
-            fcntl.flock(self.lock,fcntl.LOCK_EX)
+            fcntl.flock(self.lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except OSError:  # Not every file system has locks. Without the file the run counts as made by an older version.
             self.release(); (outer/'run.lock').unlink(missing_ok=True)
 
     def release(self):
-        if self.lock: self.lock.close()
+        if self.lock:
+            try: fcntl.flock(self.lock,fcntl.LOCK_UN)  # Also for a process that still has the file open.
+            except OSError: pass
+            self.lock.close()
         self.lock = None
 
     def present(self,method,*args,**kwargs):
@@ -344,7 +350,9 @@ class ProcessControl:
         with ExitStack() as files:
             output = files.enter_context(log.open('wb'))
             errors = files.enter_context(stderr_log.open('wb')) if stderr_log else subprocess.STDOUT
-            child = subprocess.Popen(command,cwd=cwd or self.root,stdout=output,stderr=errors,start_new_session=True,env=self.env)
+            # The child keeps the lock if this runner is killed. Not for git, which can start a service that never ends.
+            files_kept = (self.lock.fileno(),) if self.lock and stage!='provenance' else ()
+            child = subprocess.Popen(command,cwd=cwd or self.root,stdout=output,stderr=errors,start_new_session=True,env=self.env,pass_fds=files_kept)
             self.active_pid = child.pid
             started = time.monotonic()
             observed = 0
@@ -512,7 +520,7 @@ def main(argv=None, *, profile='research', dashboard=None, on_complete=None, inv
         args.output_dir = args.output_dir.resolve()
         args.output_dir.mkdir(parents=True,exist_ok=True)
         outer = Path(tempfile.mkdtemp(prefix=profile+'-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-',dir=args.output_dir))
-        control.own(outer)
+        control.own(outer,metadata)
         console = (outer/'console.log').open('a'); dashboard.console = console
         metadata['output_directory'] = str(outer)
         save_metadata(outer,metadata)
