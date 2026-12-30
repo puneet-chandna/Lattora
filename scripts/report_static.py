@@ -6,6 +6,7 @@ import csv
 from itertools import groupby
 from pathlib import Path
 
+from algorithm_table import RULES
 import report_stats as stats
 from report_tables import AUTO, Column, Table
 import scenario_runner as scenario
@@ -14,7 +15,6 @@ from stress_validator import load
 MEASURES = {'objective_score': 'Objective score', 'observed_energy_j': 'Simulated energy'}
 CASE_VALUES = {'objective_score': 'objective_score', 'predicted_power_w': 'predicted_power_w', 'energy_j': 'observed_energy_j',
                'peak_utilization': 'predicted_reserved_peak_utilization'}
-RULES = ('FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing')
 CHECKPOINTS = 40
 
 

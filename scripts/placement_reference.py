@@ -7,7 +7,11 @@ integer scores, so a gap of zero means equality rather than closeness within a t
 from fractions import Fraction
 from math import gcd, lcm
 
-CONSTRUCTIVE = ('FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing')
+import algorithm_table
+
+CONSTRUCTIVE = algorithm_table.RULES
+# RuleStartHO starts from these, in this order; a new rule does not change that search.
+START_RULES = ('FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing')
 DEFAULT_STATE_LIMIT = 20_000
 # Larger instances are reported as unknown without searching; each explored state scans every host.
 MAX_REFERENCE_CELLS = 20_000

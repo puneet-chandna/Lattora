@@ -18,7 +18,7 @@ import math
 from pathlib import Path
 import struct
 
-from placement_reference import CONSTRUCTIVE, constructive_placement
+from placement_reference import START_RULES, constructive_placement
 from scenario_runner import SEARCH_ALGORITHMS, generated_spec, planned_work, unused_idle, vm_count
 from statistics_validator import JavaRandom, require
 
@@ -164,7 +164,7 @@ class Placements:
     def rule_starts(self):
         """RuleStartHO's first members as genes; None where a rule places nothing or repeats an earlier rule."""
         plans = []
-        for rule in CONSTRUCTIVE:
+        for rule in START_RULES:
             plan = constructive_placement(rule, self.inputs, self.objective, self.idle_hosts)
             plans.append(None if plan in plans else plan)
         return [plan and [(host + 0.5) / len(self.hosts) for host in plan] for plan in plans]

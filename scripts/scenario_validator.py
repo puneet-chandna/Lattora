@@ -115,7 +115,7 @@ def rule_members(algorithm, spec, objective, population, unused_idle=False):
     """Predicted components each rule-started member must show; None where the start is a random member."""
     members, seen = {}, []
     if algorithm == 'RuleStartHO':
-        for member, rule in enumerate(placement_reference.CONSTRUCTIVE[:population]):
+        for member, rule in enumerate(placement_reference.START_RULES[:population]):
             placement = placement_reference.constructive_placement(rule, spec['inputs'], objective, unused_idle)
             if placement is not None and placement not in seen:
                 seen.append(placement)

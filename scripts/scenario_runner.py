@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 
+import algorithm_table
 from lattora_context import CodedError, error_code
 import research_runner as shared
 from statistics_validator import JavaRandom, seed
@@ -37,26 +38,10 @@ UTILIZATION_NORMALIZATION = 'reserved_peak_fraction'
 SLA_MODEL = 'unsupported_constant_full'
 SLA_UNSUPPORTED = ('objective.kind sla is unsupported: constant full utilization predicts zero SLA violations for '
                    'every feasible placement; use power, utilization or weighted until a contention model is supported')
-ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing', 'RandomSearch', 'RandomRepair',
-              'RuleStartHO')
+ALGORITHMS = algorithm_table.NAMES
 # Used when a document omits algorithms; the added baselines and controls are opt-in.
 DEFAULT_ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit')
-SEARCH_ALGORITHMS = ('HO', 'GA', 'RandomSearch', 'RandomRepair', 'RuleStartHO')
-_UNIFORM = 'uniform random genes in VM id order'
-_CHEAPEST = 'least added objective cost, lowest host id on ties'
-# Method, start and repair of every competitor; the engine records the same texts.
-ALGORITHM_DEFINITIONS = {
-    'HO': ('population search (Hippopotamus Optimization)', _UNIFORM, _CHEAPEST),
-    'GA': ('population search (genetic algorithm)', _UNIFORM, _CHEAPEST),
-    'FirstFit': ('constructive rule: first feasible host', 'VM id order', 'none'),
-    'BestFit': ('constructive rule: least mean residual capacity', 'VM id order', 'none'),
-    'Greedy': ('constructive rule: least added objective cost', 'VM id order', 'none'),
-    'GreedyDecreasing': ('constructive rule: least added objective cost',
-                         'total MIPS then RAM, largest first, VM id on ties', 'none'),
-    'RandomSearch': ('independent random candidates, best kept', _UNIFORM, _CHEAPEST),
-    'RandomRepair': ('independent random candidates, best kept', _UNIFORM, 'uniform random feasible host'),
-    'RuleStartHO': ('population search (Hippopotamus Optimization), no repeated placement requests',
-                    'FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes', _CHEAPEST)}
+SEARCH_ALGORITHMS = algorithm_table.SEARCHES
 CONFIG_NAME = '[a-z][a-z0-9._-]{0,63}'
 VM_LABEL = '[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}'
 LIMITS = {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_HOST_PES': 4000000, 'MAX_VMS': 100000, 'MAX_REPLICATIONS': 10000,
@@ -167,7 +152,9 @@ PRESSURE = {'config_version': 1, 'name': 'resource-pressure', 'master_seed': 123
 # VMs arrive as 4, 4, 6, 6 GiB on two 10 GiB hosts: taken in order, the small VMs share a host and one large VM no
 # longer fits. Largest first pairs them correctly, so only the order separates a placement from no placement.
 ORDER = {'config_version': 1, 'name': 'order-sensitive', 'master_seed': 31, 'replications': 1,
-         'algorithms': list(ALGORITHMS), 'optimizer': {'population': 10, 'iterations': 4},
+         'algorithms': ['HO', 'GA', 'FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing', 'RandomSearch', 'RandomRepair',
+                        'RuleStartHO'],
+         'optimizer': {'population': 10, 'iterations': 4},
          'hosts': [{'count': 2, 'pes': 8, 'mips_per_pe': 3000, 'ram_mib': 10240, 'bw_mbps': 4000,
                     'storage_mib': 40000, 'idle_w': 100, 'max_w': 200}],
          'vms': {'count': 4, 'pes': [1], 'mips_per_pe': [2000], 'ram_mib': [4096, 6144], 'bw_mbps': [1000],
@@ -175,7 +162,9 @@ ORDER = {'config_version': 1, 'name': 'order-sensitive', 'master_seed': 31, 'rep
          'workload': {'length_seconds': {'min': 30, 'max': 30}, 'utilization': 1.0, 'release_seconds': 0.0}}
 # Four hosts and eight VMs: small enough to prove the optimum by enumerating all 65,536 assignments per replication.
 PROVABLE = {'config_version': 1, 'name': 'provable-optimum', 'master_seed': 123456, 'replications': 10,
-            'algorithms': list(ALGORITHMS), 'optimizer': {'population': 10, 'iterations': 4},
+            'algorithms': ['HO', 'GA', 'FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing', 'RandomSearch', 'RandomRepair',
+                           'RuleStartHO'],
+            'optimizer': {'population': 10, 'iterations': 4},
             'hosts': [{'count': 2, 'pes': 16, 'mips_per_pe': 3000, 'ram_mib': 32768, 'bw_mbps': 10000,
                        'storage_mib': 1000000, 'idle_w': 175, 'max_w': 250},
                       {'count': 2, 'pes': 8, 'mips_per_pe': 3000, 'ram_mib': 16384, 'bw_mbps': 10000,
@@ -923,9 +912,9 @@ def planned_work(resolved):
 def algorithm_definitions(resolved):
     """Definition and evaluation budget of every configured competitor, as recorded in run.json."""
     budget = planned_work(resolved)['evaluation_budget']
-    return {algorithm: {**dict(zip(('method', 'start', 'repair'), ALGORITHM_DEFINITIONS[algorithm])),
-                        'evaluations_per_case': budget if algorithm in SEARCH_ALGORITHMS else 1}
-            for algorithm in resolved['algorithms']}
+    return {entry.name: {'method': entry.method, 'start': entry.start, 'repair': entry.repair,
+                         'evaluations_per_case': budget if entry.searches else 1}
+            for entry in algorithm_table.ALL if entry.name in resolved['algorithms']}
 
 
 def effective(resolved, config_sha256):

@@ -523,6 +523,12 @@ class ResolutionAndGeneration(unittest.TestCase):
         self.assertIn('algorithms', runner.preset_config('known-answer-tight'),
                       'presets already declare their algorithms')
 
+    def test_a_new_algorithm_does_not_change_the_presets_that_use_all_nine(self):
+        for name, digest in {'order-sensitive': '69079e355a9c4d396189b62879876faa2c60eb2e60314463024b3a3a66d88bb8',
+                             'provable-optimum': '63d6788c1aa6f67b42179a2a0809e984f5207de2aa093932cc1505da9daf224b'}.items():
+            with self.subTest(preset=name):
+                self.assertEqual(runner.request_digest(runner.preset_config(name)), digest)
+
     def test_presets_are_complete_and_private(self):
         self.assertEqual(list(runner.PRESETS),
                          ['known-answer-feasible', 'known-answer-tight', 'known-answer-tradeoff',
@@ -535,8 +541,9 @@ class ResolutionAndGeneration(unittest.TestCase):
                 self.assertEqual(config['name'], name)
                 self.assertIs(type(config['master_seed']), int)
                 self.assertIs(type(config['replications']), int)
-                expected_algorithms = {'known-answer-tradeoff': ['HO', 'GA'], 'order-sensitive': list(runner.ALGORITHMS),
-                                       'provable-optimum': list(runner.ALGORITHMS)}.get(name, list(runner.DEFAULT_ALGORITHMS))
+                nine = ['HO', 'GA', 'FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing', 'RandomSearch', 'RandomRepair', 'RuleStartHO']
+                expected_algorithms = {'known-answer-tradeoff': ['HO', 'GA'], 'order-sensitive': nine,
+                                       'provable-optimum': nine}.get(name, list(runner.DEFAULT_ALGORITHMS))
                 self.assertEqual(config['algorithms'], expected_algorithms)
                 self.assertEqual(config['optimizer'], {'population': 10, 'iterations': 4})
                 self.assertEqual(runner.validate_config(config)['name'], name)
