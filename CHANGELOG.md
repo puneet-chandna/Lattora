@@ -3,6 +3,20 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.10.0 (2026-12-30)
+
+**New: a better update screen**
+
+- `lattora update` now shows each step in your terminal: how much is downloaded, how fast, the time left, and what is checked and tested. At the end it says what is new since your version and how to go back. You see it when you update from 2.10.0.
+- `lattora update --check` says what is new and which command installs it. `lattora rollback` and the installer look the same way.
+- If something fails, the screen says why, what to do, and which version works now.
+- An update moves the unpacked files instead of copying them. It is faster and needs about 390 MB less free space. All checks are still done.
+- Without a terminal, the output is still plain lines, with one short line before the download and one before the installation. `NO_COLOR`, narrow windows and terminals without UTF-8 work too.
+
+**Fixed**
+
+- Files of an update that was killed are now removed by the next one.
+
 ## 2.9.0 (2026-12-30)
 
 **New: see which VM goes on which host**

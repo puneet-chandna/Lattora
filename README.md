@@ -9,7 +9,7 @@
   <strong>Reproducible VM placement experiments, in your terminal.</strong>
 </p>
 <p align="center">
-  2.9.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
+  2.10.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
@@ -138,7 +138,9 @@ Use `lattora run --help` for all experiment options.
 | `lattora completion bash` | Print completions (also `zsh` and `fish`) |
 | `lattora uninstall` | Remove the app while retaining results and settings |
 
-Failed updates keep the active installation usable. Existing sessions keep
+In a terminal, `lattora update` shows each step, and at the end what is new and how
+to go back. `NO_COLOR` turns the colours off. In a script or a pipe it prints plain
+lines. Failed updates keep the active installation usable. Existing sessions keep
 their release; new commands use the activated version. Updates and rollback
 preserve user data.
 
