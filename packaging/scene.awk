@@ -50,7 +50,7 @@ function tone(n,   t, k, ready) {
   return t
 }
 function lose(n, now,   gone, k, x, y, i, light, names) {
-  gone = (now-lost-.35*n/blocks)/.5; if (gone <= 0) { cube(n, 0, tone(n)); return }
+  gone = (now-lost-.35*n/blocks)/.5; if (gone <= 0) { cube(n, 0, tone(n)); return }; if (gone >= 1) return
   k = n%room; x = X[int(n/room)]+1-k%2; y = Y[int(n/room)]+1-int(k%4/2); k = -(rise*(x+y)+tall*int(k/4)); x = middle+round(right*(x-y)); y = ground+round(k)
   split("top side front", names, " "); split("1.27 .83 1", light, " ")
   for (i = 1; i < 4; i++) fill("cube" names[i], x, y, gone < .85 ? letter("red", .62*light[i]*(1-gone)) : letter("floor", .2*light[i]))
@@ -61,17 +61,12 @@ function plate(s, now,   x, y, warm) {
   else if (lost) { warm = (now-lost-.05*s)/.3; if (warm < 0) warm = 0; if (warm > 1) warm = 1; fill("plate" "side", x, y, letter(warm < .97 ? "warm" : "floor", warm < .97 ? .66*.62*(1-warm) : .19)); fill("plate" "front", x, y, letter(warm < .97 ? "warm" : "floor", warm < .97 ? .66*(1-warm) : .3)) }
   else { warm = .66+.06*sin(now*2.1-I[s]*.7-J[s]*.9); fill("plate" "side", x, y, letter("warm", warm*.62)); fill("plate" "front", x, y, letter("warm", warm)) }
 }
-function code(r, g, b, back,   i, d, best, found, c, p, q, s, key, near) {
+function code(r, g, b, back,   i, d, best, found, s, key, near) {
   key = r "," g "," b "," back; if (key in codes) return codes[key]
   if (depth == 24) s = 38+back ";2;" r ";" g ";" b
-  else if (depth == 8) {
-    c[1] = r; c[2] = g; c[3] = b; s = 16; d = 0
-    for (i = 1; i <= 3; i++) { p = c[i] < 48 ? 0 : c[i] < 115 ? 1 : int((c[i]-35)/40); s = s+p*(i == 1 ? 36 : i == 2 ? 6 : 1); q = p ? 55+40*p : 0; d += (c[i]-q)^2 }
-    p = int((int((r+g+b)/3)-3)/10); if (p < 0) p = 0; if (p > 23) p = 23; q = 8+10*p; if ((r-q)^2+(g-q)^2+(b-q)^2 < d) s = 232+p
-    s = 38+back ";5;" s
-  } else {
-    best = 1e9; for (i = 1; i <= sixteen; i++) { split(basic[i], near, ","); d = (r-near[2])^2+(g-near[3])^2+(b-near[4])^2; if (d < best) { best = d; found = near[1] } }
-    s = found+back
+  else {
+    best = 1e9; for (i = 1; i <= basics; i++) { split(basic[i], near, ","); d = (r-near[2])^2+(g-near[3])^2+(b-near[4])^2; if (d < best) { best = d; found = near[1] } }
+    s = depth == 8 ? 38+back ";5;" found : found+back
   }
   return codes[key] = s
 }
@@ -163,10 +158,12 @@ BEGIN {
   else { ramp("floor", 16, "0,13,23,27 .5,19,43,52 1,43,82,92"); ramp("block", 46, "0,22,62,61 .36,47,143,131 .72,114,209,189 1,233,250,245"); ramp("warm", 20, "0,13,23,27 .85,242,193,121 1,255,226,176") }
   if (light) ramp("red", 9, "0,246,243,236 1,196,62,58"); else ramp("red", 9, "0,13,23,27 1,217,83,79")
   none = substr(letters, 1, 1)
-  sixteen = split("30,8,14,16 90,70,84,88 36,30,130,125 96,125,220,200 97,240,248,246 33,190,140,70 93,250,215,140 31,205,70,66", basic, " ")
+  if (depth == 8) few = light ? "254,232,232,224 252,212,216,207 250,188,199,193 23,18,78,72 30,36,112,102 36,55,145,131 79,86,186,166 158,165,222,208 223,230,200,155 179,210,150,70 167,196,62,58" : "234,19,36,43 236,26,46,60 236,30,60,72 237,44,76,92 23,24,66,64 23,34,95,90 30,46,134,123 36,64,168,151 79,114,209,189 158,165,228,214 195,225,248,242 137,135,112,78 179,214,172,110 222,246,205,140 131,150,65,62 167,217,83,79"
+  else few = light ? "37,206,211,204 30,20,80,73 36,32,112,102 96,75,175,155 97,190,236,224 33,220,172,100 31,196,62,58" : "30,8,14,16 90,70,84,88 36,30,130,125 96,125,220,200 97,240,248,246 33,190,140,70 93,250,215,140 31,205,70,66"
+  basics = split(few, basic, " ")
   signs = split("▀ ▌ ▘ ▝ ▖ ▗ ▚ ▂ ▆", sign, " "); split("▄ ▐ ▟ ▙ ▜ ▛ ▞", other, " ")
   split("1 1 1 2 3 4 1 6 5", one_, " "); split("2 3 0 0 0 0 4 0 -1", two_, " "); split("8 8 4 4 4 4 8 4 12", count, " ")     # Which parts have ink.
-  if (depth) { bold = "\033[1m"; plain = "\033[0m"; accent = "\033[" code(50, 160, 136, 0) "m"; muted = "\033[" code(125, 139, 143, 0) "m" } else { bold = "\033[1m"; plain = "\033[0m" }
+  bold = "\033[1m"; plain = "\033[0m"; accent = "\033[" (depth == 24 ? "38;2;50;160;136" : depth == 8 ? "38;5;72" : 36) "m"; muted = "\033[" (depth == 24 ? "38;2;125;139;143" : depth == 8 ? "38;5;102" : 90) "m"
   # The hall in the size that fits.
   blocks = int(size/1e6+.5); if (blocks < 1) blocks = 1; total = blocks; storeys = up(blocks/38); room = 4*storeys; reach = 7*2.75-1.5+.8
   step = .036; setup(); room_for_it()
@@ -181,10 +178,10 @@ BEGIN {
   if (phase != "Downloading" && phase != "failed" && !lost) bytes = size
   if (now >= mark+.5) { if (marks > 9) for (n = 1; n < 10; n++) { when[n-1] = when[n]; got[n-1] = got[n] } else marks++
     when[marks-1] = mark = now; got[marks-1] = bytes; speed = now > when[0] ? (bytes-got[0])/(now-when[0]) : 0; if (marks > 9) marks = 10 }
-  while (landed < blocks && landed < int(bytes/size*blocks+.000001)) { at[landed] = landed && at[landed-1]+1/45 > now ? at[landed-1]+1/45 : now; landed++ }
+  while (!lost && landed < blocks && landed < int(bytes/size*blocks+.000001)) { at[landed] = landed && at[landed-1]+1/45 > now ? at[landed-1]+1/45 : now; landed++ }
   if (phase == "Unpacking" && opened < share) { opened += share-opened > .06 ? .06 : share-opened; whole = 1 }
   if (phase == "Unpacked" && opened < 1) { opened += 1-opened > .06 ? .06 : 1-opened; whole = 1 }
-  if (phase == "end") { opened = 1; whole = 1; settled = fallen = landed = blocks }
+  if (phase == "end" && !lost) { opened = 1; whole = 1; settled = fallen = landed = blocks }
   while (fallen < landed && now >= at[fallen]+.42) fallen++
   if (phase == "failed" && !lost) { lost = now; landed = fallen }
   if (lost) {
@@ -204,7 +201,7 @@ BEGIN {
   for (n = fallen; n < landed && now >= at[n]; n++) { x = (now-at[n])/.42; cube(n, (1-x*x)*(high/tall+1), tone(n)) }
   if (!lost && landed < blocks && now > (landed ? at[landed-1] : -1)+.35) {        # The megabyte that is on its way gets lighter with its bytes.
     x = bytes/size*blocks-landed; if (x > 0) { y = (now-(landed ? at[landed-1] : -1)-.35)/.3; if (y > 1) y = 1; hang(landed, x, y, now) } }
-  frame = "\033[?2026h\033[?25l\033[?7l\r\033[" drawn "A" picture() "\r\n" caption(phase == "end" ? "Unpacked" : phase == "failed" ? "" : phase, share, now) "\r\n\033[?7h\033[?25h\033[?2026l"
+  frame = "\033[?2026h\033[?25l\033[?7l\r\033[" drawn "A" picture() "\r\n" caption(lost ? "" : phase == "end" ? "Unpacked" : phase, share, now) "\r\n\033[?7h\033[?25h\033[?2026l"
   printf "%s", frame; fflush(); print "." > back; fflush(back)
 }
 function hang(n, share, seen, now,   k, x, y, z) {

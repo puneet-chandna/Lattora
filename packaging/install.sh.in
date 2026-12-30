@@ -67,7 +67,7 @@ frames() {
     if ((number % 15 == 0)); then view="$(stty size <&2 2>/dev/null)" || view=''; fi
     number=$((number + 1)); now="${EPOCHREALTIME:-0}"
     printf '%s %s %s %s %se-2 %s\n' "$SECONDS" "${now/,/.}" $bytes "$phase" "$share" "${view/ /x}" >&5
-    read -r -t 2 part <&4 || true
+    read -r -t 1 part <&4 || true
     if [[ "$phase" == end ]]; then break; fi
     sleep .024
   done
@@ -101,7 +101,9 @@ if [[ -z "$painter" ]]; then
   curl -fL "$meter" --retry 2 --connect-timeout 20 "https://github.com/$repository/releases/download/v$version/$asset" -o "$scratch/bundle.tar.gz"
 elif ! curl -fsSL --retry 2 --connect-timeout 20 "https://github.com/$repository/releases/download/v$version/$asset" -o "$scratch/bundle.tar.gz" 2> "$scratch/why"; then
   finish_picture failed
-  printf '  \033[1;31m✗ Download\033[0m\n    %s\n\n  Nothing was installed. Try again with the same command.\n\n' "$(tail -n 1 "$scratch/why")" >&2; exit 1
+  why="$(tail -n 1 "$scratch/why" | sed 's/^curl: ([0-9]*) //')"; came=$((($(wc -c < "$scratch/bundle.tar.gz") + 500000) / 1000000))
+  if ((came > 0)); then why="The download stopped after $came of $(((size + 500000) / 1000000)) MB."; fi
+  printf '  \033[1;31m✗ Download\033[0m\n    %s\n\n  Nothing was installed. Try again with the same command.\n\n' "$why" >&2; exit 1
 fi
 say 'Checking and unpacking the download'; phase Checking_the_download
 if command -v sha256sum >/dev/null 2>&1; then

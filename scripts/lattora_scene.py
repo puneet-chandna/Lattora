@@ -42,7 +42,7 @@ def ramp(stops, place):
 class Palette:
     """The letters of all colours, and how a terminal writes a cell."""
     def __init__(self, depth=24, theme='dark', unicode=True):
-        self.depth, self.theme, self.unicode = depth, theme, unicode
+        self.depth, self.theme, self.unicode = depth, theme, unicode; self.fine = int(depth > 4 and unicode); self.near = [tuple(map(int,item.split(','))) for item in NEAR[8 if depth == 8 else 4,theme].split()]
         self.colours = {}; self.first = {}; place = 0
         for name, stops in (LIGHT if theme == 'light' else DARK).items():
             self.first[name] = place
@@ -58,12 +58,8 @@ class Palette:
         if key not in self.codes:
             red, green, blue = colour
             if self.depth == 24: text = f'{38+back};2;{red};{green};{blue}'
-            elif self.depth == 8:
-                cube = [0 if value < 48 else 1 if value < 115 else (value-35)//40 for value in colour]; grey = max(0,min(23,(sum(colour)//3-3)//10))
-                near = lambda other: sum((a-b)**2 for a, b in zip(colour,other))
-                text = (f'{38+back};5;{232+grey}' if near([8+10*grey]*3) < near([(0,95,135,175,215,255)[value] for value in cube])
-                        else f'{38+back};5;{16+36*cube[0]+6*cube[1]+cube[2]}')
-            else: text = str(min(SIXTEEN,key=lambda item: sum((a-b)**2 for a, b in zip(colour,item[1])))[0]+back)
+            else:
+                found = min(self.near,key=lambda item: sum((a-b)**2 for a, b in zip(colour,item[1:])))[0]; text = f'{38+back};5;{found}' if self.depth == 8 else str(found+back)
             self.codes[key] = text
         return self.codes[key]
 
@@ -75,7 +71,7 @@ class Palette:
         if self.depth == 0 or not self.unicode:         # Only the light can be shown.
             light = sum(.3*red+.6*green+.1*blue for red,green,blue in colours)/16
             ground = sum(share*value for share, value in zip((.3,.6,.1),self.colours[self.ground])); share = abs(light-ground)/(225-ground if self.theme == 'dark' else ground-60)
-            signs = ' ░▒▓█' if self.unicode else ' .:-=+*#%@'
+            signs = ' ░▒▓█' if self.unicode else ' .:-=+*#@'
             found = signs[min(len(signs)-1,int(share*len(signs)*1.15+.35))], '', ''
         elif len(set(key)) == 1: found = ' ', '', self.code(colours[0],10)
         else:
@@ -99,8 +95,12 @@ class Palette:
         self.known[key] = found; return found
 
 
-# Terminals choose these colours themselves; the numbers are only near them.
-SIXTEEN = [(30,(8,14,16)),(90,(70,84,88)),(36,(30,130,125)),(96,(125,220,200)),(97,(240,248,246)),(33,(190,140,70)),(93,(250,215,140)),(31,(205,70,66))]
+# With few colours: the code and the tone of the ramps that it stands for. Chosen by hand, because the nearest numbers fall into greys and browns.
+# The 16 colours are different in every terminal; on a light ground black, cyan and light cyan are the three sides of a block.
+NEAR = {(8,'dark'): '234,19,36,43 236,26,46,60 236,30,60,72 237,44,76,92 23,24,66,64 23,34,95,90 30,46,134,123 36,64,168,151 79,114,209,189 158,165,228,214 195,225,248,242 137,135,112,78 179,214,172,110 222,246,205,140 131,150,65,62 167,217,83,79',
+        (8,'light'): '254,232,232,224 252,212,216,207 250,188,199,193 23,18,78,72 30,36,112,102 36,55,145,131 79,86,186,166 158,165,222,208 223,230,200,155 179,210,150,70 167,196,62,58',
+        (4,'dark'): '30,8,14,16 90,70,84,88 36,30,130,125 96,125,220,200 97,240,248,246 33,190,140,70 93,250,215,140 31,205,70,66',
+        (4,'light'): '37,206,211,204 30,20,80,73 36,32,112,102 96,75,175,155 97,190,236,224 33,220,172,100 31,196,62,58'}
 
 
 class View:
@@ -240,14 +240,14 @@ class Hall:
         view = self.flat; ox, oy = self.ox, self.oy
         if turned:
             right, up, tall = self.shape; scale = right/4/math.sin(math.pi/4); pitch = math.degrees(math.asin(min(1,up*4/2/right))); self.final = self.final_scale()
-            now_scale = scale+(self.final-scale)*ease((ended-self.OFF)/(self.TURN*.92)); view = View.looking(45*(1-turned),pitch*(1-turned),now_scale)
+            now_scale = scale+(self.final-scale)*ease((ended-self.OFF)/(self.TURN*.6)); view = View.looking(45*(1-turned),pitch*(1-turned),now_scale)
             oy = round(oy+(16*self.final-oy)*turned)
         # The plates of the servers. Warm: it is on and has no work. Dark: it is off.
         gone = out((ended-self.OFF)/.45) if self.over else 0
         if gone < 1:
             plate = view.box(-self.RIM,-self.RIM,-.45,2+2*self.RIM,2+2*self.RIM,.45); used = math.ceil(self.blocks/self.room)
-            for i, j in sorted(self.servers,key=lambda at: -at[0]-at[1]):
-                index = self.servers.index((i,j)); first = index*self.room; work = first < len(self.landed) and now >= self.landed[first]+self.FALL
+            for index in [*range(used),*reversed(range(used,len(self.servers)))]:         # In the order of the installer, so its last picture is the same.
+                i, j = self.servers[index]; first = index*self.room; work = first < len(self.landed) and now >= self.landed[first]+self.FALL
                 off = out((now-self.lost-.05*(11-index))/.3) if self.lost else 0 if index < used or not self.over else out((ended-.09*(11-index))/.16)
                 x, y = (round(value) for value in view.at(i*self.PITCH-self.middle[0],j*self.PITCH-self.middle[1],0))
                 breath = .06*math.sin(now*2.1-i*.7-j*.9)
@@ -279,7 +279,9 @@ class Hall:
                 if share: level += (final-level)*share
                 if self.lost is not None:       # What was loaded glows once in red and is gone.
                     gone = (now-self.lost-.35*number/self.blocks)/.5
-                    if gone > 0: canvas.fill(cube[face],px,py,palette('red',.62*(1+more)*(1-gone)) if gone < .85 else palette('floor',.2*(1+more))); continue
+                    if gone > 0:
+                        if gone < 1: canvas.fill(cube[face],px,py,palette('red',.62*(1+more)*(1-gone)) if gone < .85 else palette('floor',.2*(1+more)))
+                        continue
                 if light is not None: level = final+(1-final)*.85*bump((x+z*.35-light)/4)*(1 if palette.theme == 'dark' else .8)
                 canvas.fill(cube[face],px,py,palette('block',level))
         return canvas
@@ -292,7 +294,7 @@ class Hall:
         px, py = view.at(x,y,self.high+.9+.08*math.sin(now*2.4))
         for face, more in (('top',1),('side',.45),('front',.7)): self.canvas.fill(cube[face],ox+round(px),oy+round(py),self.palette('floor',(.35+.65*share)*more*seen))
 
-    def final_scale(self): return max(1,math.floor(min((min(self.canvas.columns,WIDEST)-6)/31,(self.canvas.lines*2-4)/16)*2)/2)
+    def final_scale(self): return max(1,math.floor(min((min(self.canvas.columns,WIDEST)-6)/31,(self.canvas.lines*2-4)/16)))      # Whole steps, so that the name is sharp.
     def height(self): return math.ceil(8*self.final_scale())       # Lines of the name.
     def ends(self): return self.OFF+self.TURN+self.LIGHT
 
@@ -325,7 +327,7 @@ class Counter:
         wide = sum(self.widths)+2*len(self.widths)-2; a, b = math.radians(self.YAW), math.radians(self.PITCH); columns, lines = min(self.canvas.columns,WIDEST), self.canvas.lines
         high = self.SIDE*math.sqrt(2)*1.03+wide*math.sin(a)*math.sin(b)
         self.scale = max(1,math.floor(8*min((columns-4)/(wide*math.cos(a)+self.SIDE*math.sin(a)),2*lines/high))/8)
-        self.last = max(1,math.floor(2*min((columns-4)/wide,2*lines/self.SIDE,self.scale))/2)
+        self.last = max(1,math.floor(min((columns-4)/wide,2*lines/self.SIDE,self.scale)))         # Whole steps, so that the last number is sharp.
 
     def digits(self, text, wide):
         start = (round(wide)-5*len(text)+1)//2
@@ -378,9 +380,12 @@ class Counter:
             if not tile: continue
             digits = self.digits(version[number],columns); shade = shades[face]; leaves = min(1,abs(angle)/80); first = face == 'front'; empty = [palette('floor',.3+.4*shade+.07*odd) for odd in (0,1)]
             ex, ey = view.at(0,deep*normal[1],deep*normal[2])
+            # The ground of the blocks, so that no light comes through where their places are rounded.
+            if first or len(self.landed) == len(self.slots) and not self.lost:
+                canvas.fill(view.box(x,-half,-half,wide,self.SIDE,self.SIDE).get(face,()),ox,oy,palette('block',(.09*(1-leaves) if first else .22)*(.5+.6*shade)))
             for row in range(self.SIDE):
                 for column in range(columns):
-                    lit = (column,row) in digits; odd = (column+row)%2; px, py = view.at(*corner(column,row)); px, py = ox+round(px), oy+round(py); fallen = known = 1; place = x+column
+                    lit = (column,row) in digits; odd = (column+row)%2*palette.fine; px, py = view.at(*corner(column,row)); px, py = ox+round(px), oy+round(py); fallen = known = 1; place = x+column
                     if first: tone = (self.alive(place+row*.4,now) if lit else .09+.05*odd)-leaves*(.4 if lit else .09)
                     else:
                         index = self.number.get((number,column,row),0); came = self.landed[index]+self.FALL if index < len(self.landed) else None; tone = None
@@ -390,7 +395,7 @@ class Counter:
                             tone = .22+.05*odd+.08*max(0,min(1,ready/12))+.14*bump((ready-12)/14)*(0 < self.opened < 1)+armed+(.44 if lit else -.17)*known+(.35*max(0,1-past/.25) if past >= 0 else 0)+(.4*bump(known*2-1) if 0 < known < 1 else 0)
                             if self.lost: gone = out((now-self.lost-.03*(self.SIDE-row))/.45); tone = None if gone > .95 else tone*(1-gone)
                         if tone is None or fallen < 1:
-                            letter = palette('floor',.95) if self.ghost and lit else palette('red',.75*(1-(now-self.lost)/.9)) if self.lost and index < len(self.landed) and now-self.lost < .8 else empty[odd]
+                            letter = palette('block',(.42+.08*math.sin(now*2.2-place*.33))*(.5+.6*shade)) if self.ghost and lit else palette('red',.75*(1-(now-self.lost)/.9)) if self.lost and index < len(self.landed) and now-self.lost < .8 else empty[odd]
                             canvas.fill(tile,px,py,letter)
                             if tone is None: continue
                             fx, fy = still.at(0,0,(1-fallen**2)*(canvas.high/(2*scale)+1)); px += round(fx); py += round(fy)

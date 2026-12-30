@@ -44,10 +44,18 @@ def hand_over(env):
 def for_terminal(kind, *given):
     """A Motion where a picture fits and is wanted, else the list of steps."""
     stream, env = given[-2:]; columns, lines = size(stream)
-    if not wanted(env) or columns < scene.ROOM[0] or lines < scene.ROOM[1]+LINES-2: return Terminal(kind,*given)
+    if not wanted(env): return Still(kind,*given)
+    if columns < scene.ROOM[0] or lines < scene.ROOM[1]+LINES-2: return Terminal(kind,*given)
     # The hall shows what the installer has loaded. Without its picture there is nothing true to show.
     handed = hand_over(env) if kind == 'install' else None
     return Terminal(kind,*given) if kind == 'install' and not handed else Motion(kind,*given,handed)
+
+
+class Still(Terminal):
+    """LATTORA_MOTION=off: the list of steps with its real numbers, and nothing that moves by itself."""
+    moves = False
+    def __init__(self, *given):
+        super().__init__(*given); self.signs = {**self.signs,'spin':self.signs['turn'][-1],'turn':self.signs['turn'][-1]}
 
 
 class Motion(Terminal):
@@ -113,7 +121,7 @@ class Motion(Terminal):
         elif self.new or self.before: left += [(self.new or self.before,ACCENT,True)]
         step = self.now or next((step for step in reversed(self.steps) if step.ended),None); right = []
         if step:
-            left.append(('   '+(step.title if not step.ended else step.after),None,False)); work = step.work
+            left.append(('   '+(step.title if not step.ended else 'Switched back' if self.kind == 'rollback' and step.name == 'switch' else step.after),None,False)); work = step.work
             if step.name == 'download' and work:
                 done, total = work[:2]; big = f'{total/1e6:.0f}'
                 if not step.ended and (not self.speeds or now-self.speeds[-1][0] >= .5):

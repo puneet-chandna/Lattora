@@ -139,7 +139,7 @@ class Step:
 
 
 class Terminal(Steps):
-    frame = FRAME
+    frame = FRAME; moves = True
     def __init__(self, kind, active, retry, new, stream, env):
         self.kind, self.active, self.retry, self.stream = kind, active, sanitize(retry), stream
         self.before = active(); self.new = new; self.notes = (); self.extra = []; self.next = []
@@ -288,7 +288,7 @@ class Terminal(Steps):
             if len(numbers) > 1: numbers.pop(name,None)
         cells = min(30,room-sum(len(text)+2 for text in numbers.values()))
         line = [(' '*(13-len(step.title)),None,False)]
-        light = (now-self.began)%2/1.4*(cells+10)-5         # It runs along the bar, then rests a moment.
+        light = (now-self.began)%2/1.4*(cells+10)-5 if self.moves else -99        # It runs along the bar, then rests a moment.
         for index in range(cells):
             share = max(0,min(1,step.shown*cells-index))    # How much of this cell is full: its form and its colour say it.
             colour = mix(TRACK,GREEN if step.ended else mix(DEEP,MINT,index/max(1,cells-1)),share)
@@ -325,7 +325,7 @@ class Terminal(Steps):
     def print(self, *line, lit=None):
         """A last line, which may be long. `lit` is the text that a light runs over."""
         width = size(self.stream)[0]-1; began = time.monotonic()
-        while lit and self.depth and not self.hurry and time.monotonic()-began < .3 and sum(len(text) for text,*_ in line) < width:
+        while lit and self.moves and self.depth and not self.hurry and time.monotonic()-began < .3 and sum(len(text) for text,*_ in line) < width:
             self.lit = began+.05
             now = [part for text,colour,bold in line for part in (self.light(text,time.monotonic()) if text == lit else [(text,colour,bold)])]
             self.write('\r'+self.painted(now,width)[0]+'\x1b[K'); self.pause(FRAME)
@@ -335,7 +335,7 @@ class Terminal(Steps):
         now = time.monotonic(); took = now-self.began
         if self.now: self.now.ended = now
         idle = self.kind == 'check' or not self.change
-        if not idle:
+        if not idle and self.moves:
             self.lit = now
             while time.monotonic() < now+.55 and not self.hurry: self.draw(time.monotonic()); self.pause(FRAME)
             self.lit = None
