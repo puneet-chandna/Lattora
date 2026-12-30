@@ -77,7 +77,8 @@ class ShellTests(unittest.TestCase):
         code = ('import sys, time; sys.path.insert(0, sys.argv[1]); from argparse import Namespace; import lattora_shell\n'
                 "shell = lattora_shell.Shell(Namespace(profile='stress', heap_mib=1024), sys.stdout); shell.hold(); shell.draw()\n"
                 'while True: shell.poll(); time.sleep(.01)')
-        process = subprocess.Popen([sys.executable, '-B', '-c', code, str(Path(lattora_shell.__file__).parent)], stdin=slave, stdout=slave, stderr=slave, env={**os.environ, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8'})
+        process = subprocess.Popen([sys.executable, '-B', '-c', code, str(Path(lattora_shell.__file__).parent)], stdin=slave, stdout=slave, stderr=slave, env={**os.environ, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8'},
+                                   process_group=0, preexec_fn=lambda: signal.signal(signal.SIGTSTP, signal.SIG_DFL))       # A group without a parent in its session is never stopped.
         self.addCleanup(process.wait, 20)
         self.addCleanup(process.kill)
         got = b''
