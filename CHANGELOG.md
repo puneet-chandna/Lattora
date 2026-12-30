@@ -3,6 +3,15 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.9.0 (2026-12-30)
+
+**New: see which VM goes on which host**
+
+- `lattora placement RUN` shows the best placement of a finished scenario run: the VMs of each host by your own names, how full the host is, its predicted power, and which hosts stay empty. `--algorithm` and `--replication` choose another one. See [the guide](SCENARIOS.md#which-vm-goes-on-which-host).
+- `--output FILE.csv` writes the host of every VM to a file. For a big run, the answer itself shows only the first hosts.
+- The result of a scenario run now says how many hosts each algorithm used.
+- [Measured](docs/measured-limits.md): ten different workloads with 10,000 VMs each took 36 minutes with eight workers. In all ten, a short `HO` search gave 15.6 to 15.8 % less predicted power than `FirstFit`.
+
 ## 2.8.0 (2026-12-30)
 
 **New: a whole experiment in one command, without a file**
