@@ -1,10 +1,41 @@
-# README capture notes
+# Pictures of the README
+
+Every picture shows real results. This page says where they come from and how to draw them again.
+
+## Banner
+
+`banner-dark.svg` and `banner-light.svg` show a run of Lattora 2.9.0 from 30 December 2026: 26 VMs and 10 equal servers with 32 cores each.
+Each block is one VM, and its area is its number of cores. A block falls into the server that the run chose for it, in the
+order of the list. The place inside the server is only for the picture. The best placement uses four servers, and the other six switch off.
+`lattora compare` proved that no placement needs less power. `FirstFit` found an equally good one in this run.
+
+- `banner/scenario.json` is the experiment: `lattora run --profile scenario --config media/banner/scenario.json`
+- `banner/placement.csv` is the answer of `lattora placement RUN --output placement.csv`
+- `python3 media/banner/make_banner.py` draws the files again. Colours, times and sizes are at its top.
+
+The movement is CSS inside the file. `banner-still-*.svg` is the same picture without it, for readers whose system asks for less motion.
+
+## Charts and terminal
+
+`python3 media/make_pictures.py FOLDER_WITH_JETBRAINS_MONO` draws these pictures from the files in `examples/`. All runs are from 2.9.0 on 30 December 2026.
+
+| Picture | Run | Data |
+| --- | --- | --- |
+| `gaps-*.svg` | preset `provable-optimum`, then `lattora compare latest` | `provable-optimum-cases.csv`, the file `cases.csv` of the comparison |
+| `office-*.svg` | `office.json` | `office-FirstFit.csv` and `office-HO.csv`, both from `lattora placement --output` |
+| `placement-*.svg` | `office.json` | `office-placement.txt`, the answer of `lattora placement latest` without its last lines (a hint with a long path) |
+
+The bold and grey text of the terminal picture is ours. The program prints plain text.
+
+## Terminal app
+
+The rest of this page is about `workbench.gif`, `smoke-results.png` and `stress-paper.png`.
 
 These are actual Lattora 2.1.0 preview screens, captured on Linux x86-64 on
 2026-10-05. No screen, measurement, progress counter or scientific verdict is a
 fixture. Version 2.1.0 remains unpublished.
 
-## App and method
+### App and method
 
 The standalone archive records source revision
 `dfd8b9bca5baae7be69c814de9c8e1d722dddd85`, Python 3.14.8,
@@ -36,7 +67,7 @@ SVG exports were rendered with the installed ffmpeg/librsvg decoder at
 1200 × 713 and quantized them to 256 colors; no UI content was composited,
 repainted or replaced. The README links each image to its full-size file.
 
-## Scientific evidence
+### Scientific evidence
 
 The displayed campaign is `smoke-20261005T022829Z-5zr3i_t3`, run
 `3e1f8c2e-9dbb-47f3-917b-1b9a74963b51`. It ran earlier on 2026-10-05 from

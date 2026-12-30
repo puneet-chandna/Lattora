@@ -1,0 +1,168 @@
+{
+  "config_version": 1,
+  "name": "readme-banner",
+  "master_seed": 123456,
+  "replications": 1,
+  "algorithms": [
+    "HO",
+    "GA",
+    "FirstFit",
+    "BestFit",
+    "GreedyDecreasing",
+    "RandomSearch",
+    "RuleStartHO"
+  ],
+  "optimizer": {
+    "population": 30,
+    "iterations": 40
+  },
+  "hosts": [
+    {
+      "count": 10,
+      "pes": 32,
+      "mips_per_pe": 3000,
+      "ram_mib": 262144,
+      "bw_mbps": 10000,
+      "storage_mib": 4000000,
+      "idle_w": 180,
+      "max_w": 420
+    }
+  ],
+  "vms": [
+    {
+      "label": "db",
+      "pes": 8,
+      "mips_per_pe": 3000,
+      "ram_mib": 65536,
+      "bw_mbps": 500,
+      "storage_mib": 400000,
+      "length_seconds": 600,
+      "count": 1
+    },
+    {
+      "label": "web-a",
+      "count": 3,
+      "pes": 4,
+      "mips_per_pe": 3000,
+      "ram_mib": 16384,
+      "bw_mbps": 300,
+      "storage_mib": 40000,
+      "length_seconds": 600
+    },
+    {
+      "label": "build",
+      "pes": 12,
+      "mips_per_pe": 3000,
+      "ram_mib": 65536,
+      "bw_mbps": 500,
+      "storage_mib": 100000,
+      "length_seconds": 600,
+      "count": 1
+    },
+    {
+      "label": "cache",
+      "count": 2,
+      "pes": 2,
+      "mips_per_pe": 3000,
+      "ram_mib": 16384,
+      "bw_mbps": 500,
+      "storage_mib": 20000,
+      "length_seconds": 600
+    },
+    {
+      "label": "stats",
+      "pes": 16,
+      "mips_per_pe": 3000,
+      "ram_mib": 98304,
+      "bw_mbps": 500,
+      "storage_mib": 300000,
+      "length_seconds": 600,
+      "count": 1
+    },
+    {
+      "label": "api",
+      "count": 4,
+      "pes": 4,
+      "mips_per_pe": 3000,
+      "ram_mib": 16384,
+      "bw_mbps": 300,
+      "storage_mib": 40000,
+      "length_seconds": 600
+    },
+    {
+      "label": "queue",
+      "count": 2,
+      "pes": 2,
+      "mips_per_pe": 3000,
+      "ram_mib": 8192,
+      "bw_mbps": 300,
+      "storage_mib": 20000,
+      "length_seconds": 600
+    },
+    {
+      "label": "search",
+      "pes": 8,
+      "mips_per_pe": 3000,
+      "ram_mib": 65536,
+      "bw_mbps": 500,
+      "storage_mib": 200000,
+      "length_seconds": 600,
+      "count": 1
+    },
+    {
+      "label": "mail",
+      "count": 2,
+      "pes": 2,
+      "mips_per_pe": 3000,
+      "ram_mib": 8192,
+      "bw_mbps": 300,
+      "storage_mib": 60000,
+      "length_seconds": 600
+    },
+    {
+      "label": "files",
+      "pes": 6,
+      "mips_per_pe": 3000,
+      "ram_mib": 32768,
+      "bw_mbps": 500,
+      "storage_mib": 900000,
+      "length_seconds": 600,
+      "count": 1
+    },
+    {
+      "label": "batch",
+      "count": 2,
+      "pes": 8,
+      "mips_per_pe": 3000,
+      "ram_mib": 32768,
+      "bw_mbps": 300,
+      "storage_mib": 60000,
+      "length_seconds": 600
+    },
+    {
+      "label": "test",
+      "count": 4,
+      "pes": 3,
+      "mips_per_pe": 3000,
+      "ram_mib": 8192,
+      "bw_mbps": 300,
+      "storage_mib": 20000,
+      "length_seconds": 600
+    },
+    {
+      "label": "wiki",
+      "count": 2,
+      "pes": 1,
+      "mips_per_pe": 3000,
+      "ram_mib": 4096,
+      "bw_mbps": 100,
+      "storage_mib": 20000,
+      "length_seconds": 600
+    }
+  ],
+  "workload": {
+    "utilization": 1.0,
+    "release_seconds": 0.0
+  },
+  "unused_hosts": "off"
+}
