@@ -119,6 +119,21 @@ class RunnerChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'cgroup'):
             runner.usable_memory(proc)
 
+    def test_a_group_without_the_memory_controller_sets_no_limit(self):
+        proc = self.memory_files([('parent','3221225472',1073741824)]); group = self.base/'cgroup/parent/child'
+        (group/'cgroup.controllers').write_text('cpu io\n')
+        self.assertEqual(2*1024**3,runner.usable_memory(proc))          # The limit of its parent counts.
+        (self.base/'cgroup/parent/memory.max').unlink(); (self.base/'cgroup/parent/cgroup.controllers').write_text('\n')
+        self.assertEqual(8*1024**3,runner.usable_memory(proc))
+        for controllers in ('cpu memory\n',None):          # The controller without its file, and nothing that says so.
+            (group/'cgroup.controllers').unlink()
+            if controllers: (group/'cgroup.controllers').write_text(controllers)
+            with self.subTest(controllers=controllers), self.assertRaisesRegex(ValueError,'cgroup'): runner.usable_memory(proc)
+            (group/'cgroup.controllers').touch()
+        (group/'cgroup.controllers').write_text('cpu\n'); self.assertEqual(8*1024**3,runner.usable_memory(proc))
+        (proc/'self/cgroup').write_text('4:cpu,memory:/small\n1:name=systemd:/\n0::/parent/child\n')         # Version 1 has its own limits.
+        with self.assertRaisesRegex(ValueError,'cgroup v1'): runner.usable_memory(proc)
+
     def test_hidden_java_options_are_rejected(self):
         for name in ['JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS']:
             with self.assertRaisesRegex(ValueError,name):

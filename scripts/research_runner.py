@@ -84,8 +84,12 @@ def usable_memory(proc=None):
         current = mount/relative
         while True:
             limit_file = current/'memory.max'
-            # The actual hierarchy root has no memory.max/current by kernel design.
-            if not (current==mount and mount_root==Path('/') and not limit_file.exists()):
+            # The actual hierarchy root has no memory.max/current by kernel design. A group without
+            # the memory controller has none either and cannot limit anything, as in WSL without systemd.
+            root = current==mount and mount_root==Path('/')
+            if not root and not limit_file.exists() and any('memory' in line.split(':')[1].split(',') for line in memberships):
+                raise ValueError('The memory limits are in cgroup v1; cannot check memory safely')
+            if limit_file.exists() or not root and 'memory' in (current/'cgroup.controllers').read_text().split():
                 limit = limit_file.read_text().strip()
                 usage = int((current/'memory.current').read_text().strip())
                 if usage<0: raise ValueError('Invalid cgroup memory usage')

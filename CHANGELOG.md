@@ -3,6 +3,10 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.11.1 (2026-12-31)
+
+- Lattora now runs in WSL without systemd. It stopped there with "Cannot verify Linux/cgroup memory", because nothing limits the memory and so one file does not exist.
+
 ## 2.11.0 (2026-12-31)
 
 **New: is the placement that you have today a good one?**
