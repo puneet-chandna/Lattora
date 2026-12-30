@@ -80,7 +80,11 @@ class PackagingTests(unittest.TestCase):
     def test_a_busy_download_server_is_asked_again(self):
         refused = lambda code: urllib.error.HTTPError('https://example.org/a',code,'refused',Message(),None)
         record = {'url':'https://example.org/a','sha256':hashlib.sha256(b'archive').hexdigest()}
-        for answers, asked in (([refused(429),ConnectionResetError(),io.BytesIO(b'archive')],3), ([refused(404)],1), ([refused(503)]*4,4)):
+        def answer(data, length):
+            response = io.BytesIO(data); response.headers = {'Content-Length':length} if length else {}
+            return response
+        for answers, asked in (([refused(429),ConnectionResetError(),answer(b'archive',None)],3), ([refused(404)],1), ([refused(503)]*4,4),
+                               ([answer(b'arch','7'),answer(b'',"7"),answer(b'archive','7')],3)):
             with self.subTest(asked=asked), tempfile.TemporaryDirectory() as temporary, patch.object(builder.time,'sleep'), \
                  patch.object(builder.urllib.request,'urlopen',side_effect=answers) as request:
                 if asked == 3: self.assertEqual(b'archive',builder.cached_runtime(Path(temporary),'any','python',record).read_bytes())

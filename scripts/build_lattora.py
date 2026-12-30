@@ -93,6 +93,8 @@ def download(archive, record):
                 received += len(chunk)
                 if received > 512*1024**2: raise ValueError('Runtime download too large')
                 output.write(chunk)
+            expected = int(response.headers.get('Content-Length') or received)
+            if received < expected: raise http.client.IncompleteRead(b'',expected-received)      # read() with a size does not say so.
         if sha256(temporary) != record['sha256']: raise ValueError('Runtime download checksum mismatch')
         temporary.replace(archive)
         return archive
