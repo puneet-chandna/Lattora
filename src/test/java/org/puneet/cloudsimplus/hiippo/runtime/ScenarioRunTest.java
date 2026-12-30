@@ -136,6 +136,13 @@ class ScenarioRunTest {
         assertArrayEquals(file,Files.readAllBytes(dir.resolve("config/placement.csv")));
         assertEquals(RunOutput.sha256(temp.resolve("data/now.csv")),json(dir.resolve("run.json")).getAsJsonObject("files").get("config/placement.csv").getAsString());
         assertEquals(new JsonPrimitive("data/now.csv"),json(dir.resolve("config/resolved.json")).getAsJsonObject("placement").get("file"));
+        // The same with names of the hosts: only the configuration and the file have them.
+        Files.write(temp.resolve("data/now.csv"),"vm,host\ndb,esx01\nweb-1,b\nweb-2,b\nweb-3,12\nweb-4,12\nbatch-1,d\nbatch-2,d\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var named=run(config("my-servers",GIVEN.replace("{\"count\":4,","{\"names\":[\"esx01\",\"b\",\"12\",\"d\"],\"count\":4,")),temp.resolve("out-names"));
+        assertEquals(rows(dir,"raw/placements.csv",PLACE).stream().map(row->row.get("host_id")).toList(),rows(named,"raw/placements.csv",PLACE).stream().map(row->row.get("host_id")).toList());
+        assertArrayEquals(Files.readAllBytes(dir.resolve("scenarios/replication-1.json")),Files.readAllBytes(named.resolve("scenarios/replication-1.json")));
+        assertEquals("[\"esx01\",\"b\",\"12\",\"d\"]",json(named.resolve("config/resolved.json")).getAsJsonArray("hosts").get(0).getAsJsonObject().get("names").toString());
+        assertFalse(json(dir.resolve("config/resolved.json")).getAsJsonArray("hosts").get(0).getAsJsonObject().has("names"));
         // Without it nothing new is stored.
         var plain=run(config("plain",GIVEN.replace("\"Given\",","").replace("\"placement\": {\"file\": \"data/now.csv\"},","")),temp.resolve("out-plain"));
         assertFalse(Files.exists(plain.resolve("config/placement.csv")));

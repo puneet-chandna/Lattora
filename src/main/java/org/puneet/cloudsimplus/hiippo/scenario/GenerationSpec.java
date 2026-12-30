@@ -14,9 +14,13 @@ public record GenerationSpec(List<HostClass> hostClasses,VmDemands vms,Workload 
             throw new IllegalArgumentException("VMs must be either sampled or listed");
         if(hostClasses.isEmpty()) throw new IllegalArgumentException("At least one host class is required");
     }
-    /** One emitted host class repeated {@code count} times in file order; no RNG is consumed. */
-    public record HostClass(int count,int pes,long mipsPerPe,long ramMiB,long bwMbps,long storageMiB,int idleW,int maxW) {
+    /** One emitted host class repeated {@code count} times in file order; no RNG is consumed. {@code names} has one name for each host, or is null. */
+    public record HostClass(int count,int pes,long mipsPerPe,long ramMiB,long bwMbps,long storageMiB,int idleW,int maxW,List<String> names) {
+        public HostClass(int count,int pes,long mipsPerPe,long ramMiB,long bwMbps,long storageMiB,int idleW,int maxW) {
+            this(count,pes,mipsPerPe,ramMiB,bwMbps,storageMiB,idleW,maxW,null);
+        }
         public HostClass {
+            if(names!=null) names=List.copyOf(names);
             if(count<1) throw new IllegalArgumentException("Host class count must be positive");
             if(pes<1 || mipsPerPe<1 || ramMiB<1 || bwMbps<1 || storageMiB<1)
                 throw new IllegalArgumentException("Host class resources must be positive");

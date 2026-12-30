@@ -14,8 +14,10 @@ import java.util.*;
  */
 record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
     static final int MAX_BYTES=32<<20;
-    private static final List<String> COLUMNS=List.of("vm_id","vm","host_id","host_class","pes","mips_per_pe","ram_mib","bw_mbps","storage_mib");
-    private static final int VM_ID=0, VM=1, HOST_ID=2, HOST_CLASS=3, SIZES=4;
+    private static final List<String> COLUMNS=List.of("vm_id","vm","host_id","host","host_class","pes","mips_per_pe","ram_mib","bw_mbps","storage_mib");
+    private static final int VM_ID=0, VM=1, HOST_ID=2, HOST=3, HOST_CLASS=4, SIZES=5;
+    /** How other tools call the names. With {@code vm} and {@code host}, only upper and lower case is wrong. */
+    private static final Set<String> OTHER_NAMES=Set.of("name","label","vm_name","host_name","hostname","vm","host");
     /** What the VMs of a host share. {@code mips_per_pe} is a limit for each VM alone. */
     private static final List<String> SHARED=List.of("CPU cores (pes)","MiB of memory (ram_mib)","Mb/s of network (bw_mbps)","MiB of disk (storage_mib)");
 
@@ -39,6 +41,12 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
         var names=names(spec); var ids=ids(names,spec);
         var classes=new ArrayList<String>();
         for(int index=0;index<spec.hostClasses().size();index++) classes.addAll(Collections.nCopies(spec.hostClasses().get(index).count(),"hosts."+index));
+        boolean named=spec.hostClasses().getFirst().names()!=null;      // All hosts have a name, or none.
+        var titles=new ArrayList<String>(); var hostIds=new LinkedHashMap<String,Integer>();
+        for(var kind:spec.hostClasses()) for(int number=0;number<kind.count();number++) {
+            if(named) hostIds.put(kind.names().get(number),titles.size());
+            titles.add(named?kind.names().get(number):String.valueOf(titles.size()));
+        }
         int[] hosts=new int[names.size()], rows=new int[names.size()], at=null; int width=0, row=0;
         for(int start=0,end;start<=text.length();start=end+1) {
             end=text.indexOf('\n',start); if(end<0) end=text.length(); row++;
@@ -46,7 +54,9 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
             boolean blank=strip(line," \t,\"").isEmpty();
             if(at==null) {
                 if(blank) throw error(1,"the names of the columns are missing");
-                String[] header=header(line); width=header.length; at=positions(header); continue;
+                String[] header=header(line); width=header.length; at=positions(header);
+                if(at[HOST]>=0 && !named) throw error(1,"host needs the names of the hosts, but the configuration has none. Add the column name to hosts.csv, or use host_id");
+                continue;
             }
             if(blank) continue;
             int found=1+(int)line.chars().filter(character->character==',').count();
@@ -55,13 +65,10 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
             int vm=vm(cell(cells,at,VM_ID),cell(cells,at,VM),names,ids,row);
             if(rows[vm]!=0) throw error(row,shown(vm,names)+" is already in row "+rows[vm]);
             rows[vm]=row;
-            String wanted=cell(cells,at,HOST_ID);
-            if(!whole(wanted)) throw error(row,"host_id must be a whole number; hosts are numbered from 0 in the order of the configuration");
-            if(Long.parseLong(wanted)>=classes.size()) throw error(row,"host_id "+Long.parseLong(wanted)+" is unknown; ids go from 0 to "+(classes.size()-1));
-            hosts[vm]=(int)Long.parseLong(wanted);
+            hosts[vm]=host(cell(cells,at,HOST_ID),cell(cells,at,HOST),titles,hostIds,row);
             String group=cell(cells,at,HOST_CLASS);
             if(!group.isEmpty() && !group.equals(classes.get(hosts[vm])))
-                throw error(row,"host_class is "+clip(group)+", but host "+hosts[vm]+" is "+classes.get(hosts[vm]));
+                throw error(row,"host_class is "+clip(group)+", but host "+titles.get(hosts[vm])+" is "+classes.get(hosts[vm]));
             var size=inputs.vms().get(vm); long[] sizes={size.pes(),size.mipsPerPe(),size.ramMiB(),size.bwMbps(),size.storageMiB()};
             for(int field=0;field<sizes.length;field++) {
                 String column=COLUMNS.get(SIZES+field), value=cell(cells,at,SIZES+field);
@@ -70,7 +77,7 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
                 if(Long.parseLong(value)!=sizes[field]) throw error(row,column+" is "+Long.parseLong(value)+", but "+shown(vm,names)+" has "+sizes[field]);
             }
         }
-        complete(rows,names); fits(hosts,names,classes,inputs);
+        complete(rows,names); fits(hosts,names,classes,titles,inputs);
         return new PlacementPlan(Arrays.stream(hosts).boxed().toList());
     }
 
@@ -83,11 +90,13 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
         for(int position=0;position<header.length;position++) {
             if(header[position].isEmpty()) throw error(1,"column "+(position+1)+" has no name");
             int column=COLUMNS.indexOf(header[position]);
+            if(column<0 && ascii(header[position]) && OTHER_NAMES.contains(header[position].toLowerCase(Locale.ROOT)))
+                throw error(1,"unknown column: "+header[position]+"; use vm for the name of a VM and host for the name of its host");
             if(column<0) throw error(1,"unknown column: "+clip(header[position])+"; rename or remove it. The columns are "+String.join(", ",COLUMNS));
             if(at[column]>=0) throw error(1,"duplicate column: "+header[position]);
             at[column]=position;
         }
-        if(at[HOST_ID]<0) throw error(1,"host_id is missing");
+        if(at[HOST_ID]<0 && at[HOST]<0) throw error(1,"host_id or host is needed");
         if(at[VM_ID]<0 && at[VM]<0) throw error(1,"vm_id or vm is needed");
         return at;
     }
@@ -107,7 +116,7 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
         if(id.isEmpty()) {
             if(name.isEmpty()) throw error(row,"vm_id or vm is needed");
             var found=ids.getOrDefault(name,List.of());
-            if(found.isEmpty()) throw error(row,"vm "+clip(name)+" is not in the list of VMs; the first is "+names.getFirst()+", the last "+names.getLast());
+            if(found.isEmpty()) throw unknown(row,"vm",name,"VMs",ids.keySet(),names);
             if(found.size()>1) throw error(row,"vm "+name+" is the name of "+found.size()+" VMs; use vm_id");
             return found.getFirst();
         }
@@ -117,17 +126,35 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
         if(!name.isEmpty() && !ids.getOrDefault(name,List.of()).contains((int)vm)) throw error(row,"vm_id "+vm+" is "+names.get((int)vm)+", not "+clip(name));
         return (int)vm;
     }
+    private static int host(String id,String name,List<String> titles,Map<String,Integer> ids,int row) {
+        if(id.isEmpty()) {
+            if(name.isEmpty()) throw error(row,"host_id or host is needed");
+            if(!ids.containsKey(name)) throw unknown(row,"host",name,"hosts",ids.keySet(),titles);
+            return ids.get(name);
+        }
+        if(!whole(id)) throw error(row,"host_id must be a whole number: hosts are numbered from 0 in the order of the configuration. A name goes into the column host");
+        long host=Long.parseLong(id);
+        if(host>=titles.size()) throw error(row,"host_id "+host+" is unknown; ids go from 0 to "+(titles.size()-1));
+        if(!name.isEmpty() && !name.equals(titles.get((int)host))) throw error(row,"host_id "+host+" is "+titles.get((int)host)+", not "+clip(name));
+        return (int)host;
+    }
+    private static IllegalArgumentException unknown(int row,String column,String name,String things,Collection<String> known,List<String> names) {
+        // All names are ASCII. Other letters can have an ASCII letter as their lower case.
+        var same=ascii(name)?known.stream().filter(name::equalsIgnoreCase).findFirst():Optional.<String>empty();
+        return error(row,column+" "+clip(name)+" is not in the list of "+things+same.map(other->", but "+other+" is. Upper and lower case must be the same")
+            .orElse("; the first is "+names.getFirst()+", the last "+names.getLast()));
+    }
     private static void complete(int[] rows,List<String> names) {
         int missing=0, first=-1;
         for(int vm=rows.length-1;vm>=0;vm--) if(rows[vm]==0) { missing++; first=vm; }
         if(missing>0) throw new IllegalArgumentException("placement has no host for "+(missing==1?"1 VM: ":missing+" VMs; the first is ")+shown(first,names));
     }
     /** {@link PlacementPlan#validate} checks the same again before the run uses the plan, but it does not name what is missing. */
-    private static void fits(int[] hosts,List<String> names,List<String> classes,ScenarioSpec.Inputs inputs) {
+    private static void fits(int[] hosts,List<String> names,List<String> classes,List<String> titles,ScenarioSpec.Inputs inputs) {
         long[][] used=new long[classes.size()][];
         for(int vm=0;vm<hosts.length;vm++) {
             var size=inputs.vms().get(vm); long speed=inputs.hosts().get(hosts[vm]).mipsPerPe();
-            if(size.mipsPerPe()>speed) throw new IllegalArgumentException("placement puts "+shown(vm,names)+" on host "+hosts[vm]+" ("+classes.get(hosts[vm])
+            if(size.mipsPerPe()>speed) throw new IllegalArgumentException("placement puts "+shown(vm,names)+" on host "+titles.get(hosts[vm])+" ("+classes.get(hosts[vm])
                 +"), but the VM needs mips_per_pe "+size.mipsPerPe()+" and the host has "+speed);
             if(used[hosts[vm]]==null) used[hosts[vm]]=new long[SHARED.size()];
             long[] sizes={size.pes(),size.ramMiB(),size.bwMbps(),size.storageMiB()};
@@ -139,7 +166,7 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
             var size=inputs.hosts().get(host); long[] sizes={size.pes(),size.ramMiB(),size.bwMbps(),size.storageMiB()};
             for(int field=0;field<sizes.length;field++) if(used[host][field]>sizes[field]) {
                 full++;
-                if(first==null) first="placement does not fit: the VMs on host "+host+" ("+classes.get(host)+") need "+used[host][field]+" "+SHARED.get(field)
+                if(first==null) first="placement does not fit: the VMs on host "+titles.get(host)+" ("+classes.get(host)+") need "+used[host][field]+" "+SHARED.get(field)
                     +", but the host has "+sizes[field];
                 break;
             }
@@ -159,7 +186,7 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
     }
     /** The VMs that a name in the file can mean: also the name without the id that makes it unique. */
     private static Map<String,List<Integer>> ids(List<String> names,GenerationSpec spec) {
-        var ids=new HashMap<String,List<Integer>>();
+        var ids=new LinkedHashMap<String,List<Integer>>();
         for(int vm=0;vm<names.size();vm++) {
             String name=names.get(vm), own=" (id "+vm+")";
             ids.computeIfAbsent(strip(name," \t"),key->new ArrayList<>()).add(vm);
@@ -167,6 +194,7 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
         }
         return ids;
     }
+    private static boolean ascii(String text) { return text.chars().allMatch(character->character<128); }
     private static boolean whole(String cell) { return cell.matches("[0-9]{1,18}"); }
     private static String shown(int vm,List<String> names) { return "VM "+vm+" ("+names.get(vm)+")"; }
     private static IllegalArgumentException error(int row,String message) { return new IllegalArgumentException("placement row "+row+": "+message); }

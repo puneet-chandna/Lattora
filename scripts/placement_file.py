@@ -14,7 +14,9 @@ from algorithm_table import GIVEN
 
 MAX_BYTES = 32 << 20
 SIZES = {'pes': 'pes', 'mips_per_pe': 'mipsPerPe', 'ram_mib': 'ramMiB', 'bw_mbps': 'bwMbps', 'storage_mib': 'storageMiB'}
-COLUMNS = ('vm_id', 'vm', 'host_id', 'host_class', *SIZES)
+COLUMNS = ('vm_id', 'vm', 'host_id', 'host', 'host_class', *SIZES)
+# How other tools call the names. With `vm` and `host`, only upper and lower case is wrong.
+OTHER_NAMES = ('name', 'label', 'vm_name', 'host_name', 'hostname', 'vm', 'host')
 # What the VMs of a host share. mips_per_pe is a limit for each VM alone.
 SHARED = {'pes': 'CPU cores (pes)', 'ram_mib': 'MiB of memory (ram_mib)', 'bw_mbps': 'Mb/s of network (bw_mbps)',
           'storage_mib': 'MiB of disk (storage_mib)'}
@@ -42,6 +44,11 @@ def vm_names(resolved, count):
     return [name if often[name] == 1 else f'{name} (id {index})' for index, name in enumerate(names)]
 
 
+def host_names(resolved):
+    """The name of each host by its id, or None: either all hosts have a name, or none."""
+    return [name for kind in resolved['hosts'] for name in kind['names']] if 'names' in resolved['hosts'][0] else None
+
+
 def parse(data, resolved, inputs):
     """The host id of every VM, by VM id. A ValueError says what is wrong with the file, or why it does not fit the hosts."""
     if len(data) > MAX_BYTES:
@@ -60,7 +67,11 @@ def parse(data, resolved, inputs):
         for key in {name.strip(' \t'), name.removesuffix(f' (id {vm})').strip(' \t')}:
             known.setdefault(key, []).append(vm)
     shown = lambda vm: f'VM {vm} ({names[vm]})'
+    named = host_names(resolved)
+    titles, ids = named or [str(host) for host in range(len(hosts))], {name: host for host, name in enumerate(named or [])}
     header = _header(lines[0])
+    if 'host' in header and not named:
+        raise _error(1, 'host needs the names of the hosts, but the configuration has none. Add the column name to hosts.csv, or use host_id')
     place, seen = [None] * len(vms), {}
     for row, line in enumerate(lines[1:], 2):
         if not line.strip(' \t,"'):
@@ -73,14 +84,9 @@ def parse(data, resolved, inputs):
         if vm in seen:
             raise _error(row, f'{shown(vm)} is already in row {seen[vm]}')
         seen[vm] = row
-        host = _whole(cells['host_id'])
-        if host is None:
-            raise _error(row, 'host_id must be a whole number; hosts are numbered from 0 in the order of the configuration')
-        if host >= len(hosts):
-            raise _error(row, f'host_id {host} is unknown; ids go from 0 to {len(hosts) - 1}')
-        place[vm] = host
+        host = place[vm] = _host(cells['host_id'], cells['host'], titles, ids, row)
         if cells['host_class'] not in ('', classes[host]):
-            raise _error(row, f'host_class is {_clip(cells["host_class"])}, but host {host} is {classes[host]}')
+            raise _error(row, f'host_class is {_clip(cells["host_class"])}, but host {titles[host]} is {classes[host]}')
         for column, field in SIZES.items():
             if cells[column]:
                 size = _whole(cells[column])
@@ -91,16 +97,16 @@ def parse(data, resolved, inputs):
     missing = [vm for vm, host in enumerate(place) if host is None]
     if missing:
         raise ValueError('placement has no host for ' + ('1 VM: ' if len(missing) == 1 else f'{len(missing)} VMs; the first is ') + shown(missing[0]))
-    _fits(place, vms, hosts, classes, shown)
+    _fits(place, vms, hosts, classes, shown, titles)
     return place
 
 
-def _fits(place, vms, hosts, classes, shown):
+def _fits(place, vms, hosts, classes, shown, titles):
     """The checker checks the same again for every placement of a run, but it does not name what is missing."""
     used = {}
     for vm, host in enumerate(place):
         if vms[vm]['mipsPerPe'] > hosts[host]['mipsPerPe']:
-            raise ValueError(f'placement puts {shown(vm)} on host {host} ({classes[host]}), but the VM needs mips_per_pe '
+            raise ValueError(f'placement puts {shown(vm)} on host {titles[host]} ({classes[host]}), but the VM needs mips_per_pe '
                              f'{vms[vm]["mipsPerPe"]} and the host has {hosts[host]["mipsPerPe"]}')
         load = used.setdefault(host, dict.fromkeys(SHARED, 0))
         for column in SHARED:
@@ -109,7 +115,7 @@ def _fits(place, vms, hosts, classes, shown):
             for column in [next((name for name in SHARED if used[host][name] > hosts[host][SIZES[name]]), None)] if column]
     if full:
         host, column = full[0]
-        raise ValueError(f'placement does not fit: the VMs on host {host} ({classes[host]}) need {used[host][column]} {SHARED[column]}, but the host '
+        raise ValueError(f'placement does not fit: the VMs on host {titles[host]} ({classes[host]}) need {used[host][column]} {SHARED[column]}, but the host '
                          f'has {hosts[host][SIZES[column]]}. Hosts that are too full: {len(full)}. Lattora does not simulate overcommitted hosts')
 
 
@@ -123,11 +129,13 @@ def _header(line):
         if not name:
             raise _error(1, f'column {position + 1} has no name')
         if name not in COLUMNS:
+            if name.isascii() and name.lower() in OTHER_NAMES:
+                raise _error(1, f'unknown column: {name}; use vm for the name of a VM and host for the name of its host')
             raise _error(1, f'unknown column: {_clip(name)}; rename or remove it. The columns are ' + ', '.join(COLUMNS))
         if name in header[:position]:
             raise _error(1, f'duplicate column: {name}')
-    if 'host_id' not in header:
-        raise _error(1, 'host_id is missing')
+    if 'host_id' not in header and 'host' not in header:
+        raise _error(1, 'host_id or host is needed')
     if 'vm_id' not in header and 'vm' not in header:
         raise _error(1, 'vm_id or vm is needed')
     return header
@@ -152,7 +160,7 @@ def _vm(number, name, names, known, row):
             raise _error(row, 'vm_id or vm is needed')
         found = known.get(name, [])
         if not found:
-            raise _error(row, f'vm {_clip(name)} is not in the list of VMs; the first is {names[0]}, the last {names[-1]}')
+            raise _unknown(row, 'vm', name, 'VMs', known, names)
         if len(found) > 1:
             raise _error(row, f'vm {name} is the name of {len(found)} VMs; use vm_id')
         return found[0]
@@ -164,6 +172,30 @@ def _vm(number, name, names, known, row):
     if name and vm not in known.get(name, []):
         raise _error(row, f'vm_id {vm} is {names[vm]}, not {_clip(name)}')
     return vm
+
+
+def _host(number, name, titles, ids, row):
+    if not number:
+        if not name:
+            raise _error(row, 'host_id or host is needed')
+        if name not in ids:
+            raise _unknown(row, 'host', name, 'hosts', ids, titles)
+        return ids[name]
+    host = _whole(number)
+    if host is None:
+        raise _error(row, 'host_id must be a whole number: hosts are numbered from 0 in the order of the configuration. A name goes into the column host')
+    if host >= len(titles):
+        raise _error(row, f'host_id {host} is unknown; ids go from 0 to {len(titles) - 1}')
+    if name and name != titles[host]:
+        raise _error(row, f'host_id {host} is {titles[host]}, not {_clip(name)}')
+    return host
+
+
+def _unknown(row, column, name, things, known, names):
+    # All names are ASCII. Other letters can have an ASCII letter as their lower case.
+    same = next((other for other in known if other.lower() == name.lower()), None) if name.isascii() else None
+    return _error(row, f'{column} {_clip(name)} is not in the list of {things}' + (
+        f'; the first is {names[0]}, the last {names[-1]}' if same is None else f', but {same} is. Upper and lower case must be the same'))
 
 
 def _whole(cell):

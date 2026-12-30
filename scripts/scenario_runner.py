@@ -46,6 +46,8 @@ DEFAULT_ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit')
 SEARCH_ALGORITHMS = algorithm_table.SEARCHES
 CONFIG_NAME = '[a-z][a-z0-9._-]{0,63}'
 VM_LABEL = '[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}'
+# The same characters, as long as a full network name can be. No space at the end, because the reader of a CSV file removes it.
+HOST_NAME = '[A-Za-z0-9]([A-Za-z0-9 ._:/-]{0,251}[A-Za-z0-9._:/-])?'
 LIMITS = {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_HOST_PES': 4000000, 'MAX_VMS': 100000, 'MAX_REPLICATIONS': 10000,
           'MAX_DECLARED_VALUES': 4096, 'MIN_SECONDS': 1, 'MAX_SECONDS': 1440}
 # The 0.125 s minimum event interval only divides declared per-PE MIPS exactly for multiples of 8.
@@ -546,12 +548,12 @@ def _values(value, minimum, maximum, path, message, count_message):
 def _host_classes(value):
     if not isinstance(value, list) or len(value) > LIMITS['MAX_HOST_CLASSES']:
         raise ConfigError(f"hosts must be an array of at most {LIMITS['MAX_HOST_CLASSES']} classes")
-    classes = []
+    classes, places = [], {}
     for index, raw in enumerate(value):
         path = f'hosts[{index}]'
         if not isinstance(raw, dict):
             raise ConfigError(f'{path}.count must be an integer from 1 to {LIMITS["MAX_HOSTS"]}')
-        declared = _unknown(raw, HOST_KEYS, path)
+        declared = _unknown(raw, (*HOST_KEYS, 'names'), path)
         values = {}
         for key in HOST_KEYS:
             minimum, maximum = HOST_BOUNDS[key]
@@ -563,7 +565,26 @@ def _host_classes(value):
         if values['pes'] * values['mips_per_pe'] > LONG_MAX:
             raise ConfigError(f'{path}.pes multiplied by mips_per_pe must not exceed {LONG_MAX}')
         classes.append({key: values[key] for key in HOST_KEYS})
+        if declared.get('names') is not None:
+            classes[-1]['names'] = _host_names(declared['names'], values['count'], path, places)
+    for index, entry in enumerate(classes):
+        if places and 'names' not in entry:
+            raise ConfigError(f'hosts[{index}].names is missing: either all hosts have a name, or none')
     return classes
+
+
+def _host_names(names, count, path, places):
+    """The user's own names of the hosts of one group, which no algorithm uses. `places` has the names so far."""
+    if not isinstance(names, list) or len(names) != count:
+        raise ConfigError(f'{path}.names must be a list with as many names as count: {count}')
+    for index, name in enumerate(names):
+        place = f'{path}.names[{index}]'
+        if not isinstance(name, str) or re.fullmatch(HOST_NAME, name) is None:
+            raise ConfigError(f'{place} must be a string matching {HOST_NAME}')
+        if name in places:
+            raise ConfigError(f'{place} is {name}, and so is {places[name]}. Every host needs another name')
+        places[name] = place
+    return names
 
 
 def _demands(value, host_classes):

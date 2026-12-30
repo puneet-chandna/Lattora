@@ -23,7 +23,8 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     public static final int SCHEMA_VERSION=3;
     public static final String PHASE="scenario";
     public static final String PROTOCOL="static_scenario_v3";
-    public static final String CONFIG_NAME="[a-z][a-z0-9._-]{0,63}", VM_LABEL="[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}";
+    public static final String CONFIG_NAME="[a-z][a-z0-9._-]{0,63}", VM_LABEL="[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}",
+        HOST_NAME="[A-Za-z0-9]([A-Za-z0-9 ._:/-]{0,251}[A-Za-z0-9._:/-])?";
     /** Used when a document omits {@code algorithms}; the added baselines and controls are opt-in. */
     public static final List<String> DEFAULT_ALGORITHMS=List.of("HO","GA","FirstFit","BestFit");
     public static final String MODEL_LIMITS="Only constant full utilization (1.0), one cloudlet per VM, VmSchedulerSpaceShared, "
@@ -240,12 +241,12 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     private static List<GenerationSpec.HostClass> hostClasses(Object value) {
         if(!(value instanceof List<?> classes) || classes.size()>MAX_HOST_CLASSES)
             throw new IllegalArgumentException("hosts must be an array of at most "+MAX_HOST_CLASSES+" classes");
-        var result=new ArrayList<GenerationSpec.HostClass>();
+        var result=new ArrayList<GenerationSpec.HostClass>(); var places=new HashMap<String,String>();
         for(int index=0;index<classes.size();index++) {
             String path="hosts["+index+"]";
             if(!(classes.get(index) instanceof Map<?,?> raw))
                 throw new IllegalArgumentException(path+".count must be an integer from 1 to "+MAX_HOSTS);
-            @SuppressWarnings("unchecked") var declared=unknown((Map<String,Object>)raw,HOST_KEYS,path);
+            @SuppressWarnings("unchecked") var declared=unknown((Map<String,Object>)raw,concat(HOST_KEYS,List.of("names")),path);
             int[] values=new int[HOST_KEYS.size()];
             for(int field=0;field<HOST_KEYS.size();field++) {
                 String key=HOST_KEYS.get(field);
@@ -259,9 +260,26 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             catch(ArithmeticException error) {
                 throw new IllegalArgumentException(path+".pes multiplied by mips_per_pe must not exceed "+Long.MAX_VALUE,error);
             }
-            result.add(new GenerationSpec.HostClass(values[0],values[1],values[2],values[3],values[4],values[5],values[6],values[7]));
+            result.add(new GenerationSpec.HostClass(values[0],values[1],values[2],values[3],values[4],values[5],values[6],values[7],
+                declared.get("names")==null?null:hostNames(declared.get("names"),values[0],path,places)));
         }
+        for(int index=0;index<result.size();index++) if(!places.isEmpty() && result.get(index).names()==null)
+            throw new IllegalArgumentException("hosts["+index+"].names is missing: either all hosts have a name, or none");
         return List.copyOf(result);
+    }
+    /** The user's own names of the hosts of one group, which no algorithm uses. {@code places} has the names so far. */
+    private static List<String> hostNames(Object value,int count,String path,Map<String,String> places) {
+        if(!(value instanceof List<?> names) || names.size()!=count)
+            throw new IllegalArgumentException(path+".names must be a list with as many names as count: "+count);
+        var result=new ArrayList<String>();
+        for(var entry:names) {
+            String place=path+".names["+result.size()+"]", name=string(entry);
+            if(name==null || !name.matches(HOST_NAME)) throw new IllegalArgumentException(place+" must be a string matching "+HOST_NAME);
+            String other=places.putIfAbsent(name,place);
+            if(other!=null) throw new IllegalArgumentException(place+" is "+name+", and so is "+other+". Every host needs another name");
+            result.add(name);
+        }
+        return result;
     }
     private static GenerationSpec.VmDemands demands(Object value,List<GenerationSpec.HostClass> hostClasses) {
         if(!(value instanceof Map<?,?>))
@@ -397,7 +415,9 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             var record=new LinkedHashMap<String,Object>();
             record.put("count",hostClass.count()); record.put("pes",hostClass.pes()); record.put("mips_per_pe",hostClass.mipsPerPe());
             record.put("ram_mib",hostClass.ramMiB()); record.put("bw_mbps",hostClass.bwMbps()); record.put("storage_mib",hostClass.storageMiB());
-            record.put("idle_w",hostClass.idleW()); record.put("max_w",hostClass.maxW()); hosts.add(record);
+            record.put("idle_w",hostClass.idleW()); record.put("max_w",hostClass.maxW());
+            if(hostClass.names()!=null) record.put("names",hostClass.names());
+            hosts.add(record);
         }
         document.put("hosts",hosts);
         var length=new LinkedHashMap<String,Object>(); var vms=spec.vms();
