@@ -54,6 +54,7 @@ class ContextTests(unittest.TestCase):
     def test_one_process_hashes_the_application_once(self):
         with tempfile.TemporaryDirectory() as temporary, \
              patch.object(context,'verify_distribution',side_effect=[ValueError('damaged'),{'version':'2.1.0'}]) as check:
+            (Path(temporary)/'distribution.json').write_text('{}')
             installed = context.ExecutionContext(Path(temporary),bundled=True)
             with self.assertRaisesRegex(ValueError,'damaged'): installed.verify()
             installed.verify(); installed.verify()

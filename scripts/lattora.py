@@ -61,13 +61,16 @@ def show_help(command):
 
 
 def in_this_folder(arguments, error):
-    """The same command, with its results in the current folder."""
+    """The same command, with its results in the current folder. None if they cannot be there either."""
+    here = Path.cwd().resolve()
+    if not context.writable(here) or error.evidence and here.is_relative_to(error.evidence): return None
+    end = arguments.index('--') if '--' in arguments else len(arguments)
     kept = []; skip = False
-    for argument in arguments:
+    for argument in arguments[:end]:
         if not skip and argument != error.option and not argument.startswith(error.option+'='): kept.append(argument)
         skip = not skip and argument == error.option
     launcher = 'lattora' if context.get_context().bundled else str(context.ROOT/'lattora.sh')
-    return shlex.join([launcher,*kept,error.option,error.value])
+    return shlex.join([launcher,*kept,error.option,error.value,*arguments[end:]])
 
 
 def _main(arguments):
@@ -123,7 +126,8 @@ def _main(arguments):
     if arguments and arguments[0] == '_health':
         if len(arguments) != 1 or not ctx.bundled: raise ValueError('Internal health check requires a standalone bundle')
         health(ctx); return 0
-    with install.session_lock(ctx.root) if ctx.bundled else nullcontext():
+    # Help reads nothing that an update could take away.
+    with install.session_lock(ctx.root) if ctx.bundled and not {'--help','-h'} & set(arguments) else nullcontext():
         if arguments and arguments[0] == 'doctor':
             ctx.verify()
             print('Lattora '+ctx.version+' ('+('installed' if ctx.bundled else 'source')+')')
@@ -148,8 +152,9 @@ def main(argv=None):
     try: return _main(arguments)
     except context.ReadOnlyFolder as error:
         print('Lattora: '+cloudsim.shared.sanitize(error),file=sys.stderr)
-        if Path(error.value).resolve() == error.path: print('Run the command in a folder that can be written.',file=sys.stderr)
-        else: print('Use: '+in_this_folder(arguments,error),file=sys.stderr)
+        command = in_this_folder(arguments,error)
+        print('Use: '+command if command else 'Run the command in a folder that can be written'
+              +(' and is outside the experiment.' if error.evidence else '.'),file=sys.stderr)
         return 1
     except (OSError,ValueError,KeyError,tarfile.TarError,subprocess.SubprocessError) as error:
         print('Lattora: '+cloudsim.shared.sanitize(error),file=sys.stderr); return 1

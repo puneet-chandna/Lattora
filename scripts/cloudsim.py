@@ -311,7 +311,7 @@ def _maintenance(options, dashboard, on_complete, invocation):
     if options.action == 'validate' and output_parent.is_relative_to(options.validate): output_parent = options.validate.parent
     # A check has no results, so without a folder it only leaves out its log.
     retained = lattora_context.writable(output_parent)
-    if not retained and options.action != 'check': raise lattora_context.ReadOnlyFolder(output_parent)
+    if not retained and options.action != 'check': raise lattora_context.ReadOnlyFolder(output_parent, evidence=options.validate)
     supplied = dashboard is not None
     dashboard = dashboard if supplied else shared.Dashboard(plain=options.plain, heap_mib=options.heap_mib, title=options.action.upper(), total=1)
     control = shared.ProcessControl(dashboard, ROOT)

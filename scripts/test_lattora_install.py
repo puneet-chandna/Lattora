@@ -100,16 +100,29 @@ class InstallTests(unittest.TestCase):
                 with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
 
     @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
-    def test_missing_lock_is_accepted_only_if_nothing_can_be_changed(self):
-        self.install('2.1.0')
-        for missing in (self.base.parent/'.lattora-install.lock',self.base/'sessions/2.1.0.lock'):
-            with self.subTest(missing=missing.name):
-                missing.unlink(); self.read_only()
-                with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
-                (self.base/'versions').chmod(0o755)
-                with self.assertRaises(PermissionError):
-                    with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
-                self.writable_again(); missing.touch()
+    def test_read_only_session_without_its_own_lock_still_blocks_uninstall(self):
+        self.install('2.1.0'); (self.base/'sessions/2.1.0.lock').unlink(); self.read_only()
+        with install.session_lock(self.base/'versions/2.1.0',env=self.env):
+            self.writable_again()
+            with patch.object(install.time,'monotonic',side_effect=[0,200]), self.assertRaisesRegex(ValueError,'busy'): install.uninstall(env=self.env)
+        self.assertTrue((self.base/'current').exists())
+        install.uninstall(env=self.env)
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_read_only_session_without_any_lock_is_refused_until_one_is_made(self):
+        self.install('2.1.0'); (self.base.parent/'.lattora-install.lock').unlink(); self.read_only()
+        with self.assertRaisesRegex(ValueError,'lock is missing.*lattora doctor'):
+            with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
+        self.writable_again()
+        for access in (self.writable_again,self.read_only):
+            access()
+            with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_a_read_only_installation_can_be_checked_for_updates(self):
+        self.install('2.1.0'); self.read_only()
+        with patch.object(install,'discover_release',return_value=({'version':'2.1.1'},{})):
+            self.assertEqual(install.update(check=True,env=self.env),'2.1.0')
 
     @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
     def test_changing_a_read_only_installation_is_refused_clearly(self):

@@ -59,29 +59,25 @@ def _require_changeable(base):
                          +'. Run the command where it can be written, for example outside the sandbox.')
 
 
-def _open_lock(path, base, *, shared):
-    """The lock file. A shared lock also works on a read-only stream. None: no lock file, and no way to need one."""
+def _open_lock(path):
+    """The lock file. Where it cannot be written, a read-only stream can still hold the lock."""
     if path.is_symlink(): raise ValueError('Lock must not be a symlink: '+str(path))
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path.open('a+b')
     except OSError as error:
         if error.errno not in READ_ONLY: raise
-        if not shared:
-            _require_changeable(base); raise
-        if path.exists(): return path.open('rb')
-        if writable(base) or writable(base/'versions'): raise
-        return None
+        return path.open('rb')
 
 
 @contextmanager
 def installation_lock(env=None, *, shared=False):
     base = install_root(env)
-    stream = _open_lock(base.parent/'.lattora-install.lock', base, shared=shared)
-    if stream is None:
-        _check_layout(base)
-        yield base
-        return
+    if not shared: _require_changeable(base)
+    try: stream = _open_lock(base.parent/'.lattora-install.lock')
+    except FileNotFoundError as error:
+        raise ValueError('The installation lock is missing and cannot be made here. Run "lattora doctor" once where '
+                         +str(base.parent)+' can be written.') from error
     with stream:
         deadline = time.monotonic()+120
         while True:
@@ -93,7 +89,6 @@ def installation_lock(env=None, *, shared=False):
                 time.sleep(.1)
         try:
             _check_layout(base)
-            if not shared: _require_changeable(base)
             yield base
         finally: fcntl.flock(stream, fcntl.LOCK_UN)
 
@@ -104,10 +99,11 @@ def session_lock(root, *, env=None):
     if root.parent != (base/'versions').resolve():
         yield
         return
-    with ExitStack() as stack:
-        with installation_lock(env, shared=True):
-            stream = _open_lock(base/'sessions'/(root.name+'.lock'), base, shared=True)
-            if stream is not None: fcntl.flock(stack.enter_context(stream), fcntl.LOCK_SH)
+    with ExitStack() as session, ExitStack() as installation:
+        installation.enter_context(installation_lock(env, shared=True))
+        try: fcntl.flock(session.enter_context(_open_lock(base/'sessions'/(root.name+'.lock'))), fcntl.LOCK_SH)
+        except FileNotFoundError: session.enter_context(installation.pop_all())   # Older installers made no session lock.
+        installation.close()
         yield
 
 
@@ -215,7 +211,7 @@ def _install_locked(staged, base, env, health, modify_path):
             verify_distribution(payload); health(payload)
             payload.rename(destination)
     # A later session may run where this file can be read but not created.
-    _open_lock(base/'sessions'/(version+'.lock'),base,shared=False).close()
+    _open_lock(base/'sessions'/(version+'.lock')).close()
     # PATH preparation happens before activation so failure does not switch versions.
     if modify_path: configure_path(env)
     _activate(base,version,old if old != version else state.get('previous'),env)
@@ -296,7 +292,7 @@ def update(version=None, *, check=False, env=None):
     env = dict(os.environ) if env is None else dict(env)
     if not check: _require_changeable(install_root(env))
     manifest, asset = discover_release(version)
-    with installation_lock(env) as base:
+    with installation_lock(env, shared=check) as base:
         if not (base/'current').exists(): raise ValueError('No managed installation; use the installer first.')
         current = load_json((base/'current').resolve()/'distribution.json')['version']
         print(f'Installed: {current}; available: {manifest["version"]}')

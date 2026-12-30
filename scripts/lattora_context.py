@@ -29,10 +29,13 @@ def writable(path):
 
 
 class ReadOnlyFolder(ValueError):
-    """Results cannot be written to a folder; option and value would put them in the current folder instead."""
-    def __init__(self, path, option='--output-dir', value='./lattora-results'):
+    """Results cannot be written to a folder; option and value would put them in the current folder instead.
+
+    They must stay outside `evidence`, the run that is read.
+    """
+    def __init__(self, path, option='--output-dir', value='./lattora-results', evidence=None):
         super().__init__(f'Results cannot be written to {path}, because this folder is read-only here.')
-        self.path, self.option, self.value = path, option, value
+        self.option, self.value, self.evidence = option, value, evidence
 
 
 def version_tuple(value):
@@ -162,8 +165,9 @@ class ExecutionContext:
 
     def manifest(self):
         """The manifest, after one check of the whole application in this process."""
-        if self.root not in _verified: _verified[self.root] = verify_distribution(self.root)
-        return _verified[self.root]
+        if self.root not in _verified:
+            _verified[self.root] = verify_distribution(self.root), sha256(self.root/'distribution.json')
+        return _verified[self.root][0]
 
     def verify(self):
         """Needed before Java or a validator starts. It takes seconds, so commands that only read or plan skip it."""
@@ -175,7 +179,7 @@ class ExecutionContext:
                 'source_status':'Diagnostic local release; source verification is not publication acceptance' if manifest.get('diagnostic') else 'Release built from dirty source' if manifest['source_dirty'] else '',
                 'distribution_diagnostic':bool(manifest.get('diagnostic')),
                 'distribution_version':manifest['version'], 'distribution_platform':manifest['platform'],
-                'distribution_manifest_sha256':sha256(self.root/'distribution.json'),
+                'distribution_manifest_sha256':_verified[self.root][1],
                 'release_verification':manifest['verification'], 'tests':'NOT_RUN', 'build':'RELEASE_VERIFIED'}
 
 

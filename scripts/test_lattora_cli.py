@@ -124,10 +124,17 @@ class InstalledTests(unittest.TestCase):
                     code,output,errors=self.call(*arguments)
                     self.assertEqual((code,output),(1,'')); message,use=errors.splitlines()
                     self.assertIn('Results cannot be written to '+str(self.home),message); self.assertEqual(use,'Use: '+expected)
+            # The option goes before the --, and never into the run that is read.
+            self.assertIn("Use: lattora compare --output-dir ./lattora-results -- 'my run'\n",self.call('compare','--output-dir='+str(self.home),'--','my run')[2])
+            for action in ('compare','validate'):
+                self.assertIn('Run the command in a folder that can be written and is outside the experiment.\n',self.call(action,'.')[2])
         with patch('run_report.locate',return_value=(self.home/'run','scenario',self.home/'run')):
             self.assertIn('Use: lattora report x --output ./run-report\n',self.call('report','x')[2])
+            # An older report in this folder was not meant by --overwrite.
+            (self.work/'run-report').mkdir()
+            self.assertIn('--output ./run-report-2\n',self.call('report','x','--overwrite')[2])
         self.hashed.assert_not_called()
-        self.assertEqual([path.name for path in self.work.iterdir()],['my seed.properties'])
+        self.assertEqual({path.name for path in self.work.iterdir()},{'my seed.properties','run-report'})
 
     @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
     def test_read_only_current_folder_does_not_suggest_the_same_command_again(self):
