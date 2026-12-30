@@ -104,8 +104,25 @@ def agent_session(command, env, cwd, logs):
     ask(command,['run','--profile','scenario','--preset','known-answer-infeasible',*place],env,cwd,logs,error='INFEASIBLE')
     ask(command,['run','--profile','research'],env,cwd,logs,error='CONFIRMATION_NEEDED')
     ask(command,['results','show','no-such-run'],env,cwd,logs,error='RUN_NOT_FOUND')
+    configured_session(command,env,cwd,logs,place)
     background_session(command,env,cwd,logs,place)
     killed_runner(command,env,cwd,logs,place)
+
+
+def configured_session(command, env, cwd, logs, place):
+    """A whole experiment without a JSON file: `config new` in a pipe, and the same experiment again."""
+    made=subprocess.run([str(command),'config','new','scenario','--output','-','--set','replications=2',
+                         '--host','count=2,pes=8,mips_per_pe=3000,ram_mib=32768,bw_mbps=10000,storage_mib=500000,idle_w=100,max_w=250',
+                         '--vm','count=5,pes=2,mips_per_pe=2000,ram_mib=4096,bw_mbps=500,storage_mib=20000,length_seconds=60'],
+                        env=env,cwd=cwd,capture_output=True,timeout=60)
+    require(made.returncode==0,'No configuration'); example=['run','--profile','scenario','--config','-',*place,'--json']
+    ran=subprocess.run([str(command),*example],env=env,cwd=cwd,input=made.stdout,capture_output=True,timeout=600)
+    (logs/'configured.log').write_bytes(made.stdout+made.stderr+ran.stdout+ran.stderr)
+    require(ran.returncode==0,f'The configuration of stdin did not run; see {logs}/configured.log'); done=json.loads(ran.stdout)['data']
+    require(done['run']['validation']=='PASS' and done['workload']['vms']==5 and done['workload']['replications']==2,'Another experiment ran')
+    repeat=shlex.split(ask(command,['results','show',done['run']['directory']],env,cwd,logs)['data']['repeat'])
+    energy=lambda data: {row['name']:row['energy_kj_mean'] for row in data['algorithms']}
+    require(energy(ask(command,repeat[1:-1],env,cwd,logs)['data'])==energy(done),'The repeated run has other results')
 
 
 LONG=['--profile','stress','--vms','500','--hosts','100','--population','30','--iterations','40','--replications','2']
