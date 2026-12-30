@@ -66,13 +66,14 @@ class StaticTests(Call):
         self.assertEqual(report_stats.difference(100 * (1 + 1e-13), 100), (0, 0))
 
     def test_a_search_that_lost_to_a_simple_rule_is_never_excused(self):
-        def said(values, **more):
+        def said(values, short=False, **more):
             scene = self.made(values, **more)
             scene.improved = {('s', 0, 'GA'): (9, .3)}
-            return method(scene, ('s', 0, 'GA'))
+            return method(scene, ('s', 0, 'GA'), short)
         self.assertTrue(said({'GA': {0: 90}, 'FirstFit': {0: 80}, 'BestFit': {0: 85}}).endswith(' FirstFit did better with one try.'))
         self.assertTrue(said({'GA': {0: 90, 1: 70}, 'FirstFit': {0: 80, 1: 75}}).endswith(' FirstFit did better on average with one try.'))
         self.assertTrue(said({'GA': {0: 90}, 'FirstFit': {0: 80}}, goal='weighted').endswith(' FirstFit reached a better score with one try.'))
+        self.assertRegex(said({'GA': {0: 90, 1: 70}, 'FirstFit': {0: 80, 1: 75}}, short=True), r'^GA: [\d,]+ tries, too short\. The second half still saved 30\.0 %\. FirstFit did better on average\.$')
         for fair in ({'GA': {0: 90}, 'FirstFit': {0: 95}}, {'GA': {0: 90}, 'HO': {0: 80}}, {'GA': {0: 90, 1: 900}, 'FirstFit': {0: 95}}, {'GA': {0: 90}, 'FirstFit': {1: 1}}):
             self.assertNotIn('one try', said(fair))
 

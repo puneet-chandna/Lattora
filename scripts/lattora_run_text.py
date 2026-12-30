@@ -50,7 +50,7 @@ def method(scene, key, short=False):
     elif last:
         text += (f' Nothing better after try {last:,}.' if last <= tries / 2 or not gain else f' The second half saved {"only " + format(100 * gain, ".1f") if gain >= .001 else "less than 0.1"} %.')
     if name not in RULES and (lost := scene.lost_to(key)):          # So that nothing is excused.
-        text += f' {lost[0]} {"reached a better score" if lost[1] else "did better"}{" on average" if len(scene.fair(key[0]).sets) > 1 else ""} with one try.'
+        text += f' {lost[0]} {"reached a better score" if lost[1] else "did better"}{" on average" if len(scene.fair(key[0]).sets) > 1 else ""}{"" if short else " with one try"}.'
     return text
 
 
