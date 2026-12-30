@@ -282,7 +282,7 @@ class Run(Page):
                 text.append(Text.assemble(mark, (f'{called(name):<17}', tone), bar(size, room, c, name == chosen, thin=True), ((f'{amount:>11}' if width > 60 else '') + f'{more:>8}', tone)))
             else:
                 text += [Text.assemble(mark, (f'{called(name):<{width - 21}}', f'bold {tone}' if name == chosen else tone), (f'{amount:>11}', c['warm'] if name == chosen else tone), (f'{more:>8}', tone)),
-                         Text.assemble(mark, bar(size, room, c, name == chosen)), Text.assemble(mark, (note, c['muted'])), Text('')]
+                         Text.assemble(mark, bar(size, room, c, name == chosen)), Text.assemble(mark, (note, c['muted'])), Text('', end='gap')]
         for name, sets in lost:
             text.append(Text(f' {name}: no placement' + (f' for {spoken(sets, "workload")}' if sets else ''), c['muted']))
         text += [Text('')] if tight and not slim else []
@@ -290,9 +290,11 @@ class Run(Page):
         text += [Text(line, c['text']) for line in said[:1 if self.has_class('low') else 4]] + ([] if slim else [Text('')])
         first, *others = checked(scene)
         text += [Text.assemble(('✓ ', c['high']), (first, c['text'])), *(Text('  ' + line, c['muted']) for line in others)][:1 if slim and len(rows) > 6 else 3]
-        room = self.query_one('#w-side').size.height
-        while not slim and room and len(text) > room and (gaps := [index for index, line in enumerate(text) if not line.plain]):
-            del text[gaps[-1]]          # Air goes before words.
+        if high and not slim and len(text) > high:         # Air goes before words, and between the bars all of it or none.
+            last = max((index for index, line in enumerate(text) if line.end == 'gap'), default=0)
+            text = [line for index, line in enumerate(text) if line.end != 'gap' or index == last]
+            while len(text) > high and (gaps := [index for index, line in enumerate(text) if not line.plain]):
+                del text[gaps[-1]]
         self.query_one('#w-side-title').update('')
         self.query_one('#w-side-title').display = False
         self.query_one('#w-side-text').update(Text('\n').join(text))
