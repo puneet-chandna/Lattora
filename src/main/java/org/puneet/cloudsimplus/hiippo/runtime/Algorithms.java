@@ -1,0 +1,74 @@
+package org.puneet.cloudsimplus.hiippo.runtime;
+
+import org.puneet.cloudsimplus.hiippo.placement.*;
+import java.io.IOException;
+import java.util.*;
+
+/**
+ * Every algorithm that places all VMs at once, and the checked way to run one. Only the searches of frozen runs call {@link Search}
+ * themselves, because those runs record its full trace. A new algorithm needs an entry here, and an entry and an independent check in
+ * Python: see scripts/algorithm_table.py.
+ */
+public final class Algorithms {
+    private Algorithms() {}
+    /** {@code searches}: it spends the declared budget instead of building one plan. The texts are recorded in every run that uses it. */
+    public record Entry(String name,boolean searches,String method,String start,String repair,PlacementAlgorithm code) {}
+    /** {@code plan} and {@code score} are null together if the algorithm found no feasible plan. */
+    public record Result(PlacementPlan plan,PlacementObjective.Score score,int evaluations) {}
+
+    private static final String UNIFORM="uniform random genes in VM id order", CHEAPEST="least added objective cost, lowest host id on ties";
+    /** In canonical order: runs list their algorithms like this. */
+    public static final List<Entry> ALL=List.of(
+        search(Search.Algorithm.HO,"population search (Hippopotamus Optimization)",UNIFORM,CHEAPEST),
+        search(Search.Algorithm.GA,"population search (genetic algorithm)",UNIFORM,CHEAPEST),
+        rule("FirstFit","constructive rule: first feasible host","VM id order",task->BaselinePlanner.firstFit(task.inputs())),
+        rule("BestFit","constructive rule: least mean residual capacity","VM id order",task->BaselinePlanner.bestFit(task.inputs())),
+        rule("Greedy","constructive rule: least added objective cost","VM id order",task->BaselinePlanner.greedy(task.inputs(),task.objective(),false)),
+        rule("GreedyDecreasing","constructive rule: least added objective cost","total MIPS then RAM, largest first, VM id on ties",
+            task->BaselinePlanner.greedy(task.inputs(),task.objective(),true)),
+        search(Search.Algorithm.RandomSearch,"independent random candidates, best kept",UNIFORM,CHEAPEST),
+        search(Search.Algorithm.RandomRepair,"independent random candidates, best kept",UNIFORM,"uniform random feasible host"),
+        search(Search.Algorithm.RuleStartHO,"population search (Hippopotamus Optimization), no repeated placement requests",
+            "FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes",CHEAPEST));
+    public static final List<String> NAMES=ALL.stream().map(Entry::name).toList();
+
+    private static Entry search(Search.Algorithm algorithm,String method,String start,String repair) {
+        return new Entry(algorithm.name(),true,method,start,repair,task->Search.runStreaming(task.inputs(),algorithm,
+            task.effort().population(),task.effort().iterations(),task.seed(),task.objective(),task.progress()).best().map(Search.Solution::plan));
+    }
+    private interface Rule { Optional<BaselinePlanner.Result> plan(PlacementAlgorithm.Task task); }
+    private static Entry rule(String name,String method,String start,Rule rule) {
+        return new Entry(name,false,method,start,"none",task->rule.plan(task).map(BaselinePlanner.Result::plan));
+    }
+    public static Entry named(String name) {
+        int index=NAMES.indexOf(name);
+        if(index<0) throw new IllegalArgumentException("Unknown algorithm "+name);
+        return ALL.get(index);
+    }
+
+    /**
+     * Runs one algorithm and trusts it in nothing: a search must report exactly its budget and is stopped at the first evaluation above it,
+     * any other algorithm reports none and counts as one evaluation. The plan is checked and scored here.
+     */
+    public static Result run(Entry algorithm,PlacementAlgorithm.Task task) throws IOException {
+        if((task.effort()!=null)!=algorithm.searches() || (task.seed()!=null)!=algorithm.searches())
+            throw new AlgorithmFailure("ALGORITHM_SETTINGS",algorithm.name()+(algorithm.searches()?" needs":" cannot use")+" an effort and a seed",null);
+        int budget=algorithm.searches()?Search.budget(task.effort().population(),task.effort().iterations()):0;
+        int[] reported={0};
+        var plan=algorithm.code().place(new PlacementAlgorithm.Task(task.inputs(),task.objective(),task.effort(),task.seed(),evaluation->{
+            if(++reported[0]>budget) throw overspent(algorithm,budget,reported[0]);
+            task.progress().accept(evaluation);
+        })).orElse(null);
+        if(reported[0]!=budget) throw overspent(algorithm,budget,reported[0]);
+        int evaluations=algorithm.searches()?budget:1;
+        if(plan==null) return new Result(null,null,evaluations);
+        try { plan.validate(task.inputs()); }
+        catch(IllegalArgumentException error) {
+            throw new AlgorithmFailure("ALGORITHM_INVALID_PLACEMENT",algorithm.name()+" gave an invalid plan: "+error.getMessage(),error);
+        }
+        return new Result(plan,PlacementObjective.score(task.inputs(),plan,task.objective()),evaluations);
+    }
+    private static AlgorithmFailure overspent(Entry algorithm,int budget,int reported) {
+        return new AlgorithmFailure("ALGORITHM_BUDGET_MISMATCH",algorithm.name()+" must report "+budget+" evaluations, not "+reported,null);
+    }
+}
