@@ -156,6 +156,12 @@ class RunnerChecks(unittest.TestCase):
                     values=dict(profile=profile,expected_cases=total,attempted_cases=total,successful_cases=total)
                     self.manifest(root,**{**values,**changes})
                     with self.assertRaises(ValueError): runner.completed_run(root,'abc',profile=profile)
+        settings={'master.seed':'77','log.level':'INFO'}
+        self.manifest(root,effective_config={**settings,'profile':profile})
+        self.assertEqual(runner.completed_run(root,'abc',profile=profile,settings=settings).name,'run-one')
+        for other in ({'master.seed':'78'},{'log.level':'DEBUG'}):
+            with self.assertRaisesRegex(ValueError,'another seed or log level'):
+                runner.completed_run(root,'abc',profile=profile,settings={**settings,**other})
         root=self.base/'mismatch'; self.manifest(root)
         with self.assertRaises(ValueError): runner.completed_run(root,'abc',profile='smoke')
 

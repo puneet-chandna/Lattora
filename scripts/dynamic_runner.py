@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Dynamic workloads: presets, one run of the engine, its independent check and a short result table.
 
-The configuration and its trace are read and checked before anything starts. The engine gets the
-user's own file, so a trace path stays relative to that file; the run must then record exactly the
-bytes that were checked.
+The configuration and its trace are read once and checked before anything starts. The engine gets
+copies of both in the folder of the run, so a later change of the user's files cannot reach it; the
+run must then record exactly the bytes that were checked.
 """
 import argparse
 from copy import deepcopy
@@ -57,7 +57,7 @@ def preset_config(name):
 
 
 def check_traces(resolved, folder):
-    """Read or draw every trace and check it; return the VM count and the hash of a supplied trace."""
+    """Read or draw every trace and check it; return the VM count and the bytes of a supplied trace."""
     if 'trace' in resolved:
         path = Path(folder)/resolved['trace']['file']
         try:
@@ -65,7 +65,7 @@ def check_traces(resolved, folder):
                 data = file.read(model.MAX_TRACE_BYTES + 1)      # Like the engine: more cannot be a valid trace.
         except OSError as error:
             raise scenario.UnreadableConfig(f'trace file is missing or unreadable: {path}') from error
-        return len(model.parse_trace(data, resolved)), hashlib.sha256(data).hexdigest()
+        return len(model.parse_trace(data, resolved)), data
     for replication in range(resolved['replications']):
         try:
             model.parse_trace(model.generate_trace(resolved, replication), resolved)
@@ -113,20 +113,46 @@ def parse_args(argv=None):
             args.request = scenario.request_bytes(preset_config(args.preset))
             args.resolved = model.resolve(preset_config(args.preset))
         else:
-            # Not resolve(): the engine looks for the trace next to the path as given, also when that is a link.
+            # Not resolve(): the trace is looked for next to the path as given, also when that is a link.
             args.source, args.config_path = str(args.config), args.config.absolute()
-            args.resolved = model.read_config(args.config_path)
-            args.request = args.config_path.read_bytes()
+            args.request = scenario.read_request(args.config_path)
+            args.resolved = model.resolve_request(args.request)
         folder = None if args.config_path is None else args.config_path.parent
-        args.vms, args.trace_sha256 = check_traces(args.resolved, folder)
+        args.vms, args.trace = check_traces(args.resolved, folder)
     except (OSError, scenario.UnreadableConfig) as error:
         print(f'IO_ERROR: {error}', file=sys.stderr)
         raise SystemExit(1) from error
     except scenario.ConfigError as error:
         parser.error(str(error))
     args.config_sha256 = hashlib.sha256(args.request).hexdigest()
+    args.trace_sha256 = args.trace and hashlib.sha256(args.trace).hexdigest()
     args.planned_work = planned_work(args.resolved, args.vms)
     return args
+
+
+def write_request(args, outer):
+    """Copy the checked configuration and its trace into the folder of the run; return the path of the configuration.
+
+    The path of the trace stays as the configuration has it. So the copy of the configuration lies deep enough in `input` that
+    every `..` stays in there. A trace with an absolute path cannot be moved: the engine reads that file, and its hash is checked.
+    """
+    trace = args.trace and Path(args.resolved['trace']['file'])
+    if trace is None or trace.is_absolute():
+        request = outer/'dynamic-request.json'
+    else:
+        level = outer.name.rpartition('-')[2]       # Random, so the trace has another name.
+        folder = outer.joinpath(shared.INPUT, *[level] * trace.parts.count('..'))
+        folder.mkdir(parents=True)
+        place = folder
+        for part in trace.parts[:-1]:
+            place /= part
+            place.mkdir(exist_ok=True)
+        (place/trace.name).write_bytes(args.trace)
+        request = folder/'dynamic-request.json'
+        while request.exists():     # The trace has this name.
+            request = request.with_name('_' + request.name)
+    request.write_bytes(args.request)
+    return request
 
 
 def java_command(java, config_path, jar, output, *, heap_mib=scenario.DEFAULT_HEAP_MIB):
@@ -353,9 +379,10 @@ def table(result):
                       'These numbers hold for these traces, hosts and settings only.']) + '\n'
 
 
-def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int:
+def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocation=None) -> int:
+    """`options`: what parse_args made of the arguments, if the caller has checked them already."""
     arguments = list(argv if argv is not None else sys.argv[1:])
-    args = parse_args(arguments)
+    args = options or parse_args(arguments)
     plan = args.planned_work
     metadata = {'started_at': shared.stamp(), 'status': 'preflight', 'exit_code': None, 'profile': PHASE,
                 'arguments': arguments, 'config': args.source, 'config_sha256': args.config_sha256,
@@ -381,11 +408,10 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         control.own(outer, metadata)
         console = (outer/'console.log').open('a')
         dashboard.console = console
-        request = args.config_path
-        if request is None:
-            request = outer/'dynamic-request.json'
-            request.write_bytes(args.request)
+        request = write_request(args, outer)
         metadata.update(output_directory=str(outer), request_file=str(request))
+        if args.config_path is not None:
+            metadata['config_file'] = str(args.config_path)
         shared.save_metadata(outer, metadata)
         java, metadata['usable_memory_bytes'] = shared.check_environment(control, args.heap_mib)
         metadata.update(java=str(java))

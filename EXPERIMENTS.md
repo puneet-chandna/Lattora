@@ -339,7 +339,11 @@ lattora cancel RUN
 
 `RUN` is the folder name, its last part or a path; all but `cancel` also know `latest`.
 
-- `start` makes the checks of `run --json` first, so a big run also needs `--yes`.
+- `start` makes the checks of `run --json` first, so a big run also needs `--yes`. If it is stopped before
+  it has answered, the run stops too.
+- Every run keeps a copy of its configuration and list of VMs and uses only that, so you can change your files at
+  once. Only a `trace` with an absolute path is read from its own place: a change before the engine
+  has read it makes the run fail.
 - `wait` shows the result and returns the exit code of the run (1 if that is 3). After 100 seconds, or
   `--timeout SECONDS`, it returns **3**: the run still works. A script can ask again:
   `until lattora wait RUN; do [ $? -eq 3 ] || break; done`

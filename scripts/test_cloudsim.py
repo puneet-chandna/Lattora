@@ -296,6 +296,38 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs['invocation']['arguments'], args.arguments)
             self.assertIn('effective_config', run.call_args.kwargs['invocation'])
 
+    def test_the_engine_gets_what_was_checked(self):
+        """Whatever happens to the user's files after the check, also before the engine opens them."""
+        document = self.cli.dynamic.preset_config('slow-moves')
+        del document['generate']
+        document.update(replications=1, trace={'file': '../lists/vms.csv'})
+        rows = b'vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib\n0,0,60000,1,500,512,10,100\n'
+        folder, lists = self.base/'mine', self.base/'lists'
+        folder.mkdir(); lists.mkdir()
+        for profile, text in (('smoke', b'# mine\nmaster.seed=77\n'), ('dynamic', json.dumps(document).encode()),
+                              ('scenario', json.dumps(self.cli.scenario.preset_config('known-answer-tight'), indent=3).encode())):
+            for change in (lambda path: path.write_bytes(b'other'), Path.unlink):
+                with self.subTest(profile=profile):
+                    config, trace, seen = folder/'config', lists/'vms.csv', []
+                    config.write_bytes(text); trace.write_bytes(rows)
+                    args = self.cli.parse_args(['--profile', profile, '--config', str(config), '--skip-build', '--output-dir', str(self.base/'out')])
+
+                    def engine(control, command, log, *_, **__):
+                        used = Path(command[command.index('--config')+1])
+                        seen.append(used.read_bytes())
+                        if profile == 'dynamic': seen.append((used.parent/'../lists/vms.csv').read_bytes())
+                        log.write_text('stopped here'); control.last_measurement = {}; return 9
+                    def artifact(args, metadata, control, outer, profile, **_):
+                        change(config); change(trace)
+                        (outer/'app.jar').write_bytes(b'engine'); return outer/'app.jar', outer/'app.jar'
+                    shared = self.cli.shared
+                    with patch.object(shared, 'check_environment', return_value=(Path('/java'), 4*1024**3)), patch.object(shared, 'require_memory'), \
+                         patch.object(shared, 'capture_provenance', side_effect=lambda _, data, *a, **k: data.update(source_status='', source_revision='a')), \
+                         patch.object(shared, 'prepare_artifact', side_effect=artifact), \
+                         patch.object(shared.ProcessControl, 'run', engine), redirect_stdout(io.StringIO()):
+                        self.assertNotEqual(0, self.cli.execute(args))
+                    self.assertEqual([text, rows] if profile == 'dynamic' else [text], seen)
+
     def test_interactive_invocation_is_not_fabricated(self):
         args = self.cli.parse_args(['--profile', 'smoke', '--skip-build'])
         invocation = {'arguments': [], 'interactive_choices': {'profile': 'smoke'}}

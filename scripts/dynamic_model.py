@@ -24,7 +24,7 @@ from pathlib import Path
 import re
 import sys
 
-from scenario_runner import CONFIG_NAME, INT_MAX, LONG_MAX, LONG_MIN, OPTIMIZER_KEYS, ConfigError, load_config
+from scenario_runner import CONFIG_NAME, INT_MAX, LONG_MAX, LONG_MIN, OPTIMIZER_KEYS, ConfigError, parse_request, read_request
 import search_replay
 from statistics_validator import JavaRandom, seed
 
@@ -229,8 +229,13 @@ def resolve(document):
 
 def read_config(path):
     """Strictly read and resolve one configuration file."""
+    return resolve_request(read_request(path))
+
+
+def resolve_request(data):
+    """Strictly parse and resolve the bytes of one configuration file."""
     try:
-        return resolve(load_config(path))
+        return resolve(parse_request(data))
     except RecursionError as error:
         raise ConfigError('invalid JSON: nested too deeply') from error
 

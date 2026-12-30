@@ -257,12 +257,13 @@ def same_input(data, option, value):
     """([option, value] that gives the recorded input, None) or (None, why there is none)."""
     if data['profile'] in shared.FROZEN_PROFILES:
         recorded = (data.get('invocation') or {}).get('effective_config') or {}
-        try:
-            found = cloudsim.read_frozen_config(Path(value))
-        except (OSError, ValueError):
-            found = {}
-        if found and all(recorded.get(key) == found[key] for key in found):
-            return [option, value], None
+        for path in filter(None, (value, data.get('request_file'))):
+            try:
+                found = cloudsim.read_frozen_config(Path(path))
+            except (OSError, ValueError):
+                continue
+            if all(recorded.get(key) == found[key] for key in found):
+                return [option, path], None
         return None, f'{value} is gone or has changed. The run used ' + ' and '.join(f'{key}={recorded.get(key)}' for key in ('master.seed', 'log.level')) + '.'
 
     def same(path, digest):
@@ -274,8 +275,9 @@ def same_input(data, option, value):
     if option == '--preset' and value in presets.PRESETS and scenario.request_digest(presets.preset_config(value)) == data.get('config_sha256'):
         return [option, value], None
     trace, run = ((data.get('resolved_config') or {}).get('trace') or {}).get('file'), data.get('run_directory')
-    # The copy in the run cannot be used with a trace, because its trace is in another folder.
-    for path in (Path(data.get('request_file') or value), *([Path(run)/'config/requested.json'] if run and not trace else [])):
+    # First the user's own file. In older versions that is `request_file`, now it is the copy that the engine got.
+    # What the engine keeps cannot be used with a trace, because its trace is in another folder.
+    for path in map(Path, filter(None, (data.get('config_file'), data.get('request_file') or value, run and not trace and Path(run)/'config/requested.json'))):
         if same(path, data.get('config_sha256')) and (not trace or same(path.parent/trace, data.get('trace_sha256'))):
             return ['--config', str(path)], None
     return None, 'The configuration or its list of VMs is gone or has changed.' + (f' The run kept what it used in {run}/config and {run}/traces.' if run and trace else '')
@@ -436,7 +438,8 @@ def logs(data, part):
     """The logs of one part of a run, oldest first: a stress run has one for each calibration, too."""
     names = {'console': ['console.log'], 'engine': ['java.log', data['profile'] + '.log'], 'validation': ['validation.log'],
              'build': ['python-tests.log', 'build.log', 'maven-version.log']}[part]
-    found = [path for name in names for path in Path(data['output_directory']).rglob(name) if path.is_file()]
+    folder = Path(data['output_directory'])
+    found = [path for name in names for path in folder.rglob(name) if path.is_file() and not path.is_relative_to(folder/shared.INPUT)]
     return sorted(found, key=lambda path: path.stat().st_mtime)
 
 

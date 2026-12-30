@@ -41,6 +41,8 @@ def artifact(args, metadata, control, outer, profile, root):
     (outer/(profile + '.jar')).write_bytes(b'engine')
     return outer/(profile + '.jar'), outer/(profile + '.jar')
 
+    while broken == 'wait' and not Path({pid!r}).with_name('go').exists():
+        time.sleep(.05)
 def full(**keywords):
     raise OSError(errno.ENOSPC, 'No space left on device')
 
@@ -219,10 +221,31 @@ class BackgroundTest(unittest.TestCase):
         self.assertEqual((1, 'JAVA_MISSING', folder.name), (status, found['error']['code'], found['error']['run']))
         self.assertIn('explain', found['next'][0])
 
-    def test_a_start_that_is_stopped_leaves_no_run(self):
-        process = self.begin('start', *self.dynamic, '--output-dir', self.output, BROKEN='slow')
-        runner = int(self.until(lambda: self.pid.is_file() and self.pid.read_text()))
-        process.terminate()
+    def test_a_start_that_ends_before_its_answer_leaves_no_working_run(self):
+        """`late`: before the runner has a folder. `silent`: after `start` has read which folder it is."""
+        for broken in ('late', 'silent'):
+            for number in (signal.SIGTERM, signal.SIGKILL):
+                with self.subTest(broken=broken, number=number):
+                    self.output = self.base/f'{broken} {number}'
+                    self.pid.unlink(missing_ok=True)
+                    process = self.begin('start', *self.dynamic, '--output-dir', self.output, BROKEN=broken, HANG='production')
+                    runner = int(self.until(lambda: self.pid.is_file() and self.pid.read_text()))
+                    if broken == 'silent':
+                        child = self.at(self.until(lambda: self.output.is_dir() and next(self.output.glob('*/runner.json'), None)).parent, 'production')
+                    process.send_signal(number)
+                    if number == signal.SIGTERM:
+                        code, found = self.answer(process)
+                        self.assertEqual((143, 'CANCELLED'), (code, found['error']['code']))
+                    process.communicate()
+                    self.until(lambda: not self.lives(runner))
+                    folder, = self.output.iterdir()
+                    code, found = self.ask('wait', folder)
+                    self.assertEqual((143, 'CANCELLED'), (code, found['error']['code']))
+                    self.assertTrue(broken == 'late' or not self.lives(child))
+
+    def test_a_started_run_does_not_need_the_input_any_more(self):
+        config = Path(self.dynamic[-1])
+        process = self.begin('start', *self.dynamic, '--output-dir', self.output, BROKEN='wait')
         code, found = self.answer(process)
         self.assertEqual((143, 'CANCELLED'), (code, found['error']['code']))
         self.until(lambda: not self.lives(runner))

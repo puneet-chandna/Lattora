@@ -252,10 +252,15 @@ class ResultTest(RunFolder):
 
     def test_the_command_that_repeats_a_run_needs_the_same_input(self):
         own = self.output.parent/'my input'
-        shutil.copytree(Path(self.read()['request_file']).parent, own)
-        path = own/'dynamic.json'
-        self.save(request_file=str(path))
-        self.assertIn(shlex.quote(str(path)), runs.repeat(self.read())[0])
+        copy = Path(self.read()['request_file'])
+        shutil.copytree(copy.parent, own)
+        path = own/copy.name
+        self.save(config_file=str(path))
+        self.assertIn(shlex.quote(str(path)), runs.repeat(self.read())[0], 'first the file of the user')
+        path.write_text('{}')
+        self.assertIn(shlex.quote(str(copy)), runs.repeat(self.read())[0], 'then the copy in the run')
+        shutil.copy(copy, path)
+        self.save(config_file=None, request_file=str(path))     # An older version kept no copy.
         for changed in (own/'traces/vms.csv', path):
             text = changed.read_bytes()
             for other in (text + b' ', None):
@@ -295,6 +300,9 @@ class ResultTest(RunFolder):
 
     def test_a_number_that_is_not_finite_is_damage(self):
         self.save(heap_mib=float('nan'))
+        copy = self.output/'request.properties'
+        copy.write_text('master.seed=77')
+        self.assertIn(str(copy), runs.repeat({**data, 'request_file': str(copy)})[0])
         self.assertEqual('complete', self.read()['state'])
         with self.assertRaises(lattora_json.Failure) as caught:
             runs.result(self.read())
