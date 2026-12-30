@@ -88,6 +88,7 @@ class InstalledTests(unittest.TestCase):
     def test_damaged_application_starts_neither_java_nor_a_validator(self):
         targets=[(self.work/'run','scenario')]
         with patch('subprocess.Popen',side_effect=AssertionError('unexpected process')), \
+             patch('cloudsim_runtime.mac_command',side_effect=ValueError('no probe')), \
              patch('run_validation.validate_existing',side_effect=AssertionError('validator')), \
              patch('run_validation.validation_targets',return_value=targets), \
              patch('run_report.locate',return_value=(self.work/'run','scenario',self.work/'run')), \
