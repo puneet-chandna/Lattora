@@ -15,6 +15,7 @@ from unittest.mock import patch
 import cloudsim
 import lattora
 import lattora_commands as commands
+import lattora_context as context
 import lattora_json
 import lattora_runs as runs
 import scenario_runner as scenario
@@ -61,7 +62,7 @@ class ErrorTest(Call):
         for code, arguments in (('USAGE', ['nonsense']), ('USAGE', []), ('USAGE', ['--version']), ('USAGE', ['run']), ('USAGE', ['run', '--profile', 'wrong']),
                                 ('USAGE', ['run', '--profile', 'smoke', '--vms', '3']), ('USAGE', ['run', '--check']), ('USAGE', ['results', '--limit', '0']),
                                 ('USAGE', ['explain']), ('USAGE', ['validate']), ('USAGE', ['compare']), ('USAGE', ['report', '--wrong']),
-                                ('USAGE', ['agent', 'wrong']), ('NOT_SUPPORTED', ['update']), ('NOT_SUPPORTED', ['uninstall']), ('NOT_SUPPORTED', ['inventory']),
+                                ('USAGE', ['agent', 'wrong']), ('USAGE', ['results', '--json=true']), ('NOT_SUPPORTED', ['update']), ('NOT_SUPPORTED', ['uninstall']), ('NOT_SUPPORTED', ['inventory']),
                                 ('PRESET_UNKNOWN', ['run', '--profile', 'dynamic', '--preset', 'day-host-off']), ('PRESET_UNKNOWN', ['presets', 'day-host-off']),
                                 ('RUN_NOT_FOUND', ['results', 'show', 'nope']), ('RUN_NOT_FOUND', ['compare', 'nope']), ('RUN_NOT_FOUND', ['report', 'nope']),
                                 ('RUN_NOT_FOUND', ['validate', 'nope']), ('RUN_NOT_FOUND', ['explain', 'NO_SUCH_CODE'])):
@@ -85,13 +86,23 @@ class ErrorTest(Call):
     def test_the_text_of_an_error_gives_its_code(self):
         for text, code in (('Insufficient usable memory: 900 MiB available, 3072 MiB required', 'MEMORY_LOW'),
                            ('Independent scenario validation failed with exit 1', 'VALIDATION_FAILED'),
-                           ('SCENARIO_INFEASIBLE: total ram', 'INFEASIBLE'), ('Production child failed with exit 1', 'ENGINE_FAILED'),
-                           ('Distribution integrity failed: payload', 'INSTALL_DAMAGED'), ('something new', 'FAILED')):
+                           ('production child failed with exit 1: SCENARIO_INFEASIBLE: total ram', 'INFEASIBLE'), ('Production child failed with exit 1', 'ENGINE_FAILED'),
+                           ('Distribution integrity failed: payload', 'INSTALL_DAMAGED'), ('something new', 'FAILED'),
+                           ("[Errno 13] Permission denied: '/home/me/Maven/Distribution/manifest/reinstall Lattora'", 'FAILED')):
             self.assertEqual(code, lattora_json.code_of(text), text)
         for number in (errno.ENOSPC, errno.EDQUOT):
             self.assertEqual('DISK_LOW', lattora_json.failure(OSError(number, os.strerror(number))).code)
             self.assertEqual('DISK_LOW', lattora_json.code_of(str(OSError(number, os.strerror(number)))))
         self.assertEqual('INTERNAL', lattora_json.failure(TypeError('a bug')).code)
+
+    def test_an_error_that_cannot_be_described_still_gives_one_object(self):
+        class Odd(Exception):
+            def __str__(self):
+                raise RuntimeError('no text')
+        for error, code in ((Odd(), 'INTERNAL'), (context.CodedError('MEMORY_LOW', 'no numbers'), 'MEMORY_LOW'), (KeyError('name'), 'FAILED'),
+                            (lattora_json.Failure('FAILED', 'a path', value=Path('.')), 'FAILED')):
+            with self.subTest(error=type(error).__name__), patch.object(runs, 'every', side_effect=error):
+                self.refused(code, 'results')
 
     def test_an_unexpected_error_and_ctrl_c_still_give_one_object(self):
         for error, code in ((RuntimeError('a bug'), 'INTERNAL'), (KeyboardInterrupt(), 'CANCELLED')):
@@ -131,6 +142,10 @@ class PlanTest(Call):
                 self.assertTrue(self.frame(*arguments, '--dry-run')[1]['data']['needs_care'])
         with patch.object(shutil, 'disk_usage', return_value=Namespace(free=11 * 1024**2)):
             self.refused('CONFIRMATION_NEEDED', 'run', '--profile', 'smoke')
+        with patch.object(shutil, 'disk_usage', return_value=Namespace(free=5 * 1024**2)), patch.object(cloudsim, 'execute', side_effect=AssertionError('started')):
+            for more in ([], ['--yes']):
+                self.assertEqual(5, self.refused('DISK_LOW', 'run', '--profile', 'smoke', *more)['error']['value'])
+            self.assertTrue(any('DISK_LOW' in text for text in self.frame('run', '--profile', 'smoke', '--dry-run')[1]['warnings']))
         with patch.object(cloudsim, 'execute', side_effect=ValueError('started')):
             self.assertEqual('started', self.refused('FAILED', *big, '--yes')['error']['message'])
 
@@ -198,17 +213,65 @@ class RunTest(Call, test_lattora_runs.RunFolder):
         self.assertEqual(('lost', 'RUN_LOST'), (found['state'], found['error']['code']))
         self.assertIn('RUN_LOST', self.call('explain', 'latest', '--output-dir', self.output)[1])
 
+    def test_the_next_command_fits_the_state(self):
+        place = ['--output-dir', self.output]
+        following = lambda name: self.frame(name, *(['latest'] if name == 'explain' else []), *place)[1]['next']
+        self.assertIn('results show', following('status')[0])
+        self.unfinished()
+        self.assertIn('explain', following('status')[0])
+        (self.folder/'run.lock').unlink()
+        self.assertIn('explain', following('status')[0])
+        shown = self.frame('explain', 'latest', *place)[1]
+        self.assertEqual('unknown', shown['data']['state'])
+        self.assertNotIn('lattora status', json.dumps(shown))
+        self.assertIn('explain', self.frame('results', 'show', 'latest', *place)[1]['next'][0])
+
+    def test_a_name_is_searched_in_the_given_folder_first(self):
+        library, asked = self.output.parent/'library', []
+        shutil.copytree(self.folder, library/self.folder.name)
+        ctx = Namespace(results=library, bundled=False)
+
+        def compared(options, output):
+            asked.append(options.directory)
+            raise ValueError('stop')
+        def validated(options, *, dashboard, on_complete):
+            asked.append(options.validate)
+            on_complete({'exit_code': 1, 'status': 'failed', 'error': 'stop'})
+        with patch.object(context, 'get_context', return_value=ctx), patch.object(commands.placement_comparison, 'compare', side_effect=compared), \
+             patch.object(cloudsim, 'execute', side_effect=validated):
+            for command in ('compare', 'validate'):
+                for name in ('latest', self.folder.name):
+                    for place, expected in (([], library), (['--output-dir', self.output], self.output), (['--output-dir', self.output/'new'], library)):
+                        with self.subTest(command=command, name=name, place=place):
+                            self.refused('FAILED', command, name, *place)
+                            self.assertEqual(expected/self.folder.name, asked.pop())
+
     def test_validate_report_and_compare(self):
-        def execute(options, *, dashboard, on_complete):
-            on_complete({'exit_code': 1, 'status': 'failed', 'error': 'Rows disagree'})
-        with patch.object(cloudsim, 'execute', side_effect=execute):
-            self.refused('VALIDATION_FAILED', 'validate', self.folder)
+        logs = ['--output-dir', self.output.parent/'logs']
         self.refused('NOT_SUPPORTED', 'compare', self.folder)
         made = self.frame('report', self.folder)[1]['data']
         self.assertTrue(all(Path(path).exists() for path in made['files'].values()))
         self.refused('FILE_EXISTS', 'report', self.folder)
-        self.save(status='failed', exit_code=1)
-        self.refused('RUN_NOT_COMPLETE', 'report', self.folder)
+        run = Path(json.loads((self.folder/'runner.json').read_text())['run_directory'])
+        for path in (run/'raw/cases.csv', run/'run.json'):
+            text = path.read_text()
+            for changed in (text.replace('Drain', 'drain'), '{', None):
+                path.unlink() if changed is None else path.write_text(changed)
+                for command in (['validate', self.folder, *logs], ['report', self.folder, '--output', self.output/'new']):
+                    self.refused('VALIDATION_FAILED', *command)
+            path.write_text(text)
+        (self.output/'file').write_text('')
+        self.assertIn('Not a directory', self.refused('FAILED', 'validate', self.folder, '--output-dir', self.output/'file/x')['error']['message'])
+        self.save(status='failed', exit_code=1, error='Insufficient usable memory: 900 MiB available, 3072 MiB required', error_code='MEMORY_LOW')
+        for command in (['report', self.folder], ['compare', self.folder], ['validate', self.folder, *logs]):
+            self.refused('RUN_NOT_COMPLETE', *command)
+
+    def test_a_run_that_cannot_make_its_folder_says_why(self):
+        (self.output/'file').write_text('')
+        with patch('cloudsim_runtime.mac_command', side_effect=ValueError('no probe')):
+            found = self.refused('FAILED', 'run', '--profile', 'smoke', '--output-dir', self.output/'file/x')
+        self.assertIn('Not a directory', found['error']['message'])
+        self.assertEqual((None, []), (found['error']['run'], found['next']))
 
 
 class InstalledJsonTest(Call):

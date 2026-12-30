@@ -19,6 +19,7 @@ import time
 
 import dynamic_model as model
 import dynamic_validator as validator
+from lattora_context import CodedError, error_code
 from report_stats import MAX_WORK_DIFFERENCE_PERCENT
 import research_runner as shared
 import scenario_runner as scenario
@@ -161,6 +162,7 @@ def progress(parent, plan, deadline):
         return result
 
 
+@error_code('VALIDATION_FAILED')
 def completed_run(parent, digest, resolved, config_sha256, trace_sha256):
     """The path of the one finished run, which must come from this JAR and record exactly this request and trace."""
     paths = list(parent.iterdir())
@@ -291,7 +293,7 @@ def summary(cases, outcomes):
 def caution(same, differences):
     """Why a saving must not be used alone, by the rules and names of `lattora report`; None if nothing speaks against it."""
     if not all(same):
-        return 'UNEQUAL_WORK'
+        return 'PARTLY_EQUAL_WORK' if any(same) else 'UNEQUAL_WORK'
     known = [abs(value) for value in differences if value is not None]
     return 'UNEQUAL_PROGRESS' if known and sum(known) / len(known) > MAX_WORK_DIFFERENCE_PERCENT else None
 
@@ -404,7 +406,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         record.update(control.last_measurement)
         shared.save_metadata(outer, metadata)
         if code:
-            raise scenario.child_failure(parent, code, block)
+            raise shared.child_failure(parent, code, block)
         recorded = (args.resolved, args.config_sha256, args.trace_sha256)
         run = completed_run(parent, digest, *recorded)
         record['run_directory'] = metadata['run_directory'] = str(run)
@@ -418,7 +420,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
                            block/'validation.log', 'production-validation', cwd=ROOT, timeout=None, deadline=deadline,
                            progress_reader=lambda: {**reader(), 'detail': 'Repeating every case with the independent checker'})
         if code:
-            raise ValueError(f'Independent production validation failed with exit {code}; see {block/"validation.log"}')
+            raise CodedError('VALIDATION_FAILED', f'Independent production validation failed with exit {code}; see {block/"validation.log"}')
         completed_run(parent, digest, *recorded)
         if shared.sha256(retained) != digest:
             raise ValueError('Retained JAR changed during validation')
@@ -447,7 +449,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         metadata.update(status='timeout', error=str(error))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         code = getattr(error, 'exit_code', 0) or (code if code not in (0, 1) else 1)
-        metadata.update(status='failed', error=shared.sanitize(error))
+        shared.failed(metadata, error)
     finally:
         if metadata['status'] in ('failed', 'timeout', 'interrupted'):
             metadata['validation'] = 'NOT_RUN'

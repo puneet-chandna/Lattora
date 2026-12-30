@@ -14,7 +14,7 @@ import cloudsim
 import dynamic_runner as dynamic
 import lattora_agent as skill
 import lattora_context as context
-from lattora_json import CODES, Answer, Failure, clip, command, failure, parsed, show
+from lattora_json import CODES, Answer, Failure, clip, command, parsed, show
 import lattora_runs as runs
 import placement_comparison
 import research_runner as shared
@@ -90,6 +90,10 @@ def run(arguments):
         return Answer('run.plan', plan['data'], '', plan['warnings'], [following] if following else [])
     if not context.writable(options.output_dir):
         raise context.ReadOnlyFolder(options.output_dir)
+    needs = plan['data']['needs']
+    if needs['disk_mib'] > needs['disk_free_mib']:
+        raise Failure('DISK_LOW', f'The run needs about {needs["disk_mib"]:,} MiB of disk, but {needs["disk_free_mib"]:,} MiB is free.',
+                      value=needs['disk_free_mib'], allowed=f'{needs["disk_mib"]} MiB or more')
     if reasons and not options.yes:
         raise Failure('CONFIRMATION_NEEDED', 'This is a big run: ' + '; '.join(reasons) + '.',
                       fix='Ask the user first. After a yes, run: ' + command('run', *arguments, '--yes'))
@@ -98,7 +102,7 @@ def run(arguments):
     problem = runs.problem(data)
     if problem:
         raise Failure(problem.code, problem.message, fix=problem.fix, run=problem.run, exit=problem.exit,
-                      next=[command('explain', problem.run, *where(options), '--json')], **problem.details)
+                      next=[command('explain', problem.run, *where(options), '--json')] if problem.run else [], **problem.details)
     return result_answer('run.result', data, runs.result(data))
 
 
@@ -124,6 +128,8 @@ def planned(options):
     warnings = list(preview['warnings'])
     if free is not None and needs['memory_free_mib'] < needs['memory_mib']:
         warnings.append(f'Only {needs["memory_free_mib"]} MiB of memory is free, but {needs["memory_mib"]} MiB is needed. The run would stop with MEMORY_LOW.')
+    if needs['disk_free_mib'] < needs['disk_mib']:
+        warnings.append(f'Only {needs["disk_free_mib"]:,} MiB of disk is free, but about {needs["disk_mib"]:,} MiB is needed. The run would stop with DISK_LOW.')
     reasons = []
     if options.profile == 'research':
         reasons.append(f'research has {work["cases"]} cases')
@@ -257,7 +263,8 @@ def status(arguments, parse):
         cases = f', {row["done"]} of {row["total"]} cases' if row.get('done') is not None else ''
         lines.append(f'{row["id"]}: {row["state"]}{cases}' + ('' if row['elapsed_s'] is None else f', {row["elapsed_s"]:.0f} s'))
     working = [data['output_directory'] for data in chosen if data['state'] in runs.WORKING]
-    following = [command('status', path, '--json') for path in working] or [command('results', 'show', data['output_directory'], '--json') for data in chosen]
+    following = [command('status', path, '--json') for path in working] or [
+        command(*(('results', 'show') if data['state'] == 'complete' else ('explain',)), data['output_directory'], '--json') for data in chosen]
     return Answer('status', {'runs': found, 'working': len(working)}, '\n'.join(lines) or 'No runs in ' + ' and '.join(map(str, runs.folders(options.output_dir))),
                   next=following[:3])
 
@@ -332,24 +339,24 @@ def unknown_preset(name, known):
 
 def validate(arguments):
     options = parsed(cloudsim.parse_args, ['--validate', *arguments])
-    if not options.validate.is_dir():
-        options.validate = Path(runs.find(options.validate.name, None)['output_directory'])
+    given = options.validate if options.validate.parent != Path.cwd() else Path(options.validate.name)
+    options.validate = existing(given, *where(options)[1:])
     data = execute(options)
     if data['exit_code']:
-        problem = failure(ValueError(data.get('error', '')))
-        if data['status'] == 'interrupted':
-            problem = Failure('CANCELLED', data['error'], exit=data['exit_code'])
-        raise Failure('VALIDATION_FAILED', data['error']) if problem.code == 'FAILED' else problem
+        raise runs.problem({**data, 'state': runs.ENDED.get(data['status'], 'failed')})
     found = data['validation_result']
-    return Answer('validate', {'run': str(options.validate), 'validation': 'PASS', 'replay': runs.replayed({'production': {'replay': found['limitations']}}),
+    return Answer('validate', {'run': str(options.validate), 'validation': 'PASS', 'replay': runs.replayed(found['kind'], found['limitations']),
                                'detail': found['limitations'], 'scope': found['scope'], 'directory': data['output_directory']})
 
 
 def compare(arguments):
     options = parsed(placement_comparison.parse_args, arguments)
-    options.directory = existing(options.directory)
+    options.directory = existing(options.directory, options.output_dir)
     ctx = context.get_context()
     output, result = placement_comparison.compare(options, ctx.results if ctx.bundled else None)
+    # A run directory on its own has no record of the build.
+    data = runs.around(options.directory) or {'state': 'complete', 'validation': 'PASS', 'profile': 'scenario'}
+    claims = runs.claims(data, unplaced=any(row['placed'] < row['cases'] for row in result['algorithms']))
     percent = lambda value: None if value is None else runs.number(100 * value)
     proven = sum(entry['status'] == 'PROVEN' for entry in result['references'])
     return Answer('compare', {
@@ -359,8 +366,7 @@ def compare(arguments):
                         'time_ms_mean': runs.number(row['mean_allocation_wall_ns'] / 1e6)} for row in result['algorithms']],
         'pairs': [{'a': row['algorithm_a'], 'b': row['algorithm_b'], **{key: row[key] for key in placement_comparison.PAIRS[3:]}} for row in result['pairs']],
         'findings': placement_comparison.findings(result),
-        'claims': {'kind': 'descriptive', 'say': ['On these workloads, in this simulation', 'A gap is the distance to a proven optimum; null is unknown'],
-                   'do_not_say': ['One algorithm is better in general', 'This saves energy in a real datacenter']},
+        'claims': {**claims, 'say': [*claims['say'], 'A gap is the distance to a proven optimum; null is unknown']},
         'directory': str(output)})
 
 
@@ -377,7 +383,7 @@ def doctor(arguments):
     ctx = context.get_context()
     data = execute(parsed(cloudsim.parse_args, ['--check', *arguments]))
     if data['exit_code']:
-        raise failure(ValueError(data['error']))
+        raise runs.problem({**data, 'state': runs.ENDED.get(data['status'], 'failed')})
     free = context.writable(ctx.results)
     return Answer('doctor', {'version': ctx.version, 'installed': ctx.bundled, 'application': str(ctx.root), 'settings': str(ctx.config), 'results': str(ctx.results),
                              'results_writable': free, 'java': data['java'], 'memory_free_mib': data['usable_memory_bytes'] // shared.MIB},
@@ -425,23 +431,30 @@ def agent(arguments, parse):
                       fix=f'Install Lattora, or copy {skill.SKILL} yourself.')
     try:
         if options.action == 'remove':
-            done = [{'path': str(path), 'result': now} for path, now in skill.remove(ctx, remember=True)]
+            done = [{'path': str(path), 'result': now, 'reason': why} for path, now, why in skill.remove(ctx, remember=True)]
         else:
-            done = [{'agent': name, 'path': str(path), 'result': now} for name, path, now in skill.install(ctx, asked=True)]
+            done = [{'agent': name, 'path': str(path), 'result': now, 'reason': why} for name, path, now, why in skill.install(ctx, asked=True)]
             if not done:
                 raise Failure('FAILED', 'Neither Claude Code nor Codex has a folder on this computer, so no skill was written.',
                               fix='Start the agent once, then run this command again.')
     except OSError as error:
         raise Failure('FAILED', f'The skill cannot be changed from here: {error}', fix='Run the command outside the sandbox.') from error
-    lines = [skill.kept(Path(row['path'])) if row['result'] == 'kept' else f'{row["result"].capitalize()}: {row["path"]}' for row in done]
+    lines = [row['reason'] or f'{row["result"].capitalize()}: {row["path"]}' for row in done]
     if options.action == 'remove':
         lines.append('Lattora will not write a skill again. "lattora agent install" turns it on again.')
     return Answer('agent.' + options.action, {'files': done, 'automatic': options.action == 'install'}, '\n'.join(lines))
 
 
-def existing(directory):
-    """The given folder, or the run with this name."""
-    return directory if directory.is_dir() else Path(runs.find(directory.name)['output_directory'])
+def existing(path, output_dir=None):
+    """The given folder, or the run with this name: first in the --output-dir of the command, which can also be a new place for its files."""
+    if path.is_dir():
+        return path
+    try:
+        return Path(runs.find(str(path), output_dir)['output_directory'])
+    except Failure as error:
+        if output_dir is None or error.code != 'RUN_NOT_FOUND':
+            raise
+        return Path(runs.find(str(path))['output_directory'])
 
 
 def main(name, arguments, as_json):

@@ -5,6 +5,7 @@ ended. So a run without an end whose lock is free is `lost`, if it was made on t
 calculation.
 """
 from argparse import Namespace
+import ast
 import csv
 from datetime import datetime, timezone
 import fcntl
@@ -17,7 +18,7 @@ import time
 from cloudsim_results import PROFILES, build_result_summary
 import dynamic_runner as dynamic
 import lattora_context as context
-from lattora_json import Failure, code_of, command, memory
+from lattora_json import CODES, Failure, code_of, command, memory
 import report_stats
 import research_runner as shared
 import scenario_runner as scenario
@@ -28,6 +29,8 @@ STATES = (*ENDED.values(), 'preparing', 'running', 'validating', 'lost', 'unknow
 WORKING = ('preparing', 'running', 'validating')
 MAX_BYTES = 16 * 1024 ** 2
 SHOWN = 20
+CAUTIONS = {**{name: report_stats.REASONS[name] for name in ('UNEQUAL_WORK', 'UNEQUAL_PROGRESS')},
+            'PARTLY_EQUAL_WORK': 'The saving covers only the replications in which every VM ended the same way under both. The others have no saving.'}
 
 
 # Finding runs
@@ -94,14 +97,17 @@ def every(output_dir=None):
     return sorted((data for data in found if data), key=lambda data: str(data.get('started_at')), reverse=True)
 
 
+def around(path):
+    """The run that a folder is or belongs to, or None."""
+    return next((data for folder in (path.resolve(), *path.resolve().parents) if (data := read(folder))), None)
+
+
 def find(name, output_dir=None):
     """One run by its folder name, the last part of that name, `latest` or a path."""
     path = Path(name)
-    if path.is_dir():
-        for folder in (path.resolve(), *path.resolve().parents):
-            data = read(folder)
-            if data:
-                return data
+    data = around(path) if path.is_dir() else None
+    if data:
+        return data
     searched = folders(output_dir)
     if name == 'latest':
         found = every(output_dir)[:1]
@@ -214,34 +220,43 @@ def request(data):
 
 # What a run found
 
-def replayed(data):
-    """Did the check repeat every search? `none`: these profiles check the rows, but do not search again."""
-    text = str((data.get('production') or {}).get('replay') or '')
-    if not text:
+def replayed(profile, text):
+    """Did the check repeat every search? `text` is what the validator said. `none`: the checks of other profiles never search again."""
+    if profile not in ('scenario', 'dynamic') or not text:
         return 'none'
     open_rounds = re.search(r'(\d+) only checked', text)
     return 'full' if text.startswith(('REPLAYED', 'CHECKED: this run contains no search')) or (
         text.startswith('REPEATED') and not (open_rounds and int(open_rounds[1])) and 'following some recorded plans' not in text) else 'partial'
 
 
-def claims(data, pairs=()):
-    """What may be said about a run. It travels with the numbers."""
+def claims(data, pairs=(), overall=(), unplaced=False):
+    """What may be said about a run. It travels with the numbers. `unplaced`: an algorithm found no placement for some workload."""
     if data['state'] != 'complete' or data.get('validation') != 'PASS':
         return {'kind': 'none', 'validation': data.get('validation'), 'replay': 'none', 'say': ['This run is not valid evidence.'],
                 'do_not_say': ['Any number of this run as a result']}
-    research, replay = data['profile'] == 'research', replayed(data)
+    diagnostic, replay = bool(data.get('diagnostic')), replayed(data['profile'], (data.get('production') or {}).get('replay'))
+    research = data['profile'] == 'research' and not diagnostic
     say = ['In this simulation, for these VMs, hosts and settings']
     forbidden = ['This saves energy in a real datacenter']
+    if diagnostic:
+        say.append('With every number: this is only a diagnostic run (--skip-build or changed source)')
+        if data['profile'] == 'research':
+            forbidden.append('Its CLAIM and NO_CLAIM decisions, because the run is only diagnostic')
     if research:
         say.append('The recorded decisions: CLAIM or NO_CLAIM')
         forbidden.append('Any claim or test beyond the recorded decisions')
     else:
         forbidden.append('One algorithm is better in general, or a difference is significant')
-    if replay == 'partial':
+    if replay != 'full':
         say.append('The rows were checked; not every search was repeated')
         forbidden.append('Every search was repeated')
+    if unplaced:
+        say.append('How many workloads each algorithm could not place')
+        forbidden.append('A difference between the means of algorithms that did not place the same workloads')
     if any(pair['saving_kj'] is None for pair in pairs):
         say.append('Where saving_kj is null the work differs, so there is no saving')
+    say += [f'The overall saving of {pair["algorithm"]} only with: in {pair["replications_with_same_outcome"]} of {pair["replications"]} replications'
+            for pair in overall if pair['caution'] == 'PARTLY_EQUAL_WORK']
     if any(pair['caution'] == 'UNEQUAL_PROGRESS' for pair in pairs):
         say.append('With UNEQUAL_PROGRESS: name the saving only together with work_done_difference_percent')
     return {'kind': 'research' if research else 'descriptive', 'validation': 'PASS', 'replay': replay, 'say': say, 'do_not_say': forbidden}
@@ -267,7 +282,7 @@ def result(data):
                            for entry in summary['algorithms']]
     if data['profile'] == 'research':
         found['decisions'] = decisions(data)
-    return {**found, 'notes': summary['notes'], 'claims': claims(data)}
+    return {**found, 'notes': summary['notes'], 'claims': claims(data, unplaced=any(entry['without_placement'] for entry in found['algorithms']))}
 
 
 def decisions(data):
@@ -292,9 +307,9 @@ def dynamic_result(data):
                      'sla_percent': {'min': number(100 * entry['violations'] / vms), 'max': number(100 * (entry['violations'] + entry['undecided']) / vms)},
                      'moves': entry['moves_done'], 'boots': entry['boots']})
     total, shown = ([{key: number(value) for key, value in pair.items()} for pair in pairs] for pairs in (total, each[:SHOWN]))
-    cautions = {name: report_stats.REASONS[name] for name in ('UNEQUAL_WORK', 'UNEQUAL_PROGRESS') if any(pair['caution'] == name for pair in each)}
+    named = {pair['caution'] for pair in (*total, *each)}
     return {'algorithms': rows, 'totals_are_over_replications': data['resolved_config']['replications'], 'overall': total, 'comparisons': shown,
-            'comparisons_total': len(each), 'cautions': cautions, 'claims': claims(data, each)}
+            'comparisons_total': len(each), 'cautions': {name: text for name, text in CAUTIONS.items() if name in named}, 'claims': claims(data, each, total)}
 
 
 def files(data):
@@ -308,26 +323,39 @@ def files(data):
 
 def problem(data):
     """The Failure of a run that ended badly or never ended; None for a complete run."""
-    folder, state, text = Path(data['output_directory']), data['state'], str(data.get('error') or '')
-    name = folder.name
+    state, text = data['state'], str(data.get('error') or '')
+    folder = data.get('output_directory') if data.get('profile') else None      # A run that could not start has none, and a check is no run.
+    name = folder and Path(folder).name
     if state == 'complete':
         return None
     if state in WORKING or state == 'unknown':
         return Failure('RUN_NOT_COMPLETE', 'The run still works.' if state in WORKING else
-                       'The run has no end. An older version or another computer made it, so this computer cannot tell if it still works.', run=name)
+                       'The run has no end. An older version or another computer made it, so this computer cannot tell if it still works.',
+                       fix=None if state in WORKING else 'Look on the computer that made it, or run the same command again.', run=name)
     if state == 'lost':
         return Failure('RUN_LOST', f'The runner died during "{data.get("status")}".', run=name)
     if state == 'time_limit':
         return Failure('TIME_LIMIT', text, run=name)
     if state == 'cancelled':
         return Failure('CANCELLED', text, run=name, exit=data['exit_code'])
-    code, more = code_of(text), {}
+    code, more = data.get('error_code'), {}
+    if code not in CODES:       # An older version records no code, and a newer one may have others.
+        code = code_of(text)
     if code == 'INFEASIBLE':
         reason = next((entry['reason'] for entry in data.get('feasibility') or [] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
         text, more = reason or text, {'field': 'hosts'}
     if code == 'MEMORY_LOW':
         more = memory(text)
     return Failure(code, text.partition('; retained: ')[0], run=name, exit=data['exit_code'], **more)
+
+
+def short(line):
+    """A progress line without the data that a program printed into it: "[stage] {'detail': 'text', ...}" is "[stage] text"."""
+    stage, _, facts = line.partition('] ')
+    try:
+        return f'{stage}] {ast.literal_eval(facts)["detail"]}' if facts.startswith('{') else line
+    except (KeyError, SyntaxError, TypeError, ValueError):
+        return line
 
 
 def log(data, code, limit=SHOWN):
@@ -348,7 +376,7 @@ def log(data, code, limit=SHOWN):
         if line.strip():
             if shape == last:
                 useful.pop()
-            useful.append(shared.sanitize(line)[:300])
+            useful.append(shared.sanitize(short(line))[:300])
             last = shape
     return str(path), useful[-limit:]
 

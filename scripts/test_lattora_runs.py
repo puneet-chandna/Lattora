@@ -255,8 +255,23 @@ class ResultTest(RunFolder):
                                ('REPEATED 4 of 18 cases with equal rows and 14 by following some recorded plans; search rounds: 152 repeated, 667 only checked', 'partial'),
                                ('REPEATED 6 of 6 cases with equal rows; search rounds: 9 repeated, 0 only checked', 'full')):
             self.save(production={'replay': text})
-            self.assertEqual(expected, runs.replayed(self.read()), text)
-            self.assertEqual(expected == 'partial', 'Every search was repeated' in runs.claims(self.read())['do_not_say'])
+            claims = runs.claims(self.read())
+            self.assertEqual(expected, claims['replay'], text)
+            self.assertEqual(expected != 'full', 'Every search was repeated' in claims['do_not_say'])
+
+    def test_a_saving_of_some_replications_says_how_many(self):
+        same = {'algorithm': 'Drain', 'against': 'None', 'replications': 3, 'replications_with_same_outcome': 2, 'saving_kj': 1.0, 'saving_percent': 1.32,
+                'work_done_difference_percent': 0.0, 'caution': dynamic.caution([True, True, False], [0, 0, 0])}
+        with patch.object(dynamic, 'comparison_facts', return_value=([same], [])):
+            found = runs.result(self.read())
+        self.assertIn('in 2 of 3 replications', ' '.join(found['claims']['say']))
+        self.assertIn(found['overall'][0]['caution'], found['cautions'])
+        self.assertNotIn('UNEQUAL_WORK', found['cautions'])
+
+    def test_a_diagnostic_run_says_so(self):
+        for diagnostic in (True, False):
+            self.save(diagnostic=diagnostic)
+            self.assertEqual(diagnostic, 'diagnostic' in ' '.join(runs.result(self.read())['claims']['say']))
 
 
 class StaticResultTest(unittest.TestCase):
@@ -272,7 +287,8 @@ class StaticResultTest(unittest.TestCase):
         found = self.result()
         self.assertEqual([('HO', 0.1), ('GA', 0.12), ('FirstFit', 0.13), ('BestFit', 0.13)],
                          [(row['name'], row['energy_kj_mean']) for row in found['algorithms']])
-        self.assertEqual(('descriptive', 12), (found['claims']['kind'], found['run']['elapsed_s']))
+        self.assertEqual(('descriptive', 12, 'none'), (found['claims']['kind'], found['run']['elapsed_s'], found['claims']['replay']))
+        self.assertIn('Every search was repeated', found['claims']['do_not_say'])
         self.assertNotIn('decisions', found)
 
     def test_a_research_run_gives_its_recorded_decisions(self):
@@ -280,9 +296,28 @@ class StaticResultTest(unittest.TestCase):
         self.assertEqual({'NO_CLAIM'}, {row['decision'] for row in found['decisions']})
         self.assertEqual((18, 12, 'research'), (len(found['decisions']), len(found['algorithms']), found['claims']['kind']))
         self.assertLess(len(json.dumps(found)), 16 * 1024)
+        said = lambda claims: any('decisions: CLAIM' in line for line in claims['say'])
+        self.assertTrue(said(found['claims']))
+        found = self.result(lambda fixture: (fixture.frozen('research'), fixture.meta.update(diagnostic=True)))
+        self.assertFalse(said(found['claims']))
+        self.assertIn('CLAIM and NO_CLAIM', ' '.join(found['claims']['do_not_say']))
+
+    def test_means_of_algorithms_that_placed_other_workloads(self):
+        summary = {'error': None, 'notes': [], 'algorithms': [
+            {'algorithm': name, 'scenario': '-', 'cases': cases, 'energy_j': 1.0, 'sla': 0.0, 'runtime_ms': 1.0} for name, cases in (('FirstFit', 4), ('GA', 6))]}
+        for name, missing in (('scenario', True), ('smoke', False)):
+            data = {'profile': name, 'state': 'complete', 'validation': 'PASS', 'output_directory': '/run'}
+            with patch.object(runs, 'build_result_summary', return_value=summary), patch.object(runs, 'workload', return_value={'replications': 6}):
+                found = runs.result(data)
+            self.assertEqual([2, 0] if missing else [0, 0], [row['without_placement'] for row in found['algorithms']])
+            self.assertEqual(missing, 'did not place the same workloads' in ' '.join(found['claims']['do_not_say']))
 
 
 class LogTest(RunFolder):
+    def test_the_data_in_a_progress_line_is_left_out(self):
+        (self.folder/'console.log').write_text("[production] {'done': 1, 'detail': 'it\\'s case 1', 'extra_lines': ['x']}\n[odd] {'broken\n[none] {'done': 1}\n")
+        self.assertEqual(["[production] it's case 1", "[odd] {'broken", "[none] {'done': 1}"], runs.log(self.read(), 'FAILED')[1])
+
     def test_repeated_progress_is_one_line_and_the_list_is_short(self):
         (self.folder/'console.log').write_text('start\n' + ''.join(f'done {number}/900\n' for number in range(900)) + '\x1b[31mend\n')
         name, lines = runs.log(self.read(), 'FAILED')

@@ -2,7 +2,7 @@
 
 Lattora simulates VM placement: which VM goes on which host, and what that costs in energy. A second program checks every result. It never touches real servers.
 
-Add `--json` to a command to get one JSON object on stdout; progress goes to stderr. The format is beta: ignore fields you do not know. Check `ok` first. On an error, read `error.code` and `error.fix`. `next` has ready commands.
+Add `--json` to a command to get one JSON object on stdout; progress goes to stderr. The format is beta: ignore fields you do not know. Check `ok` first, then read `warnings`. On an error, read `error.code` and `error.fix`. `next` has ready commands.
 
 ## Usual order
 
@@ -24,6 +24,8 @@ RUN is a folder name, its last part, `latest` or a path. Prefer the path from `r
 | `research` | The fixed study with 450 cases and statistical decisions. Ask first. |
 
 To use VM and host lists in CSV files: `lattora inventory --help`. It writes a scenario file.
+
+In a scenario, `mips_per_pe` must be a multiple of 8 and `length_seconds` at most 1440. So a scenario covers at most 24 minutes, not a day. Use `dynamic` for longer times.
 
 ## Other commands
 
@@ -66,8 +68,11 @@ Each result has `claims` with `say` and `do_not_say`. Follow them.
 - Use numbers only if `validation` is `PASS`.
 - Only `research` runs contain statistical decisions. For other runs, do not say "significant" or "better in general".
 - `saving_kj: null` means that the VMs did not end the same way, so there is no saving to report. With `caution: UNEQUAL_PROGRESS`, name the saving only together with `work_done_difference_percent`.
+- `overall` can cover only some replications. With `caution: PARTLY_EQUAL_WORK`, say "in N of M replications" (`replications_with_same_outcome` of `replications`).
+- `without_placement` above 0 means that an algorithm found no placement for that many workloads. Do not compare its mean energy with the mean of an algorithm that placed others: they are means over different workloads.
+- A diagnostic run (see `warnings`) was made with `--skip-build` or changed source. Say so with its numbers.
 - A gap or optimum that is `null` is unknown.
-- `replay: partial` means that the rows were checked, but not every search was repeated.
+- `replay: partial` or `none` means that the rows were checked, but not every search was repeated.
 
 ## For AGENTS.md or CLAUDE.md
 
