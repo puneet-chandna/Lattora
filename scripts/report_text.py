@@ -85,13 +85,11 @@ def closing(report, kind, data, limits, options):
                    'In a source checkout the second command is also `python3 scripts/run_report.py`, with the same arguments. The same '
                    'input and settings give the same bytes: compare the `outputs` hashes in the two `manifest.json` files.',
                    'To repeat the experiment itself, use the recorded request and the engine version from the table "The run":',
-                   Block('code', f'lattora run --profile {kind} --config RUN_DIRECTORY/config/requested.json'),
+                   Block('code', f'lattora run --profile {kind} --config RUN_DIRECTORY/config/requested.json'
+                         + (' --placement RUN_DIRECTORY/config/placement.csv' if 'placement' in data['resolved'] else '')),
                    *(['This run used your own trace, which is not part of the request. Copy `config/requested.json` and '
                       '`traces/replication-0.csv` to a new folder, set `trace.file` in the copied request to `replication-0.csv`, and run that request.']
                      if 'trace' in data['resolved'] else []),
-                   *(['This run used your own placement, which is not part of the request. Copy `config/requested.json` and '
-                      '`config/placement.csv` to a new folder, set `placement.file` in the copied request to `placement.csv`, and run that request.']
-                     if 'placement' in data['resolved'] else []),
                    'A repeated experiment has another run ID and other measured times. All other results must be equal.')
     report.section('Files', Block('list', [f'`{table.file}`: {table.title}' for table in report.tables.values()]),
                    '`manifest.json` has the SHA-256 of every input and output file, the analysis version and all settings. The tables '

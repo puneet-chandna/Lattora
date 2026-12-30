@@ -785,15 +785,17 @@ def resolve_config(config):
     return _resolve(config)
 
 
-def read_placement(resolved, folder):
-    """The bytes of the checked placement file, whose path is relative to `folder`; None without Given."""
+def read_placement(resolved, folder, instead=None):
+    """The bytes of the checked placement file, whose path is relative to `folder`; None without Given. `instead`: read this file."""
     if 'placement' not in resolved:
+        if instead is not None:
+            raise ConfigError('--placement is unused: algorithms has no Given')
         return None
-    file = resolved['placement']['file']
+    file = resolved['placement']['file'] if instead is None else str(instead)
     try:
-        data = placement_file.read(Path(folder)/file)
+        data = placement_file.read(Path(folder)/file if instead is None else instead)
     except OSError as error:
-        raise UnreadableConfig(f'placement.file is missing or unreadable: {placement_file.shown_path(file)}') from error
+        raise UnreadableConfig(f'{"placement.file" if instead is None else "--placement"} is missing or unreadable: {placement_file.shown_path(file)}') from error
     try:
         placement_file.parse(data, resolved, generated_spec(resolved, 0)['inputs'])
     except ValueError as error:
@@ -1078,6 +1080,7 @@ def parse_args(argv=None, given=None):
         epilog='Requires full JDK 21, Linux/cgroup or macOS memory evidence and Python 3.11+. Deadline covers production and validation; excludes build/tests. Exactly one of --config or --preset is required.')
     parser.add_argument('--config', type=Path, help='existing JSON configuration file (strictly validated before any simulation)')
     parser.add_argument('--preset', choices=tuple(PRESETS), help='bundled configuration: ' + ', '.join(PRESETS))
+    parser.add_argument('--placement', type=Path, metavar='FILE.csv', help='read the placement (Given) from this file, not from placement.file of the configuration')
     parser.add_argument('--output-dir', type=output_path, default=ROOT/'results/scenario', help='parent for unique retained output directories (default: results/scenario)')
     parser.add_argument('--workers', type=shared.worker_value, default='auto', help='independent case workers: auto or 1..32, bounded by CPU and shared heap')
     parser.add_argument('--heap-mib', type=shared.heap_value, default=DEFAULT_HEAP_MIB, help='explicit maximum Java heap in MiB (default: 1024, minimum: 512); never grows automatically')
@@ -1114,7 +1117,7 @@ def parse_args(argv=None, given=None):
     try:
         args.resolved = resolve_config(args.request)
         # A file that --set names is relative to the current folder.
-        args.placement = read_placement(args.resolved, Path() if args.config_path is None else args.config_path.parent)
+        args.placement = read_placement(args.resolved, Path() if args.config_path is None else args.config_path.parent, args.placement)
     except UnreadableConfig as error:
         unreadable(error)
     except ConfigError as error:

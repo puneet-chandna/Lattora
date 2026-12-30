@@ -383,6 +383,29 @@ class NewTest(test_lattora_json.Call):
                 self.assertEqual([], [*(self.folder/'out').iterdir(), *self.folder.glob('a.json')])
         self.assertIn('placement row 3', self.call(*example, '--placement', 'data/now.csv')[2])
 
+    def test_the_placement_of_a_run_can_come_from_another_file(self):
+        now, other = self.folder/'now.csv', self.folder/'other.csv'
+        now.write_text('vm_id,host_id\n0,0\n1,1\n')
+        self.frame('config', 'new', 'scenario', '--host', HOST_OPTION, '--vm', 'count=2,' + VM_OPTION, '--output', 'a.json', '--placement', 'now.csv')
+        other.write_text('vm_id,host_id\n0,1\n1,0\n')
+        now.unlink()
+        with patch('sys.stderr', io.StringIO()) as errors:
+            read = lambda *options: cloudsim.parse_args(['--profile', 'scenario', *options]).scenario_options
+            self.assertEqual(other.read_bytes(), read('--config', 'a.json', '--placement', 'other.csv').placement)
+            # The options that the runner gets and that the run records.
+            options = cloudsim.parse_args(['--profile', 'scenario', '--config', 'a.json', '--placement', 'other.csv'])
+            self.assertIn('--placement other.csv', ' '.join(cloudsim.runner_args(options)))
+            for arguments, code, message in ((['--config', 'a.json'], 1, 'placement.file is missing or unreadable: now.csv'), (['--config', 'a.json', '--placement', 'no.csv'], 1, '--placement is missing or unreadable: no.csv'),
+                                             (['--preset', 'known-answer-tight', '--placement', 'other.csv'], 2, '--placement is unused: algorithms has no Given')):
+                with self.subTest(arguments), self.assertRaises(SystemExit) as stop:
+                    read(*arguments)
+                self.assertEqual(code, stop.exception.code)
+                self.assertIn(message, errors.getvalue())
+            for arguments in (['--profile', 'stress', '--preset', 'tiny'], ['--profile', 'smoke'], ['--profile', 'dynamic', '--preset', 'day-hosts-off'], ['--check']):
+                with self.subTest(arguments), self.assertRaises(SystemExit) as stop:
+                    cloudsim.parse_args([*arguments, '--placement', 'other.csv'])
+                self.assertEqual(2, stop.exception.code)
+
     def test_the_list_of_vms_is_never_replaced(self):
         (self.folder/'out').mkdir()
         example = ['config', 'new', 'dynamic', '--preset', 'day-hosts-off', '--replace', '--output', 'out/vms.csv', '--set', 'horizon_ms=300000']

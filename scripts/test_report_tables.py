@@ -201,7 +201,7 @@ class StaticTableTest(Folder):
         shown = text()
         self.assertIn('Your placement (Given) uses 2 hosts and 10.0 W. The best one that was found, by HO, uses 1 host and 5.0 W, which saves 50.0 % of the power.', shown)
         self.assertIn('make this report with `--baseline Given`', shown)
-        self.assertIn('set `placement.file` in the copied request to `placement.csv`', shown)
+        self.assertIn('/config/requested.json --placement RUN_DIRECTORY/config/placement.csv', shown)
         self.assertNotIn('make this report with', text('Given'))
         times = {key[1]: row['placement_time_ms'] for key, row in report_static.collect(self.run_directory)['tables']['cases'].index.items()}
         self.assertEqual({'HO': 2.0, 'FirstFit': 2.0, 'Given': None}, times)

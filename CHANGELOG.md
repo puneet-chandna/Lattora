@@ -11,7 +11,7 @@ Frozen Research results are the same as in 2.1.0.
 - The run scores, simulates and checks your placement next to the algorithms, under the name `Given`. It says how many hosts and watts your placement needs, and what the best one that was found needs. The answer also says what it assumes: every VM at full CPU load, and empty hosts off or on. `lattora compare` says if a placement is proven to be the best possible.
 - `hosts.csv` can have the column `name`. Equal hosts can then be in any order, and `lattora placement` shows the names of your hosts. The names are stored in the configuration and in every run.
 - `lattora placement --algorithm Given` shows your placement host by host, and `lattora report --baseline Given` compares every algorithm with it.
-- A mistake in the file stops the command before anything runs, and the message names the row. A placement that needs more than a host has is refused, with the host, the resource and both numbers. The run uses exactly the file that was checked, also if you change yours meanwhile.
+- A mistake in the file stops the command before anything runs, and the message names the row. A placement that needs more than a host has is refused, with the host, the resource and both numbers. The run uses exactly the file that was checked, also if you change yours meanwhile. The command that repeats a run uses the copy that the run kept, with the new option `lattora run --placement FILE.csv`.
 - Runs without `Given` have the same files, numbers and hashes as before.
 
 **Changed inside**

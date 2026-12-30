@@ -282,7 +282,8 @@ To see which VM goes on which host, by their names, use `lattora placement lates
 In a configuration, the same is `"placement": {"file": "now.csv"}` together with `"Given"` in `algorithms`. The path is relative to the
 folder of the configuration. `lattora config new scenario` has the option `--placement` too. `Given` needs the same VMs in every
 replication, so list your VMs, or set `replications` to 1. The run keeps a copy of your file and its hash, and the
-check compares every VM of the result with that copy.
+check compares every VM of the result with that copy. The command that repeats a run gives this copy to `lattora run --placement FILE.csv`,
+which reads the placement from there and not from the path in the configuration.
 
 ### Draw order and seed identity
 

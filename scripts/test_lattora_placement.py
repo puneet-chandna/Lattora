@@ -2,10 +2,12 @@
 import csv
 import json
 import os
+from pathlib import Path
 import shlex
 import shutil
 import unittest
 
+import cloudsim
 from lattora_json import command
 import lattora_placement as placement
 import lattora_runs as runs
@@ -185,23 +187,46 @@ class PlacementTest(test_lattora_json.Call):
         self.assertNotIn('Given', json.dumps(found))
         self.assertNotIn('best possible', self.call('results', 'show', self.folder)[1])
 
-    def test_a_run_is_repeated_only_with_the_same_placement(self):
+    def test_a_run_is_repeated_with_the_copy_of_the_placement(self):
         folder = self.folder_for_files()
-        path, now = folder/'mine.json', folder/'now.csv'
-        document = config([{}, {}], ['FirstFit', 'Given'], placement={'file': 'now.csv'})
+        (folder/'a').mkdir()
+        path, now = folder/'a/mine.json', folder/'now.csv'
+        document = config([{}, {}], ['FirstFit', 'Given'], placement={'file': '../now.csv'})
         path.write_text(json.dumps(document))
-        now.write_text('vm_id,host_id\n0,0\n1,1\n')
         self.make(document, {(0, 'FirstFit'): [0, 0], (0, 'Given'): [0, 1]})
-        self.change(arguments=['--config', str(path)], config_file=str(path), config_sha256=shared.sha256(path), placement_sha256=shared.sha256(now))
-        self.assertIn(shlex.quote(str(path)), runs.repeat(runs.read(self.folder))[0])
+        self.change(arguments=['--config', str(path)], config_file=str(path), config_sha256=shared.sha256(path))
         data = runs.read(self.folder)
+        kept = Path(data['run_directory'])/'config/placement.csv'
+        content = kept.read_bytes()
+        again = lambda: runs.repeat(runs.read(self.folder))
+
+        def works(config_file, file):
+            words = shlex.split(again()[0])
+            words = words[words.index('--profile'):-1]
+            self.assertEqual(['--profile', 'scenario', '--config', str(config_file), '--placement', str(file)], words)
+            self.assertEqual(content, cloudsim.parse_args(words).scenario_options.placement)
+
+        works(path, kept)       # The file of the user is not needed.
+        now.write_text('vm_id,host_id\n0,1\n1,0\n')
+        works(path, kept)
+        self.change(arguments=['--config', str(path), '--placement', 'other.csv'])
+        works(path, kept)
+        requested = kept.with_name('requested.json')
+        requested.write_bytes(path.read_bytes())
+        path.unlink()
+        works(requested, kept)
+        # A run that ended before the engine kept a copy has the one in `input`.
+        given = self.folder/'input'
+        given.mkdir()
+        (given/'scenario-request.json').write_bytes(requested.read_bytes())
+        (given/'now.csv').write_bytes(content)
+        self.change(request_file=str(given/'scenario-request.json'))
+        kept.unlink()
+        works(given/'scenario-request.json', given/'now.csv')
         self.assertNotEqual(runs.likeness(data), runs.likeness({**data, 'placement_sha256': 'x'}), 'another placement is another experiment')
-        for change in (lambda: now.write_text('vm_id,host_id\n0,1\n1,0\n'), now.unlink):
+        for change in (lambda: (given/'now.csv').write_bytes(content + b'\n'), (given/'now.csv').unlink, lambda: os.mkfifo(given/'now.csv')):
             change()
-            again, why = runs.repeat(runs.read(self.folder))
-            self.assertIsNone(again)
-            self.assertIn('its placement file is gone or has changed', why)
-            self.assertIn(data['run_directory'] + '/config', why, 'where the copy is')
+            self.assertEqual((None, 'The copy of the placement that the run kept is gone or has changed.'), again())
 
     def test_the_objective_decides_what_is_best(self):
         for objective, best in (('power', 'BestFit'), ('utilization', 'FirstFit')):
