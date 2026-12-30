@@ -33,7 +33,7 @@ lattora config new scenario --name web --host count=2,pes=16,mips_per_pe=3000,ra
 - `lattora config schema scenario --json` (or `dynamic`): every key with unit, limits and meaning.
 - `lattora config new ... --output FILE --json` writes a file. `not_given`: the values that nobody chose. Tell the user.
 - `lattora inventory --vms vms.csv --hosts hosts.csv --output FILE --json`: a scenario from two CSV files. Columns: `label,count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds` and `count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w`.
-- Placement of today: add `--placement now.csv` (`vm,host_id`, from 0) to `inventory` or `config new scenario`. Quote `your_placement.text`; only `compare` proves a best one.
+- Placement of today: add `--placement now.csv` (`vm,host_id`; host 0 is the first in `hosts.csv`) to `inventory` or `config new scenario`. Quote all of `your_placement.text`.
 
 `dynamic` takes your VMs from a CSV file with this header, sorted by arrival. Its hosts need three more keys:
 

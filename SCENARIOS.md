@@ -165,6 +165,10 @@ servers.
 You can give Lattora the placement that you have today, or any other one that you made. It is scored, simulated and checked like
 the algorithms, under the name `Given`. The answer says how many hosts and how much power it needs, and if a better one was found.
 
+**It works only if no host has given out more than it has.** Add up the virtual cores, the memory, the network and the disk of the VMs on
+each host. If one of these sums is more than the host has, Lattora refuses the placement. Many real clusters give out more virtual cores
+than they have, and Lattora cannot compare those yet.
+
 You need three CSV files. Most tools that manage VMs can export the first and the last one:
 
 | File | One row for each | What to put in it |
@@ -173,7 +177,26 @@ You need three CSV files. Most tools that manage VMs can export the first and th
 | `vms.csv` | VM | Its name (`label`), cores, speed of a core, memory, network, disk, and how long it runs in the simulation |
 | `now.csv` | VM | Its name (`vm`) and the number of its host (`host_id`) |
 
+Three values need an explanation:
+
+* **Speed of a core** (`mips_per_pe`): use MHz, so 2.5 GHz is `2500`. For a VM it must be a multiple of 8 and at most the speed of its host.
+  If VMs have no limit of their own, use the speed of your slowest host for all of them,
+  rounded down to a multiple of 8.
+* **Memory and disk** (`ram_mib`, `storage_mib`) are in MiB. 64 GiB is `65536`.
+* **`length_seconds`**: how long a VM runs in the simulation. Use the same number for all, for example 600. It does not change the watts.
+
 **Hosts have numbers, not names.** The first host in `hosts.csv` is 0, the next one is 1. A row with `count` 4 is four hosts.
+A wrong number is often still a valid host, and then there is no message. So work in this order:
+
+1. Give every host its own row, and sort the rows so that equal hosts are next to each other. At most 16 groups of equal hosts are possible.
+   A name order such as `esx01`, `esx02` often mixes them.
+2. Number the hosts only after that. If you sort again, all numbers change.
+3. A spreadsheet can turn names into numbers. Put the names of the hosts into column A from row 2, in the order of `hosts.csv`, and
+   the host of each VM into column D. Then this formula in row 2 gives the number, and you can copy it down:
+   `=MATCH(D2,A:A,0)-2`. Some languages need `;` instead of `,`. `#N/A` means that the name is not in column A.
+   Save only the columns `vm` and `host_id` as `now.csv`.
+4. Before you trust the answer, look at a few hosts with `lattora placement latest --algorithm Given`. The same VMs must be together
+   on a host of the same size as in your own tool.
 
 This example works as it is. Copy all of it into a terminal:
 
@@ -210,15 +233,18 @@ lattora compare latest
 The run ends with this answer:
 
 ```text
-Your placement (Given) uses 4 hosts and 888.0 W. The best one that was found, by HO, GA, FirstFit and BestFit, uses 2 hosts
-and 588.0 W, which is 33.8 % less power. It is not proven that this is the best possible one.
+Your placement (Given) uses 4 hosts and 888.0 W. The best one that was found, by HO, uses 2 hosts and 588.0 W, which saves
+33.8 % of the power. GA, FirstFit and BestFit found equally good ones. It is not proven that this is the best possible one.
+The watts are calculated with every VM at full CPU load and empty hosts switched off. Moving the VMs and keeping a host free
+for a failure are not part of this answer.
 ```
 
 `lattora compare` looks for a proof, and finds one here:
 
 ```text
-Your placement (Given) uses 4 hosts and 888.0 W. The best possible one uses 2 hosts and 588.0 W, which is 33.8 % less power.
-This is proven.
+Your placement (Given) uses 4 hosts and 888.0 W. The best possible one uses 2 hosts and 588.0 W, which saves 33.8 % of the
+power. This is proven. The watts are calculated with every VM at full CPU load and empty hosts switched off. Moving the VMs
+and keeping a host free for a failure are not part of this answer.
 ```
 
 **What the answer means**
@@ -226,9 +252,13 @@ This is proven.
 * **Best found:** the best one of the algorithms in this run. There may be an even better one.
 * **Best possible, proven:** no placement of these VMs on these hosts is better. A proof is only possible for small cases, see
   [proven optimums](#comparing-algorithms-with-proven-optimums). Without one, `lattora compare` also says that nothing is proven.
-* The watts come from the numbers that you gave for your hosts. They are not measured. The simulation also says nothing about the
-  work and the risk of moving the VMs.
-* By default a host without a VM is off and needs no power. If your empty hosts stay on, add `--set unused_hosts=idle` to `lattora inventory`.
+* **The watts are calculated, not measured.** They come from the numbers that you gave for your hosts, with every VM at full CPU load
+  all the time. Real VMs usually need less.
+* **Empty hosts decide most of the saving.** By default a host without a VM is off and needs no power. If your empty hosts stay on, add
+  `--set unused_hosts=idle` to `lattora inventory`. In the example nothing is saved then, because each empty host still needs 150 W.
+* **The best placement can fill a host completely.** It keeps nothing free for the VMs of a host that fails, for maintenance or for growth.
+  The work and the risk of moving the VMs are not part of the answer either.
+* **Equally good** means the same value of the objective. With another objective than power, such a placement can use other hosts and watts.
 * Better means a lower [objective](#objectives-and-normalization). That is power, unless you choose another one.
 
 To see where each VM goes, use `lattora placement latest` for the best placement and `lattora placement latest --algorithm Given` for yours.
