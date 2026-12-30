@@ -18,6 +18,7 @@ on:
       - scripts/lattora_agent.py
       - scripts/lattora_context.py
       - scripts/lattora_install.py
+      - scripts/lattora_screen.py
       - scripts/requirements-tui.txt
   workflow_dispatch:
   workflow_call:
@@ -59,7 +60,8 @@ jobs:
             # Keep this list equal to the paths above, without pom.xml.
             other=$(git diff --name-only HEAD^1 HEAD -- .github/workflows/lattora-packages.yml packaging mvnw .mvn lattora.sh \
               scripts/accept_lattora.py scripts/build_lattora.py scripts/cloudsim_build.py scripts/cloudsim_runtime.py \
-              scripts/lattora_agent.py scripts/lattora_context.py scripts/lattora_install.py scripts/requirements-tui.txt)
+              scripts/lattora_agent.py scripts/lattora_context.py scripts/lattora_install.py scripts/lattora_screen.py \
+              scripts/requirements-tui.txt)
             pom=$(git diff -U0 HEAD^1 HEAD -- pom.xml | grep -E '^[-+]' | grep -vE '^(---|\+\+\+) ' \
               | grep -vE '^[-+]    <version>[0-9]+\.[0-9]+\.[0-9]+</version>$' || true)
             printf 'Packaging files:\n%s\nOther pom.xml lines:\n%s\n' "$other" "$pom"

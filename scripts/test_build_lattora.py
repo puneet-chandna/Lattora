@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import os
 import pty
+import re
 import shlex
 import subprocess
 import tarfile
@@ -168,6 +169,14 @@ class PackagingTests(unittest.TestCase):
                 result=subprocess.run([sys.executable,'-B',str(bundle/'scripts'/command[0]),*command[1:]],cwd=base,env=env,capture_output=True,text=True)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertIn(expected,result.stdout)
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_packages_are_built_when_a_part_of_the_installer_changes(self):
+        workflow=(builder.ROOT/'.github/workflows/lattora-packages.yml').read_text()
+        source=(builder.ROOT/'scripts/lattora_install.py').read_text()
+        for name in ('lattora_install',*re.findall(r'(?m)^(?:import|from) (lattora_\w+)',source)):
+            self.assertEqual(workflow.count(f'scripts/{name}.py'),2,name)
 
 
 class BootstrapArgumentsTests(unittest.TestCase):
