@@ -271,6 +271,14 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
             text = words(page, '#w-words')
             for part in ('Drain', 'None', 'What was checked', str(folder.name), 'lattora run --profile dynamic' if self.app.context.bundled else 'run --profile dynamic'):
                 self.assertIn(part, text)
+            await pilot.press('escape')
+            await self.until_page(pilot, Run)
+            await pilot.press('e')                                  # A second time: the old app then showed the list again.
+            page = await self.until_page(pilot, Details)
+            await self.until(pilot, lambda: page.found)
+            await pilot.pause(.3)
+            self.assertIs(self.app.screen, page)
+            self.assertEqual(words(page, '#w-words'), text)
             await pilot.press('m')
             self.assertIn('"validation": "PASS"', words(page, '#w-words'))
             with patch.object(self.app, 'start_job') as start:
