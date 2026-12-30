@@ -2,6 +2,7 @@
 import json
 
 from rich.console import Group
+from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
 from textual import work
@@ -100,7 +101,7 @@ class Details(Reading):
         if summary['checks'] and not summary['error']:
             parts.append(heading('What was checked'))
             for title, text, passed in map(words.check, summary['checks']):
-                parts.append(Text.assemble(('✓ ' if passed else '  ', c['high']), (clean(title), c['text']), ('\n  ' + clean(text), c['muted'])))
+                parts += [Text.assemble(('✓ ' if passed else '  ', c['high']), (clean(title), c['text'])), Padding(Text(clean(text), c['muted']), (0, 0, 0, 2))]
         if summary['notes'] and not summary['error']:
             parts += [heading('What it means'), *(Text(clean(words.note(note)), c['text']) for note in summary['notes'])]
         parts += [heading('Files'), facts([('Folder', at_home(data['output_directory'])), ('Log', at_home(files['log'])), *([('Tables', f'{at_home(files["run_directory"])}:\n' + '\n'.join(files['tables']))] if files['tables'] else [])], c),

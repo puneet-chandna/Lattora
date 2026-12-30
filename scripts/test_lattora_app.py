@@ -36,11 +36,11 @@ class Terminal(io.StringIO):
     def isatty(self): return True
 
 
-def words(page, name='#w-text'):
+def words(page, name='#w-text', width=200):
     """What a part of a page says, as plain text."""
     from rich.console import Console
     out = io.StringIO()
-    Console(file=out, width=200, color_system=None).print(page.query_one(name, Static).content)
+    Console(file=out, width=width, color_system=None).print(page.query_one(name, Static).content)
     return out.getvalue()
 
 
@@ -271,6 +271,9 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
             text = words(page, '#w-words')
             for part in ('Drain', 'None', 'What was checked', str(folder.name), 'lattora run --profile dynamic' if self.app.context.bundled else 'run --profile dynamic'):
                 self.assertIn(part, text)
+            narrow = words(page, '#w-words', 60)
+            checked = narrow[narrow.index('What was checked\n'):narrow.index('What it means')].splitlines()[1:]
+            self.assertEqual([line for line in checked if line.strip() and not line.startswith(('✓ ', '  '))], [])      # A long line goes on below its start.
             await pilot.press('escape')
             await self.until_page(pilot, Run)
             await pilot.press('e')                                  # A second time: the old app then showed the list again.

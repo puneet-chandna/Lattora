@@ -39,7 +39,7 @@ class WordTests(unittest.TestCase):
 
     def test_what_the_second_program_repeated(self):
         base = 'The per-run Python validator passed; recorded outcome.'
-        for replay, words in (('REPLAYED: all 4 searches (520 evaluations) and their final placements match an independent replay from the recorded seeds', 'repeated all 4 searches with their 520 tries'),
+        for replay, words in (('REPLAYED: all 4 searches (520 evaluations) and their final placements match an independent replay from the recorded seeds', 'repeated every search from the recorded seeds (4, with 520 tries)'),
                               ('CHECKED: this run contains no search to replay', 'no search that it could repeat'), ('CHECKED, NOT REPLAYED: replaying needs up to 9 steps, above the limit of 8; validate with --replay to replay it anyway', 'did not repeat'),
                               ('CHECKED, NOT FULLY REPLAYED: 1 of 3 searches replayed exactly; left open: HO from evaluation 3 (a tie)', 'repeated 1 of 3 searches exactly. The others are open: HO'),
                               ('REPEATED 6 of 6 cases with equal rows; traces drawn again', 'repeated 6 of 6 cases and got the same rows. It also drew the VMs again.'),

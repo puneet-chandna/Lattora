@@ -22,7 +22,7 @@ NOTES = tuple((re.compile(exact), words) for exact, words in (
      lambda m: f'Set {int(m[1]) + 1}, {m[2]} against no moves: {m[3]}. Every VM ended the same way{", with " + m[4] if m[4] else ""}.')))
 REPLAY = tuple((re.compile(exact), words) for exact, words in (
     (r'REPLAYED: all (\d+) searches \(([\d,]+) evaluations\) and their final placements match an independent replay from the recorded seeds\.?',
-     r'It also repeated all \1 searches with their \2 tries from the recorded seeds, and got the same placements.'),
+     r'It also repeated every search from the recorded seeds (\1, with \2 tries), and got the same placements.'),
     (r'CHECKED: this run contains no search to replay\.?', 'There was no search that it could repeat.'),
     (r'CHECKED, NOT REPLAYED: .*', 'It did not repeat the searches, because that takes long for a run of this size. "lattora validate RUN --replay" does it.'),
     (r'CHECKED, NOT FULLY REPLAYED: (\d+) of (\d+) searches replayed exactly; left open: (.*)', r'It repeated \1 of \2 searches exactly. The others are open: \3'),
