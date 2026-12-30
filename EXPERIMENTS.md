@@ -349,7 +349,7 @@ Both commands take `--placement FILE.csv` to [compare where your VMs run now](SC
 ## Configuration and paths
 
 Use `--output-dir DIRECTORY` to choose a parent for unique retained runs, or
-leave it unset to use the [central results library](README.md#results-and-interpretation).
+leave it unset to use the [central results library](README.md#reference).
 Explicit output and configuration paths are resolved from the invocation
 directory. Preview a profile without running it with `--dry-run`; add `--plain`
 for plain progress. Inspect all available options with `lattora run --help`.
@@ -533,4 +533,4 @@ separate from the lightweight integrity check used to display a summary.
 Stress remains descriptive; Research shows its recorded claim decisions.
 Saved evidence includes paths, commands and raw metadata.
 
-[Quickstart](README.md#your-first-experiment) · [Development](DEVELOPMENT.md) · [Distribution](DISTRIBUTION.md)
+[Quickstart](README.md#a-first-result-in-a-minute) · [Development](DEVELOPMENT.md) · [Distribution](DISTRIBUTION.md)

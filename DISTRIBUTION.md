@@ -149,7 +149,7 @@ before activation. Integrity failures reject experiments before Java execution.
 Release verification records never claim local tests ran in an installed
 experiment.
 
-Data locations and commands are documented in the [README](README.md#results-and-interpretation).
+Data locations and commands are documented in the [README](README.md#reference).
 Linux cache uses `${XDG_CACHE_HOME:-~/.cache}/lattora`; macOS cache uses
 `~/Library/Caches/lattora/`. Linux settings and results respect their XDG locations;
 macOS stores both under `~/Library/Application Support/lattora/`.
