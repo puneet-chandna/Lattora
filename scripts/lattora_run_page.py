@@ -15,15 +15,13 @@ from textual.widgets import Static
 from lattora_cases import Scene, waiting
 from lattora_follow import Following
 from lattora_jobs import clean
-from lattora_names import DAMAGED, lasted, spoken, titled
+from lattora_names import DAMAGED, spoken, titled
 from lattora_page import Log, Page
 from lattora_picture import Placement
 import lattora_placement
-from lattora_run_text import headline, method, plan, trouble, trouble_text
+from lattora_run_text import bar, checked, comparison, headline, method, plan, trouble, trouble_text, working
 import lattora_runs as runs
-from lattora_widgets import bar, Curve, Keys, Lattice, Progress
-
-STAGES = {'preflight': 'Checking this computer', 'build': 'Checking the engine', 'configuration': 'Reading the experiment', 'validation': 'Checking the result a second time'}
+from lattora_widgets import Curve, Keys, Lattice, Progress
 
 
 class Run(Page):
@@ -112,39 +110,23 @@ class Run(Page):
 
     def draw_live(self, now):
         c = self.app.colours
-        stage = (now.stage if now else '') or 'preflight'
         elapsed = runs.seconds({**self.data, 'state': 'running'}) if self.data else time.monotonic() - self.started
-        name, _, checking = stage.partition('-validation')
-        validating = stage.endswith('validation')
-        active, working = ((now.now.get('current_case') or {}) if now else {}), now and now.group == name and not validating
-        title = STAGES.get('validation' if validating else name, '')
-        if working:
-            title = f'{active["algorithm"]} is looking for a better place' if active.get('algorithm') in ('HO', 'GA') else 'Placing the VMs'
-            if now.profile == 'dynamic':
-                title = f'{active.get("replanner", "The planner")} runs through the day' if active else 'Running through the day'
-            elif name.startswith('calibration'):
-                title = f'A small trial first, with {name.partition("-")[2]} VMs'
-        self.query_one('#w-title').update(Text('Stopping the run' if self.stopping else title or 'Starting the engine', f'bold {c["text"]}'))
-        facts = [lasted(elapsed) if elapsed >= 10 else f'{elapsed:.0f} s']
-        if working and now.total:
-            facts.insert(0, f'{now.done:,} of {now.total:,} cases')
-        if working and now.expected and now.evaluations:
-            facts.insert(1, f'{now.evaluations:,} of {now.expected:,} placements tried')
-        if working and active.get('horizon_ms'):
-            facts.insert(1, f'{active["time_ms"] / 3600000:.1f} of {active["horizon_ms"] / 3600000:g} simulated hours')
+        title, facts, share, step = working(now, elapsed)
+        self.query_one('#w-title').update(Text('Stopping the run' if self.stopping else title, f'bold {c["text"]}'))
         self.query_one('#w-text').update(Text('   '.join(facts), c['muted']))
         progress = self.query_one(Progress)
-        progress.share = min(1, now.evaluations / now.expected) if working and now.expected else now.done / now.total if working and now.total else 1 if validating else None
+        progress.share = share
         progress.refresh()
-        if not working:
-            if validating:
+        if step != 'search':
+            if step == 'check':
                 self.query_one('#w-caption').update(Text('An independent program reads the recorded files and computes the result again.', c['muted']))
             return
+        active = now.now.get('current_case') or {}
         self.draw_search(now, c)
         if not self.drawn:
             self.query_one('#w-caption').update(Text(f'{active["algorithm"]} has tried {spoken(now.tried, "placement")}. Its best one appears here when it is finished.' if now.tried else '', c['muted']))
         newest = next((key for key in reversed(now.cases) if key in now.power), None)
-        if newest and newest != self.drawn and time.monotonic() >= self.calm and not name.startswith('calibration') and (case := now.case(newest)):
+        if newest and newest != self.drawn and time.monotonic() >= self.calm and not now.group.startswith('calibration') and (case := now.case(newest)):
             self.query_one(Lattice).show(case.placement(case.resources()[0]), 'move' if self.drawn and self.drawn[:2] == newest[:2] else 'fall')
             self.drawn, self.shown, self.calm = newest, newest[:2], time.monotonic() + 2.2       # Time to see one placement before the next.
             self.query_one('#w-caption').update(Text.assemble((case.algorithm, f'bold {c["text"]}'), (f' uses {case.used:,} of {len(case.hosts):,} hosts', c['text']), (f'   {now.power[newest]:,.0f} W', c['warm'])))
@@ -282,29 +264,13 @@ class Run(Page):
     def draw_side(self, c):
         scene, width = self.scene, max(20, self.query_one('#w-side').size.width or 36)
         self.query_one('#w-side').display = True
-        if scene.day:
-            rows = [(row['name'], row['energy_kj_total'], f'{spoken(row["moves"], "move")}, {spoken(row["boots"], "start")} of a host') for row in scene.result['algorithms']]
-            title = f'Energy, {spoken(scene.day.replications, "day")}'
-        else:
-            here = [row for row in scene.result['algorithms'] if row['workload'] == self.key[0]]
-            rows = [(row['name'], row['energy_kj_mean'], self.hosts_text(row['name'])) for row in here if row['energy_kj_mean'] is not None]
-            cases = max((row['cases'] for row in here), default=1)
-            lost = [(row['name'], row['without_placement'] if row['cases'] else 0) for row in here if row['without_placement']]
-            title = 'Energy' + (f', mean of {cases:,} workloads' if cases > 1 else '')
-        rows.sort(key=lambda row: row[1])
-        lost = lost if scene.cases else []
-        least, most, chosen = rows[0][1], rows[-1][1], self.key[-1]
+        title, rows, lost = comparison(scene, self.key)
+        most, chosen = max((row[1] for row in rows), default=1), self.key[-1] if self.key else None
         slim = self.has_class('slim')
         text = [Text(title, c['muted'])] + ([] if slim else [Text('')])
         tight = len(rows) > 5 or self.has_class('low') or self.has_class('slim')
-        for name, energy, note in rows:
-            more = 'least' if energy <= least * (1 + 1e-12) else f'+{100 * (energy / least - 1):,.{0 if energy > 1.1 * least else 1}f} %'
-            if scene.day:
-                base = next((row[1] for row in rows if row[0] == 'None'), None)
-                more = '' if name == 'None' or not base else f'{100 * (energy / base - 1):+.1f} %'
-            elif most <= least * (1 + 1e-12):
-                more = 'equal'
-            tone, amount = c['text'] if name == chosen else c['muted'], f'{energy:,.1f} kJ' if energy < 1e5 else f'{energy / 1000:,.1f} MJ'
+        for name, energy, amount, more, note in rows:
+            tone = c['text'] if name == chosen else c['muted']
             mark = ('▌' if name == chosen else ' ', c['high'])
             if tight:
                 sizes = f'{amount:>11}' if width > 60 else ''        # Next to the picture there is no room for a bar and its number.
@@ -315,21 +281,16 @@ class Run(Page):
         for name, sets in lost:
             text.append(Text(f' {name}: no placement' + (f' for {spoken(sets, "workload")}' if sets else ''), c['muted']))
         text += [Text('')] if tight and not slim else []
-        said = textwrap.wrap(method(scene, self.key), width - 1)
+        said = textwrap.wrap(method(scene, self.key), width - 1) if self.key else []
         text += [Text(line, c['text']) for line in said[:1 if self.has_class('low') else 4]] + ([] if slim else [Text('')])
-        replay = scene.result['claims'].get('replay')
-        text += [Text.assemble(('✓ ', c['high']), ('Checked by a second program', c['text'])), Text(('  Every plan was made again.' if scene.day else '  Every search was repeated.') if replay == 'full' else '  The recorded rows were checked.' if replay == 'partial' else '  The recorded numbers agree.', c['muted']),
-                 Text('  A simulation of these VMs only.', c['muted'])][:1 if slim and len(rows) > 6 else 3]
+        first, *others = checked(scene)
+        text += [Text.assemble(('✓ ', c['high']), (first, c['text'])), *(Text('  ' + line, c['muted']) for line in others)][:1 if slim and len(rows) > 6 else 3]
         room = self.query_one('#w-side').size.height
         while not slim and room and len(text) > room and (gaps := [index for index, line in enumerate(text) if not line.plain]):
             del text[gaps[-1]]          # Air goes before words.
         self.query_one('#w-side-title').update('')
         self.query_one('#w-side-title').display = False
         self.query_one('#w-side-text').update(Text('\n').join(text))
-
-    def hosts_text(self, name):
-        used = [case.used for (workload, _, algorithm), case in self.scene.cases.items() if workload == self.key[0] and algorithm == name]
-        return (f'{min(used):,} to {max(used):,} hosts' if max(used) > min(used) else spoken(max(used), 'host')) + ' in use'
 
     def around(self):
         """The cases with the same VMs."""

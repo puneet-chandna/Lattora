@@ -447,6 +447,10 @@ def main(argv=None) -> int:
         except BaseException:
             splash.hide()
             raise
+    if options.action == 'profile' and sys.stdout.isatty() and not options.plain and not options.dry_run and os.environ.get('TERM','dumb') not in ('','dumb'):
+        try: import lattora_shell
+        except ImportError: pass        # A checkout without the packages of the app gets the simple lines.
+        else: return lattora_shell.run(options)
     return execute(options)
 
 

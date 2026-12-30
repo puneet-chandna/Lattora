@@ -1,5 +1,6 @@
 """The plain names of experiments, and what each algorithm does. The real name of a preset stays visible beside its plain one."""
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 
 import lattora_runs as runs
@@ -65,6 +66,12 @@ def titled(data):
         return 'A damaged record'
     ready = data['profile'] in FROZEN or data['profile'] == 'stress' or ('--preset', name) in zip(arguments, arguments[1:]) and not data.get('changes')
     return TITLES.get(name, name) if ready else runs.shared.sanitize(name)
+
+
+def at_home(path):
+    """A path as a shell understands it, but shorter."""
+    home, path = os.environ.get('HOME', ''), str(path)
+    return '~' + path[len(home):] if len(home) > 1 and path.startswith(home + '/') else path
 
 
 def shortened(text, width):

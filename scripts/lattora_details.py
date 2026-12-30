@@ -8,8 +8,8 @@ from textual import work
 from textual.binding import Binding
 
 from cloudsim_results import build_result_summary
-from lattora_jobs import at_home, clean
-from lattora_names import DAMAGED, lasted, titled
+from lattora_jobs import clean
+from lattora_names import at_home, DAMAGED, lasted, titled
 from lattora_page import Log, Reading
 import lattora_runs as runs
 from lattora_run_text import trouble

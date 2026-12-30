@@ -1,0 +1,195 @@
+"""`lattora run` in a terminal: one moving line while the run works, and then its result as a small picture with the comparison.
+
+It has the words and the pictures of the app. A pipe, a file, --plain and --json never come here.
+"""
+import os
+import shutil
+import sys
+import time
+
+from rich.console import Console
+from rich.text import Text
+
+import cloudsim
+from lattora_cases import Scene
+from lattora_follow import Following
+from lattora_names import at_home, DAMAGED, TITLES
+from lattora_palette import COLOURS, EITHER, ground, mix, plain, shown
+import lattora_picture as picture
+from lattora_run_text import bar, checked, comparison, headline, method, trouble, trouble_text, working
+import lattora_runs as runs
+import lattora_splash as splash
+import research_runner as shared
+
+THEMES = {'dark': 'cloudsim', 'light': 'cloudsim-paper'}
+WIDEST, STEP = 100, .12
+# The same picture with its two colours exchanged, so that the ground of the terminal is never painted.
+BLOCKS = '█▀▄▌▐▘▝▖▗▛▜▙▟▚▞ '
+OTHER = str.maketrans(BLOCKS, ' ▄▀▐▌▟▙▜▛▗▖▝▘▞▚█')
+
+
+def sign(colour, c):
+    """Without colours a VM is full, power is dense and an empty host is light."""
+    red, green, blue = (int(colour[at:at + 2], 16) for at in (1, 3, 5))
+    return ' ' if colour == c['ground'] else '█' if green > red + 24 else '▓' if red > blue + 24 else '░'
+
+
+class Shell(shared.Dashboard):
+    """What the runner reports goes to its log as always. The terminal gets a line that this class makes from the files of the run."""
+    def __init__(self, options, out):
+        super().__init__(open(os.devnull, 'w'), plain=True, heap_mib=options.heap_mib)
+        self.out, self.options, self.now, self.last, self.lines, self.drawn_width = out, options, None, 0, [], 0
+        self.screen = Console(file=out, highlight=False, no_color='NO_COLOR' in os.environ)
+        self.theme, self.unicode = THEMES.get(ground(os.environ)), splash.unicode(out)
+        depth = {'256': 256, 'standard': 16}.get(self.screen.color_system)
+        if depth == 16:         # These terminals choose their colours for their ground.
+            self.theme = self.theme or 'cloudsim'
+        fit = (lambda colour: colour and shown(colour, depth, self.theme or 'cloudsim')) if depth else (lambda colour: colour)
+        c = COLOURS.get(self.theme)
+        c = {**c, 'faint': mix(c['ground'], c['warm'], .45), 'text': None, **({'muted': c['dim']} if depth == 16 else {})} if c else EITHER
+        self.fit, self.true, self.c = fit, c, {name: fit(colour) or 'default' for name, colour in c.items()}
+
+    @property
+    def width(self):
+        return min(WIDEST, max(20, shutil.get_terminal_size().columns - 1))
+
+    def say(self, *lines):
+        for line in lines:
+            line = Text(line) if isinstance(line, str) else line
+            if not self.unicode:
+                line = Text.assemble(*((plain(part.text), part.style or '') for part in line.render(self.screen, end='')), style=line.style, no_wrap=line.no_wrap, overflow=line.overflow)
+            self.screen.print(line, no_wrap=line.no_wrap, overflow=line.overflow, width=self.width)
+
+    def name(self):
+        """The plain name and the real one."""
+        options = self.options
+        resolved = getattr(getattr(options, f'{options.profile}_options', None), 'resolved', None) or {}
+        real = runs.stress_name(options.preset, options.vms, options.hosts) if options.profile == 'stress' else not options.changes and options.preset or resolved.get('name') or options.profile
+        ready = options.profile not in cloudsim.CONFIGURED or real == options.preset
+        title = TITLES.get(real, real) if ready else shared.sanitize(real)
+        return Text.assemble(('▙ ', self.c['high']), ('Lattora', 'bold'), f'   {title}', (f'   {real}' if real != title else '', self.c['muted']), no_wrap=True, overflow='ellipsis')
+
+    # While it works
+
+    def render(self, stage, progress=None, pid=None, force=False):
+        super().render(stage, progress, pid, force)
+        self.poll()
+
+    def poll(self, control=None):
+        if time.monotonic() - self.last < STEP:
+            return
+        self.last = time.monotonic()
+        if self.now is None and self.console:
+            self.now = Following(os.path.dirname(self.console.name), self.options.profile)
+        if self.now:
+            self.now.look()
+        self.draw()
+
+    def draw(self):
+        c, width = self.c, self.width
+        title, facts, share, _ = working(self.now, time.monotonic() - self.started)
+        full = 0 if share is None else round(share * width)
+        lines = [Text.assemble((title, 'bold'), ('   ' + '   '.join(facts), c['muted']), no_wrap=True, overflow='ellipsis'),
+                 Text.assemble(('━' * full, c['high']), ('─' * (width - full), c['line'])), Text('ctrl+c stops it', c['dim'])]
+        self.wipe()
+        self.out.write('\x1b[?25l')
+        self.drawn_width = width
+        self.say(*lines)
+        self.lines = [line.cell_len if index != 1 else width for index, line in enumerate(lines)]
+        self.out.flush()
+
+    def wipe(self):
+        """The moving lines go; what was written above them stays."""
+        if self.lines:
+            columns = shutil.get_terminal_size().columns        # A line that no longer fits has become more rows.
+            self.out.write(f'\x1b[{sum(max(1, -(-min(cells, self.drawn_width) // columns)) for cells in self.lines)}F\x1b[J')
+            self.lines = []
+
+    def close(self):
+        self.wipe()
+        self.out.write('\x1b[0m\x1b[?25h')
+        self.out.flush()
+
+    # At the end
+
+    def picture(self, scene, key):
+        """The placement, or the day, in a few lines without the ground of the app."""
+        c = {**self.true, 'ground': '#000000', 'ink': '#0d171b', 'text': self.true['text'] or '#000001'}
+        count = len(scene.day.hosts) if scene.day else len(scene.cases[key].hosts)
+        rows = min(12, max(4, count)) if scene.day else 7 if count <= 40 else 9
+        if scene.day:
+            canvas = picture.Canvas(self.width - 4, rows, c['ground'])
+            picture.day(canvas, c, scene.day.rows[key], scene.day.horizon, gap=4)
+        else:
+            case, drawn = scene.cases[key], picture.Picture()
+            drawn.floor = 4         # Half a row, so that nothing of the ground has to be painted.
+            drawn.show(case.placement(case.resources()[0]), self.width - 4, rows, 0, False)
+            canvas = drawn.draw(c, 60)
+        for line in canvas.lines():
+            found = Text('  ')
+            for text, colour, back, bold in line:
+                if self.screen.no_color:
+                    found.append(text if text.strip(BLOCKS + '▁▂▃▅▆▇') else sign(back if not text.strip() else colour, c) * len(text))
+                    continue
+                if back == c['ground'] and colour == c['ground']:
+                    text, colour, back = ' ' * len(text), None, None
+                elif colour == c['ground'] and not text.strip(BLOCKS):
+                    text, colour, back = text.translate(OTHER), back, None
+                elif back == c['ground']:
+                    back = None
+                colour = None if colour == '#000001' else colour
+                found.append(text, f'{self.fit(colour) or "default"}' + (f' on {self.fit(back)}' if back else '') + (' bold' if bold else ''))
+            yield found
+        if scene.day:
+            hours, marks = scene.day.horizon / 3600000, ''
+            for part in range(5):
+                text = f'{hours * part / 4:g} h'
+                marks = marks.ljust(min(round((self.width - 4) * part / 4), self.width - 4 - len(text))) + text
+            yield Text('  ' + marks, self.c['muted'])
+
+    def result(self, data):
+        scene, c = Scene(data), self.c
+        name = os.path.basename(data['output_directory'])
+        short = name.rpartition('-')[2]
+        if scene.problem:
+            found = trouble(scene.problem, data)
+            said = trouble_text(found, c, self.width)
+            self.say(Text(found.title, f'bold {c["text"] if found.calm else c["error"]}'), said, '', Text.assemble(('What helps  ', c['muted']), 'Give the same command again. It starts from the beginning.' if found.calm else scene.problem.fix), '',
+                     Text.assemble(('Why, with the log   ', c['muted']), f'lattora explain {short}'), Text.assemble(('Files               ', c['muted']), at_home(data['output_directory'])))
+            return
+        key = (0, scene.day.names[-1]) if scene.day else scene.best() if scene.cases else None
+        title, facts = headline(scene, key, True)
+        if key:
+            self.say(*self.picture(scene, key), '')
+        heading, rows, lost = comparison(scene, key)
+        self.say(Text(title, 'bold'), Text(facts, c['muted']), '')
+        most, room = max((row[1] for row in rows), default=1), max(10, self.width - 65)
+        self.say(Text(heading, c['muted']))
+        for name_, energy, amount, more, note in rows:
+            chosen = bool(key) and name_ == key[-1]
+            self.say(Text.assemble((f'{name_:<17}', 'bold' if chosen else ''), bar(energy / most, room, c, chosen, thin=True), (f'{amount:>12}', c['warm'] if chosen else ''), f'{more:>8}', (f'   {note}' if self.width >= 90 else '', c['muted']), no_wrap=True, overflow='crop'))
+        self.say(*(Text(f'{name_:<17}no placement', c['muted']) for name_, _ in lost), '')
+        first, *others = checked(scene)
+        self.say(*([method(scene, key)] if key else []), Text.assemble(('✓ ', c['high']), first + '. ', (' '.join(others), c['muted'])), '',
+                 Text.assemble(('See it move   ', c['muted']), 'lattora'), Text.assemble(('All numbers   ', c['muted']), f'lattora results show {short}'), Text.assemble(('Files         ', c['muted']), at_home(data['output_directory'])))
+
+
+def run(options):
+    shell, ended = Shell(options, sys.stdout), []
+    shell.say(shell.name(), '')
+    shell.draw()
+    try:
+        code = cloudsim.execute(options, dashboard=shell, on_complete=ended.append)
+    finally:
+        shell.close()
+    folder = ended and ended[0].get('output_directory')
+    data = runs.read(cloudsim.Path(folder)) if folder else None
+    try:
+        if data:
+            shell.result(data)
+        elif ended:
+            problem = runs.problem({'exit_code': code, 'error': '', **ended[0], 'state': runs.ENDED.get(ended[0].get('status'), 'failed')})
+            shell.say(Text(trouble(problem).title, f'bold {shell.c["error"]}'), problem.message, '', Text.assemble(('What helps  ', shell.c['muted']), problem.fix))
+    except DAMAGED as error:        # The run is what counts, not its picture.
+        shell.say(f'The result cannot be shown here ({error}). Its files are in {at_home(folder)}.')
+    return code

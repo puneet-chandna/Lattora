@@ -69,6 +69,19 @@ def plain(text):
     return text if text.isascii() else ''.join(sign if sign.isascii() else PLAIN.get(ord(sign), '?') for sign in text)
 
 
+# In a shell the ground belongs to the user. These tones can be read on a dark one and on a light one; None is the colour of the terminal itself.
+EITHER = dict(ground=None, panel='#74848a', line='#74848a', text=None, muted='#7d8a8e', dim='#7d8a8e', low='#2f8f83', high='#57b3a3', bright='#2f8f83', warm='#d09a50', off='#56646a',
+              ink=None, error='#d9635a', faint='#a08a66')
+
+
+def ground(env):
+    """'dark', 'light' or '' if nobody knows: what a terminal says about its ground, or what the user has set."""
+    if env.get('LATTORA_THEME') in ('dark', 'light'):
+        return env['LATTORA_THEME']
+    last = env.get('COLORFGBG', '').rpartition(';')[2]
+    return ('light' if int(last) in (7, 15) else 'dark') if last.isdigit() and int(last) < 16 else ''
+
+
 NAMES = {'cloudsim': 'Harbor', 'cloudsim-ember': 'Ember', 'cloudsim-paper': 'Paper'}
 MARK = ('█ █ █▄', '█ █▄▄▄', '█▄▄▄▄▄')
 LETTERS = {'L': ('█   ', '█   ', '█▄▄▄'), 'a': ('    ', '▄▀▀█', '▀▄▄█'), 't': ('█  ', '█▀▀', '▀▄▄'), 'o': ('    ', '▄▀▀▄', '▀▄▄▀'), 'r': ('   ', '█▄▀', '█  ')}

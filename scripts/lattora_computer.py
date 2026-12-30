@@ -7,7 +7,8 @@ from rich.text import Text
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
-from lattora_jobs import at_home, clean
+from lattora_jobs import clean
+from lattora_names import at_home
 from lattora_page import Page
 from lattora_palette import NAMES
 import lattora_runs as runs

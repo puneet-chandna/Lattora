@@ -50,6 +50,71 @@ def method(scene, key):
     return text + (f' {rule} did better with one try.' if name in order and order.index(rule) < order.index(name) else '')      # So that nothing is excused.
 
 
+STAGES = {'preflight': 'Checking this computer', 'build': 'Checking the engine', 'configuration': 'Reading the experiment', 'validation': 'Checking the result a second time'}
+
+
+def working(now, elapsed):
+    """(what a run does now, the facts about it, the share that is done or None, its step). `now` is a Following, or None before there is a folder."""
+    stage = (now.stage if now else '') or 'preflight'
+    name, checks = stage.partition('-validation')[0], stage.endswith('validation')
+    active, busy = ((now.now.get('current_case') or {}) if now else {}), now and now.group == name and not checks
+    title, facts, share = STAGES.get('validation' if checks else name) or 'Starting the engine', [lasted(elapsed) if elapsed >= 10 else f'{elapsed:.0f} s'], 1 if checks else None
+    if busy:
+        title = f'{active["algorithm"]} is looking for a better place' if active.get('algorithm') in ('HO', 'GA') else 'Placing the VMs'
+        if now.profile == 'dynamic':
+            title = f'{active.get("replanner", "The planner")} runs through the day' if active else 'Running through the day'
+        elif name.startswith('calibration'):
+            title = f'A small trial first, with {name.partition("-")[2]} VMs'
+        if active.get('horizon_ms'):
+            facts.insert(0, f'{active["time_ms"] / 3600000:.1f} of {active["horizon_ms"] / 3600000:g} simulated hours')
+        if now.expected and now.evaluations:
+            facts.insert(0, f'{now.evaluations:,} of {now.expected:,} placements tried')
+        if now.total:
+            facts.insert(0, f'{now.done:,} of {now.total:,} cases')
+        share = min(1, now.evaluations / now.expected) if now.expected else now.done / now.total if now.total else None
+    return title, facts, share, 'check' if checks else 'search' if busy else 'start'
+
+
+# What a run found
+
+def comparison(scene, key):
+    """(the heading, a row for each algorithm, [(algorithm, for how many workloads it found nothing)]). The least energy is first. A row is (name, energy in kJ, that
+    as a text, how it compares, what else is worth knowing)."""
+    if scene.day:
+        title, lost = f'Energy, {spoken(scene.day.replications, "day")}', []
+        rows = [(row['name'], row['energy_kj_total'], f'{spoken(row["moves"], "move")}, {spoken(row["boots"], "host start")}') for row in scene.result['algorithms']]
+    else:
+        workload = key[0] if key else scene.result['algorithms'][0]['workload']
+        here = [row for row in scene.result['algorithms'] if row['workload'] == workload]
+        cases = max((row['cases'] for row in here), default=1)
+        title = 'Energy' + (f', mean of {cases:,} workloads' if cases > 1 else '')
+        lost = [(row['name'], row['without_placement'] if row['cases'] else 0) for row in here if row['without_placement']]
+        rows = []
+        for row in here:
+            if row['energy_kj_mean'] is not None:
+                used = [case.used for (place, _, name), case in scene.cases.items() if place == workload and name == row['name']] or [0]
+                rows.append((row['name'], row['energy_kj_mean'], (f'{min(used):,} to {max(used):,} hosts' if max(used) > min(used) else spoken(max(used), 'host')) + ' in use'))
+    rows.sort(key=lambda row: row[1])
+    least, most, found = *((rows[0][1], rows[-1][1]) if rows else (0, 0)), []
+    base = next((energy for name, energy, _ in rows if name == 'None'), None) if scene.day else None
+    for name, energy, note in rows:
+        if scene.day:
+            more = '' if name == 'None' or not base else f'{100 * (energy / base - 1):+.1f} %'
+        elif most <= least * (1 + 1e-12):
+            more = 'equal'
+        else:
+            more = 'least' if energy <= least * (1 + 1e-12) else f'+{100 * (energy / least - 1):,.{0 if energy > 1.1 * least else 1}f} %'
+        found.append((name, energy, f'{energy:,.1f} kJ' if energy < 1e5 else f'{energy / 1000:,.1f} MJ', more, note))
+    return title, found, lost
+
+
+def checked(scene):
+    """What the second program did, and what the result is not."""
+    replay = scene.result['claims'].get('replay')
+    return ('Checked by a second program', ('Every plan was made again.' if scene.day else 'Every search was repeated.') if replay == 'full' else
+            'The recorded rows were checked.' if replay == 'partial' else 'The recorded numbers agree.', 'A simulation of these VMs only.')
+
+
 # A run that failed
 
 @dataclass
@@ -170,10 +235,19 @@ def headline(scene, key=None, short=False):
                 days + '\n' + '   '.join((spoken(moves, 'move'), f'{abs(less):.2f} % {"less" if less < 0 else "more"} work done' if less is not None and abs(less) >= .005 else 'the same work done',
                                            f'{lit:.1f} of {len(scene.day.hosts)} hosts busy' + (f' {day}, without moves {other:.1f}' if not short else ''))))
     if not scene.cases:
-        return f'{scene.name}: complete', ''
+        return 'No algorithm found a place for every VM', 'Use more or larger hosts, a longer search or another algorithm.'
     key = key or scene.best()
     case, watts, energy = scene.cases[key], scene.power_of(key), scene.energy_of(key)
     off = len(case.hosts) - case.used
     return (f'{case.algorithm} uses {case.used:,} of {len(case.hosts):,} hosts for {len(case.places):,} VMs',
             '   '.join(part for part in (f'{off:,} {"is" if off == 1 else "are"} {"off" if case.empty == "off" else "idle"}' if off else 'every host is in use', f'{watts:,.0f} W predicted' if watts else '',
                                        f'{energy:,.1f} kJ simulated' if energy else '') if part))
+
+
+def bar(share, width, c, chosen, thin=False):
+    """A bar from zero, to an eighth of a character. A thin one leaves a gap to the next line."""
+    if thin:
+        return Text('▆' * max(1, round(share * width)) + ' ' * (width - max(1, round(share * width))), c['warm'] if chosen else c['faint'])
+    eighths = max(1, round(share * width * 8))
+    text = '█' * (eighths // 8) + ' ▏▎▍▌▋▊▉'[eighths % 8].strip()
+    return Text(text + ' ' * (width - len(text)), c['warm'] if chosen else c['faint'])

@@ -4,7 +4,6 @@ import time
 from rich.cells import cell_len, set_cell_size
 from rich.segment import Segment
 from rich.style import Style
-from rich.text import Text
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
@@ -328,12 +327,3 @@ class Ask(ModalScreen):
 
     def on_button_pressed(self, event):
         self.answer() if event.button.id == 'confirm' else self.action_no()
-
-
-def bar(share, width, c, chosen, thin=False):
-    """A bar from zero, to an eighth of a character. A thin one leaves a gap to the next line."""
-    if thin:
-        return Text('▆' * max(1, round(share * width)) + ' ' * (width - max(1, round(share * width))), c['warm'] if chosen else c['faint'])
-    eighths = max(1, round(share * width * 8))
-    text = '█' * (eighths // 8) + ' ▏▎▍▌▋▊▉'[eighths % 8].strip()
-    return Text(text + ' ' * (width - len(text)), c['warm'] if chosen else c['faint'])

@@ -29,12 +29,6 @@ def clean(value):
     return '\n'.join(shared.sanitize(line) for line in str(value).splitlines())
 
 
-def at_home(path):
-    """A path as a shell understands it, but shorter."""
-    home, path = os.environ.get('HOME', ''), str(path)
-    return '~' + path[len(home):] if len(home) > 1 and path.startswith(home + '/') else path
-
-
 def tail(path):
     """The end of a log."""
     try:

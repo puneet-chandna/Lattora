@@ -135,7 +135,7 @@ class Placement:
 class Picture:
     """The placement on a canvas of one size, and the way from the last placement to this one."""
     def __init__(self):
-        self.now = None
+        self.now, self.floor = None, 3          # The floor of a host in eighths of a row.
         self.boxes, self.used, self.tiled = {}, set(), False
         self.moves, self.switches, self.begin, self.end = [], {}, 0, 0
         self.size = None
@@ -197,7 +197,7 @@ class Picture:
             canvas.box(tower.x, tower.foot - tower.height, tower.width, tower.height, mix(slab, c['line'], .6) if host == marked else slab)
             watts = now.power[host] if now.power else 0
             power = .3 + .7 * watts / now.peak if host in self.used else .3         # The power of a host goes out with its light.
-            canvas.box(tower.x, tower.foot, tower.width, 3, mix(c['off'], c['warm'], power * life if now.places is not None else 0))
+            canvas.box(tower.x, tower.foot, tower.width, self.floor, mix(c['off'], c['warm'], power * life if now.places is not None else 0))
             if tower.label is not None:
                 self.label(canvas, c, host, tower, watts, life, at)
         landed, flying = {vm for vm, *_ in self.moves}, []
@@ -288,12 +288,12 @@ class Picture:
         return None
 
 
-def day(canvas, c, rows, horizon, until=None):
+def day(canvas, c, rows, horizon, gap=None):
     """Hosts from top to bottom, time from left to right. `rows` has for each host the (start, end, fullness) of the times with a VM on it."""
     count = len(rows)
     pitch = max(1, canvas.height // count)
     pitch -= pitch % 4 if pitch > 4 else 0
-    thick = pitch - (4 if pitch > 8 else 2 if pitch > 4 else 0)
+    thick = pitch - (gap if gap is not None else 4 if pitch > 8 else 2 if pitch > 4 else 0)
     top = 0
     for host, parts in enumerate(rows):
         y = top + host * pitch
