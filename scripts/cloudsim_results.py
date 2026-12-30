@@ -147,8 +147,9 @@ def build_result_summary(metadata):
         root=Path(metadata['output_directory'])
         _require(root.is_dir() and not root.is_symlink(),'Campaign directory is unavailable')
         root=root.resolve();run=Path(metadata['run_directory'])
-        manifest=json.loads(_read(root,run/'run.json',8*1024**2),object_pairs_hook=_unique,
-                            parse_constant=lambda value:_require(False,'Nonfinite result manifest'))
+        try: manifest=json.loads(_read(root,run/'run.json',8*1024**2),object_pairs_hook=_unique,
+                                 parse_constant=lambda value:_require(False,'Nonfinite result manifest'))
+        except json.JSONDecodeError as error: raise ValueError(f'run.json is damaged: {error}') from error
         _require(manifest['state']=='COMPLETE' and manifest.get('error') is None and manifest['experiment_kind' if profile=='dynamic' else 'profile']==profile,
                  'Result manifest is incomplete or has a different profile')
         _require(isinstance(metadata.get('artifact_sha256'),str) and re.fullmatch('[a-f0-9]{64}',metadata['artifact_sha256'])

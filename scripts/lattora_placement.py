@@ -127,7 +127,8 @@ def choose(data, resolved, options):
         if row is not chosen and equal(row, chosen):
             others.setdefault(row['algorithm'], []).append(int(row['replication']))
     better = not equal(chosen, best)
-    facts = {'objective': resolved['objective']['kind'], 'objective_value': runs.number(value(chosen)), 'best_of_run': not better,
+    facts = {'objective': resolved['objective']['kind'], 'objective_value': runs.number(value(chosen)), 'best_value': not better,
+             'compared_cases': 'run' if same_vms else 'replication',
              'better_case': {'algorithm': best['algorithm'], 'replication': int(best['replication']), 'objective_value': runs.number(value(best))} if better else None,
              'same_value': [{'algorithm': name, 'cases': len(found), 'first_replication': found[0]} for name, found in others.items()],
              'predicted_power_w': runs.number(float(chosen['predicted_power_w'])),
@@ -207,10 +208,9 @@ def write(options, rows):
 # Text
 
 def text(found, resolved, compare):
-    listed, value = scenario.is_listed(resolved), lambda number: f'{number:,.6g}'
-    where = 'run' if listed else 'replication'
-    if found['best_of_run']:
-        others = [row['algorithm'] + (f' ({row["cases"]} case{"s" if row["cases"] > 1 else ""})' if listed and found['replications'] > 1 else '') for row in found['same_value']]
+    where, value = found['compared_cases'], lambda number: f'{number:,.6g}'
+    if found['best_value']:
+        others = [row['algorithm'] + (f' ({row["cases"]} case{"s" if row["cases"] > 1 else ""})' if where == 'run' and found['replications'] > 1 else '') for row in found['same_value']]
         compared = [f'This is the best value of this {where}.', *(['The same value up to rounding, perhaps with another placement: ' + ', '.join(others) + '.'] if others else [])]
     else:
         better = found['better_case']

@@ -109,11 +109,11 @@ class PlacementTest(test_lattora_json.Call):
         apart, together, large = [0, 1], [0, 0], [2, 2]
         self.make(config([{'label': 'a'}, {'label': 'b'}], replications=2, algorithms=['FirstFit', 'BestFit', 'Greedy']), {
             (0, 'FirstFit'): apart, (0, 'BestFit'): None, (0, 'Greedy'): large, (1, 'FirstFit'): apart, (1, 'BestFit'): [1, 1], (1, 'Greedy'): together})
-        case = lambda data: (data['replication'], data['algorithm'], data['best_of_run'])
+        case = lambda data: (data['replication'], data['algorithm'], data['best_value'])
         data = self.shown()
         self.assertEqual((1, 'BestFit', True), case(data), 'the same VMs in every replication, so all cases are compared; the first one wins')
         self.assertEqual([{'algorithm': 'Greedy', 'cases': 1, 'first_replication': 1}], data['same_value'])
-        self.assertIsNone(data['better_case'])
+        self.assertEqual((None, 'run'), (data['better_case'], data['compared_cases']))
         self.assertIn('The same value up to rounding, perhaps with another placement: Greedy (1 case).\n', self.call('placement', self.folder)[1])
         data = self.shown('--algorithm', 'FirstFit')
         self.assertEqual((0, 'FirstFit', False), case(data))
@@ -137,7 +137,7 @@ class PlacementTest(test_lattora_json.Call):
         document = config(3, replications=2)
         self.make(document, {(0, 'FirstFit'): [0, 1, 2], (0, 'BestFit'): [0, 0, 2], (1, 'FirstFit'): [0, 0, 0], (1, 'BestFit'): [0, 0, 1]})
         _, found, _ = self.frame('placement', self.folder)
-        self.assertEqual((0, 'BestFit', True), tuple(found['data'][key] for key in ('replication', 'algorithm', 'best_of_run')))
+        self.assertEqual((0, 'BestFit', True, 'replication'), tuple(found['data'][key] for key in ('replication', 'algorithm', 'best_value', 'compared_cases')))
         self.assertIn('other VMs', found['warnings'][0])
         self.assertEqual(['vm-0', 'vm-1'], [vm['name'] for vm in found['data']['hosts'][0]['vms']])
         _, found, _ = self.frame('placement', self.folder, '--replication', '1')
@@ -220,6 +220,8 @@ class PlacementTest(test_lattora_json.Call):
             (run/name).unlink()
             (run/name).write_bytes(data)
         self.assertTrue(self.frame('placement', self.folder)[1]['ok'])
+        (run/'run.json').write_text('{')
+        self.assertIn('run.json is damaged', self.refused('VALIDATION_FAILED', 'placement', self.folder)['error']['message'])
 
     def test_the_csv_never_goes_into_a_run_or_a_pipe(self):
         run = self.make(config([{}]), {(0, 'FirstFit'): [0], (0, 'BestFit'): [0]})
