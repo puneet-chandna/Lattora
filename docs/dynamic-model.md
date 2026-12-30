@@ -1,14 +1,14 @@
 # Dynamic workloads: the model
 
 Status: **approved on 29 December 2026 for issue #13.** Steps 1 to 4 of the [plan](#12-implementation-plan) work:
-arrivals, energy, waiting, moves and all six re-planners. `lattora run --profile dynamic` runs them; reports are not
-implemented yet. [The user guide](../EXPERIMENTS.md#dynamic-workloads) shows how to use it, and
+arrivals, energy, waiting, moves and all six re-planners. `lattora run --profile dynamic` runs them, and `lattora report`
+makes a report from a finished run. [The user guide](../EXPERIMENTS.md#dynamic-workloads) shows how to use it, and
 [the format document](dynamic-format.md) has the exact rules and files.
 [Section 13](#13-decisions) lists the five decisions.
 
 ## 1. What it is for
 
-Today Lattora is a test bench for static placement rules: all VMs start together,
+Static runs compare rules for one fixed set of VMs: all VMs start together,
 nothing moves, and nobody ever waits. SLA violations are zero by construction.
 
 **The question for the dynamic model:** *VMs come and go. How much energy does moving
