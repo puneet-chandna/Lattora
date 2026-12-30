@@ -4,23 +4,25 @@ These sizes were really run and passed the independent check. A larger size may 
 A larger run is not a more realistic one: the workloads are still generated.
 
 **Computer:** AMD Ryzen 5 7535HS (6 cores, 12 threads), 13.3 GiB of memory, Windows 11, Java 21.0.13. Only the engine ran, at low
-priority with a Java heap of 512 MiB, while somebody else used the computer. So the times are rough. Memory is the peak of the
+priority with a Java heap of 512 MiB (4,096 MiB in one run, see below), while somebody else used the computer. So the times are rough. Memory is the peak of the
 whole process, as Windows reports it.
 
-Every size ran once, only the largest static one twice. Its first try stopped with an error after 23 minutes, because Windows refused
+Every row is one run, only the largest static one was started twice. Its first try stopped with an error after 23 minutes, because Windows refused
 to replace a file. Probably another program had it open. Lattora supports Linux and macOS, where this does not happen; Windows was
 only used here to measure.
 
 ## Static runs (`stress`)
 
 Methods: `HO`, `GA`, `FirstFit` and `BestFit`. The engine came from version 2.2.0, and it used two workers. So with one
-replication `HO` and `GA` ran at the same time.
+replication `HO` and `GA` ran at the same time. Only the run with ten replications of 10,000 VMs was different: version 2.5.1, eight
+workers and a Java heap of 4,096 MiB.
 
 | VMs / hosts | Population, iterations, replications | Engine | Memory | Files | Check |
 | --- | --- | ---: | ---: | ---: | ---: |
 | 500 / 100 | 30, 40, 5 | 22 s | 278 MiB | 6 MiB | 2 s |
 | 2,000 / 400 | 50, 100, 10 | 31 min | 613 MiB | 53 MiB | 10 s |
 | 10,000 / 2,000 | 30, 10, 1 | 6 min | 634 MiB | 8 MiB | 2 s |
+| 10,000 / 2,000 | 30, 10, 10 | 36 min | 4,071 MiB | 78 MiB | 9 s |
 | 10,000 / 2,000 | 100, 10, 1 | 21 min | 611 MiB | 8 MiB | 2 s |
 | 10,000 / 2,000 | 100, 200, 1 | 7 h 46 min | 612 MiB | 24 MiB | 4 s |
 | 20,000 / 4,000 | 30, 10, 1 | 29 min | 619 MiB | 15 MiB | 3 s |
@@ -40,6 +42,22 @@ Nearly all of the time is the search of `HO`. A long search did not pay here:
 With 20,000 VMs the small search of `HO` took 29 minutes and gave 15.7 % less power than `FirstFit`. In the runs with 500 and 2,000 VMs `HO` came within 0.5 % of its final value in the first 5 % of its evaluations. It was better than
 `FirstFit` after 49 to 104 evaluations, and `GA` never was. These are facts about one kind of workload. They do not show which
 method is better in general, and not how far a result is from the best possible one. The stress profile makes no such claim.
+
+### Ten workloads with 10,000 VMs
+
+Each of the ten replications drew other VMs. Every search was the small one, with 930 evaluations.
+
+| Predicted power against `FirstFit` | Smallest | Mean | Largest |
+| --- | ---: | ---: | ---: |
+| `HO` | -15.77 % | -15.70 % | -15.63 % |
+| `GA` | +74.3 % | +74.8 % | +75.3 % |
+| `BestFit` | the same | the same | the same |
+
+So the workload above was no exception. But all ten are the same kind of generated workload. Replication 0 is the one from
+above, and it gave exactly the same values as before.
+
+**Eight workers are not eight times faster.** One search of `HO` took 24.5 to 26.5 minutes with eight at the same time, but 6 minutes
+with two workers. The last two searches took 8 minutes each. All ten replications took 36 minutes together.
 
 ## Dynamic runs
 
@@ -72,5 +90,5 @@ and their files and logs stay for a look at the cause.
 
 ## Not measured
 
-More VMs than in these tables, more than one large replication, 31 days with more than 12 hosts, and macOS or ARM at these
+More VMs than in these tables, 31 days with more than 12 hosts, and macOS or ARM at these
 sizes. These runs are never part of CI.
