@@ -57,7 +57,7 @@ CODES = {
     'INTERNAL': Code(1, False, 'A bug in Lattora.', 'Report it at https://github.com/puneet-chandna/Lattora/issues.')}
 # New errors carry their code. These texts serve the runs of older versions, which recorded only the text. The first match counts.
 TEXTS = tuple((re.compile(pattern), code) for pattern, code in (
-    ('^Insufficient usable memory', 'MEMORY_LOW'), ('No space left on device|Disk quota exceeded', 'DISK_LOW'),
+    ('^Insufficient usable memory', 'MEMORY_LOW'), ('No space left on device|Dis[ck] quota exceeded', 'DISK_LOW'),
     ('child failed with exit .*SCENARIO_INFEASIBLE', 'INFEASIBLE'), ('child failed with exit', 'ENGINE_FAILED'),
     ('^Independent .*validation failed|^Validation did not report its replay status', 'VALIDATION_FAILED'),
     ('^(Build/check failed|Build inputs changed|Maven wrapper setup failed|Java verification|Invalid Java test report|Packaged JAR changed'

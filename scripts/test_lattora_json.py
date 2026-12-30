@@ -90,6 +90,7 @@ class ErrorTest(Call):
                            ('Independent scenario validation failed with exit 1', 'VALIDATION_FAILED'),
                            ('production child failed with exit 1: SCENARIO_INFEASIBLE: total ram', 'INFEASIBLE'), ('Production child failed with exit 1', 'ENGINE_FAILED'),
                            ('Distribution integrity failed: payload', 'INSTALL_DAMAGED'), ('something new', 'FAILED'),
+                           ('[Errno 69] Disc quota exceeded', 'DISK_LOW'),        # The spelling of macOS.
                            ("[Errno 13] Permission denied: '/home/me/Maven/Distribution/manifest/reinstall Lattora'", 'FAILED')):
             self.assertEqual(code, lattora_json.code_of(text), text)
         for number in (errno.ENOSPC, errno.EDQUOT):
