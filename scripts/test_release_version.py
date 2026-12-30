@@ -44,6 +44,7 @@ class ReleaseVersionTests(unittest.TestCase):
                 ('<source srcset="a.svg, b.svg 2x,https://example.org/c.svg 3x">', f'<source srcset="{raw}a.svg, {raw}b.svg 2x,https://example.org/c.svg 3x">'),
                 ("<a href='A.md'><img src=\"media/a.svg\"></a>", f"<a href='{blob}A.md'><img src=\"{raw}media/a.svg\"></a>"),
                 ('[Later](A.md) `[a](b.md)` [then](B.md)', f'[Later]({blob}A.md) `[a](b.md)` [then]({blob}B.md)'),
+                ('![Mean [W]](media/a.svg) and [[1]](A.md)', f'![Mean [W]]({raw}media/a.svg) and [[1]]({blob}A.md)'),
                 ('[a](<docs/A b.md>) and [c][d]\n\n[d]: docs/D.md\n[e]: <E.md> "Title"', f'[a](<{blob}docs/A b.md>) and [c][d]\n\n[d]: {blob}docs/D.md\n[e]: <{blob}E.md> "Title"'),
                 ('One ` alone.\n\n[a](A.md) and `b`', f'One ` alone.\n\n[a]({blob}A.md) and `b`')):
             with self.subTest(text=text): self.assertEqual(release.release_page(text, '1.2.3').partition('\n\n')[2], expected)

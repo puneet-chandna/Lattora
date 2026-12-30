@@ -175,8 +175,8 @@ Experiments and reports work offline. Only the installation, updates and the dow
   `lattora validate`.
 
 **What it cannot tell you.** These are simulations with generated or listed VMs, not measurements in a datacenter. Lattora
-does not say how much you would really save, and it names no best method in general. Packing saves power only if you
-really switch empty servers off, and static runs do not count the time or energy to start them again. Static runs give
+does not say how much you would really save, and it names no best method in general. With equal servers, packing saves power
+only if you really switch the empty ones off, and static runs do not count the time or energy to start them again. Static runs give
 every VM all its cores all the time, and keep no room free for a server that fails. The assumptions are in
 [Scenarios](SCENARIOS.md#supported-simulator-models) and [the dynamic model](docs/dynamic-model.md).
 

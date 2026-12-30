@@ -75,11 +75,14 @@ A preset is a scenario that ships with the app, see [all presets](#bundled-prese
 ```sh
 lattora run --profile scenario --preset known-answer-tight
 lattora run --profile scenario --preset known-answer-tradeoff
-lattora run --profile scenario --config scenario.json --output-dir ./my-results
 lattora run --profile scenario --preset heterogeneous-hosts --dry-run
 lattora validate latest
 lattora compare latest
+lattora run --profile scenario --config scenario.json --output-dir ./my-results
 ```
+
+`latest` means the newest run in the usual results folder. For a run in a folder of your own, such as the last one here, give
+`validate` and `compare` the folder that the run prints at its end.
 
 `--dry-run` shows the plan without running it. `--preset NAME` writes the named bundled configuration and `--config FILE` a
 copy of the checked file to `scenario-request.json` in the folder of the run. The engine reads only that, so

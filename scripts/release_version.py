@@ -35,7 +35,7 @@ INTRODUCTION = ('Lattora compares, in a simulation, the rules that decide which 
                 '[See what it does](README.md).\n\n')
 # In this order: code, which stays as it is, then a picture or a link (also `[name]: path`), and an address in HTML. A path in <> stands for itself.
 ADDRESSES = re.compile(r'''(?P<code>^[ ]*(?P<fence>```+|~~~+).*?(?:^[ ]*(?P=fence)[`~]*[ ]*$|\Z)|(?P<ticks>`+)(?!`)(?:(?!\n\n).)*?(?<!`)(?P=ticks)(?!`))'''
-                       r'''|(?P<start>(?P<picture>!\[[^\]]*)?\]\(<?|^[ ]{0,3}\[[^\]\n]+\]:[ ]+<?)(?P<path>(?<=<)[^<>\n]+|(?<!<)[^)\s<>]+)'''
+                       r'''|(?P<start>(?P<picture>!\[(?:[^\[\]]|\[[^\[\]]*\])*)?\]\(<?|^[ ]{0,3}\[[^\]\n]+\]:[ ]+<?)(?P<path>(?<=<)[^<>\n]+|(?<!<)[^)\s<>]+)'''
                        r'''|(?P<name>\b(?:src|srcset|href)=)(?P<quote>["'])(?P<value>.*?)(?P=quote)''', re.DOTALL | re.MULTILINE)
 
 
