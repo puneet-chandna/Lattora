@@ -109,9 +109,9 @@ end_picture() {
   painter=''
 }
 refuse() {
-  if [[ -z "$painter" ]]; then printf '%s\n' "$2" >&2; exit "${3:-1}"; fi
+  if [[ -z "$painter" ]]; then printf '%s\n' "$2" >&2 || true; exit "${3:-1}"; fi
   end_picture failed
-  printf '  \033[1;31m✗ %s\033[0m\n    %s\n\n  Nothing was installed. Try again with the same command.\n\n' "$1" "${2% Nothing was installed.}" >&2; exit "${3:-1}"
+  printf '  \033[1;31m✗ %s\033[0m\n    %s\n\n  Nothing was installed. Try again with the same command.\n\n' "$1" "${2% Nothing was installed.}" >&2 || true; exit "${3:-1}"
 }
 leave() {
   code=${1:-$?}

@@ -208,7 +208,7 @@ class InstallerTests(unittest.TestCase):
         with tarfile.open(self.folder/'archive','w:gz') as stream: stream.add(root,arcname=name)
         self.asset = {'name':name+'.tar.gz','sha256':lattora_context.sha256(self.folder/'archive'),'size':(self.folder/'archive').stat().st_size}
 
-    def start(self, columns=80, lines=24, env=(), before='', piped=True):
+    def start(self, columns=80, lines=24, env=(), before='', piped=True, errors=None):
         """(process, what the terminal got so far, the terminal). It is the terminal of the process, so the keys work too."""
         for name in ('waits','go','installed'): (self.folder/name).unlink(missing_ok=True)
         script = self.folder/'install.sh'; script.write_text(builder.installer_script('2.10.0',{lattora_context.target_platform():self.asset}))
@@ -220,7 +220,7 @@ class InstallerTests(unittest.TestCase):
             source, end = os.pipe(); os.write(end,script.read_bytes()); os.close(end)
         else: source = os.open(script,os.O_RDONLY)
         command = [BASH,'-c',before+'exec "$0"',BASH] if before else [BASH]
-        process = subprocess.Popen(command,stdin=source,stdout=slave,stderr=slave,env={**self.env,**dict(env)},cwd=self.folder,preexec_fn=ready); os.close(source)
+        process = subprocess.Popen(command,stdin=source,stdout=slave,stderr=errors or slave,env={**self.env,**dict(env)},cwd=self.folder,preexec_fn=ready); os.close(source)
         def read():
             try:
                 while data := os.read(master,65536): got.append(data)
@@ -308,8 +308,17 @@ class InstallerTests(unittest.TestCase):
         process, got = self.start(); self.go(); self.assertInstalled(self.assertEnd(process,got))
 
     def test_the_end_tells_which_version_is_active(self):
-        (self.folder/'other').touch(); process, got = self.start(); self.go(); rows = self.assertEnd(process,got)
-        self.assertIn('  Lattora 2.9.0 is active now, because another command changed it.',rows); self.assertNotIn('Installed 2.10.0',self.text(got))
+        for change in ('other','late'):             # Before the last scene, and in it.
+            with self.subTest(change=change):
+                (self.folder/change).touch(); process, got = self.start(); self.go(); rows = self.assertEnd(process,got); (self.folder/change).unlink()
+                self.assertIn('  Lattora 2.9.0 is active now, because another command changed it.',rows); self.assertNotIn('Installed 2.10.0','\n'.join(rows))
+
+    def test_a_failed_download_keeps_its_code_when_nobody_reads_why(self):
+        self.tool('curl',': > "$TEST/waits"; until [ -f "$TEST/go" ]; do sleep .02; done; exit 6')
+        for moving in ('on','off'):
+            with self.subTest(motion=moving):
+                reader, errors = pty.openpty(); process, got = self.start(env={'LATTORA_MOTION':moving},errors=errors); os.close(errors); os.close(reader)
+                self.go(); self.assertEnd(process,got,(6,)); self.assertEqual(moving == 'on','▄' in self.text(got))
 
     def test_it_goes_on_in_the_background(self):
         # Some stty also set the terminal when they only read its size, and that stops a job in the background.
@@ -377,6 +386,7 @@ def child(folder):
     with screen.show('install',lambda: active[0],retry='the same installer',new='2.10.0') as steps:
         steps.begin('check'); steps.begin('install'); (Path(folder)/'installed').touch(); wait(Path(folder)/'slow'); steps.begin('switch'); active[0] = '2.10.0'; steps.changed('2.10.0'); steps.hurry = True; steps.then('Start with:','lattora')
         if (Path(folder)/'other').exists(): active[0] = '2.9.0'
+        if (Path(folder)/'late').exists(): steps.hurry = False; threading.Timer(.5,active.__setitem__,(0,'2.9.0')).start()
     return steps.code
 
 

@@ -244,6 +244,7 @@ class Motion(Terminal):
         name = hall.height(); room_for = max(0,self.shape[1]-2-name)
         while (now := self.clock()) < hall.over+hall.ends()+.12 and not self.hurry:
             self.shown(lambda: self.put([[]]+self.still(now)[:name]+words[:min(room_for,max(0,int((now-joined)/.09)))])); self.pause(1/30)
+        if self.active() != self.new: self.give_up(); return           # Changed during the last scene.
         self.hurry = False; self.shown(self.end_with,[[]]+self.still(hall.over+99)[:name]+words+[[]])
 
     def end_with(self, rows): self.put(rows); self.rows = []
