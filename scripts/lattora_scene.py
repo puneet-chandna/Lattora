@@ -192,14 +192,13 @@ def name_places():
 
 # ------------------------------------------------------------------------------------------------ The hall
 class Hall:
-    """Twelve servers in three rows. Every megabyte that arrives is a block, and at the end the blocks are the name."""
+    """Twelve servers in three rows, filled by the installer with a block for every megabyte. At the end the blocks are the name."""
     ROWS, DEEP = 4, 3
     PITCH, RIM = 2.75, .2
-    FALL = .42; EVERY = 1/45                # Seconds that a block falls, and at least between two of them.
     OFF, TURN, WELD, LIGHT = .5, 1.35, .2, .45       # The end: servers off, the camera turns, the blocks join, a light runs over the name.
 
     def __init__(self, columns, lines, blocks, palette, shape=None):
-        self.canvas = Canvas(columns,lines,palette); self.palette = palette; self.blocks = max(1,blocks)
+        self.canvas = Canvas(columns,lines,palette); self.palette = palette; self.blocks = 4*max(1,math.ceil(blocks/4))      # Whole layers.
         self.high = max(1,math.ceil(self.blocks/38)); self.room = 4*self.high       # 134 MB fill 9 of 12 servers.
         wide = (self.ROWS+self.DEEP)*self.PITCH-1.5+4*self.RIM
         for x in range(4*columns//4,3,-1):
@@ -210,7 +209,7 @@ class Hall:
         self.ox = 2*columns-round((self.ROWS-self.DEEP)/2*self.PITCH*right*0); self.oy = 4*lines-round((wide/2)*up+.45*tall)-1
         self.servers = sorted(((i,j) for i in range(self.ROWS) for j in range(self.DEEP)),key=lambda at: (-at[0]-at[1],at[0]))      # From the back, so nothing falls behind something.
         self.places = [self.place(number) for number in range(self.blocks)]
-        self.landed = []; self.arrived = self.opened = self.checked = 0.; self.began = None; self.sealed = None; self.over = self.lost = None
+        self.checked = 0.; self.over = self.lost = None
         goals = sorted(name_places()); order = sorted(range(self.blocks),key=lambda n: self.places[n][0]-self.places[n][1]+.01*self.places[n][2]); self.goals = {}
         # Every block has a place in the name. If there are more blocks, some stand behind others; if there are fewer, some become two.
         self.pieces = max(self.blocks,len(goals))
@@ -218,21 +217,12 @@ class Hall:
 
     def place(self, number):
         i, j = self.servers[min(11,number//self.room)]; rest = number%self.room
-        return i*self.PITCH+1-rest%4%2-self.middle[0], j*self.PITCH+1-rest%4//2-self.middle[1], rest//4
+        return i*self.PITCH+rest%2-self.middle[0], j*self.PITCH+rest%4//2-self.middle[1], rest//4       # The front corner first: a layer that is not full is open at the back.
 
-    def arrive(self, now, megabytes):
-        """So much is really here. Blocks fall one after the other, also if many came at once."""
-        self.arrived = megabytes
-        while len(self.landed) < min(self.blocks,int(megabytes+1e-6)): self.landed.append(max(now,self.landed[-1]+self.EVERY if self.landed else 0))
-
-    def full(self, at): self.landed = [at]*self.blocks; self.arrived = self.blocks
-
-    def tone(self, number, now):
-        """How light a block is: it came, it is checked, and the light of these moments."""
-        came = self.landed[number]+self.FALL; share = self.checked*self.blocks-number; rest = number%4
-        tone = .24+(.045 if (rest%2+rest//2+number//4)%2 else 0)+.24*max(0,min(1,share/3))
-        ready = self.opened*(self.blocks+8)-number; tone += .07*max(0,min(1,ready/4))+.12*bump((ready-4)/5)*(0 < self.opened < 1)
-        return tone+.075*int(4*max(0,1-(now-came)/.3)+.5)*(now >= came)+.3*bump((share-3)/5)*(0 < self.checked < 1)
+    def tone(self, number):
+        """How light a block is. A checked one is lighter, and the light goes from block to block."""
+        share = self.checked*(self.blocks+3)-number; rest = number%4
+        return .31+(.045 if (rest%2+rest//2+number//4)%2 else 0)+.24*max(0,min(1,share/3))+.3*bump((share-3)/5)*(0 < self.checked < 1)
 
     def paint(self, now):
         canvas, palette = self.canvas, self.palette; canvas.clear()
@@ -247,14 +237,14 @@ class Hall:
         if gone < 1:
             plate = view.box(-self.RIM,-self.RIM,-.45,2+2*self.RIM,2+2*self.RIM,.45); used = math.ceil(self.blocks/self.room)
             for index in [*range(used),*reversed(range(used,len(self.servers)))]:         # In the order of the installer, so its last picture is the same.
-                i, j = self.servers[index]; first = index*self.room; work = first < len(self.landed) and now >= self.landed[first]+self.FALL
+                i, j = self.servers[index]
                 off = out((now-self.lost-.05*(11-index))/.3) if self.lost else 0 if index < used or not self.over else out((ended-.09*(11-index))/.16)
                 x, y = (round(value) for value in view.at(i*self.PITCH-self.middle[0],j*self.PITCH-self.middle[1],0))
                 breath = .06*math.sin(now*2.1-i*.7-j*.9)
                 for face, light in (('top',0),('side',.62),('front',1)):
                     if face not in plate: continue
                     if face == 'top': letter = palette('floor',(.52-.4*off)*(1-gone))
-                    elif work: letter = palette('floor',(.55+.4*light)*(1-gone))
+                    elif index < used: letter = palette('floor',(.55+.4*light)*(1-gone))
                     else: letter = palette('warm',(.66+breath)*light*(1-off)*(1-gone)) if off < .97 else palette('floor',.3*light*(1-gone))
                     canvas.fill(plate[face],ox+x,oy+y,letter)
         e = .05*(0 < turned < 1); cube = view.box(-e,-e,-e,1+2*e,1+2*e,1+2*e); shown = []
@@ -263,16 +253,12 @@ class Hall:
                 x, y, z = self.places[block]; share = ease((ended-self.OFF-.4*(gx+16)/32*self.TURN/1.35)/(self.TURN*.72)); lift = 2.4*math.sin(math.pi*share)*(1-turned)
                 shown.append((x+(gx-x)*share,y+(-.5-y)*share,z+(gz-z)*share+lift,block,share))
         else:
-            for number, at in enumerate(self.landed):
-                if now < at: break
-                x, y, z = self.places[number]; fallen = (now-at)/self.FALL
-                shown.append((x,y,z+(1-min(1,fallen)**2)*(canvas.high/self.shape[2]+1) if fallen < 1 else z,number,0))
-            if len(self.landed) < self.blocks: self.next(now,view,cube,ox,oy)
+            shown = [(*place,number,0) for number, place in enumerate(self.places)]
         shown.sort(key=lambda item: -view.far(*item[:3])); final = NAME[palette.theme]; light = None
         joined = ended-self.OFF-self.TURN
         if joined > 0: light = joined/self.LIGHT*52-26
         for x, y, z, number, share in shown:
-            tone = self.tone(number,now); px, py = view.at(x,y,z); px, py = ox+round(px), oy+round(py)
+            tone = self.tone(number); px, py = view.at(x,y,z); px, py = ox+round(px), oy+round(py)
             for face, more in (('top',.27),('side',-.17),('front',0)):
                 if face not in cube: continue
                 level = tone+more
@@ -285,14 +271,6 @@ class Hall:
                 if light is not None: level = final+(1-final)*.85*bump((x+z*.35-light)/4)*(1 if palette.theme == 'dark' else .8)
                 canvas.fill(cube[face],px,py,palette('block',level))
         return canvas
-
-    def next(self, now, view, cube, ox, oy):
-        """The megabyte that is on its way: it hangs over its place and gets lighter with its real bytes. Only seen if it takes long."""
-        number = len(self.landed); share = self.arrived-number
-        if not 0 < share < 1 or self.landed and now-self.landed[-1] < .35: return
-        x, y, z = self.places[number]; seen = min(1,(now-(self.landed[-1] if self.landed else now-1)-.35)/.3)
-        px, py = view.at(x,y,self.high+.9+.08*math.sin(now*2.4))
-        for face, more in (('top',1),('side',.45),('front',.7)): self.canvas.fill(cube[face],ox+round(px),oy+round(py),self.palette('floor',(.35+.65*share)*more*seen))
 
     def final_scale(self): return max(1,math.floor(min((min(self.canvas.columns,WIDEST)-6)/31,(self.canvas.lines*2-4)/16)))      # Whole steps, so that the name is sharp.
     def height(self): return math.ceil(8*self.final_scale())       # Lines of the name.

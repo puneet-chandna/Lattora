@@ -78,7 +78,7 @@ class Motion(Terminal):
         if self.kind in ('check',): high = min(high,13)
         old = self.picture
         if self.kind == 'install':
-            self.picture = scene.Hall(wide,high,self.handed[3],self.palette); self.picture.full(-9); self.picture.opened = 1.
+            self.picture = scene.Hall(wide,high,self.handed[3],self.palette)
             if old: self.picture.checked, self.picture.over = old.checked, old.over
         else:
             self.picture = scene.Counter(wide,high,self.before or '0.0.0',self.palette,self.kind == 'rollback')

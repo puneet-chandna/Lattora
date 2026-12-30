@@ -39,10 +39,13 @@ function fill(name, x, y, c,   i, r, a, b) {
   }
 }
 function cube(n, lift, tone,   x, y, z, k) {
-  k = n%room; z = int(k/4)+lift; x = X[int(n/room)]+1-k%2; y = Y[int(n/room)]+1-int(k%4/2)
+  k = n%room; z = int(k/4)+lift; x = X[int(n/room)]+k%2; y = Y[int(n/room)]+int(k%4/2)
   k = -(rise*(x+y)+tall*z); x = middle+round(right*(x-y)); y = ground+round(k)
   fill("cube" "top", x, y, letter("block", tone+.27)); fill("cube" "side", x, y, letter("block", tone-.17)); fill("cube" "front", x, y, letter("block", tone))
 }
+# A layer is filled from the front corner, so all of it that is in front of a block is painted again.
+function layer(n, last, lift, now,   k) { cube(n, lift, warmth(n, now)); for (k = n-1; k >= n-n%4; k--) if (k < last) cube(k, 0, warmth(k, now)) }
+function warmth(n, now,   left) { left = 1-(now-at[n]-.42)/.5; if (left < 0) left = 0; if (left > 1) left = 1; return tone(n)+.06*int(5*left+.5) }
 function tone(n,   t, k, ready) {
   k = n%4; t = .24+((k%2+int(k/2)+int(n/4))%2 ? .045 : 0); ready = opened*(blocks+8)-n
   if (ready > 0) t += .07*(ready < 4 ? ready/4 : 1)
@@ -51,7 +54,7 @@ function tone(n,   t, k, ready) {
 }
 function lose(n, now,   gone, k, x, y, i, light, names) {
   gone = (now-lost-.35*n/blocks)/.5; if (gone <= 0) { cube(n, 0, tone(n)); return }; if (gone >= 1) return
-  k = n%room; x = X[int(n/room)]+1-k%2; y = Y[int(n/room)]+1-int(k%4/2); k = -(rise*(x+y)+tall*int(k/4)); x = middle+round(right*(x-y)); y = ground+round(k)
+  k = n%room; x = X[int(n/room)]+k%2; y = Y[int(n/room)]+int(k%4/2); k = -(rise*(x+y)+tall*int(k/4)); x = middle+round(right*(x-y)); y = ground+round(k)
   split("top side front", names, " "); split("1.27 .83 1", light, " ")
   for (i = 1; i < 4; i++) fill("cube" names[i], x, y, gone < .85 ? letter("red", .62*light[i]*(1-gone)) : letter("floor", .2*light[i]))
 }
@@ -165,7 +168,7 @@ BEGIN {
   split("1 1 1 2 3 4 1 6 5", one_, " "); split("2 3 0 0 0 0 4 0 -1", two_, " "); split("8 8 4 4 4 4 8 4 12", count, " ")     # Which parts have ink.
   bold = "\033[1m"; plain = "\033[0m"; accent = "\033[" (depth == 24 ? "38;2;50;160;136" : depth == 8 ? "38;5;72" : 36) "m"; muted = "\033[" (depth == 24 ? "38;2;125;139;143" : depth == 8 ? "38;5;102" : 90) "m"
   # The hall in the size that fits.
-  blocks = int(size/1e6+.5); if (blocks < 1) blocks = 1; total = blocks; storeys = up(blocks/38); room = 4*storeys; reach = 7*2.75-1.5+.8
+  total = int(size/1e6+.5); blocks = 4*up(total/4); if (blocks < 4) blocks = 4; storeys = up(blocks/38); room = 4*storeys; reach = 7*2.75-1.5+.8
   step = .036; setup(); room_for_it()
 }
 {
@@ -187,25 +190,25 @@ BEGIN {
   if (lost) {
     for (n = 0; n < high; n++) line[n] = empty
     for (n = 0; n < servers; n++) plate(n, now)
-    for (n = 0; n < fallen; n++) lose(n, now)
+    for (n = 0; n < fallen; n += 4) for (k = 3; k >= 0; k--) if (n+k < fallen) lose(n+k, now)
   } else if (int((fallen+room-1)/room) != used || whole) {        # The part that stands still: servers with work, and all blocks at rest.
     used = int((fallen+room-1)/room); for (n = 0; n < high; n++) line[n] = empty
     for (n = 0; n < used; n++) plate(n, now)
-    for (n = 0; n < settled; n++) cube(n, 0, tone(n))
+    for (n = 0; n < settled; n += 4) for (k = 3; k >= 0; k--) if (n+k < settled) cube(n+k, 0, tone(n+k))
     for (n = 0; n < high; n++) base[n] = line[n]
     whole = 0
   } else for (n = 0; n < high; n++) line[n] = base[n]
-  if (!lost && settled < fallen && now >= at[settled]+.72) { while (settled < fallen && now >= at[settled]+.72) { cube(settled, 0, tone(settled)); settled++ } for (n = 0; n < high; n++) base[n] = line[n] }
+  if (!lost && settled < fallen && now >= at[settled]+.92) { while (settled < fallen && now >= at[settled]+.92) { layer(settled, settled, 0, now); settled++ } for (n = 0; n < high; n++) base[n] = line[n] }
   if (!lost) for (n = servers-1; n >= used; n--) plate(n, now)
-  for (n = lost ? fallen : settled; n < fallen; n++) cube(n, 0, tone(n)+.075*int(4*(1-(now-at[n]-.42)/.3)+.5))
-  for (n = fallen; n < landed && now >= at[n]; n++) { x = (now-at[n])/.42; cube(n, (1-x*x)*(high/tall+1), tone(n)) }
+  for (n = lost ? fallen : settled; n < fallen; n++) layer(n, fallen, 0, now)
+  for (n = fallen; n < landed && now >= at[n]; n++) { x = (now-at[n])/.42; layer(n, fallen, (1-x*x)*(high/tall+1), now) }
   if (!lost && landed < blocks && now > (landed ? at[landed-1] : -1)+.35) {        # The megabyte that is on its way gets lighter with its bytes.
     x = bytes/size*blocks-landed; if (x > 0) { y = (now-(landed ? at[landed-1] : -1)-.35)/.3; if (y > 1) y = 1; hang(landed, x, y, now) } }
   frame = "\033[?2026h\033[?25l\033[?7l\r\033[" drawn "A" picture() "\r\n" caption(lost ? "" : phase == "end" ? "Unpacked" : phase, share, now) "\r\n\033[?7h\033[?25h\033[?2026l"
   printf "%s", frame; fflush(); print "." > back; fflush(back)
 }
 function hang(n, share, seen, now,   k, x, y, z) {
-  k = n%room; x = X[int(n/room)]+1-k%2; y = Y[int(n/room)]+1-int(k%4/2); z = -(rise*(x+y)+tall*(storeys+.9+.08*sin(now*2.4)))
+  k = n%room; x = X[int(n/room)]+k%2; y = Y[int(n/room)]+int(k%4/2); z = -(rise*(x+y)+tall*(storeys+.9+.08*sin(now*2.4)))
   x = middle+round(right*(x-y)); y = ground+round(z); k = (.35+.65*share)*seen
   fill("cube" "top", x, y, letter("floor", k)); fill("cube" "side", x, y, letter("floor", k*.45)); fill("cube" "front", x, y, letter("floor", k*.7))
 }
