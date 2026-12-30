@@ -11,7 +11,7 @@ order of the list. The place inside the server is only for the picture. The best
 
 - `banner/scenario.json` is the experiment: `lattora run --profile scenario --config media/banner/scenario.json`
 - `banner/placement.csv` is the answer of `lattora placement RUN --output placement.csv`
-- `python3 media/banner/make_banner.py` draws the files again. Colours, times and sizes are at its top.
+- `python3 media/banner/make_banner.py` draws the files again, and the two files in `logo/`. Colours, times and sizes are at its top.
 
 The movement is CSS inside the file. `banner-still-*.svg` is the same picture without it, for readers whose system asks for less motion.
 
