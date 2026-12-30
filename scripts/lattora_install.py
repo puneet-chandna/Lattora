@@ -44,16 +44,12 @@ def shim(base):
     return '#!/bin/sh\n# Managed by Lattora installer\nexec '+shlex.quote(str(base/'current/bin/lattora'))+' "$@"\n'
 
 
-def _atomic_text(path, text):
+def _atomic_json(path, data):
     temporary = path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
     try:
-        temporary.write_text(text, encoding='utf-8')
-        if path.exists(): shutil.copymode(path, temporary)
+        temporary.write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
         os.replace(temporary, path)
     finally: temporary.unlink(missing_ok=True)
-
-
-def _atomic_json(path, data): _atomic_text(path, json.dumps(data, indent=2)+'\n')
 
 
 def _check_layout(base):
@@ -153,7 +149,13 @@ def configure_path(env=None):
     existing = config.read_text(encoding='utf-8') if config.exists() else ''
     if '# >>> lattora PATH >>>' in existing: return config
     config.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_text(config, existing+('\n' if existing and not existing.endswith('\n') else '')+'\n'+block)
+    # Only the block is written, so what is there cannot be lost. The file can also be a mount.
+    data = (('\n' if existing and not existing.endswith('\n') else '')+'\n'+block).encode()
+    with config.open('ab',buffering=0) as stream:
+        size = stream.tell()
+        try:
+            while data: data = data[stream.write(data):]
+        except BaseException: stream.truncate(size); raise
     return config
 
 
@@ -185,21 +187,26 @@ def _activate(base, version, previous, env):
     target = 'activations/'+activation.name+'/release'
     link = base/('.current-'+uuid.uuid4().hex); link.symlink_to(target)
     temporary = command.with_name('.lattora-'+uuid.uuid4().hex)
-    new_command = not command.exists()
+    made = None
     try:
-        if new_command:     # Before the switch, so an active version always has its command.
+        if not command.exists():        # Before the switch, so an active version always has its command.
             command.parent.mkdir(parents=True,exist_ok=True)
             temporary.write_text(shim(base),encoding='utf-8'); temporary.chmod(0o755)
-            os.replace(temporary,command)
+            made = temporary.stat().st_ino
+            try: os.link(temporary,command)         # Never over a file that somebody puts there now.
+            except FileExistsError: _check_command(base,env)
+            except OSError: command.open('x').close(); os.replace(temporary,command)       # No hard links here.
         # One pointer commits version and its already-complete rollback history.
         os.replace(link,current)
     finally:
-        if new_command and not (current.is_symlink() and os.readlink(current) == target): command.unlink(missing_ok=True)
+        switched = current.is_symlink() and os.readlink(current) == target
+        if not switched and command.exists() and command.stat().st_ino == made: command.unlink()
         link.unlink(missing_ok=True); temporary.unlink(missing_ok=True)
 
 
 def _install_locked(staged, base, env, health, modify_path, steps=Steps(), move=False):
-    """`move` takes the staged folder instead of copying it, which is most of the time on a slow disk."""
+    """(The folder of the version, the shell configuration with its PATH or None.)
+    `move` takes the staged folder instead of copying it, which is most of the time on a slow disk."""
     steps.begin('check')
     manifest = verify_distribution(staged,progress=steps.part('Checking'))
     steps.begin('install')
@@ -225,10 +232,10 @@ def _install_locked(staged, base, env, health, modify_path, steps=Steps(), move=
     # A later session may run where this file can be read but not created.
     _open_lock(base/'sessions'/(version+'.lock')).close()
     # PATH preparation happens before activation so failure does not switch versions.
-    if modify_path: configure_path(env)
+    config = configure_path(env) if modify_path else None
     _activate(base,version,old if old != version else state.get('previous'),env)
     steps.changed(version)
-    return destination
+    return destination, config
 
 
 def _copy(source, target, total, progress):
@@ -348,7 +355,7 @@ def update(version=None, *, check=False, env=None, steps=Steps()):
             staged = extract_bundle(archive,Path(temporary)/'extracted',steps.part('Unpacking'))
             # The installation below checks every file.
             if load_json(staged/'distribution.json').get('version') != manifest['version']: raise ValueError('Downloaded distribution version mismatch')
-            destination = _install_locked(staged,base,env,health_check,False,steps,move=True)
+            destination, _ = _install_locked(staged,base,env,health_check,False,steps,move=True)
             steps.say('Installed Lattora '+destination.name+'. New commands use this version; running sessions keep theirs.')
             return destination.name
 

@@ -143,12 +143,12 @@ def _main(arguments, as_json):
         parser.add_argument('--no-modify-path',action='store_true'); options = parser.parse_args(arguments[1:])
         folder = str(install.command_path().parent); path = 'export PATH="'+folder+':$PATH"'
         with screen.show('install',install.active_version,retry='the same installer',new=ctx.version) as steps:
-            destination = install.install_staged(ctx.root,modify_path=not options.no_modify_path,steps=steps)
+            destination, config = install.install_staged(ctx.root,modify_path=not options.no_modify_path,steps=steps)
             steps.say('Installed Lattora '+destination.name+' at '+str(destination))
-            steps.say('Open a new terminal, or activate now: '+path)
+            steps.say(('Open a new terminal, or activate now: ' if config else 'Activate now: ')+path)
             install.follow_version(say=steps.note)
             if folder not in os.environ.get('PATH','').split(os.pathsep):
-                steps.then('First open a new terminal, or run:' if not options.no_modify_path and install.configure_path() else 'First run:',path)
+                steps.then('First open a new terminal, or run:' if config else 'First run:',path)
             steps.then('Start with:','lattora')
         return steps.code
     if arguments and arguments[0] == '_health':

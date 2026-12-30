@@ -197,12 +197,32 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((False,'2.1.1'),(command.exists(),current.resolve().name))
         self.assertEqual(install.rollback(env=self.env,health=lambda root:None),'2.1.0'); self.assertTrue(command.exists())
 
-    def test_a_shell_configuration_is_changed_whole_or_not_at_all(self):
-        config = self.home/('.bash_profile' if os.sys.platform=='darwin' else '.bashrc'); config.write_text('mine\n'); config.chmod(0o600)
-        with patch.object(install.os,'replace',side_effect=OSError(28,'No space left on device')), self.assertRaises(OSError): install.configure_path(self.env)
-        self.assertEqual(config.read_text(),'mine\n'); self.assertEqual([config],list(self.home.iterdir()))
-        install.configure_path(self.env)
-        self.assertTrue(config.read_text().startswith('mine\n')); self.assertIn('lattora PATH',config.read_text()); self.assertEqual(0o600,config.stat().st_mode & 0o777)
+    def test_a_command_that_somebody_else_makes_is_kept(self):
+        command = self.home/'.local/bin/lattora'; link = os.link
+        def other(source, target): command.write_text('theirs'); return link(source,target)
+        with patch.object(install.os,'link',other), self.assertRaisesRegex(ValueError,'unrelated'): self.install('2.1.0')
+        self.assertEqual(('theirs',False),(command.read_text(),(self.base/'current').exists())); command.unlink()
+        # A file system without hard links: the same, and a failed switch takes only its own command away.
+        replace = os.replace
+        def refused(source, target):
+            if Path(target).name == 'current': raise OSError(28,'No space left on device')
+            replace(source,target)
+        with patch.object(install.os,'link',side_effect=PermissionError(1,'Operation not permitted')):
+            with patch.object(install.os,'replace',refused), self.assertRaises(OSError): self.install('2.1.0')
+            self.assertFalse(command.exists()); self.install('2.1.0'); self.assertEqual(install.shim(self.base),command.read_text()); self.assertTrue(os.access(command,os.X_OK))
+        self.assertEqual([command],list(command.parent.iterdir()))
+
+    def test_a_shell_configuration_only_grows(self):
+        config = self.home/('.bash_profile' if os.sys.platform=='darwin' else '.bashrc'); config.write_text('mine'); config.chmod(0o600); before = config.stat()
+        # The disk is full after ten bytes. The folder cannot be written, as for a mounted file.
+        code = f"import resource,signal,sys; sys.path.insert(0,{str(Path(install.__file__).parent)!r}); import lattora_install as i; " \
+               "signal.signal(signal.SIGXFSZ,signal.SIG_IGN); resource.setrlimit(resource.RLIMIT_FSIZE,(14,14)); i.configure_path()"
+        self.home.chmod(0o500); self.addCleanup(self.home.chmod,0o700)
+        self.assertIn('File too large',subprocess.run([os.sys.executable,'-B','-c',code],env=self.env,capture_output=True,text=True).stderr)
+        self.assertEqual('mine',config.read_text())
+        self.assertEqual(config,install.configure_path(self.env)); text = config.read_text()
+        self.assertTrue(text.startswith('mine\n\n# >>> lattora PATH >>>')); self.assertEqual((before.st_ino,before.st_mode),(config.stat().st_ino,config.stat().st_mode))
+        self.assertEqual(config,install.configure_path(self.env)); self.assertEqual(text,config.read_text())
 
     def test_an_update_reports_its_steps_and_removes_what_a_killed_one_left(self):
         self.install('2.1.0'); told = []; moved = []; extract = install.extract_bundle
