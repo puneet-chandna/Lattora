@@ -320,12 +320,20 @@ class OneObjectTest(Call):
             self.assertIn('lattora', found['data']['text'].lower())
 
     def test_a_signal_gives_the_object_and_its_exit_code(self):
-        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            before = [signal.getsignal(each) for each in lattora_json.SIGNALS]
+        for number in lattora_json.SIGNALS:
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+            signal.signal(number, signal.SIG_DFL)      # The tests may run with nohup, which ignores SIGHUP.
+        for number in lattora_json.SIGNALS:
             with patch.object(commands.run_report, 'make', side_effect=lambda *_, **__: signal.raise_signal(number)), \
                  patch.object(commands, 'existing', return_value=Path('.')):
                 self.refused('CANCELLED', 'report', 'latest', exit=128 + number)
-            self.assertEqual(before, [signal.getsignal(each) for each in lattora_json.SIGNALS])
+            self.assertEqual({signal.SIG_DFL}, {signal.getsignal(each) for each in lattora_json.SIGNALS})
+
+    def test_a_signal_that_is_ignored_stays_ignored(self):
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        with lattora_json.one_answer():
+            signal.raise_signal(signal.SIGHUP)
+        self.assertEqual(signal.SIG_IGN, signal.getsignal(signal.SIGHUP))
 
     def test_a_path_that_is_not_utf_8_survives(self):
         folder = os.fsencode(self.folder_for_files()) + b'/odd \xff'
