@@ -208,11 +208,13 @@ class ScreenTests(unittest.TestCase):
         self.assertNotIn('✗',''.join(rows)); self.assertEqual(not self.picture,'  ✓ Switched to the new version' in rows)
 
     def test_ctrl_c_at_the_end_only_ends_the_animation(self):
-        draw = screen.Terminal.draw
+        draw = screen.Terminal.draw; keys = []
         def interrupted(steps, now):
             draw(steps,now)
-            if steps.lit: threading.Timer(.02,os.kill,(os.getpid(),signal.SIGINT)).start()
+            # Only once: a second one could come when this test is over.
+            if steps.lit and not keys: keys.append(threading.Timer(.02,os.kill,(os.getpid(),signal.SIGINT))); keys[0].start()
         with patch.object(screen.Terminal,'draw',interrupted): code, _, rows = self.terminal('update',animation=True)
+        self.assertTrue(keys); keys[0].join()
         self.assertEqual((0,'2.10.0'),(code,self.active())); self.assertIn('  Go back with: lattora rollback',rows)
 
     def test_without_a_terminal_the_lines_stay_plain(self):

@@ -227,7 +227,9 @@ class InstallerTests(unittest.TestCase):
             except OSError: pass
         reader = threading.Thread(target=read,daemon=True); reader.start()
         def close():
-            if process not in self.closed: termios.tcflow(slave,termios.TCOON)          # On macOS its end waits until the terminal has everything.
+            # On macOS its end waits until the terminal has everything, and after its end the terminal is gone.
+            try: process in self.closed or termios.tcflow(slave,termios.TCOON)
+            except termios.error: pass
             try: os.killpg(process.pid,signal.SIGKILL)
             except OSError: pass
             process.wait(20)
@@ -323,7 +325,8 @@ class InstallerTests(unittest.TestCase):
 
     def test_it_goes_on_in_the_background(self):
         # Some stty also set the terminal when they only read its size, and that stops a job in the background.
-        stty = shutil.which('stty'); self.tool('stty',f'{stty} "$({stty} -g)"\nexec {stty} "$@"')
+        # The sh of a Mac does not hand an ignored signal on to its children, so stty takes its place.
+        stty = shutil.which('stty'); self.tool('stty',f'exec {stty} "$({stty} -g)" "$@"')
         process, got = self.start(before='set -m; "$0" & wait $!; exit; '); self.go(); self.assertInstalled(self.assertEnd(process,got))
 
     def test_after_ctrl_z_the_picture_comes_again_below_the_shell(self):
