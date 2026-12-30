@@ -7,9 +7,10 @@ Add `--json` to a command to get one JSON object on stdout; progress goes to std
 ## Usual order
 
 1. `lattora presets --json`: ready examples; add NAME to see one in full.
-2. `lattora run --profile PROFILE --preset NAME --dry-run --json`: checks the input, shows the size and runs nothing. `estimate`: seconds of equal earlier runs, if any. `--set hosts.0.count=8` changes one value; repeat it for more. `--config FILE` takes your own file, `-` is stdin. `stress` has neither: use `--vms 300`.
+2. `lattora run --profile PROFILE --preset NAME --dry-run --json`: checks the input and shows the size. `estimate`: seconds of equal earlier runs, if any. `--set hosts.0.count=8` changes one value; repeat it for more. `--config FILE` takes your own file, `-` is stdin. `stress` has neither: use `--vms 300`.
 3. The same without `--dry-run`: runs, checks and returns the result.
-4. `lattora compare RUN --json` (scenario: distance to the proven optimum; dynamic: against no moves) or `lattora report RUN --json` (both: HTML report, tables and charts).
+4. `lattora placement RUN --json` (scenario): which VM goes on which host in the best case of the run, and how full each host is. Another case: `--algorithm`, `--replication`. All VMs: `--output FILE.csv`.
+5. `lattora compare RUN --json` (scenario: distance to the proven optimum; dynamic: against no moves) or `lattora report RUN --json` (both: HTML report, tables and charts).
 
 RUN is a folder name, its last part, `latest` or a path. Prefer the path in `run.directory`: others may start runs too.
 
@@ -31,7 +32,7 @@ lattora config new scenario --name web --host count=2,pes=16,mips_per_pe=3000,ra
 
 - `lattora config schema scenario --json` (or `dynamic`): every key with unit, limits and meaning.
 - `lattora config new ... --output FILE --json` writes a file. `not_given`: the values that nobody chose. Tell the user.
-- `lattora inventory --vms vms.csv --hosts hosts.csv --output FILE --json`: a scenario from two CSV files.
+- `lattora inventory --vms vms.csv --hosts hosts.csv --output FILE --json`: a scenario from two CSV files. Columns: `label,count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds` and `count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w`.
 
 `dynamic` takes your VMs from a CSV file with this header, sorted by arrival. Its hosts need three more keys:
 
@@ -46,7 +47,7 @@ lattora config new dynamic --trace vms.csv --host count=3,pes=16,mips_per_pe=250
 
 `--set KEY=null` removes a key that is not allowed, such as `hosts.0.boot_ms` and `hosts.0.boot_w` with `unused_hosts=idle`, or `replan_every_ms`, `max_moves_per_round` and `move_price_j_per_gib` with `replanners=["None"]`.
 
-`most_hosts_in_use` in a dynamic result: the most hosts in use at once. Compare the energy of two runs only if `rejected` and `unfinished` are equal.
+`most_hosts_in_use`: the most hosts in use at once. Compare the energy of two runs only if `rejected` and `unfinished` are equal.
 
 In a scenario, `mips_per_pe` of a VM is a multiple of 8 and `length_seconds` at most 1440 (24 minutes). Longer: `dynamic`.
 
@@ -95,16 +96,13 @@ Each result has `claims` with `say` and `do_not_say`. Follow them.
 - Use numbers only if `validation` is `PASS`.
 - The result of a run is descriptive, except for `research`: do not say "significant" or "better in general". Give the statistical decisions of a `lattora report` only in its own words.
 - `saving_kj: null` means that the VMs ended differently: there is no saving to report. With `UNEQUAL_PROGRESS` in `cautions`, name the saving only together with `work_done_difference_percent`, in `overall` with `work_done_mean_absolute_difference_percent`.
-- `overall` can cover only some replications. With `PARTLY_EQUAL_WORK`, say "in N of M replications" (`replications_with_same_outcome` of `replications`).
+- With `PARTLY_EQUAL_WORK`, say "in N of M replications".
 - `without_placement` above 0: the algorithm found no placement for that many workloads. Do not compare its mean energy with that of an algorithm that placed others.
 - A diagnostic run (see `warnings`) used `--skip-build` or changed source. Say so.
-- A gap or optimum that is `null` is unknown.
-- `replay: partial` or `none` means that the rows were checked, but not every search was repeated.
 
-## A note for AGENTS.md or CLAUDE.md, if the user wants it
+## For AGENTS.md or CLAUDE.md, if the user wants it
 
 ```markdown
 ## Lattora
-Use the `lattora` command for VM placement experiments. Run `lattora agent` first.
-Results are simulated. Follow `claims` in the output.
+For VM placement experiments, run `lattora agent` first.
 ```

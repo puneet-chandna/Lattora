@@ -19,13 +19,13 @@ import lattora_json
 import placement_comparison
 import run_report
 
-COMMANDS = 'run start wait logs cancel results status explain presets config validate compare report inventory agent doctor update rollback uninstall completion'
+COMMANDS = 'run start wait logs cancel results status explain presets config validate placement compare report inventory agent doctor update rollback uninstall completion'
 WITHOUT_SKILL = ('--version','-v','version','completion','update','rollback','uninstall','_install','_health','_skill','_start')
 PROFILES = 'smoke explore research stress scenario dynamic'
 
 
 def completion(shell):
-    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --json --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay --baseline --overwrite --timeout --lines --part --set --host --vm --trace --replace schema new'
+    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --json --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay --baseline --overwrite --timeout --lines --part --set --host --vm --trace --replace --algorithm --replication schema new'
     if shell == 'bash':
         return '_lattora() { COMPREPLY=( $(compgen -W "'+words+'" -- "${COMP_WORDS[COMP_CWORD]}") ); }\ncomplete -F _lattora lattora'
     if shell == 'zsh':

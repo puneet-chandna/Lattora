@@ -10,7 +10,9 @@ from collections import deque
 import csv
 from datetime import datetime, timezone
 import fcntl
+from itertools import groupby
 import json
+from operator import itemgetter
 import os
 from pathlib import Path
 import platform
@@ -400,7 +402,62 @@ def result(data, shown=SHOWN):
                            for entry in summary['algorithms']]
     if data['profile'] == 'research':
         found['decisions'] = decisions(data)
+    if data['profile'] == 'scenario':
+        used = hosts_in_use(data)
+        for entry in found['algorithms']:
+            entry['hosts_in_use'] = used.get(entry['name'])
     return {**found, 'notes': summary['notes'], 'claims': claims(data, unplaced=any(entry['without_placement'] for entry in found['algorithms']))}
+
+
+def diagnostic_warnings(data):
+    return ['Made with --skip-build or from changed source: not clean evidence.'] if data.get('diagnostic') else []
+
+
+def unchanged(data, *names):
+    """Compare files of a run with the hashes that it recorded. Only regular files are opened: a pipe would block."""
+    run = Path(data['run_directory'])
+    hashes = json.loads((run/'run.json').read_text(encoding='utf-8'))['files']
+    for name in names:
+        if not (run/name).is_file() or shared.sha256(run/name) != hashes.get(name):
+            raise Failure('VALIDATION_FAILED', 'Result evidence is missing or changed: ' + name, run=Path(data['output_directory']).name)
+
+
+def recorded_config(data):
+    """The resolved configuration that the engine wrote. The one in runner.json has no hash."""
+    unchanged(data, 'config/resolved.json')
+    return json.loads((Path(data['run_directory'])/'config/resolved.json').read_text(encoding='utf-8'))
+
+
+def scenario_cases(data):
+    """The rows of the cases of a scenario run that have a placement, in the order of the run."""
+    unchanged(data, 'raw/cases.csv')
+    with (Path(data['run_directory'])/'raw/cases.csv').open(encoding='utf-8', newline='') as file:
+        return [case for case in csv.DictReader(file) if case['status'] == 'RUN_OK']
+
+
+def placement_options(data):
+    """The options with which `lattora placement` can show something of this finished run, or None. If the VMs are drawn, it shows
+    replication 0, so a run that placed nothing there needs another one."""
+    placed = {int(case['replication']) for case in scenario_cases(data)} if data['profile'] == 'scenario' else ()
+    if not placed:
+        return None
+    return [] if 0 in placed or scenario.is_listed(recorded_config(data)) else ['--replication', min(placed)]
+
+
+def placements(run):
+    """((replication, algorithm), the host of each VM in the order of their ids) for every case of a scenario run that has a placement."""
+    with (run/'raw/placements.csv').open(encoding='utf-8', newline='') as file:
+        for (replication, algorithm), rows in groupby(csv.DictReader(file), itemgetter('replication', 'algorithm')):
+            yield (int(replication), algorithm), [int(row['host_id']) for row in rows]
+
+
+def hosts_in_use(data):
+    """{algorithm: the fewest and the most hosts with a VM in its replications}, without algorithms that placed nothing."""
+    unchanged(data, 'raw/placements.csv')
+    found = {}
+    for (_, algorithm), hosts in placements(Path(data['run_directory'])):
+        found.setdefault(algorithm, []).append(len(set(hosts)))
+    return {algorithm: {'min': min(counts), 'max': max(counts)} for algorithm, counts in found.items()}
 
 
 def decisions(data):
@@ -412,10 +469,7 @@ def decisions(data):
 
 def dynamic_result(data, shown):
     run = Path(data['run_directory'])
-    hashes = json.loads((run/'run.json').read_text(encoding='utf-8'))['files']
-    for name in ('raw/vms.csv', 'raw/moves.csv'):
-        if shared.sha256(run/name) != hashes.get(name):
-            raise Failure('VALIDATION_FAILED', 'Result evidence changed: ' + name, run=Path(data['output_directory']).name)
+    unchanged(data, 'raw/vms.csv', 'raw/moves.csv')
     most = dynamic.most_hosts(run, data['resolved_config']['horizon_ms'])
     with (run/'raw/cases.csv').open(encoding='utf-8', newline='') as file:
         total, each = dynamic.comparison_facts(list(csv.DictReader(file)), dynamic.vm_outcomes(run/'raw/vms.csv'))

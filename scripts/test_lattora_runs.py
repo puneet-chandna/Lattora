@@ -376,7 +376,8 @@ class StaticResultTest(unittest.TestCase):
             {'algorithm': name, 'scenario': '-', 'cases': cases, 'energy_j': 1.0, 'sla': 0.0, 'runtime_ms': 1.0} for name, cases in (('FirstFit', 4), ('GA', 6))]}
         for name, missing in (('scenario', True), ('smoke', False)):
             data = {'profile': name, 'state': 'complete', 'validation': 'PASS', 'output_directory': '/run'}
-            with patch.object(runs, 'build_result_summary', return_value=summary), patch.object(runs, 'workload', return_value={'replications': 6}):
+            with patch.object(runs, 'build_result_summary', return_value=summary), patch.object(runs, 'workload', return_value={'replications': 6}), \
+                 patch.object(runs, 'hosts_in_use', return_value={}):
                 found = runs.result(data)
             self.assertEqual([2, 0] if missing else [0, 0], [row['without_placement'] for row in found['algorithms']])
             self.assertEqual(missing, 'did not place the same workloads' in ' '.join(found['claims']['do_not_say']))

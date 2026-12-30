@@ -40,7 +40,7 @@ def _read(root,path,limit):
     _require(path.resolve().is_relative_to(root),'Result evidence is outside its campaign')
     _require(not any(p.is_symlink() for p in [path,*path.parents] if p!=root and p.is_relative_to(root)),
              'Result evidence uses an unsupported symlink')
-    _require(path.is_file() and path.stat().st_size<=limit,'Result evidence is missing or too large for a preview')
+    _require(path.is_file() and path.stat().st_size<=limit,'Result evidence is missing or too large for a preview: '+path.name)
     with path.open('rb') as stream: data=stream.read(limit+1)
     _require(len(data)<=limit,'Result evidence is too large for a preview')
     return data
@@ -147,8 +147,9 @@ def build_result_summary(metadata):
         root=Path(metadata['output_directory'])
         _require(root.is_dir() and not root.is_symlink(),'Campaign directory is unavailable')
         root=root.resolve();run=Path(metadata['run_directory'])
-        manifest=json.loads(_read(root,run/'run.json',8*1024**2),object_pairs_hook=_unique,
-                            parse_constant=lambda value:_require(False,'Nonfinite result manifest'))
+        try: manifest=json.loads(_read(root,run/'run.json',8*1024**2),object_pairs_hook=_unique,
+                                 parse_constant=lambda value:_require(False,'Nonfinite result manifest'))
+        except json.JSONDecodeError as error: raise ValueError(f'run.json is damaged: {error}') from error
         _require(manifest['state']=='COMPLETE' and manifest.get('error') is None and manifest['experiment_kind' if profile=='dynamic' else 'profile']==profile,
                  'Result manifest is incomplete or has a different profile')
         _require(isinstance(metadata.get('artifact_sha256'),str) and re.fullmatch('[a-f0-9]{64}',metadata['artifact_sha256'])
