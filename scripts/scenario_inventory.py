@@ -8,6 +8,7 @@ import csv
 import json
 from pathlib import Path
 import re
+import shlex
 
 import scenario_runner as scenario
 
@@ -105,5 +106,5 @@ def main(argv=None):
     with args.output.open('x', encoding='utf-8') as stream:
         stream.write(json.dumps(config, indent=2)+'\n')
     print(f'Wrote {args.output}: {scenario.vm_count(resolved)} VMs, {sum(entry["count"] for entry in resolved["hosts"])} hosts.')
-    print(f'Next: lattora run --profile scenario --config {args.output} --dry-run')
+    print('Next: ' + shlex.join(['lattora', 'run', '--profile', 'scenario', '--config', str(args.output), '--dry-run']))
     return 0
