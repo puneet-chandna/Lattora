@@ -275,15 +275,18 @@ lattora placement RUN --output placement.csv
 ```
 
 * **Which case:** without options it is the one with the best value of the objective, and the first one in the order of the run if several
-  have the same value. The answer names the others. The same value does not mean the same placement.
+  have the same value up to rounding (the last digits can differ). The answer names the others. The same value does not mean the same placement.
+* **Best of the run is not the best possible.** `lattora compare RUN` shows if a better placement is possible, where it can
+  [prove the optimum](#comparing-algorithms-with-proven-optimums).
 * **Several replications:** listed VMs are the same in each replication, so all cases are compared. Drawn VMs
   are others each time, so there is no best replication. Then you see replication 0, or the one of `--replication`.
 * **Names:** a VM has its `label`. An entry `web` with `count` 3 gives `web-1`, `web-2` and `web-3`, in the order of the VM
   ids. A VM without a label is `vm-ID`, such as `vm-0`. If a name occurs twice, the id is added: `web (id 4)`.
 * **Kind of host:** `hosts.0` is the first entry of `hosts` in the configuration, as in `--set hosts.0.count=8`.
 * **Big runs:** at most 30 hosts with together 200 VMs are shown, and the answer says so. `--output FILE.csv` writes
-  one row for each VM: `vm_id`, `vm`, `host_id`, `host_class` and what the VM needs. An existing file is only replaced with `--replace`.
-* An algorithm that placed nothing gives the error `NO_PLACEMENT`.
+  one row for each VM: `vm_id`, `vm`, `host_id`, `host_class` and what the VM needs. An existing file is only replaced with `--replace`,
+  and a file inside a run never.
+* An algorithm that placed nothing gives the error `NO_PLACEMENT`. It names the replications and the algorithms that have a placement.
 
 `lattora results show RUN` has the hosts in use for each algorithm, as a range if the replications differ.
 **This is what a placement uses, not the smallest number that is possible.** The objective is power or CPU use, not the number of hosts,
