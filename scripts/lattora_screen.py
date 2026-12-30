@@ -144,7 +144,7 @@ class Terminal(Steps):
         self.kind, self.active, self.retry, self.stream = kind, active, sanitize(retry), stream
         self.before = active(); self.new = new; self.notes = (); self.extra = []; self.next = []
         self.change = self.headed = True; self.erased = False
-        self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = self.woken = self.asked = False
+        self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = self.woken = self.asked = self.stopping = False
         encoding = (stream.encoding or 'ascii').lower()
         plain = 'utf' not in encoding or (env.get('LC_ALL') or env.get('LANG')) in ('C','POSIX') or env.get('TERM') == 'linux'
         self.signs = ASCII if plain else UNICODE
@@ -303,14 +303,17 @@ class Terminal(Steps):
 
     def ctrl_z(self, *_):
         """The program stops between two pictures, so that the shell does not write into half of one."""
-        if self.asked: return
         self.asked = True
-        if not self.stop.is_set():          # Else this thread draws, and stops in its next pause.
-            with self.drawing: self.suspend()
-            self.asked = False
+        if self.stopping or self.stop.is_set(): return          # At the end this thread draws, and stops in its next pause.
+        self.stopping = True
+        try:
+            with self.drawing:
+                while self.asked: self.suspend()
+        finally: self.stopping = False
 
     def suspend(self):
-        signal.signal(signal.SIGTSTP,signal.SIG_DFL); signal.raise_signal(signal.SIGTSTP); signal.signal(signal.SIGTSTP,self.ctrl_z)
+        signal.signal(signal.SIGTSTP,signal.SIG_DFL); self.asked = False
+        signal.raise_signal(signal.SIGTSTP); signal.signal(signal.SIGTSTP,self.ctrl_z)
 
     def __exit__(self, kind, error, trace):
         """Ctrl+C is the KeyboardInterrupt of Python here too: it ends the work, and after that only what is still drawn or waits."""
@@ -334,7 +337,7 @@ class Terminal(Steps):
     def pause(self, wait):
         try:
             if not self.hurry: time.sleep(wait)
-            if self.asked: self.suspend(); self.asked = False
+            if self.asked: self.suspend()
         except KeyboardInterrupt: self.hurry = True     # Only the animation ends.
 
     def print(self, *line, lit=None):

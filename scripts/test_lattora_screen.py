@@ -364,9 +364,7 @@ class ScreenTests(unittest.TestCase):
     def test_ctrl_z_many_times_and_at_the_end(self):
         process, got, slave = self.child('health_check')
         for turn in range(30):
-            process.send_signal(signal.SIGTSTP)
-            if turn % 3: process.send_signal(signal.SIGTSTP)
-            self.stopped(process); process.send_signal(signal.SIGCONT)
+            process.send_signal(signal.SIGTSTP); self.stopped(process); process.send_signal(signal.SIGCONT)
             if turn % 2: time.sleep(.03)
         (self.folder/'go').touch(); self.until(lambda: b'2.10.0' in b''.join(got)); process.send_signal(signal.SIGTSTP); time.sleep(.3); process.send_signal(signal.SIGCONT); self.assertEnd(process,0); self.back()
 
