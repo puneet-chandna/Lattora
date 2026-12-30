@@ -3,8 +3,14 @@ from argparse import Namespace
 import io
 import json
 import os
+from pathlib import Path
+import pty
 import re
+import select
+import signal
+import subprocess
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -63,6 +69,44 @@ class ShellTests(unittest.TestCase):
         self.assertIn('ctrl+c stops it', moving)
         self.assertNotIn('ctrl+c stops it', last)
         self.assertRegex(moving, r'\x1b\[3F\x1b\[J\x1b\[0m$')
+        self.assertEqual(moving.count('\x1b[?25l'), moving.count('\x1b[?2026l'))
+
+    def test_ctrl_z_waits_for_the_end_of_a_picture_and_fg_draws_below_the_shell(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        code = ('import sys, time; sys.path.insert(0, sys.argv[1]); from argparse import Namespace; import lattora_shell\n'
+                "shell = lattora_shell.Shell(Namespace(profile='stress', heap_mib=1024), sys.stdout); shell.hold(); shell.draw()\n"
+                'while True: shell.poll(); time.sleep(.01)')
+        process = subprocess.Popen([sys.executable, '-B', '-c', code, str(Path(lattora_shell.__file__).parent)], stdin=slave, stdout=slave, stderr=slave, env={**os.environ, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8'})
+        self.addCleanup(process.wait, 20)
+        self.addCleanup(process.kill)
+        got = b''
+
+        def until(part, count=1):
+            nonlocal got
+            end = time.monotonic() + 20
+            while got.count(part) < count:
+                self.assertLess(time.monotonic(), end, got[-400:])
+                if select.select([master], [], [], .1)[0]:
+                    got += os.read(master, 65536)
+        until(b'\x1b[?2026l', 3)
+        process.send_signal(signal.SIGTSTP)
+        end = time.monotonic() + 20
+        while not (found := os.waitpid(process.pid, os.WUNTRACED | os.WNOHANG))[0]:
+            self.assertLess(time.monotonic(), end, 'Ctrl+Z did not stop it')
+            time.sleep(.01)
+        self.assertTrue(os.WIFSTOPPED(found[1]))
+        os.write(slave, b'the shell\r\n')
+        until(b'the shell')
+        before = got.partition(b'the shell')[0]
+        self.assertTrue(before.endswith(b'\x1b[?25h\x1b[?2026l'), before[-60:])      # A whole picture, and the cursor can be seen.
+        os.close(slave)
+        process.send_signal(signal.SIGCONT)
+        shown = got.count(b'\x1b[?2026l')
+        until(b'\x1b[?2026l', shown + 2)
+        first, second = got.partition(b'the shell')[2].split(b'\x1b[?2026h')[1:3]
+        self.assertNotIn(b'F\x1b[J', first)
+        self.assertIn(b'\x1b[3F\x1b[J', second)
 
     def test_the_ground_of_the_terminal_is_never_painted(self):
         for env, painted in (({}, '0;0;0'), ({'COLORFGBG': '0;15'}, '246;243;236'), ({'COLORFGBG': '15;0'}, '13;23;27')):

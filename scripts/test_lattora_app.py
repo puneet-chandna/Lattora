@@ -99,6 +99,13 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press('q')
         self.assertEqual(self.app.return_code, 0)
 
+    async def test_after_ctrl_z_and_fg_everything_is_drawn_again(self):
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            await self.until_page(pilot, Home)
+            with patch.object(self.app.screen, 'refresh') as refresh:
+                self.app.app_resume_signal.publish(self.app)
+                await self.until(pilot, lambda: any(call.kwargs.get('layout') for call in refresh.call_args_list))
+
     async def test_a_page_that_somebody_leaves_at_once_does_no_harm(self):
         async with self.app.run_test(size=(80, 24)) as pilot:
             home = await self.until_page(pilot, Home)

@@ -4,6 +4,7 @@ It has the words and the pictures of the app. A pipe, a file, --plain and --json
 """
 import os
 import shutil
+import signal
 import sys
 import time
 
@@ -16,6 +17,7 @@ from lattora_follow import Following
 from lattora_names import at_home, DAMAGED, TITLES
 from lattora_palette import COLOURS, EITHER, abilities, ground, mix, number, plain
 import lattora_picture as picture
+from lattora_screen import Terminal
 from lattora_run_text import bar, checked, comparison, headline, lengths, method, trouble, trouble_text, working
 import lattora_runs as runs
 import research_runner as shared
@@ -32,6 +34,7 @@ class Shell(shared.Dashboard):
     def __init__(self, options, out):
         super().__init__(open(os.devnull, 'w'), plain=True, heap_mib=options.heap_mib)
         self.out, self.options, self.now, self.last, self.lines, self.drawn_width = out, options, None, 0, [], 0
+        self.woken = self.asked = False
         self.screen = Console(file=out, highlight=False, no_color='NO_COLOR' in os.environ)
         depth, self.unicode = abilities(out, os.environ)
         theme = THEMES.get(ground(os.environ)) or ('cloudsim' if depth < 24 else None)      # With few colours a terminal chooses the tones for its ground itself.
@@ -76,6 +79,8 @@ class Shell(shared.Dashboard):
         if self.now:
             self.now.look()
         self.draw()
+        if self.asked:
+            self.suspend()
 
     def draw(self):
         c, width = self.c, self.width
@@ -83,24 +88,43 @@ class Shell(shared.Dashboard):
         full = 0 if share is None else round(share * width)
         lines = [Text.assemble((title, 'bold'), ('   ' + '   '.join(facts), c['muted']), no_wrap=True, overflow='ellipsis'),
                  Text.assemble(('━' * full, c['high']), ('─' * (width - full), c['line'])), Text('ctrl+c stops it', c['dim'])]
-        self.wipe()
-        self.out.write('\x1b[?25l')
+        if self.woken:
+            self.woken, self.lines = False, []         # After Ctrl+Z and `fg`: below what the shell wrote.
+        with self.screen.capture() as drawn:
+            self.say(*lines)
+        # In one piece, and the cursor is there again after each picture, so a stopped run leaves the terminal in order.
+        self.out.write('\x1b[?2026h\x1b[?25l' + self.above() + drawn.get() + '\x1b[?25h\x1b[?2026l')
         self.drawn_width = width
-        self.say(*lines)
         self.lines = [line.cell_len if index != 1 else width for index, line in enumerate(lines)]
         self.out.flush()
 
-    def wipe(self):
-        """The moving lines go; what was written above them stays."""
-        if self.lines:
-            columns = shutil.get_terminal_size().columns        # A line that no longer fits has become more rows.
-            self.out.write(f'\x1b[{sum(max(1, -(-min(cells, self.drawn_width) // columns)) for cells in self.lines)}F\x1b[J')
-            self.lines = []
+    def above(self):
+        """The way to the first of the moving lines. What was written above them stays."""
+        columns = shutil.get_terminal_size().columns            # A line that no longer fits has become more rows.
+        return f'\x1b[{sum(max(1, -(-min(cells, self.drawn_width) // columns)) for cells in self.lines)}F\x1b[J' if self.lines else ''
+
+    # Ctrl+Z, as in lattora_screen: the program stops between two pictures, so that the shell does not write into half of one.
+    suspend = Terminal.suspend
+
+    def ctrl_z(self, *_):
+        self.asked = True
+
+    def hold(self):
+        def woken(*_):
+            self.woken = True
+        signal.signal(signal.SIGCONT, woken)
+        signal.signal(signal.SIGTSTP, self.ctrl_z)
+
+    def release(self):
+        signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+        signal.signal(signal.SIGCONT, signal.SIG_DFL)
+        if self.asked:
+            signal.raise_signal(signal.SIGTSTP)
 
     def close(self):
-        self.wipe()
-        self.out.write('\x1b[0m\x1b[?25h')
+        self.out.write(('' if self.woken else self.above()) + '\x1b[0m\x1b[?25h')
         self.out.flush()
+        self.lines = []
 
     # At the end
 
@@ -169,11 +193,13 @@ class Shell(shared.Dashboard):
 def run(options):
     shell, ended = Shell(options, sys.stdout), []
     shell.say(shell.name(), '')
-    shell.draw()
+    shell.hold()
     try:
+        shell.draw()
         code = cloudsim.execute(options, dashboard=shell, on_complete=ended.append)
     finally:
         shell.close()
+        shell.release()
     folder = ended and ended[0].get('output_directory')
     data = runs.read(cloudsim.Path(folder)) if folder else None
     try:

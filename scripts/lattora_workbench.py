@@ -92,7 +92,8 @@ class Workbench(Jobs, App):
     Toast { background: $surface; color: $foreground; }
     '''
     BINDINGS = [Binding('ctrl+n,f2', 'new', show=False), Binding('f3', 'runs', show=False), Binding('f4,f5', 'computer', show=False), Binding('f1', 'help', show=False),
-                Binding('ctrl+q', 'leave', show=False), Binding('ctrl+c', 'cancel', show=False, priority=True)]
+                Binding('ctrl+q', 'leave', show=False), Binding('ctrl+c', 'cancel', show=False, priority=True),
+                Binding('ctrl+z', 'suspend_process', show=False, priority=True)]
 
     def __init__(self, output_parent=None):
         super().__init__()
@@ -127,6 +128,7 @@ class Workbench(Jobs, App):
 
     def on_mount(self):
         self.watch_signals()
+        self.app_resume_signal.subscribe(self, lambda _: self.screen.refresh(layout=True))       # After Ctrl+Z and `fg` the terminal is empty.
         self.check()
         if self.unreadable:
             self.notify(f'The settings cannot be read, so they are not used and stay as they are. {clean(self.unreadable)}', severity='warning')
@@ -222,7 +224,7 @@ class Workbench(Jobs, App):
 
     def action_help(self):
         self.push_screen(Reading('Keys',
-            'Everywhere\n  n    a new run\n  r    all runs\n  F5   this computer: Java, memory, folders, colours, checks\n  t    the next theme\n  ?    this page\n  q    quit; a run goes on\n  esc  back\n\n'
+            'Everywhere\n  n    a new run\n  r    all runs\n  F5   this computer: Java, memory, folders, colours, checks\n  t    the next theme\n  ?    this page\n  q    quit; a run goes on\n  ctrl+z  back to the shell; fg brings it back\n  esc  back\n\n'
             'In "New run"\n  e    the settings of an experiment\n\n'
             'In a result\n  ← →  the next algorithm: the VMs move to where it put them\n  ↑ ↓  the next workload\n  , .  one host after another, or point at it\n'
             '  m    the height of a block: network, cores, memory or disk\n  e    all numbers, checks and files\n  l    the log\n  v    check the run again\n  o    write a report\n  x    write the placement to a CSV file\n  a    run it again\n\n'
