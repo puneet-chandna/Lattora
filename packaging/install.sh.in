@@ -125,6 +125,7 @@ leave() {
   exit "$code"
 }
 trap leave EXIT
+trap '' TTOU          # Some stty also set the terminal when they read its size, which would stop a job in the background.
 if can_paint 3>&1 2>/dev/null; then
   picture "$scratch/back" "$scratch/clock" < <(exec 5>&1 1>&2 3>&2 2>/dev/null; frames < /dev/null) 2>/dev/null &
   painter=$!; disown "$painter"; meter=--show-error       # So Bash says nothing if it is killed.
@@ -164,10 +165,11 @@ phase Unpacking
 why="$(mkdir "$scratch/extracted" 2>&1)" || refuse Unpack "$why"
 if [[ -z "$painter" ]]; then tar -xzf "$scratch/bundle.tar.gz" -C "$scratch/extracted"
 elif ! tar -xvzf "$scratch/bundle.tar.gz" -C "$scratch/extracted" > "$scratch/done" 2>&1; then
-  why="$(tail -n 1 "$scratch/done")"; refuse Unpack "${why:-The download could not be unpacked. Is the disk full?}"
+  # Its first message has the reason. On a full disk the last line is cut off.
+  why="$(sed -n '/Error exit delayed/d;/^tar: /{s///p;q;}' "$scratch/done")"; refuse Unpack "${why:-The download could not be unpacked. Is the disk full?}"
 fi
 phase Unpacked
-trap : INT            # The program decides what Ctrl+C means.
+trap : INT TERM HUP            # The program decides what they mean, and its code is the one that counts.
 install=("$scratch/extracted/$root/bin/lattora" _install "$@")
 if [[ -z "$painter" ]]; then "${install[@]}"; exit; fi
 # The program goes on with this picture, which moves until then: the program writes "end" to the file with the phase.

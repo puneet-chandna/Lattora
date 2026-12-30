@@ -297,6 +297,17 @@ class InstallerTests(unittest.TestCase):
         self.painted(got); os.write(self.master,b'\x03'); rows = self.assertEnd(process,got,(130,))
         self.assertEqual(['','  ✗ Install and test it','    Stopped.','','  Lattora was not installed.','  Try again with: the same installer','',''],rows[-8:])
 
+    def test_a_signal_to_the_script_alone_waits_for_the_program(self):
+        for number in (signal.SIGTERM,signal.SIGHUP):
+            with self.subTest(signal=number):
+                (self.folder/'slow').touch(); process, got = self.start(); self.painted(got); self.go(); self.until(lambda: (self.folder/'installed').exists())
+                os.kill(process.pid,number); time.sleep(.1); (self.folder/'slow').unlink(); self.assertInstalled(self.assertEnd(process,got))
+
+    def test_it_goes_on_in_the_background(self):
+        # Some stty also set the terminal when they only read its size, and that stops a job in the background.
+        stty = shutil.which('stty'); self.tool('stty',f'{stty} "$({stty} -g)"\nexec {stty} "$@"')
+        process, got = self.start(before='set -m; "$0" & wait $!; exit; '); self.go(); self.assertInstalled(self.assertEnd(process,got))
+
     def test_after_ctrl_z_the_picture_comes_again_below_the_shell(self):
         process, got = self.start(); self.painted(got)
         os.killpg(process.pid,signal.SIGSTOP); os.waitid(os.P_PID,process.pid,os.WSTOPPED|os.WNOWAIT); time.sleep(.1); os.write(self.slave,b'\r\nshell\r\n'); os.killpg(process.pid,signal.SIGCONT)
@@ -315,6 +326,11 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(['','  ✗ '+title,'    '+text,'','  Nothing was installed. Try again with the same command.','',''],rows[-7:]); self.assertFalse((self.folder/'installed').exists())
         (self.folder/'cut').touch(); fails('end of response','Download'); (self.folder/'cut').unlink()
         self.asset['sha256'] = 'a'*64; fails('Download checksum mismatch.','Check the download')
+        # On a full disk the last line of tar is cut off, and on a Mac it only says that something went wrong before.
+        self.launcher('exit 9'); tar = shutil.which('tar')
+        for lines, text in (('tar: a: No space left on device\ntar: Exiting\nlatt','a: No space left on device'),
+                            ('x a: Write failed\ntar: Error exit delayed from previous errors.','The download could not be unpacked. Is the disk full?')):
+            self.tool('tar',f'case "$1" in -x*) echo "{lines}"; exit 2 ;; esac\nexec {tar} "$@"'); fails(text,'Unpack')
 
     def test_a_full_disk_ends_the_installation_and_says_so(self):
         # No file may get a byte, not even the one that says which picture comes.
@@ -342,11 +358,16 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual('Checking and unpacking the download',rows[1]); self.assertLines(rows,'+' if 'TERM' in env or 'LC_ALL' in env else '✓')
 
 
+def wait(file):
+    deadline = time.monotonic()+20
+    while file.exists() and time.monotonic() < deadline: time.sleep(.02)
+
+
 def child(folder):
     """The program in the archive: the real screen, and work that is only a file."""
     active = [None]
     with screen.show('install',lambda: active[0],retry='the same installer',new='2.10.0') as steps:
-        steps.begin('check'); steps.begin('install'); (Path(folder)/'installed').touch(); time.sleep(20 if (Path(folder)/'slow').exists() else 0); steps.begin('switch'); active[0] = '2.10.0'; steps.changed('2.10.0'); steps.hurry = True; steps.then('Start with:','lattora')
+        steps.begin('check'); steps.begin('install'); (Path(folder)/'installed').touch(); wait(Path(folder)/'slow'); steps.begin('switch'); active[0] = '2.10.0'; steps.changed('2.10.0'); steps.hurry = True; steps.then('Start with:','lattora')
     return steps.code
 
 
