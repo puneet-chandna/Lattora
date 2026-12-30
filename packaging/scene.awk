@@ -149,7 +149,7 @@ function setup(   n, i, j) {
   }
   middle = 2*columns; ground = high-round(reach/2*rise+.45*tall)-1
   servers = 0; for (n = 5; n >= 0; n--) for (i = 0; i < 4; i++) { j = n-i; if (j >= 0 && j < 3) { I[servers+0] = i; J[servers+0] = j; X[servers+0] = i*2.75-5.125; Y[servers+0] = j*2.75-3.75; servers++ } }
-  box("cube", 0, 0, 0, 1, 1, 1); box("plate", -.2, -.2, -.45, 2.2, 2.2, 0)
+  box("cube", 0, 0, 0, 1, 1, 1); for (n = 1; n < 9; n++) box("part" n, 0, 0, 0, 1, 1, n/8); box("plate", -.2, -.2, -.45, 2.2, 2.2, 0)
   empty = ""; for (n = 0; n < wide; n += 256) empty = empty pen[none]
   empty = substr(empty, 1, wide); for (n = 0; n < high; n++) base[n] = old[n] = empty
   key = substr(empty, 1, 16); for (n = 0; n < lines; n++) for (x = 0; x < columns; x++) cells[n, x] = key
@@ -168,7 +168,7 @@ BEGIN {
   split("1 1 1 2 3 4 1 6 5", one_, " "); split("2 3 0 0 0 0 4 0 -1", two_, " "); split("8 8 4 4 4 4 8 4 12", count, " ")     # Which parts have ink.
   bold = "\033[1m"; plain = "\033[0m"; accent = "\033[" (depth == 24 ? "38;2;50;160;136" : depth == 8 ? "38;5;72" : 36) "m"; muted = "\033[" (depth == 24 ? "38;2;125;139;143" : depth == 8 ? "38;5;102" : 90) "m"
   # The hall in the size that fits.
-  total = int(size/1e6+.5); blocks = 4*up(total/4); if (blocks < 4) blocks = 4; storeys = up(blocks/38); room = 4*storeys; reach = 7*2.75-1.5+.8
+  total = int(size/1e6+.5); blocks = 4*up(total/4); if (blocks < 4) blocks = 4; hung = -1; storeys = up(blocks/38); room = 4*storeys; reach = 7*2.75-1.5+.8
   step = .036; setup(); room_for_it()
 }
 {
@@ -181,7 +181,8 @@ BEGIN {
   if (phase != "Downloading" && phase != "failed" && !lost) bytes = size
   if (now >= mark+.5) { if (marks > 9) for (n = 1; n < 10; n++) { when[n-1] = when[n]; got[n-1] = got[n] } else marks++
     when[marks-1] = mark = now; got[marks-1] = bytes; speed = now > when[0] ? (bytes-got[0])/(now-when[0]) : 0; if (marks > 9) marks = 10 }
-  while (!lost && landed < blocks && landed < int(bytes/size*blocks+.000001)) { at[landed] = landed && at[landed-1]+1/45 > now ? at[landed-1]+1/45 : now; landed++ }
+  while (!lost && landed < blocks && landed < int(bytes/size*blocks+.000001)) { at[landed] = landed == hung ? now-.42*sqrt(1-hung_at/(high/tall+1)) : now
+    if (landed && at[landed-1]+1/45 > at[landed]) at[landed] = at[landed-1]+1/45; landed++ }
   if (phase == "Unpacking" && opened < share) { opened += share-opened > .06 ? .06 : share-opened; whole = 1 }
   if (phase == "Unpacked" && opened < 1) { opened += 1-opened > .06 ? .06 : 1-opened; whole = 1 }
   if (phase == "end" && !lost) { opened = 1; whole = 1; settled = fallen = landed = blocks }
@@ -202,14 +203,17 @@ BEGIN {
   if (!lost) for (n = servers-1; n >= used; n--) plate(n, now)
   for (n = lost ? fallen : settled; n < fallen; n++) layer(n, fallen, 0, now)
   for (n = fallen; n < landed && now >= at[n]; n++) { x = (now-at[n])/.42; layer(n, fallen, (1-x*x)*(high/tall+1), now) }
-  if (!lost && landed < blocks && now > (landed ? at[landed-1] : -1)+.35) {        # The megabyte that is on its way gets lighter with its bytes.
+  if (!lost && landed < blocks && now > (landed ? at[landed-1] : -1)+.35) {        # The megabyte that is on its way fills with its bytes, and falls from there.
     x = bytes/size*blocks-landed; if (x > 0) { y = (now-(landed ? at[landed-1] : -1)-.35)/.3; if (y > 1) y = 1; hang(landed, x, y, now) } }
   frame = "\033[?2026h\033[?25l\033[?7l\r\033[" drawn "A" picture() "\r\n" caption(lost ? "" : phase == "end" ? "Unpacked" : phase, share, now) "\r\n\033[?7h\033[?25h\033[?2026l"
   printf "%s", frame; fflush(); print "." > back; fflush(back)
 }
-function hang(n, share, seen, now,   k, x, y, z) {
-  k = n%room; x = X[int(n/room)]+k%2; y = Y[int(n/room)]+int(k%4/2); z = -(rise*(x+y)+tall*(storeys+.9+.08*sin(now*2.4)))
-  x = middle+round(right*(x-y)); y = ground+round(z); k = (.35+.65*share)*seen
-  fill("cube" "top", x, y, letter("floor", k)); fill("cube" "side", x, y, letter("floor", k*.45)); fill("cube" "front", x, y, letter("floor", k*.7))
+function hang(n, share, seen, now,   k, x, y, z, i, light, names) {
+  k = n%room; x = X[int(n/room)]+k%2; y = Y[int(n/room)]+int(k%4/2); z = int(k/4)
+  hung_at = (ground-rise*(x+y+2))/tall-1.1-z; if (hung_at > 1.2) hung_at = 1.2; if (hung_at < .4) hung_at = .4       # Over its place, and all of it to be seen.
+  hung_at += .08*sin(now*2.4)+(1-seen)^2; hung = n
+  k = -(rise*(x+y)+tall*(hung_at+z)); x = middle+round(right*(x-y)); y = ground+round(k); k = int(8*share+.5)
+  split("top side front", names, " "); split("1 .62 .85", light, " "); for (i = 1; i < 4; i++) fill("cube" names[i], x, y, letter("floor", light[i]))
+  split(".85 .42 .6", light, " "); if (k) for (i = 1; i < 4; i++) fill("part" k names[i], x, y, letter("block", light[i]))
 }
 END { print drawn+1, now, window > clock }

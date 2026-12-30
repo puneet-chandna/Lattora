@@ -79,7 +79,7 @@ class Motion(Terminal):
         old = self.picture
         if self.kind == 'install':
             self.picture = scene.Hall(wide,high,self.handed[3],self.palette)
-            if old: self.picture.checked, self.picture.over = old.checked, old.over
+            if old: self.picture.checked, self.picture.armed, self.picture.over = old.checked, old.armed, old.over
         else:
             self.picture = scene.Counter(wide,high,self.before or '0.0.0',self.palette,self.kind == 'rollback')
             if old and old.new:
@@ -106,7 +106,7 @@ class Motion(Terminal):
                 if item.name == 'download' and item.work: picture.arrive(now,item.work[0]/(item.work[1] or 1))
                 if item.name == 'unpack' and item.started and (goal := 1 if item.ended else item.work[0]/(item.work[1] or 1) if item.work else 0) and len(picture.landed) == len(picture.slots):
                     picture.opened += max(0,min(goal-picture.opened,1.6*passed))
-        if step and step.name in ('install','test') and self.kind != 'install' and picture.checked >= 1 and not picture.armed: picture.armed = now
+        if step and step.name in ('install','test') and picture.checked >= 1 and not picture.armed: picture.armed = now
         if self.kind != 'install' and picture.turned and not picture.level and now > picture.turned+picture.ends()-.12: picture.level = now
         # Checking is the light: the files that are checked, and all of them when the next step starts.
         goal = 0

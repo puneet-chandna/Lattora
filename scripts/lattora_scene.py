@@ -172,9 +172,9 @@ class Canvas:
 
 
 # ------------------------------------------------------------------------------------------------ The name
-LETTERFORMS = {'L':('X...','X...','X...','X...','X...','X...','XXXX'), 'a':('....','....','.XX.','...X','.XXX','X..X','.XXX'),
-               't':('...','.X.','XXX','.X.','.X.','.X.','.XX'), 'o':('....','....','.XX.','X..X','X..X','X..X','.XX.'),
-               'r':('...','...','X.X','XX.','X..','X..','X..')}
+LETTERFORMS = {'L':('X...','X...','X...','X...','X...','X...','XXXX'), 'a':('....','....','.XXX','X..X','X..X','X..X','.XXX'),
+               'tt':('.......','.X..X..','XXXXXXX','.X..X..','.X..X..','.X..X..','.XX.XX.'), 'o':('....','....','.XX.','X..X','X..X','X..X','.XX.'),
+               'r':('...','...','.XX','X..','X..','X..','X..')}
 MARK = ('X.X.X...','X.X.X...','X.X.XXXX','X.X.....','X.XXXXXX','X.......','XXXXXXXX')
 DIGITS = dict(zip('0123456789',(line.split() for line in (
     'XXXX X..X X..X X..X X..X X..X XXXX','.XX. ..X. ..X. ..X. ..X. ..X. .XXX','XXXX ...X ...X XXXX X... X... XXXX','XXXX ...X ...X .XXX ...X ...X XXXX',
@@ -185,7 +185,7 @@ DIGITS = dict(zip('0123456789',(line.split() for line in (
 def name_places():
     """[(x, z)] of every unit of the mark above the name. The middle is 0, 0."""
     places, x = [], 0
-    for letter in 'Lattora':
+    for letter in ('L','a','tt','o','r','a'):
         form = LETTERFORMS[letter]; places += [(x+column,6-row-8) for row, line in enumerate(form) for column, unit in enumerate(line) if unit == 'X']; x += len(form[0])+1
     return [(column-(x-1)/2,row) for column, row in places]+[(column-4,6-row+1) for row, line in enumerate(MARK) for column, unit in enumerate(line) if unit == 'X']
 
@@ -209,7 +209,7 @@ class Hall:
         self.ox = 2*columns-round((self.ROWS-self.DEEP)/2*self.PITCH*right*0); self.oy = 4*lines-round((wide/2)*up+.45*tall)-1
         self.servers = sorted(((i,j) for i in range(self.ROWS) for j in range(self.DEEP)),key=lambda at: (-at[0]-at[1],at[0]))      # From the back, so nothing falls behind something.
         self.places = [self.place(number) for number in range(self.blocks)]
-        self.checked = 0.; self.over = self.lost = None
+        self.checked = 0.; self.armed = self.over = self.lost = None
         goals = sorted(name_places()); order = sorted(range(self.blocks),key=lambda n: self.places[n][0]-self.places[n][1]+.01*self.places[n][2]); self.goals = {}
         # Every block has a place in the name. If there are more blocks, some stand behind others; if there are fewer, some become two.
         self.pieces = max(self.blocks,len(goals))
@@ -219,10 +219,11 @@ class Hall:
         i, j = self.servers[min(11,number//self.room)]; rest = number%self.room
         return i*self.PITCH+rest%2-self.middle[0], j*self.PITCH+rest%4//2-self.middle[1], rest//4       # The front corner first: a layer that is not full is open at the back.
 
-    def tone(self, number):
-        """How light a block is. A checked one is lighter, and the light goes from block to block."""
+    def tone(self, number, now):
+        """How light a block is. A checked one is lighter, and the light goes from block to block. During the test a calm light goes over the servers."""
         share = self.checked*(self.blocks+3)-number; rest = number%4
-        return .31+(.045 if (rest%2+rest//2+number//4)%2 else 0)+.24*max(0,min(1,share/3))+.3*bump((share-3)/5)*(0 < self.checked < 1)
+        x, y, _ = self.places[number]; calm = .2*bump((x-y-((now-self.armed)%2.4/2.4*28-14))/4) if self.armed else 0
+        return calm+.31+(.045 if (rest%2+rest//2+number//4)%2 else 0)+.24*max(0,min(1,share/3))+.3*bump((share-3)/5)*(0 < self.checked < 1)
 
     def paint(self, now):
         canvas, palette = self.canvas, self.palette; canvas.clear()
@@ -258,7 +259,7 @@ class Hall:
         joined = ended-self.OFF-self.TURN
         if joined > 0: light = joined/self.LIGHT*52-26
         for x, y, z, number, share in shown:
-            tone = self.tone(number); px, py = view.at(x,y,z); px, py = ox+round(px), oy+round(py)
+            tone = self.tone(number,now); px, py = view.at(x,y,z); px, py = ox+round(px), oy+round(py)
             for face, more in (('top',.27),('side',-.17),('front',0)):
                 if face not in cube: continue
                 level = tone+more
@@ -369,7 +370,7 @@ class Counter:
                         index = self.number.get((number,column,row),0); came = self.landed[index]+self.FALL if index < len(self.landed) else None; tone = None
                         if came is not None and now >= came-self.FALL:
                             fallen = min(1,(now-came+self.FALL)/self.FALL); known = max(0,min(1,(self.checked*(sum(self.widths)+10)-place)/6)); past = now-came
-                            ready = self.opened*(len(self.slots)+24)-index; armed = .16*bump(((now-self.armed)%1.6/1.1*(sum(self.widths)+16)-8-place-row*.5)/5) if self.armed and lit else 0
+                            ready = self.opened*(len(self.slots)+24)-index; armed = (.26 if lit else .14)*bump(((now-self.armed)%2/2*(sum(self.widths)+20)-8-place-row*.5)/7) if self.armed else 0
                             tone = .22+.05*odd+.08*max(0,min(1,ready/12))+.14*bump((ready-12)/14)*(0 < self.opened < 1)+armed+(.44 if lit else -.17)*known+(.35*max(0,1-past/.25) if past >= 0 else 0)+(.4*bump(known*2-1) if 0 < known < 1 else 0)
                             if self.lost: gone = out((now-self.lost-.03*(self.SIDE-row))/.45); tone = None if gone > .95 else tone*(1-gone)
                         if tone is None or fallen < 1:
