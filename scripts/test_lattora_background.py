@@ -177,8 +177,11 @@ class BackgroundTest(unittest.TestCase):
         self.assertEqual(1, found['data']['other_runs'])
         self.assertIn('work now: 1.', found['warnings'][0])
         self.at(other, 'production')
+        changed = []
         for code, found in map(self.answer, [self.begin('cancel', folder.name, '--output-dir', self.output) for _ in range(2)]):
-            self.assertEqual((0, True, 'cancelled', 130), (code, found['data']['changed'], found['data']['run']['state'], found['data']['run']['exit_code']))
+            self.assertEqual((0, 'cancelled', 130), (code, found['data']['run']['state'], found['data']['run']['exit_code']))
+            changed.append(found['data']['changed'])
+        self.assertIn(True, changed, 'on a busy computer the second can come after the end, and then it changes nothing')
         for code, found in map(self.answer, waiting):
             self.assertEqual((130, 'CANCELLED', folder.name), (code, found['error']['code'], found['error']['run']))
         self.assertFalse(self.lives(child))
