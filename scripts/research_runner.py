@@ -399,6 +399,8 @@ def execution_settings(requested, heap_mib):
 
 def check_environment(control, heap_mib: int) -> tuple[Path, int]:
     check_java_options(control.env)
+    try: tempfile.gettempdir()
+    except FileNotFoundError as error: raise ValueError('A temporary folder that can be written is needed; set TMPDIR to one.') from error
     context = lattora_context.get_context(ROOT)
     if context.bundled:
         context.manifest()

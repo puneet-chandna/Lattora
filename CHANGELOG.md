@@ -3,6 +3,12 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.5.1 (2026-12-30)
+
+- Lattora now works where the home folder cannot be written, such as in the sandbox of an AI agent. If the results folder is read-only, it stops before any work and prints the exact command to use.
+- Help and dry runs answer in under a second, and small runs take about half the time, because the installed app is checked once per command instead of up to five times.
+- `validate`, `doctor` and `rollback` have their own `--help`.
+
 ## 2.5.0 (2026-12-30)
 
 - `lattora report DIRECTORY` turns a finished scenario or dynamic run into a readable report with tables and charts: one HTML file, a text version and CSV files. See [the guide](EXPERIMENTS.md#turn-a-run-into-a-report).

@@ -5,6 +5,7 @@ from contextlib import nullcontext
 import importlib.metadata
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -44,6 +45,32 @@ def health(ctx):
     print('PASS: Lattora '+manifest['version']+'; Python, terminal UI, engine and Java runtime integrity verified.')
 
 
+def show_help(command):
+    """Help of the commands whose options are read elsewhere, before anything is checked or started."""
+    parser = argparse.ArgumentParser(prog='lattora '+command,allow_abbrev=False,description={
+        'validate':'Check a finished run again with the independent validators. The run is never changed.',
+        'doctor':'Check the installation, Java 21 and the free memory. No experiment is run.',
+        'rollback':'Activate the previously installed version. Results and settings are kept.'}[command])
+    if command == 'validate':
+        parser.add_argument('directory',help='finished experiment, or a run directory in it')
+        parser.add_argument('--replay',action='store_true',help='repeat every search of a scenario or dynamic run, whatever its size')
+    if command == 'doctor': parser.add_argument('--heap-mib',help='Java heap that must fit in the free memory (default: 1024, minimum: 512)')
+    if command != 'rollback': parser.add_argument('--output-dir',help='parent for the new folder with the logs')
+    if command == 'validate': parser.add_argument('--plain',action='store_true',help='plain progress; automatic for nonterminal output')
+    parser.print_help()
+
+
+def in_this_folder(arguments, error):
+    """The same command, with its results in the current folder. None if they cannot be there either."""
+    here = Path.cwd().resolve()
+    if not context.writable(here) or error.evidence and here.is_relative_to(error.evidence): return None
+    end = arguments.index('--') if '--' in arguments else len(arguments)
+    kept = []; skip = False
+    for argument in arguments[:end]:
+        if not skip and argument != error.option and not argument.startswith(error.option+'='): kept.append(argument)
+        skip = not skip and argument == error.option
+    launcher = 'lattora' if context.get_context().bundled else str(context.ROOT/'lattora.sh')
+    return shlex.join([launcher,*kept,error.option,error.value,*arguments[end:]])
 
 
 def _main(arguments):
@@ -68,6 +95,8 @@ def _main(arguments):
               'Use lattora run --help for experiment options. Updates are manual.\n'+
               'Engine: CloudSim Plus 8.5.7. Simulated experiments; no real datacenter saving is claimed.')
         return 0
+    if arguments and arguments[0] in ('validate','doctor','rollback') and {'--help','-h'} & set(arguments[1:]):
+        show_help(arguments[0]); return 0
     if arguments and arguments[0] == 'completion':
         parser = argparse.ArgumentParser(prog='lattora completion',allow_abbrev=False)
         parser.add_argument('shell',choices=('bash','zsh','fish'))
@@ -97,15 +126,16 @@ def _main(arguments):
     if arguments and arguments[0] == '_health':
         if len(arguments) != 1 or not ctx.bundled: raise ValueError('Internal health check requires a standalone bundle')
         health(ctx); return 0
-    with install.session_lock(ctx.root) if ctx.bundled else nullcontext():
-        if ctx.bundled: ctx.manifest()
+    # Help reads nothing that an update could take away.
+    with install.session_lock(ctx.root) if ctx.bundled and not {'--help','-h'} & set(arguments) else nullcontext():
         if arguments and arguments[0] == 'doctor':
+            ctx.verify()
             print('Lattora '+ctx.version+' ('+('installed' if ctx.bundled else 'source')+')')
             print('Application: '+str(ctx.root)+'\nSettings: '+str(ctx.config)+'\nResults: '+str(ctx.results)+'\nCache: '+str(ctx.cache))
             if ctx.bundled: health(ctx)
             return cloudsim.main(['--check','--plain',*arguments[1:]])
         if arguments and arguments[0] == 'run':
-            if not any(arg == '--profile' or arg.startswith('--profile=') for arg in arguments[1:]) and '--help' not in arguments[1:]:
+            if not any(arg == '--profile' or arg.startswith('--profile=') for arg in arguments[1:]) and not {'--help','-h'} & set(arguments[1:]):
                 raise ValueError('Select --profile smoke|explore|research|stress|scenario|dynamic; use lattora run --help.')
             return cloudsim.main(arguments[1:])
         if arguments and arguments[0] == 'compare':
@@ -118,7 +148,14 @@ def _main(arguments):
 
 
 def main(argv=None):
-    try: return _main(list(sys.argv[1:] if argv is None else argv))
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    try: return _main(arguments)
+    except context.ReadOnlyFolder as error:
+        print('Lattora: '+cloudsim.shared.sanitize(error),file=sys.stderr)
+        command = in_this_folder(arguments,error)
+        print('Use: '+command if command else 'Run the command in a folder that can be written'
+              +(' and is outside the experiment.' if error.evidence else '.'),file=sys.stderr)
+        return 1
     except (OSError,ValueError,KeyError,tarfile.TarError,subprocess.SubprocessError) as error:
         print('Lattora: '+cloudsim.shared.sanitize(error),file=sys.stderr); return 1
     except KeyboardInterrupt:

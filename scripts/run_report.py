@@ -7,7 +7,9 @@ settings always give the same files. Nothing is sent anywhere.
 """
 import argparse
 import hashlib
+import itertools
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -169,6 +171,11 @@ def main(argv=None):
     output = args.output.absolute() if args.output else root.with_name(root.name + '-report')
     output = output.parent.resolve()/output.name
     check_target(output, root, args.overwrite)
+    if not lattora_context.writable(output.parent):
+        # Never over an older report here: --overwrite was meant for the other folder.
+        free = next(name for number in itertools.count(1) if not os.path.lexists(name := output.name + (f'-{number}' if number > 1 else '')))
+        raise lattora_context.ReadOnlyFolder(output, '--output', './'+free, root)
+    lattora_context.get_context().verify()
     print('Checking the run with its independent validator...', flush=True)
     files = build(run, kind, args.baseline, args.replay)
     check_target(output, root, args.overwrite)

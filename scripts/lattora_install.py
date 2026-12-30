@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-from lattora_context import REPOSITORY, get_context, load_json, target_platform, verify_distribution, version_tuple
+from lattora_context import READ_ONLY, REPOSITORY, get_context, load_json, target_platform, verify_distribution, version_tuple, writable
 
 RELEASE_URL = 'https://github.com/'+REPOSITORY+'/releases/download/'
 API_URL = 'https://api.github.com/repos/'+REPOSITORY+'/releases'
@@ -53,13 +53,32 @@ def _check_layout(base):
             raise ValueError('Unrelated current installation path; preserved.')
 
 
+def _require_changeable(base):
+    if not writable(base):
+        raise ValueError('The installation cannot be changed from here, because this folder is read-only: '+str(base)
+                         +'. Run the command where it can be written, for example outside the sandbox.')
+
+
+def _open_lock(path):
+    """The lock file. Where it cannot be written, a read-only stream can still hold the lock."""
+    if path.is_symlink(): raise ValueError('Lock must not be a symlink: '+str(path))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path.open('a+b')
+    except OSError as error:
+        if error.errno not in READ_ONLY: raise
+        return path.open('rb')
+
+
 @contextmanager
 def installation_lock(env=None, *, shared=False):
     base = install_root(env)
-    base.parent.mkdir(parents=True, exist_ok=True)
-    path = base.parent/'.lattora-install.lock'
-    if path.is_symlink(): raise ValueError('Installation lock must not be a symlink.')
-    with path.open('a+b') as stream:
+    if not shared: _require_changeable(base)
+    try: stream = _open_lock(base.parent/'.lattora-install.lock')
+    except FileNotFoundError as error:
+        raise ValueError('The installation lock is missing and cannot be made here. Run "lattora doctor" once where '
+                         +str(base.parent)+' can be written.') from error
+    with stream:
         deadline = time.monotonic()+120
         while True:
             try:
@@ -80,13 +99,11 @@ def session_lock(root, *, env=None):
     if root.parent != (base/'versions').resolve():
         yield
         return
-    with ExitStack() as stack:
-        with installation_lock(env, shared=True):
-            directory = base/'sessions'; directory.mkdir(parents=True, exist_ok=True)
-            path = directory/(root.name+'.lock')
-            if path.is_symlink(): raise ValueError('Session lock must not be a symlink.')
-            stream = stack.enter_context(path.open('a+b'))
-            fcntl.flock(stream, fcntl.LOCK_SH)
+    with ExitStack() as session, ExitStack() as installation:
+        installation.enter_context(installation_lock(env, shared=True))
+        try: fcntl.flock(session.enter_context(_open_lock(base/'sessions'/(root.name+'.lock'))), fcntl.LOCK_SH)
+        except FileNotFoundError: session.enter_context(installation.pop_all())   # Older installers made no session lock.
+        installation.close()
         yield
 
 
@@ -190,9 +207,13 @@ def _install_locked(staged, base, env, health, modify_path):
     else:
         with tempfile.TemporaryDirectory(prefix='.staging-',dir=versions) as temporary:
             payload = Path(temporary)/'bundle'
-            shutil.copytree(staged,payload,symlinks=True)
+            try: shutil.copytree(staged,payload,symlinks=True)
+            except shutil.Error as error:       # It lists every file, thousands on a full disk.
+                raise ValueError(f'The application could not be copied: {error.args[0][0][2]}') from error
             verify_distribution(payload); health(payload)
             payload.rename(destination)
+    # A later session may run where this file can be read but not created.
+    _open_lock(base/'sessions'/(version+'.lock')).close()
     # PATH preparation happens before activation so failure does not switch versions.
     if modify_path: configure_path(env)
     _activate(base,version,old if old != version else state.get('previous'),env)
@@ -271,8 +292,9 @@ def download(url, destination, asset):
 
 def update(version=None, *, check=False, env=None):
     env = dict(os.environ) if env is None else dict(env)
+    if not check: _require_changeable(install_root(env))
     manifest, asset = discover_release(version)
-    with installation_lock(env) as base:
+    with installation_lock(env, shared=check) as base:
         if not (base/'current').exists(): raise ValueError('No managed installation; use the installer first.')
         current = load_json((base/'current').resolve()/'distribution.json')['version']
         print(f'Installed: {current}; available: {manifest["version"]}')
@@ -281,8 +303,8 @@ def update(version=None, *, check=False, env=None):
             archive = Path(temporary)/'bundle.tar.gz'
             download(RELEASE_URL+'v'+manifest['version']+'/'+asset['name'],archive,asset)
             staged = extract_bundle(archive,Path(temporary)/'extracted')
-            distribution = verify_distribution(staged)
-            if distribution['version'] != manifest['version']: raise ValueError('Downloaded distribution version mismatch')
+            # The installation below checks every file.
+            if load_json(staged/'distribution.json').get('version') != manifest['version']: raise ValueError('Downloaded distribution version mismatch')
             destination = _install_locked(staged,base,env,health_check,False)
             print('Installed Lattora '+destination.name+'. New commands use this version; running sessions keep theirs.')
             return destination.name

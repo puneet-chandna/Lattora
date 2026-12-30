@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -49,6 +50,28 @@ class ContextTests(unittest.TestCase):
             (root/'injected.py').write_text('unverified')
             with self.assertRaisesRegex(ValueError,'inventory'):
                 context.verify_distribution(root,check_platform=False)
+
+    def test_one_process_hashes_the_application_once(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+             patch.object(context,'verify_distribution',side_effect=[ValueError('damaged'),{'version':'2.1.0'}]) as check:
+            (Path(temporary)/'distribution.json').write_text('{}')
+            installed = context.ExecutionContext(Path(temporary),bundled=True)
+            with self.assertRaisesRegex(ValueError,'damaged'): installed.verify()
+            installed.verify(); installed.verify()
+            self.assertEqual(context.ExecutionContext(Path(temporary),bundled=True).manifest(),{'version':'2.1.0'})
+            self.assertEqual(check.call_count,2)
+            context.ExecutionContext(Path(temporary),bundled=False).verify()
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_writable_tries_the_folder_or_its_nearest_parent_and_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)/'folder'; folder.mkdir()
+            self.assertTrue(context.writable(folder)); self.assertTrue(context.writable(folder/'new/deeper'))
+            self.assertEqual(list(folder.iterdir()),[])
+            folder.chmod(0o555)
+            try:
+                self.assertFalse(context.writable(folder)); self.assertFalse(context.writable(folder/'new/deeper'))
+            finally: folder.chmod(0o755)
 
     def test_manifest_rejects_traversal_and_escaping_links(self):
         with tempfile.TemporaryDirectory() as temporary:

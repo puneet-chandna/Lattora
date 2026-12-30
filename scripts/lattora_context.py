@@ -1,5 +1,6 @@
 """Execution paths and integrity for source checkouts and immutable distributions."""
 from dataclasses import dataclass, field
+import errno
 import hashlib
 import json
 import os
@@ -7,12 +8,34 @@ from pathlib import Path
 import platform
 import re
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'puneet-chandna/Lattora'
 VERSION_PATTERN = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
+READ_ONLY = (errno.EROFS, errno.EACCES, errno.EPERM)
+
+
+def writable(path):
+    """Can a file or folder be made in this folder, or where it would be made? Other problems are left to the caller."""
+    path = Path(path).absolute()
+    while not path.exists() and path != path.parent: path = path.parent
+    try:
+        # A real attempt: a sandbox can forbid what the permissions allow.
+        with tempfile.TemporaryFile(dir=path): return True
+    except OSError as error: return error.errno not in READ_ONLY
+
+
+class ReadOnlyFolder(ValueError):
+    """Results cannot be written to a folder; option and value would put them in the current folder instead.
+
+    They must stay outside `evidence`, the run that is read.
+    """
+    def __init__(self, path, option='--output-dir', value='./lattora-results', evidence=None):
+        super().__init__(f'Results cannot be written to {path}, because this folder is read-only here.')
+        self.option, self.value, self.evidence = option, value, evidence
 
 
 def version_tuple(value):
@@ -99,6 +122,9 @@ def jar_provenance(jar):
     return dict(line.split(': ', 1) for line in text.splitlines() if ': ' in line)
 
 
+_verified = {}
+
+
 @dataclass
 class ExecutionContext:
     root: Path = ROOT
@@ -137,7 +163,15 @@ class ExecutionContext:
         if self.bundled: return load_json(self.root/'distribution.json')['version']
         return ET.parse(self.root/'pom.xml').findtext('{http://maven.apache.org/POM/4.0.0}version')
 
-    def manifest(self): return verify_distribution(self.root)
+    def manifest(self):
+        """The manifest, after one check of the whole application in this process."""
+        if self.root not in _verified:
+            _verified[self.root] = verify_distribution(self.root), sha256(self.root/'distribution.json')
+        return _verified[self.root][0]
+
+    def verify(self):
+        """Needed before Java or a validator starts. It takes seconds, so commands that only read or plan skip it."""
+        if self.bundled: self.manifest()
 
     def release_metadata(self):
         manifest = self.manifest()
@@ -145,7 +179,7 @@ class ExecutionContext:
                 'source_status':'Diagnostic local release; source verification is not publication acceptance' if manifest.get('diagnostic') else 'Release built from dirty source' if manifest['source_dirty'] else '',
                 'distribution_diagnostic':bool(manifest.get('diagnostic')),
                 'distribution_version':manifest['version'], 'distribution_platform':manifest['platform'],
-                'distribution_manifest_sha256':sha256(self.root/'distribution.json'),
+                'distribution_manifest_sha256':_verified[self.root][1],
                 'release_verification':manifest['verification'], 'tests':'NOT_RUN', 'build':'RELEASE_VERIFIED'}
 
 
