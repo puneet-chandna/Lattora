@@ -446,8 +446,13 @@ sys.exit(9 if os.environ.get('MODE')=='validator_fail' else 0)
                         ready,_,_=select.select([master],[],[],.1)
                         if ready: captured+=os.read(master,65536)
                     self.assertIn(b'Size [',captured)
-                    if action=='signal': parent.send_signal(signal.SIGINT)
-                    else: os.write(master,b'q\n' if action=='q' else b'\x04')
+                    if action!='signal': os.write(master,b'q\n' if action=='q' else b'\x04')
+                    until=time.monotonic()+30
+                    # Python's input() can miss a signal that comes between the prompt and the start of reading.
+                    while action=='signal' and parent.poll() is None and time.monotonic()<until:
+                        parent.send_signal(signal.SIGINT)
+                        try: parent.wait(timeout=1)
+                        except subprocess.TimeoutExpired: pass
                     self.assertEqual(parent.wait(timeout=30),expected)
                 finally: os.close(master)
         self.assertEqual(list(self.base.iterdir()),[])

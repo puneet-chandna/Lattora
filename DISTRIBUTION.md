@@ -19,7 +19,7 @@ Python 3.14.8 so the commands below use that interpreter:
 ./lattora.sh --test --plain
 .cloudsim/venv/bin/python -B scripts/build_lattora.py --target linux-x86_64
 .cloudsim/venv/bin/python -B scripts/accept_lattora.py \
-  --archive target/distribution/lattora-2.9.0-linux-x86_64.tar.gz \
+  --archive target/distribution/lattora-2.10.0-linux-x86_64.tar.gz \
   --report target/distribution/acceptance-linux-x86_64.json
 ```
 
@@ -84,10 +84,18 @@ Once the stable release is published, choose a pinned version or leave shell
 configuration untouched by passing options after `bash -s --`:
 
 ```sh
-curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --version 2.9.0
+curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --version 2.10.0
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --no-modify-path
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --no-agent-skill
 ```
+
+In a terminal the bootstrap shows the download as a moving picture; for plain steps
+and a progress bar, end the command with `| LATTORA_MOTION=off bash`. Small windows and
+`NO_COLOR` get the plain steps too. Without a terminal curl reports as usual. On a light
+background that the terminal does not tell, `LATTORA_THEME=light` chooses light colours.
+The picture only watches: if it cannot go on, the installation does. The screen of an
+update belongs to the version that is installed before it, so a new look appears one
+update later.
 
 For an unpublished candidate, extract the verified archive and run its launcher
 from that directory:
@@ -129,11 +137,17 @@ source checkout writes no skill.
 The installer stages and health-checks a version, then writes an immutable
 activation record containing the version and rollback history. Replacing the
 `current` symlink commits both together, so an abruptly killed operation cannot
-activate a version without its rollback history. Management operations share a filesystem lock. Updates retain every
-installed version; app sessions hold a shared session lock so uninstall cannot
-remove a running release. Rollback verifies the previously active version before
-activation. Integrity failures reject experiments before Java execution. Release
-verification records never claim local tests ran in an installed experiment.
+activate a version without its rollback history. Management operations share a
+filesystem lock. Updates retain every installed version; an update moves the
+unpacked files into place and checks them again there. A killed update or
+installation can leave a download folder (`.download-*`) or a staging folder
+(`versions/.staging-*`). The next `lattora update` removes these folders and
+nothing else, also when there is no new version; `lattora update --check` does
+not. App sessions hold a shared session lock so uninstall cannot remove a running
+release. Rollback verifies the previously active version
+before activation. Integrity failures reject experiments before Java execution.
+Release verification records never claim local tests ran in an installed
+experiment.
 
 Data locations and commands are documented in the [README](README.md#results-and-interpretation).
 Linux cache uses `${XDG_CACHE_HOME:-~/.cache}/lattora`; macOS cache uses

@@ -2,6 +2,7 @@
 from contextlib import contextmanager, ExitStack
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,8 @@ import urllib.request
 import uuid
 
 import lattora_agent
-from lattora_context import READ_ONLY, REPOSITORY, ExecutionContext, get_context, load_json, target_platform, verify_distribution, version_tuple, writable
+from lattora_context import READ_ONLY, REPOSITORY, ExecutionContext, NetworkError, get_context, load_json, target_platform, verify_distribution, version_tuple, writable
+from lattora_screen import Steps
 
 RELEASE_URL = 'https://github.com/'+REPOSITORY+'/releases/download/'
 API_URL = 'https://api.github.com/repos/'+REPOSITORY+'/releases'
@@ -31,6 +33,11 @@ def install_root(env=None):
 def command_path(env=None):
     env = os.environ if env is None else env
     return Path(env.get('HOME') or Path.home())/'.local/bin/lattora'
+
+
+def active_version(env=None):
+    current = install_root(env)/'current'
+    return current.resolve().name if current.exists() else None
 
 
 def shim(base):
@@ -142,7 +149,15 @@ def configure_path(env=None):
     existing = config.read_text(encoding='utf-8') if config.exists() else ''
     if '# >>> lattora PATH >>>' in existing: return config
     config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text(existing+('\n' if existing and not existing.endswith('\n') else '')+'\n'+block, encoding='utf-8')
+    # Only the block is written, so what is there cannot be lost. The file can also be a mount.
+    data = (('\n' if existing and not existing.endswith('\n') else '')+'\n'+block).encode()
+    with config.open('ab',buffering=0) as stream:
+        size = stream.tell(); written = 0
+        try:
+            while written < len(data): written += stream.write(data[written:])
+        except BaseException:       # Not if another program has written here too.
+            if os.fstat(stream.fileno()).st_size == size+written: stream.truncate(size)
+            raise
     return config
 
 
@@ -171,30 +186,35 @@ def _activate(base, version, previous, env):
     _atomic_json(activation/'state.json', {'schema':1,'current':version,'previous':previous})
     (activation/'release').symlink_to('../../versions/'+version)
     current = base/'current'
-    original = os.readlink(current) if current.is_symlink() else None
-    link = base/('.current-'+uuid.uuid4().hex)
-    link.symlink_to('activations/'+activation.name+'/release')
+    target = 'activations/'+activation.name+'/release'
+    link = base/('.current-'+uuid.uuid4().hex); link.symlink_to(target)
     temporary = command.with_name('.lattora-'+uuid.uuid4().hex)
-    new_command = not command.exists()
+    made = None
     try:
-        if new_command:
+        if not command.exists():        # Before the switch, so an active version always has its command.
             command.parent.mkdir(parents=True,exist_ok=True)
             temporary.write_text(shim(base),encoding='utf-8'); temporary.chmod(0o755)
+            made = temporary.stat().st_ino
+            try: os.link(temporary,command)         # Never over a file that somebody puts there now.
+            except FileExistsError: _check_command(base,env)
+            except OSError:         # No hard links here.
+                with command.open('x',encoding='utf-8') as stream:
+                    made = os.fstat(stream.fileno()).st_ino
+                    os.fchmod(stream.fileno(),0o755); stream.write(shim(base))
         # One pointer commits version and its already-complete rollback history.
         os.replace(link,current)
-        if new_command:
-            try: os.replace(temporary,command)
-            except BaseException:
-                if original is None: current.unlink(missing_ok=True)
-                else:
-                    link.symlink_to(original); os.replace(link,current)
-                raise
     finally:
+        switched = current.is_symlink() and os.readlink(current) == target
+        if not switched and command.exists() and command.stat().st_ino == made: command.unlink()
         link.unlink(missing_ok=True); temporary.unlink(missing_ok=True)
 
 
-def _install_locked(staged, base, env, health, modify_path):
-    manifest = verify_distribution(staged)
+def _install_locked(staged, base, env, health, modify_path, steps=Steps(), move=False):
+    """(The folder of the version, the shell configuration with its PATH or None.)
+    `move` takes the staged folder instead of copying it, which is most of the time on a slow disk."""
+    steps.begin('check')
+    manifest = verify_distribution(staged,progress=steps.part('Checking'))
+    steps.begin('install')
     version = manifest['version']
     _check_command(base, env)
     versions = base/'versions'; versions.mkdir(parents=True, exist_ok=True)
@@ -202,35 +222,50 @@ def _install_locked(staged, base, env, health, modify_path):
     old = (base/'current').resolve().name if (base/'current').exists() else None
     state = _active_state(base)
     if destination.exists():
-        if destination.is_symlink() or verify_distribution(destination) != manifest:
+        if destination.is_symlink() or verify_distribution(destination,progress=steps.part('Checking')) != manifest:
             raise ValueError('Existing version differs or is damaged; preserved: '+str(destination))
-        health(destination)
+        steps.part('Testing the new version'); health(destination)
     else:
         with tempfile.TemporaryDirectory(prefix='.staging-',dir=versions) as temporary:
             payload = Path(temporary)/'bundle'
-            try: shutil.copytree(staged,payload,symlinks=True)
-            except shutil.Error as error:       # It lists every file, thousands on a full disk.
-                raise ValueError(f'The application could not be copied: {error.args[0][0][2]}') from error
-            verify_distribution(payload); health(payload)
+            if move: shutil.move(staged,payload)
+            else: _copy(staged,payload,len(manifest['files']),steps.part('Installing',0,.7))
+            verify_distribution(payload,progress=steps.part('Installing',0 if move else .7))
+            steps.part('Testing the new version'); health(payload)
             payload.rename(destination)
+    steps.begin('switch')
     # A later session may run where this file can be read but not created.
     _open_lock(base/'sessions'/(version+'.lock')).close()
     # PATH preparation happens before activation so failure does not switch versions.
-    if modify_path: configure_path(env)
+    config = configure_path(env) if modify_path else None
     _activate(base,version,old if old != version else state.get('previous'),env)
-    return destination
+    steps.changed(version)
+    return destination, config
 
 
-def install_staged(staged, *, env=None, health=health_check, modify_path=True):
+def _copy(source, target, total, progress):
+    done = 0
+    def copy(one, other):
+        nonlocal done
+        shutil.copy2(one,other); done += 1; progress(done,total)
+    try: shutil.copytree(source,target,symlinks=True,copy_function=copy)
+    except shutil.Error as error:       # It lists every file, thousands on a full disk.
+        raise ValueError(f'The application could not be copied: {error.args[0][0][2]}') from error
+
+
+def install_staged(staged, *, env=None, health=health_check, modify_path=True, steps=Steps()):
     env = dict(os.environ) if env is None else dict(env)
     with installation_lock(env) as base:
-        return _install_locked(Path(staged),base,env,health,modify_path)
+        return _install_locked(Path(staged),base,env,health,modify_path,steps)
 
 
-def extract_bundle(archive, destination):
+def extract_bundle(archive, destination, progress=lambda done, total: None):
     destination = Path(destination); destination.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(archive,'r:gz') as stream:
-        stream.extractall(destination, filter='data')
+    size = os.path.getsize(archive)
+    with open(archive,'rb') as raw, tarfile.open(fileobj=raw,mode='r:gz') as stream:
+        def members():
+            for member in stream: progress(raw.tell(),size); yield member
+        stream.extractall(destination, members(), filter='data')
     roots = list(destination.iterdir())
     if len(roots) != 1 or not roots[0].is_dir() or roots[0].is_symlink():
         raise ValueError('Unexpected distribution archive layout')
@@ -244,8 +279,9 @@ def fetch_json(url):
             data = response.read(4*1024**2+1)
         if len(data) > 4*1024**2: raise ValueError('Release metadata exceeded size limit')
         return json.loads(data)
-    except (OSError, ValueError) as error:
-        raise ValueError('Cannot fetch release metadata: '+str(error)) from error
+    except (OSError, http.client.HTTPException) as error:
+        raise NetworkError('Cannot fetch release metadata: '+str(error)) from error
+    except ValueError as error: raise ValueError('Cannot fetch release metadata: '+str(error)) from error
 
 
 def discover_release(version=None, *, fetch=None):
@@ -253,14 +289,14 @@ def discover_release(version=None, *, fetch=None):
     if version: version_tuple(version.removeprefix('v')); version = version.removeprefix('v')
     releases = [fetch(API_URL+'/tags/v'+version)] if version else fetch(API_URL+'?per_page=100')
     if not isinstance(releases, list): raise ValueError('Invalid release listing')
-    candidates = []
+    candidates = []; notes = {}
     for release in releases:
         if not isinstance(release,dict) or release.get('draft') or release.get('prerelease'): continue
         tag = release.get('tag_name','')
         try: parsed = version_tuple(tag.removeprefix('v'))
         except ValueError: continue
         if not any(a.get('name') == 'release.json' for a in release.get('assets',[]) if isinstance(a,dict)): continue
-        candidates.append((parsed,tag))
+        candidates.append((parsed,tag)); notes[parsed] = str(release.get('body') or '')
     platform = target_platform()
     for _, tag in sorted(candidates,reverse=True):
         manifest = fetch(RELEASE_URL+tag+'/release.json')
@@ -274,44 +310,62 @@ def discover_release(version=None, *, fetch=None):
                 or not re.fullmatch(r'[0-9a-f]{64}',str(asset.get('sha256')))
                 or type(asset.get('size')) is not int or not 0 < asset['size'] <= 1024**3):
             raise ValueError('Invalid release asset')
+        manifest['notes'] = [('.'.join(map(str,parsed)),notes[parsed]) for parsed in sorted(notes,reverse=True)]
         return manifest, asset
     raise ValueError('No stable Lattora release is available for '+platform)
 
 
-def download(url, destination, asset):
+def _received(url):
+    """The pieces of a download. Only its own errors are errors of the network, not those of the file they go to."""
+    try:
+        with urllib.request.urlopen(url,timeout=30) as response:
+            while chunk := response.read(64*1024): yield chunk
+    except (OSError, http.client.HTTPException) as error: raise NetworkError('Release download failed: '+str(error)) from error
+
+
+def download(url, destination, asset, progress=lambda done, total: None):
     digest = hashlib.sha256(); received = 0
     try:
-        with urllib.request.urlopen(url,timeout=30) as response, Path(destination).open('xb') as output:
-            while chunk := response.read(1024**2):
+        with Path(destination).open('xb') as output:
+            for chunk in _received(url):
                 received += len(chunk)
                 if received > asset['size']: raise ValueError('Release download exceeded its declared size')
-                digest.update(chunk); output.write(chunk)
-        if received != asset['size'] or digest.hexdigest() != asset['sha256']:
-            raise ValueError('Release download checksum/size mismatch')
-    except OSError as error: raise ValueError('Release download failed: '+str(error)) from error
+                digest.update(chunk); output.write(chunk); progress(received,asset['size'])
+    except OSError as error: raise ValueError('The download could not be saved: '+str(error)) from error
+    if received < asset['size']:        # A cut connection is not an error of read().
+        raise NetworkError(f'The download stopped after {received/1e6:.0f} of {asset["size"]/1e6:.0f} MB.')
+    if digest.hexdigest() != asset['sha256']: raise ValueError('Release download checksum/size mismatch')
 
 
-def update(version=None, *, check=False, env=None):
+def update(version=None, *, check=False, env=None, steps=Steps()):
     env = dict(os.environ) if env is None else dict(env)
+    if version: version_tuple(version.removeprefix('v'))
     if not check: _require_changeable(install_root(env))
+    steps.begin('find'); steps.part('Looking for a new version')
     manifest, asset = discover_release(version)
     with installation_lock(env, shared=check) as base:
         if not (base/'current').exists(): raise ValueError('No managed installation; use the installer first.')
         current = load_json((base/'current').resolve()/'distribution.json')['version']
-        print(f'Installed: {current}; available: {manifest["version"]}')
-        if check or current == manifest['version'] or (version is None and version_tuple(manifest['version']) < version_tuple(current)): return current
+        change = not check and current != manifest['version'] and (version is not None or version_tuple(manifest['version']) > version_tuple(current))
+        steps.found(current,manifest['version'],manifest.get('notes',()),change)
+        steps.say(f'Installed: {current}; available: {manifest["version"]}')
+        if not check:       # Only a killed update or installation leaves these, and the lock says that no other one works.
+            for old in (*base.glob('.download-*'),*(base/'versions').glob('.staging-*')): shutil.rmtree(old,ignore_errors=True)
+        if not change: return current
         with tempfile.TemporaryDirectory(prefix='.download-',dir=base) as temporary:
             archive = Path(temporary)/'bundle.tar.gz'
-            download(RELEASE_URL+'v'+manifest['version']+'/'+asset['name'],archive,asset)
-            staged = extract_bundle(archive,Path(temporary)/'extracted')
+            steps.begin('download'); steps.say(f'Downloading {asset["size"]/1e6:.0f} MB ...')
+            download(RELEASE_URL+'v'+manifest['version']+'/'+asset['name'],archive,asset,steps.part('Downloading'))
+            steps.begin('unpack'); steps.say('Checking and installing it ...')
+            staged = extract_bundle(archive,Path(temporary)/'extracted',steps.part('Unpacking'))
             # The installation below checks every file.
             if load_json(staged/'distribution.json').get('version') != manifest['version']: raise ValueError('Downloaded distribution version mismatch')
-            destination = _install_locked(staged,base,env,health_check,False)
-            print('Installed Lattora '+destination.name+'. New commands use this version; running sessions keep theirs.')
+            destination, _ = _install_locked(staged,base,env,health_check,False,steps,move=True)
+            steps.say('Installed Lattora '+destination.name+'. New commands use this version; running sessions keep theirs.')
             return destination.name
 
 
-def rollback(*, env=None, health=health_check):
+def rollback(*, env=None, health=health_check, steps=Steps()):
     env = dict(os.environ) if env is None else dict(env)
     with installation_lock(env) as base:
         state = _active_state(base)
@@ -319,12 +373,15 @@ def rollback(*, env=None, health=health_check):
         if not previous: raise ValueError('No previously active version is available.')
         version_tuple(previous)
         destination = base/'versions'/previous
-        verify_distribution(destination); health(destination)
-        _activate(base,previous,(base/'current').resolve().name,env)
+        current = (base/'current').resolve().name
+        steps.found(current,previous); steps.begin('check')
+        verify_distribution(destination,progress=steps.part('Checking'))
+        steps.begin('test'); steps.part('Testing it'); health(destination)
+        steps.begin('switch'); _activate(base,previous,current,env); steps.changed(previous)
         return previous
 
 
-def follow_version(*, env=None):
+def follow_version(*, env=None, say=None):
     """After a change of the active version, make the skill for AI agents fit it. A problem with the skill is never an error."""
     env = dict(os.environ) if env is None else dict(env)
     root = (install_root(env)/'current').resolve()
@@ -335,7 +392,7 @@ def follow_version(*, env=None):
             result = subprocess.run([str(root/'bin/lattora'),'_skill'],env=env,capture_output=True,text=True,timeout=60)
             lines = result.stdout.splitlines() if result.returncode == 0 else []
         except (OSError,subprocess.SubprocessError): lines = []
-    for line in lines: print(line)
+    for line in lines: (say or print)(line)
 
 
 def uninstall(*, env=None):

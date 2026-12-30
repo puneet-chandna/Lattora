@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -237,7 +238,11 @@ def installer_script(version, assets):
         if target not in runtime_lock()['targets']: raise ValueError('Unsupported installer target')
         if asset['name'] != f'lattora-{version}-{target}.tar.gz': raise ValueError('Invalid asset name')
         cases.append(f"  {target}) asset='{asset['name']}'; checksum='{asset['sha256']}'; size='{asset['size']}' ;;")
-    return (ROOT/'packaging/install.sh.in').read_text().replace('@VERSION@',version).replace('@ASSETS_CASE@','\n'.join(cases))
+    script = (ROOT/'packaging/install.sh.in').read_text()
+    for name, text in (('SCENE',(ROOT/'packaging/scene.awk').read_text().rstrip('\n')),('VERSION',version),('ASSETS_CASE','\n'.join(cases))):
+        script = script.replace(f'@{name}@',text)
+    if left := re.search('@[A-Z_]+@',script): raise ValueError('Nothing fills '+left[0]+' in the installer')
+    return script
 
 
 def release_metadata(output):

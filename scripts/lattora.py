@@ -6,9 +6,9 @@ import importlib.metadata
 import io
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
-import tarfile
 
 import cloudsim
 import lattora_agent as agent
@@ -16,6 +16,7 @@ import lattora_commands as commands
 import lattora_context as context
 import lattora_install as install
 import lattora_json
+import lattora_screen as screen
 import placement_comparison
 import run_report
 
@@ -58,7 +59,7 @@ def show_help(command):
         'doctor':'Check the installation, Java 21 and the free memory. No experiment is run.',
         'rollback':'Activate the previously installed version. Results and settings are kept.'}[command])
     if command == 'validate':
-        parser.add_argument('directory',help='finished experiment, or a run directory in it')
+        parser.add_argument('directory',help='finished experiment: '+commands.NAMES+'; or a run directory in it')
         parser.add_argument('--replay',action='store_true',help='repeat every search of a scenario or dynamic run, whatever its size')
     if command == 'start':
         parser.add_argument('--profile',required=True,choices=PROFILES.split())
@@ -114,12 +115,21 @@ def _main(arguments, as_json):
     if arguments and arguments[0] == 'update':
         parser = argparse.ArgumentParser(prog='lattora update',allow_abbrev=False)
         parser.add_argument('version',nargs='?'); parser.add_argument('--check',action='store_true')
-        options = parser.parse_args(arguments[1:]); install.update(options.version,check=options.check)
-        if not options.check: install.follow_version()
-        return 0
+        options = parser.parse_args(arguments[1:])
+        again = shlex.join(['lattora','update',*([options.version] if options.version else [])])
+        with screen.show('check' if options.check else 'update',install.active_version,retry=again+(' --check' if options.check else '')) as steps:
+            install.update(options.version,check=options.check,steps=steps)
+            if options.check: steps.then('Update with:',again)
+            else:
+                install.follow_version(say=steps.note)
+                steps.then('Go back with:','lattora rollback')
+        return steps.code
     if arguments and arguments[0] == 'rollback':
         if len(arguments) != 1: raise ValueError('Rollback accepts no additional arguments')
-        print('Activated Lattora '+install.rollback()); install.follow_version(); return 0
+        with screen.show('rollback',install.active_version,retry='lattora rollback') as steps:
+            steps.say('Activated Lattora '+install.rollback(steps=steps)); install.follow_version(say=steps.note)
+            steps.then('Go back with:','lattora rollback')
+        return steps.code
     if arguments and arguments[0] == 'uninstall':
         parser = argparse.ArgumentParser(prog='lattora uninstall',allow_abbrev=False)
         parser.add_argument('--yes',action='store_true'); options = parser.parse_args(arguments[1:])
@@ -131,11 +141,16 @@ def _main(arguments, as_json):
         if not ctx.bundled: raise ValueError('Internal installation requires a standalone bundle')
         parser = argparse.ArgumentParser(allow_abbrev=False)
         parser.add_argument('--no-modify-path',action='store_true'); options = parser.parse_args(arguments[1:])
-        destination = install.install_staged(ctx.root,modify_path=not options.no_modify_path)
-        print('Installed Lattora '+destination.name+' at '+str(destination))
-        print('Open a new terminal, or activate now: export PATH="'+str(install.command_path().parent)+':$PATH"')
-        install.follow_version()
-        return 0
+        folder = str(install.command_path().parent); path = 'export PATH="'+folder+':$PATH"'
+        with screen.show('install',install.active_version,retry='the same installer',new=ctx.version) as steps:
+            destination, config = install.install_staged(ctx.root,modify_path=not options.no_modify_path,steps=steps)
+            steps.say('Installed Lattora '+destination.name+' at '+str(destination))
+            steps.say(('Open a new terminal, or activate now: ' if config else 'Activate now: ')+path)
+            install.follow_version(say=steps.note)
+            if folder not in os.environ.get('PATH','').split(os.pathsep):
+                steps.then('First open a new terminal, or run:' if config else 'First run:',path)
+            steps.then('Start with:','lattora')
+        return steps.code
     if arguments and arguments[0] == '_health':
         if len(arguments) != 1 or not ctx.bundled: raise ValueError('Internal health check requires a standalone bundle')
         health(ctx); return 0
@@ -163,8 +178,14 @@ def _main(arguments, as_json):
             options = placement_comparison.parse_args(arguments[1:])
             if planners := commands.planners(options,arguments[1:]): return lattora_json.show(planners,False)
             return placement_comparison.main(options=options,default_output=ctx.results if ctx.bundled else None)
-        if arguments and arguments[0] == 'report': return run_report.main(arguments[1:])
-        if arguments and arguments[0] == 'validate': return cloudsim.main(['--validate',*arguments[1:]])
+        if arguments and arguments[0] == 'report':
+            options = run_report.parse_args(arguments[1:]); options.directory = commands.named(options.directory)
+            return run_report.main(options=options)
+        if arguments and arguments[0] == 'validate':
+            given = ['--validate',*arguments[1:]]; options = cloudsim.parse_args(given)
+            run = commands.named(context.given_run(given[1]),*commands.where(options)[1:])
+            if run.is_dir() and run.resolve() != options.validate.resolve(): given[1] = str(run)
+            return cloudsim.main(given)
         if arguments and not arguments[0].startswith('-'): raise ValueError('Unknown command: '+arguments[0])
         return cloudsim.main(arguments)
 
@@ -195,7 +216,7 @@ def answer(arguments, options, as_json):
     except Exception as error:
         if as_json or isinstance(error,lattora_json.Failure):
             return lattora_json.show_failure(error,arguments,as_json)
-        if not isinstance(error,(OSError,ValueError,KeyError,tarfile.TarError,subprocess.SubprocessError)): raise
+        if not isinstance(error,screen.EXPECTED): raise
         print('Lattora: '+cloudsim.shared.sanitize(error),file=sys.stderr)
         if isinstance(error,context.ReadOnlyFolder):
             better = error.command(arguments)

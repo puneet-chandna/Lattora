@@ -3,6 +3,27 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.10.0 (2026-12-31)
+
+**New: a moving picture while you install and update**
+
+- The first installation shows a hall of servers. Every megabyte that arrives is a block, and at the end the blocks become the name.
+- `lattora update` shows your version and the next one on three wheels. The new number is built from what is downloaded, and it turns to the front when it is active. Below the picture you see the step, how much is downloaded, how fast, and the time left. You see it when you update from 2.10.0.
+- At the end, `lattora update` says what is new since your version and how to go back. `lattora update --check` says what is new and which command installs it. `lattora rollback` looks the same way.
+- `LATTORA_MOTION=off` shows a quiet list of the steps instead. Small windows get a list too. If the picture has a problem, the installation goes on without it.
+- If something fails, the screen says why, what to do, and which version is active.
+- An update moves the unpacked files instead of copying them. It is faster and needs about 390 MB less free space. All checks are still done.
+- Without a terminal, the output is still plain lines, with one short line before the download and one before the installation. `NO_COLOR` and terminals without UTF-8 work too.
+
+**Fixed**
+
+- If an update or installation was killed, the next `lattora update` removes the download and the half-installed version it left, also when there is nothing new. `lattora update --check` removes nothing.
+- An installation that is stopped in the middle can no longer leave a first version without its command.
+- The installer only adds its lines to your shell configuration. On a full disk, your own lines stay as they were.
+- `lattora update | head -1` now finishes the update without an error.
+- `lattora report` and `lattora validate` now also take the name of a run or `latest`, as the other commands do.
+- In the terminal app, the details of a past run open again.
+
 ## 2.9.0 (2026-12-30)
 
 **New: see which VM goes on which host**

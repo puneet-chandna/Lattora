@@ -33,6 +33,10 @@ class CodedError(ValueError):
         self.error_code = code
 
 
+class NetworkError(ValueError):
+    """GitHub could not be reached or did not send everything."""
+
+
 @contextmanager
 def error_code(code):
     """Give this code to every error of a block or function that has none. A full disk is always just that."""
@@ -117,7 +121,7 @@ def load_json(path):
         raise ValueError(f'Cannot read manifest {path}: {error}') from error
 
 
-def verify_distribution(root, *, check_platform=True):
+def verify_distribution(root, *, check_platform=True, progress=lambda done, total: None):
     root = Path(root).resolve()
     manifest = load_json(root/'distribution.json')
     if manifest.get('schema') != 1 or manifest.get('product') != 'lattora':
@@ -133,7 +137,7 @@ def verify_distribution(root, *, check_platform=True):
         raise ValueError('Distribution platform does not match this machine')
     files = manifest.get('files')
     if not isinstance(files, dict) or not files: raise ValueError('Missing distribution file inventory')
-    for name, record in files.items():
+    for number, (name, record) in enumerate(files.items(), 1):
         path = Path(name)
         if path.is_absolute() or '..' in path.parts or not path.parts or name == 'distribution.json':
             raise ValueError('Invalid distribution path: '+name)
@@ -146,6 +150,7 @@ def verify_distribution(root, *, check_platform=True):
         elif (not item.is_file() or item.is_symlink() or item.stat().st_size != record.get('size')
               or sha256(item) != record.get('sha256')):
             raise ValueError('Distribution integrity failed: '+name)
+        progress(number, len(files))
     actual = {item.relative_to(root).as_posix() for item in root.rglob('*')
               if (item.is_file() or item.is_symlink()) and item != root/'distribution.json'}
     if actual != set(files): raise ValueError('Distribution file inventory is incomplete or has unexpected files')

@@ -165,7 +165,7 @@ def write(files, output):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog='lattora report', description=__doc__, allow_abbrev=False,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('directory', type=lattora_context.given_run, help='finished scenario or dynamic experiment, or its run directory')
+    parser.add_argument('directory', type=lattora_context.given_run, help='finished scenario or dynamic run: folder name, its last part, "latest" or a path')
     parser.add_argument('--output', type=Path, metavar='DIR', help='folder of the report (default: <experiment>-report next to it)')
     parser.add_argument('--overwrite', action='store_true', help='replace an older report in that folder')
     parser.add_argument('--baseline', metavar='NAME', help='scenario runs: the algorithm to compare with (default: the first of '
@@ -193,8 +193,8 @@ def make(args, say):
     return output
 
 
-def main(argv=None):
-    output = make(parse_args(argv), lambda text: print(text, flush=True))
+def main(argv=None, options=None):
+    output = make(options or parse_args(argv), lambda text: print(text, flush=True))
     print(f'Report: {output/"report.html"}\nAlso there: report.md, tables/ (CSV), evidence.json and {MANIFEST}')
     return 0
 
