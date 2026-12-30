@@ -228,6 +228,7 @@ class Motion(Terminal):
         if self.listed: super().finish()
 
     def last_words(self, took):
+        if self.active() != self.new: self.give_up(); return           # The list says what is true now.
         hall = self.picture; joined = hall.over+hall.OFF+hall.TURN; self.play(joined-1/30)
         if self.listed: return
         hall = self.picture; wide = self.shape[0]-1

@@ -753,7 +753,8 @@ def existing(path, output_dir=None):
 def named(path, output_dir=None):
     """The folder of the run with this name. Anything else stays as it is: the command checks the application first, and then says that this is no run."""
     try:
-        return path if os.path.isdir(path) else existing(path, output_dir)
+        found = existing(path, output_dir)
+        return path if found == path.resolve() else found
     except Failure as error:
         if error.code != 'RUN_NOT_FOUND':
             raise

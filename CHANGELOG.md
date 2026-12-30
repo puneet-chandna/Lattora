@@ -3,7 +3,7 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
-## 2.10.0 (2026-12-30)
+## 2.10.0 (2026-12-31)
 
 **New: a moving picture while you install and update**
 

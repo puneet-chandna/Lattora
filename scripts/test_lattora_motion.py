@@ -303,6 +303,14 @@ class InstallerTests(unittest.TestCase):
                 (self.folder/'slow').touch(); process, got = self.start(); self.painted(got); self.go(); self.until(lambda: (self.folder/'installed').exists())
                 os.kill(process.pid,number); time.sleep(.1); (self.folder/'slow').unlink(); self.assertInstalled(self.assertEnd(process,got))
 
+    def test_lost_messages_do_not_make_an_installation_fail(self):
+        self.tool('cat','exit 1')           # As if nobody takes what the program said beside its screen.
+        process, got = self.start(); self.go(); self.assertInstalled(self.assertEnd(process,got))
+
+    def test_the_end_tells_which_version_is_active(self):
+        (self.folder/'other').touch(); process, got = self.start(); self.go(); rows = self.assertEnd(process,got)
+        self.assertIn('  Lattora 2.9.0 is active now, because another command changed it.',rows); self.assertNotIn('Installed 2.10.0',self.text(got))
+
     def test_it_goes_on_in_the_background(self):
         # Some stty also set the terminal when they only read its size, and that stops a job in the background.
         stty = shutil.which('stty'); self.tool('stty',f'{stty} "$({stty} -g)"\nexec {stty} "$@"')
@@ -321,10 +329,10 @@ class InstallerTests(unittest.TestCase):
         self.go(); rows = self.assertEnd(process,got,columns=100,lines=30); self.assertInstalled(rows)
 
     def test_each_failure_is_told_below_the_picture(self):
-        def fails(text, title, step=lambda: None):
-            process, got = self.start(); self.painted(got); step(); self.go(); rows = self.assertEnd(process,got,(1,))
+        def fails(text, title, code=1):
+            process, got = self.start(); self.painted(got); self.go(); rows = self.assertEnd(process,got,(code,))
             self.assertEqual(['','  ✗ '+title,'    '+text,'','  Nothing was installed. Try again with the same command.','',''],rows[-7:]); self.assertFalse((self.folder/'installed').exists())
-        (self.folder/'cut').touch(); fails('end of response','Download'); (self.folder/'cut').unlink()
+        (self.folder/'cut').touch(); fails('end of response','Download',18); (self.folder/'cut').unlink()
         self.asset['sha256'] = 'a'*64; fails('Download checksum mismatch.','Check the download')
         # On a full disk the last line of tar is cut off, and on a Mac it only says that something went wrong before.
         self.launcher('exit 9'); tar = shutil.which('tar')
@@ -334,7 +342,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_a_full_disk_ends_the_installation_and_says_so(self):
         # No file may get a byte, not even the one that says which picture comes.
-        process, got = self.start(before="trap '' XFSZ; ulimit -f 0; "); rows = self.assertEnd(process,got,(1,)); self.assertIn('  ✗ Download',rows)
+        process, got = self.start(before="trap '' XFSZ; ulimit -f 0; "); rows = self.assertEnd(process,got,(23,)); self.assertIn('  ✗ Download',rows)
 
     def test_the_script_may_come_from_a_file(self):
         process, got = self.start(piped=False); self.painted(got); self.go(); self.assertInstalled(self.assertEnd(process,got))
@@ -368,6 +376,7 @@ def child(folder):
     active = [None]
     with screen.show('install',lambda: active[0],retry='the same installer',new='2.10.0') as steps:
         steps.begin('check'); steps.begin('install'); (Path(folder)/'installed').touch(); wait(Path(folder)/'slow'); steps.begin('switch'); active[0] = '2.10.0'; steps.changed('2.10.0'); steps.hurry = True; steps.then('Start with:','lattora')
+        if (Path(folder)/'other').exists(): active[0] = '2.9.0'
     return steps.code
 
 

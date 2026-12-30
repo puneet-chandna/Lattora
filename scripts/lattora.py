@@ -184,7 +184,7 @@ def _main(arguments, as_json):
         if arguments and arguments[0] == 'validate':
             given = ['--validate',*arguments[1:]]; options = cloudsim.parse_args(given)
             run = commands.named(context.given_run(given[1]),*commands.where(options)[1:])
-            if run.is_dir() and not options.validate.is_dir(): given[1] = str(run)
+            if run.is_dir() and run.resolve() != options.validate.resolve(): given[1] = str(run)
             return cloudsim.main(given)
         if arguments and not arguments[0].startswith('-'): raise ValueError('Unknown command: '+arguments[0])
         return cloudsim.main(arguments)

@@ -92,6 +92,11 @@ class InstalledTests(unittest.TestCase):
                 self.assertEqual(Path(main.call_args.args[0][1]).resolve(),expected.resolve())
         with patch('lattora.cloudsim.main',return_value=0) as main: self.call('validate','latest','--output-dir','other')
         self.assertEqual(main.call_args.args[0],['--validate',str(other/'scenario-3-other'),'--output-dir','other'])
+        # As with --json, the folder of the command comes before one that is here.
+        (self.work/'latest').mkdir()
+        for more,expected in ((['--output-dir','other'],str(other/'scenario-3-other')),(['--output-dir','new place'],'latest'),([],'latest')):
+            with patch('lattora.cloudsim.main',return_value=0) as main: self.call('validate','latest',*more)
+            self.assertEqual(main.call_args.args[0],['--validate',expected,*more])
 
     def test_planning_commands_do_not_hash(self):
         for arguments in (['run','--profile','smoke'],['run','--profile','stress','--preset','micro'],
