@@ -261,7 +261,6 @@ class InstallerTests(unittest.TestCase):
         self.assertRegex('\n'.join(rows),re.escape(f'  {sign} Lattora 2.10.0 is installed')); self.assertTrue((self.folder/'installed').exists())
 
     def test_a_download_is_a_picture(self):
-        self.env['LANG'] = 'nn_NO.utf8'         # A language that the computer may not have.
         process, got = self.start(); self.painted(got); self.go(); rows = self.assertEnd(process,got)
         self.assertTrue((self.folder/'installed').exists()); self.assertInstalled(rows)
         self.assertNotIn('Downloading Lattora',self.text(got)); self.assertIn('▄',self.text(got))
@@ -317,6 +316,12 @@ class InstallerTests(unittest.TestCase):
     def test_a_full_disk_ends_the_installation_and_says_so(self):
         # No file may get a byte, not even the one that says which picture comes.
         process, got = self.start(before="trap '' XFSZ; ulimit -f 0; "); rows = self.assertEnd(process,got,(1,)); self.assertIn('  ✗ Download',rows)
+
+    def test_the_picture_needs_utf_8_and_finds_it(self):
+        """In the name of the language, which the computer may not have, or only in what `locale` says."""
+        for language, charmap, painted in (('nn_NO.utf8','ANSI_X3.4-1968',True),('en_IN','UTF-8',True),('de_DE','ISO-8859-1',False)):
+            with self.subTest(language=language):
+                self.tool('locale','echo '+charmap); process, got = self.start(env={'LANG':language}); self.go(); self.assertEnd(process,got); self.assertEqual(painted,'▄' in self.text(got))
 
     def test_where_no_picture_fits_there_are_lines(self):
         for env, columns, lines in (({'NO_COLOR':'1'},80,24),({'LATTORA_MOTION':'off'},80,24),({'LC_ALL':'C'},80,24),({'TERM':'linux'},80,24),({},56,24),({},80,16)):
