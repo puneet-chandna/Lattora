@@ -88,6 +88,19 @@ class AlgorithmsTest {
             assertEquals(3,calls[0]);
         }
     }
+    @Test void anErrorOfTheAlgorithmComesFirstAndAnErrorOfTheWriterIsNotHidden() {
+        var own=new AssertionError("a bug"); var full=new OutOfMemoryError("writer");
+        PlacementAlgorithm crashing=task->{
+            try { return reporting(8,new int[1]).place(task); } catch(IOException e) { throw own; }
+        };
+        PlacementAlgorithm quiet=task->{
+            try { return reporting(8,new int[1]).place(task); } catch(OutOfMemoryError ignored) { return Optional.of(GOOD); }
+        };
+        assertSame(own,assertThrows(Throwable.class,()->Algorithms.run(new Algorithms.Entry("Mine",true,"","","",crashing),
+            new Task(SearchTest.tiny(),WEIGHTED,new Effort(2,1),1L,evaluation->{ throw new IOException("disk full"); }))));
+        assertSame(full,assertThrows(Throwable.class,()->Algorithms.run(new Algorithms.Entry("Mine",true,"","","",quiet),
+            new Task(SearchTest.tiny(),WEIGHTED,new Effort(2,1),1L,evaluation->{ if(evaluation.evaluation()==8) throw full; }))));
+    }
     @Test void onlyASearchHasAnEffortAndASeed() {
         PlacementAlgorithm never=task->fail("it must not start");
         for(var task:List.of(task(null,null),task(new Effort(2,1),null),task(null,1L)))
