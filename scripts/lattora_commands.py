@@ -32,6 +32,7 @@ import stress_runner as stress
 PROGRAM = Path(__file__).with_name('lattora.py')
 STILL_WORKS = 3       # The exit code of `wait` and `cancel` when the run has not ended yet.
 STOP_SECONDS = 15
+COMPARED = 40      # So many comparisons of a dynamic run fit into one answer.
 BIG_VMS = 10000
 BIG_DISK_MIB = 1024
 PURPOSES = {
@@ -595,6 +596,9 @@ def validate(arguments):
 def compare(arguments):
     options = parsed(placement_comparison.parse_args, arguments)
     options.directory = existing(options.directory, options.output_dir)
+    data = runs.around(options.directory)
+    if data and data['profile'] == 'dynamic' and data['state'] == 'complete':
+        return compare_planners(data, arguments)
     ctx = context.get_context()
     output, result = placement_comparison.compare(options, ctx.results if ctx.bundled else None)
     # A run directory on its own has no record of the build.
@@ -611,6 +615,15 @@ def compare(arguments):
         'findings': placement_comparison.findings(result),
         'claims': {**claims, 'say': [*claims['say'], 'A gap is the distance to a proven optimum; null is unknown']},
         'directory': str(output)})
+
+
+def compare_planners(data, arguments):
+    """Every planner against `None`, from the numbers and by the rules of `results show`, but with more of the replications. It writes no files."""
+    if any(argument.split('=')[0] == '--state-limit' for argument in arguments):
+        raise Failure('USAGE', '--state-limit is only for scenario runs: a dynamic run has no proven optimum.')
+    found = runs.result(data, COMPARED)
+    return Answer('compare', {'run': data['output_directory'], 'validation': 'PASS', **{key: found[key] for key in (
+        'overall', 'comparisons', 'comparisons_total', 'cautions', 'claims')}, 'directory': None}, next=[command('report', data['output_directory'], '--json')])
 
 
 def report(arguments):
@@ -649,7 +662,7 @@ COMMANDS = (    # (command, what it does, does it have --json)
     ('lattora presets [NAME]', 'List the ready examples, or show the configuration of one', True),
     ('lattora config schema|new', 'List every key of a configuration, or make one from options', True),
     ('lattora validate DIRECTORY', 'Independently validate retained evidence (--replay repeats every search of a large run)', True),
-    ('lattora compare DIRECTORY', 'Compare a scenario run with proven optimums', True),
+    ('lattora compare DIRECTORY', 'Compare a scenario run with proven optimums, or with --json a dynamic run with its case without moves', True),
     ('lattora report DIRECTORY', 'Turn a finished scenario or dynamic run into tables, charts and a report', True),
     ('lattora inventory', 'Turn your own VM and host CSV files into a scenario', True),
     ('lattora agent', 'Guide for AI agents; "install" and "remove" change their skill file', True),

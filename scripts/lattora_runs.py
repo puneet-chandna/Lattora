@@ -363,8 +363,8 @@ def claims(data, pairs=(), overall=(), unplaced=False):
     return {'kind': 'research' if research else 'descriptive', 'validation': 'PASS', 'replay': replay, 'say': say, 'do_not_say': forbidden}
 
 
-def result(data):
-    """Everything about one run. A finished run without checked numbers is a Failure, never a result."""
+def result(data, shown=SHOWN):
+    """Everything about one run, with so many comparisons. A finished run without checked numbers is a Failure, never a result."""
     run = {**row(data), 'exit_code': data.get('exit_code'), 'elapsed_s': seconds(data)}
     del run['algorithms']
     found = {'run': run, 'workload': workload(data)}
@@ -378,7 +378,7 @@ def result(data):
     if summary['error'] or not summary['algorithms']:
         raise Failure('VALIDATION_FAILED', summary['error'] or 'The run has no checked result.', run=run['id'])
     if data['profile'] == 'dynamic':
-        return {**found, **dynamic_result(data)}
+        return {**found, **dynamic_result(data, shown)}
     cases = found['workload']['replications'] if data['profile'] in ('scenario', 'stress') else None
     found['algorithms'] = [{'name': entry['algorithm'], 'workload': entry['scenario'], 'cases': entry['cases'],
                             'without_placement': cases - entry['cases'] if cases else 0,
@@ -397,7 +397,7 @@ def decisions(data):
                  'p_holm': number(float(line['p_holm']))} for line in csv.DictReader(file)]
 
 
-def dynamic_result(data):
+def dynamic_result(data, shown):
     run = Path(data['run_directory'])
     hashes = json.loads((run/'run.json').read_text(encoding='utf-8'))['files']
     if shared.sha256(run/'raw/vms.csv') != hashes.get('raw/vms.csv'):
@@ -411,7 +411,10 @@ def dynamic_result(data):
                      **{key: entry[key] for key in ('finished', 'rejected', 'unfinished')},
                      'sla_percent': {'min': number(100 * entry['violations'] / vms), 'max': number(100 * (entry['violations'] + entry['undecided']) / vms)},
                      'moves': entry['moves_done'], 'boots': entry['boots']})
-    total, shown = ([{key: number(value) for key, value in pair.items()} for pair in pairs] for pairs in (total, each[:SHOWN]))
+    for pair in total:
+        savings = [entry['saving_kj'] for entry in each if entry['algorithm'] == pair['algorithm'] and entry['saving_kj'] is not None]
+        pair.update(replications_with_less_energy=sum(saving > 0 for saving in savings), replications_with_more_energy=sum(saving < 0 for saving in savings))
+    total, shown = ([{key: number(value) for key, value in pair.items()} for pair in pairs] for pairs in (total, each[:shown]))
     named = {name for pair in (*total, *each) for name in pair['cautions']}
     return {'algorithms': rows, 'totals_are_over_replications': data['resolved_config']['replications'], 'overall': total, 'comparisons': shown,
             'comparisons_total': len(each), 'cautions': {name: text for name, text in CAUTIONS.items() if name in named}, 'claims': claims(data, each, total)}

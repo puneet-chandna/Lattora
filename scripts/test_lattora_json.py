@@ -247,13 +247,13 @@ class RunTest(Call, test_lattora_runs.RunFolder):
         shutil.copytree(self.folder, library/self.folder.name)
         ctx = Namespace(results=library, bundled=False)
 
-        def compared(options, output):
-            asked.append(options.directory)
+        def compared(data, arguments):
+            asked.append(Path(data['output_directory']))
             raise ValueError('stop')
         def validated(options, *, dashboard, on_complete):
             asked.append(options.validate)
             on_complete({'exit_code': 1, 'status': 'failed', 'error': 'stop'})
-        with patch.object(context, 'get_context', return_value=ctx), patch.object(commands.placement_comparison, 'compare', side_effect=compared), \
+        with patch.object(context, 'get_context', return_value=ctx), patch.object(commands, 'compare_planners', side_effect=compared), \
              patch.object(cloudsim, 'execute', side_effect=validated):
             for command in ('compare', 'validate'):
                 for name in ('latest', self.folder.name):
@@ -280,7 +280,10 @@ class RunTest(Call, test_lattora_runs.RunFolder):
 
     def test_validate_report_and_compare(self):
         logs = ['--output-dir', self.output.parent/'logs']
-        self.refused('NOT_SUPPORTED', 'compare', self.folder)
+        compared, shown = self.frame('compare', self.folder)[1]['data'], self.frame('results', 'show', self.folder)[1]['data']
+        self.assertEqual([shown[key] for key in ('overall', 'comparisons', 'claims')], [compared[key] for key in ('overall', 'comparisons', 'claims')])
+        self.refused('USAGE', 'compare', self.folder, '--state-limit', '5')
+        self.assertEqual(1, self.call('compare', self.folder)[0], 'the text output has no comparison of planners')
         made = self.frame('report', self.folder)[1]['data']
         self.assertTrue(all(Path(path).exists() for path in made['files'].values()))
         self.refused('FILE_EXISTS', 'report', self.folder)
