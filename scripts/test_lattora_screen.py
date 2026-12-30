@@ -331,7 +331,8 @@ class ScreenTests(unittest.TestCase):
             process, got, slave = self.child(point)
             for turn in range(4):
                 process.send_signal(signal.SIGTSTP); self.assertTrue(os.WIFSTOPPED(os.waitpid(process.pid,os.WUNTRACED)[1]))
-                os.write(slave,b'shell %d\r\n' % turn); time.sleep(.45); process.send_signal(signal.SIGCONT); time.sleep(.2)
+                os.write(slave,b'shell %d\r\n' % turn); time.sleep(.45); process.send_signal(signal.SIGCONT)
+                self.until(lambda: b'Lattora' in b''.join(got).partition(b'shell %d' % turn)[2])        # The whole list again.
             (self.folder/'go').touch(); self.assertEnd(process,0); self.until(lambda: b'Go back' in b''.join(got)); self.back()
             written = b''.join(got).decode(); self.assertCursor(re.sub(r'shell \d\r\r?\n','',written)); rows = shown(written,80,24)
             for turn in range(4): self.assertEqual([f'shell {turn}','','  Lattora  2.8.0 → 2.10.0'],rows[rows.index(f'shell {turn}'):][:3])
@@ -347,7 +348,9 @@ class ScreenTests(unittest.TestCase):
             # The switch is over before the rest is.
             if not code: self.until(lambda: '✓ Switched' in re.sub(r'\x1b\[[^m]*m','',b''.join(got).decode(errors='ignore')))
             termios.tcflow(slave,termios.TCOOFF); (self.folder/'go').touch(); time.sleep(1.2)
-            self.assertIsNone(process.poll()); process.send_signal(signal.SIGINT); self.assertEnd(process,code); self.assertEqual(active,self.active())
+            # macOS takes the last lines even now, so there the program may be over already.
+            if sys.platform != 'darwin': self.assertIsNone(process.poll())
+            process.send_signal(signal.SIGINT); self.assertEnd(process,code); self.assertEqual(active,self.active())
 
     def test_ctrl_c_that_is_switched_off_stays_so(self):
         process, _, _ = self.child('health_check',ignored=(signal.SIGINT,)); process.send_signal(signal.SIGINT); time.sleep(.2)
