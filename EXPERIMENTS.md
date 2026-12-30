@@ -293,12 +293,12 @@ app shows dynamic runs, but you start them from the command line.
 ## Turn a run into a report
 
 ```sh
-lattora report DIRECTORY
-lattora report DIRECTORY --baseline BestFit --output "./my report"
+lattora report latest
+lattora report RUN --baseline BestFit --output "./my report"
 ```
 
-`DIRECTORY` is a finished `scenario` or `dynamic` experiment. In a source checkout, `python3 scripts/run_report.py` does
-the same with the same arguments. The command checks the run with its independent validator, reads it, and writes a new
+`RUN` is a finished `scenario` or `dynamic` experiment: its folder, its name or `latest`. In a source checkout, `python3 scripts/run_report.py` does
+the same with the folder of a run. The command checks the run with its independent validator, reads it, and writes a new
 folder next to it, `<experiment>-report`:
 
 - `report.html`: the report with charts, in one file. Open it in a browser. It needs no network.

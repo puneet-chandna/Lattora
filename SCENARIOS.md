@@ -34,8 +34,12 @@ should these eight VMs go? Save this as `scenario.json`:
 }
 ```
 
-`pes` are cores, `mips_per_pe` is the speed of one core, and `idle_w` and `max_w` are the power of a server without work and at
-full load. Then run it and look at the best placement:
+- `pes` are cores, and `mips_per_pe` is the speed of one core. If you do not know it and your cores are similar, write the
+  same number everywhere, such as 1000.
+- `idle_w` and `max_w` are the power of a server without work and at full load.
+- `length_seconds` says how long a VM works. It does not change the predicted power.
+
+The program calls a server a *host*. Now run it and look at the best placement:
 
 ```sh
 lattora run --profile scenario --config scenario.json
@@ -57,6 +61,9 @@ HOST  KIND     CORES  MEMORY       NETWORK     DISK            POWER W
 The best placement of this run uses two of the newer servers and leaves the other four off. `FirstFit` uses the two old
 servers, because they come first in the list, and needs 696.2 W (`lattora placement latest --algorithm FirstFit`).
 
+Several placements can need the same power. So the [first page](README.md#a-real-question-old-servers-and-new-ones) shows
+another one for these VMs, also with 338.8 W: its run has another name, and the name changes the random numbers.
+
 You do not have to write the file by hand. [`lattora config new`](EXPERIMENTS.md#experiments-without-a-json-file) makes it from
 options, and [`lattora inventory`](#your-own-vms-and-hosts) from two CSV files.
 
@@ -69,8 +76,8 @@ lattora run --profile scenario --preset known-answer-tight
 lattora run --profile scenario --preset known-answer-tradeoff
 lattora run --profile scenario --config scenario.json --output-dir ./my-results
 lattora run --profile scenario --preset heterogeneous-hosts --dry-run
-lattora validate "/path/to/retained/scenario-<uuid>" --plain
-lattora compare "/path/to/retained/scenario-<uuid>"
+lattora validate latest
+lattora compare latest
 ```
 
 `--dry-run` shows the plan without running it. `--preset NAME` writes the named bundled configuration and `--config FILE` a
@@ -80,7 +87,10 @@ and a later change of your file cannot reach the run.
 
 ## What the results mean
 
-Configured campaigns are descriptive: they measure placements, the selected objective's
+A result is about the servers and VMs in your file, and about nothing else. The power is calculated from your numbers, not
+measured on a machine. With another list of VMs, another rule can come first. So try several lists before you choose a rule.
+
+In the exact terms of the project: configured campaigns are descriptive: they measure placements, the selected objective's
 predicted components and simulated observed outcomes on the configured instance. They do
 not change, extend or re-interpret the [frozen research profiles](EXPERIMENTS.md#frozen-profiles);
 they record their own protocol identity (`static_scenario_v3`, `scenario_schema_version=3`,

@@ -3,7 +3,7 @@
 Please do not write about a security problem in an issue. Everybody can read issues.
 
 Report it in private instead: open the [Security page](https://github.com/puneet-chandna/Lattora/security) of the repository and
-choose **Report a vulnerability**. Only the maintainers see the report. If you do not find that button, open an issue that only
+choose **Report a vulnerability**. The report is private. If you do not find that button, open an issue that only
 asks for a private contact, without any detail of the problem.
 
 Helpful in a report:
