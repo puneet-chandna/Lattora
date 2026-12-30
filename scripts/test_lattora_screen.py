@@ -319,7 +319,7 @@ class ScreenTests(unittest.TestCase):
                 while data := os.read(master,65536): got.append(data)
             except OSError: pass
         reader = threading.Thread(target=read,daemon=True); reader.start()
-        def close(): process.kill(); process.wait(); process.stderr.close(); os.close(slave); reader.join(5); os.close(master)
+        def close(): termios.tcflow(slave,termios.TCOON); process.kill(); process.wait(20); process.stderr.close(); os.close(slave); reader.join(5); os.close(master)
         self.addCleanup(close)
         if not stdout: self.until(lambda: (self.folder/'waits').exists())
         return process, got, slave
@@ -337,7 +337,8 @@ class ScreenTests(unittest.TestCase):
 
     def test_a_killed_update_leaves_the_cursor_and_the_next_one_cleans_up(self):
         for number in (signal.SIGTERM,signal.SIGHUP):
-            process, got, _ = self.child('health_check'); time.sleep(.2); process.send_signal(number); self.assertEnd(process,-number)
+            # On macOS a picture goes to the terminal in pieces, so the signal comes after a whole one.
+            process, got, _ = self.child('health_check'); time.sleep(.2); had = len(got); self.until(lambda: len(got) > had and got[-1].endswith(b'\x1b[?2026l')); process.send_signal(number); self.assertEnd(process,-number)
             self.until(lambda: b''.join(got).endswith(b'\x1b[?2026l')); self.assertCursor(b''.join(got).decode()); self.assertEqual('2.8.0',self.active())
         self.assertTrue([*self.base.glob('.download-*')]); self.terminal('update'); self.assertClean()
 
@@ -368,8 +369,12 @@ class ScreenTests(unittest.TestCase):
             if turn % 2: time.sleep(.03)
         (self.folder/'go').touch(); self.until(lambda: b'2.10.0' in b''.join(got)); process.send_signal(signal.SIGTSTP); time.sleep(.3); process.send_signal(signal.SIGCONT); self.assertEnd(process,0); self.back()
 
+    def test_ctrl_z_that_is_switched_off_stays_off(self):
+        process, _, _ = self.child('health_check',ignored=[signal.SIGTSTP])
+        process.send_signal(signal.SIGTSTP); time.sleep(.3); self.assertEqual(0,os.waitpid(process.pid,os.WUNTRACED|os.WNOHANG)[0]); (self.folder/'go').touch(); self.assertEnd(process,0); self.back()
+
     def test_ctrl_z_waits_for_the_end_of_a_picture(self):
-        process, got, slave = self.child('health_check'); termios.tcflow(slave,termios.TCOOFF); time.sleep(.3); process.send_signal(signal.SIGTSTP); time.sleep(.3)
+        process, got, slave = self.child('health_check'); termios.tcflow(slave,termios.TCOOFF); time.sleep(1); process.send_signal(signal.SIGTSTP); time.sleep(.3)
         self.assertEqual(0,os.waitpid(process.pid,os.WUNTRACED|os.WNOHANG)[0]); termios.tcflow(slave,termios.TCOON)
         self.stopped(process); self.until(lambda: b''.join(got).endswith(b'\x1b[?2026l'))
         process.send_signal(signal.SIGCONT); (self.folder/'go').touch(); self.assertEnd(process,0); self.back()

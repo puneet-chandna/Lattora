@@ -298,7 +298,9 @@ class Terminal(Steps):
     def __enter__(self):
         self.stream.flush()
         def woken(*_): self.woken = True
-        signal.signal(signal.SIGCONT,woken); signal.signal(signal.SIGTSTP,self.ctrl_z)
+        signal.signal(signal.SIGCONT,woken)
+        self.usual = signal.getsignal(signal.SIGTSTP)
+        if self.usual != signal.SIG_IGN: signal.signal(signal.SIGTSTP,self.ctrl_z)         # Somebody can have switched it off.
         self.thread.start(); return self
 
     def ctrl_z(self, *_):
@@ -329,7 +331,7 @@ class Terminal(Steps):
         except KeyboardInterrupt: pass
         except (OSError,ValueError): return self.code != 1     # The terminal is gone, so an error is told in the usual way.
         finally:
-            signal.signal(signal.SIGTSTP,signal.SIG_DFL)
+            signal.signal(signal.SIGTSTP,self.usual)
             if self.asked: signal.raise_signal(signal.SIGTSTP)
         return True
 

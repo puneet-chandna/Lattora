@@ -227,9 +227,10 @@ class InstallerTests(unittest.TestCase):
             except OSError: pass
         reader = threading.Thread(target=read,daemon=True); reader.start()
         def close():
+            if process not in self.closed: termios.tcflow(slave,termios.TCOON)          # On macOS its end waits until the terminal has everything.
             try: os.killpg(process.pid,signal.SIGKILL)
             except OSError: pass
-            process.wait()
+            process.wait(20)
             if process not in self.closed: os.close(slave)
             reader.join(5)
             if process not in self.closed: os.close(master)
