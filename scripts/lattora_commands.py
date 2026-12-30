@@ -170,8 +170,9 @@ def planned(options):
         reasons.append(f'it has {work["vms"]:,} VMs')
     if needs['disk_mib'] > min(BIG_DISK_MIB, needs['disk_free_mib'] / 2):
         reasons.append(f'it needs about {needs["disk_mib"]:,} MiB of disk, and {needs["disk_free_mib"]:,} MiB is free')
-    resolved = preview.get('resolved_config') or {}
-    data = {'profile': options.profile, 'name': options.preset or resolved.get('name'), 'source': preview['effective_config'].get('config') or 'options',
+    name = (runs.stress_name(options.preset, options.vms, options.hosts) if options.profile == 'stress'
+            else options.preset or (preview.get('resolved_config') or {}).get('name'))
+    data = {'profile': options.profile, 'name': name, 'source': preview['effective_config'].get('config') or 'options',
             'work': work, 'feasible': 'not_checked' if not kinds else 'unknown' if 'UNPROVED' in kinds else 'yes', 'needs': needs,
             'needs_care': bool(reasons), 'needs_care_because': reasons, 'output_dir': str(options.output_dir)}
     return {'data': data, 'warnings': warnings}, reasons

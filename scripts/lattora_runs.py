@@ -182,11 +182,17 @@ def seconds(data):
         return None
 
 
+def stress_name(preset, vms, hosts):
+    """A stress run always has a preset, also if it has another size."""
+    return preset if not vms or stress.PRESETS.get(preset) == (vms, hosts) else f'{vms} VMs, {hosts} hosts'
+
+
 def name_of(data):
     arguments = data.get('arguments') or []
-    preset, *size = (arguments[arguments.index(option) + 1] if option in arguments[:-1] else None for option in ('--preset', '--vms', '--hosts'))
-    if data['profile'] == 'stress' and all(size) and size != [str(number) for number in stress.PRESETS.get(preset, ())]:
-        return '{} VMs, {} hosts'.format(*size)     # The runner always records a preset, also if other sizes were chosen.
+    preset = arguments[arguments.index('--preset') + 1] if '--preset' in arguments[:-1] else None
+    if data['profile'] == 'stress':
+        size = data.get('effective_config') or {}
+        return stress_name(preset, size.get('vms'), size.get('hosts'))
     return preset or (data.get('resolved_config') or {}).get('name')
 
 
@@ -429,7 +435,8 @@ def problem(data):
     if code == 'MEMORY_LOW':
         more = memory(text)
     if code == 'ENGINE_FAILED' and re.search(r'OutOfMemoryError|failed with exit 3\b', text):       # Java ends with 3 only then.
-        more = {'fix': 'Java needed more memory than it may use. Use a larger --heap-mib, or a smaller run.'}
+        single = (data.get('execution') or {}).get('workers', 1) == 1       # More workers share the memory, and more memory gives more workers.
+        more = {'fix': f'Java needed more memory than it may use. Use a larger --heap-mib{"" if single else " together with --workers 1"}, or a smaller run.'}
     return Failure(code, text.partition('; retained: ')[0], run=name, exit=data['exit_code'], **more)
 
 

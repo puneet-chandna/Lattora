@@ -202,6 +202,13 @@ class RunTest(Call, test_lattora_runs.RunFolder):
                 self.assertEqual((name, code, self.folder.name), (found['error']['code'], exit_code, found['error']['run']))
                 self.assertIn('explain', found['next'][0])
                 self.assertEqual(code == 3, 'a larger --heap-mib' in found['error']['fix'], 'Java ends with 3 if its memory is full')
+        for workers, more in ((1, 'heap-mib, or'), (4, 'heap-mib together with --workers 1, or')):
+            found = self.run_json(status='failed', exit_code=3, error='Research child failed with exit 3; see research.log', execution={'workers': workers})[1]
+            self.assertIn(more, found['error']['fix'])
+
+    def test_the_plan_of_a_stress_run_has_the_name_that_the_run_gets(self):
+        for size, name in ([], 'small'), (['--vms', '2000'], '2000 VMs, 100 hosts'), (['--preset', 'medium'], 'medium'):
+            self.assertEqual(name, self.frame('run', '--profile', 'stress', *size, '--dry-run')[1]['data']['name'])
 
     def test_reading_commands(self):
         place = ['--output-dir', self.output]

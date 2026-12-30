@@ -275,9 +275,9 @@ class ResultTest(RunFolder):
         self.assertIsNone(runs.repeat(self.read())[1])
 
     def test_a_stress_run_with_its_own_size_does_not_have_the_name_of_a_preset(self):
-        for arguments, name in ((['--preset', 'small', '--vms', '2000', '--hosts', '400'], '2000 VMs, 400 hosts'),
-                                (['--preset', 'small', '--vms', '500', '--hosts', '100'], 'small'), (['--preset', 'medium'], 'medium'), ([], None)):
-            self.assertEqual(name, runs.name_of({'profile': 'stress', 'arguments': arguments}))
+        for preset, size, name in (('small', {'vms': 2000, 'hosts': 400}, '2000 VMs, 400 hosts'), ('small', {'vms': 500, 'hosts': 100}, 'small'),
+                                   (None, {'vms': 500, 'hosts': 100}, '500 VMs, 100 hosts'), ('gone', {'vms': 5, 'hosts': 2}, '5 VMs, 2 hosts'), ('medium', None, 'medium')):
+            self.assertEqual(name, runs.name_of({'profile': 'stress', 'arguments': ['--preset', preset] if preset else [], 'effective_config': size}))
         self.assertEqual('own', runs.name_of({'profile': 'dynamic', 'arguments': ['--config', 'a.json'], 'resolved_config': {'name': 'own'}}))
 
     def test_an_input_that_cannot_be_read_does_not_hide_the_result(self):
