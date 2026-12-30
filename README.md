@@ -9,7 +9,7 @@
   <strong>Reproducible VM placement experiments, in your terminal.</strong>
 </p>
 <p align="center">
-  2.5.1 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
+  2.6.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
