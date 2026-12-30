@@ -389,7 +389,8 @@ def stamp(): return datetime.now(timezone.utc).isoformat()
 def failed(metadata,error):
     """Record why a run failed, with the code of the error if it has one."""
     metadata.update(status='failed',error=sanitize(error))
-    if getattr(error,'error_code',None): metadata['error_code'] = error.error_code
+    code = 'DISK_LOW' if getattr(error,'errno',None) in lattora_context.DISK_FULL else getattr(error,'error_code',None)
+    if code: metadata['error_code'] = code
 
 
 def child_failure(parent, code, block, name='production'):
@@ -656,7 +657,7 @@ def run_profile(args,profile,total,java,metadata,control):
                        progress_reader=lambda:read_progress(outer/profile,profile=profile))
     if code: raise CodedError('ENGINE_FAILED',f'{profile.capitalize()} child failed with exit {code}; see {outer/f"{profile}.log"}')
     run = completed_run(outer/profile,digest,profile=profile)
-    if sha256(retained)!=digest: raise ValueError('Retained JAR changed after launch')
+    if sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed after launch')
     artifact = json.loads((run/'run.json').read_text())
     metadata.update(status='validation',run_directory=str(run),artifact_revision=artifact.get('git_revision'),artifact_dirty=artifact.get('git_dirty'))
     save_metadata(outer,metadata)
@@ -664,7 +665,7 @@ def run_profile(args,profile,total,java,metadata,control):
     code = control.run([sys.executable,'-B',str(ROOT/'scripts/statistics_validator.py'),str(run)],outer/'validation.log','validation',cwd=ROOT)
     if code: raise CodedError('VALIDATION_FAILED',f'Independent validation failed with exit {code}; see {outer/"validation.log"}')
     completed_run(outer/profile,digest,profile=profile)
-    if sha256(retained)!=digest: raise ValueError('Retained JAR changed during validation')
+    if sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed during validation')
     diagnostic = bool(status) or artifact.get('git_dirty') is not False or artifact.get('git_revision')!=revision or args.skip_build
     detail = f'VALIDATED: {total}/{total}; '
     if profile=='research':

@@ -386,7 +386,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
             if code: raise shared.child_failure(parent,code,block,name)
             run=completed_run(parent,digest,config,phase); record['run_directory']=str(run)
             if phase=='stress': metadata['run_directory']=str(run)
-            if shared.sha256(retained)!=digest: raise ValueError('Retained JAR changed after launch')
+            if shared.sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed after launch')
             record['output_bytes']=sum(path.stat().st_size for path in block.rglob('*') if path.is_file())
             record['gc_log_files']=[str(path) for path in block.glob('gc.log*')]
             record.update(gc_measurements(block))
@@ -396,7 +396,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
             code=control.run([sys.executable,'-B',str(ROOT/'scripts/stress_validator.py'),str(run)],block/'validation.log',name+'-validation',cwd=ROOT,timeout=None,deadline=deadline,progress_reader=reader)
             if code: raise CodedError('VALIDATION_FAILED',f'Independent {name} validation failed with exit {code}; see {block/"validation.log"}')
             control.check(deadline); completed_run(parent,digest,config,phase)
-            if shared.sha256(retained)!=digest: raise ValueError('Retained JAR changed during validation')
+            if shared.sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed during validation')
             record['validation']='PASS'; record['validation_wall_seconds']=control.last_measurement['wall_seconds']
             artifact=json.loads((run/'run.json').read_text())
             record.update(artifact_revision=artifact.get('git_revision'),artifact_dirty=artifact.get('git_dirty'),max_heap_bytes=artifact.get('max_heap_bytes'))

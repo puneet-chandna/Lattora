@@ -88,32 +88,33 @@ def digest(content):
 
 
 def look(path, files, follow):
-    """(`missing`, `ours` or `kept`, why it is kept). The last text of any place is ours, because links can join two places."""
+    """(`missing`, `ours` or `kept`, why it is kept). Ours is the last text written to this file, also by another path, because links can join two."""
     linked = link(path, follow)
     if linked:
         return 'kept', f'The skill file was not touched, because {linked} is a symbolic link: {path}' + (
             '' if link(path, follow=True) else '. To write it there, run: lattora agent install')
     if not path.exists():
         return 'missing', None
-    if path.is_file() and any(digest(path.read_bytes()) in known for known in files.values()):
+    if path.is_file() and digest(path.read_bytes()) in {known for name, texts in files.items() if Path(name).resolve() == path.resolve() for known in texts}:
         return 'ours', None
     return 'kept', f'This skill file was changed or is not from Lattora, so it was not touched: {path}'
 
 
-def write(ctx, found, path, content, follow):
-    """Write the skill, unless the file changed since the last look. Return why it was kept, or None.
+def write(ctx, found, path, content, follow, before):
+    """Write the skill, unless the file changed since the look that gave `before`. Return (kept | deleted, why) then, else None.
 
     The new hash is recorded before the file: a stopped command never leaves a file that nobody knows.
     """
-    folder, old, why = path.parent, found['files'].get(str(path), []), []
+    folder, old, late = path.parent, found['files'].get(str(path), []), []
     new = not folder.exists()
 
     def check():
         found['files'][str(path)] = [*old, digest(content)]
         save(ctx, found)
-        now, reason = look(path, found['files'], follow)
-        why.append(reason)
-        return now != 'kept'
+        now, why = look(path, found['files'], follow)
+        if now not in ('ours', before):
+            late.append(('deleted' if now == 'missing' else now, why))
+        return not late
     folder.mkdir(parents=True, exist_ok=True)
     try:
         replace(path, content, check)
@@ -121,9 +122,11 @@ def write(ctx, found, path, content, follow):
         if new:
             folder.rmdir()
         raise
-    found['files'][str(path)] = old if why[0] else [digest(content)]
+    found['files'][str(path)] = [digest(content)] if not late else old if late[0][0] == 'kept' else []
     save(ctx, found)
-    return why[0]
+    if late and not any(folder.iterdir()):
+        folder.rmdir()
+    return late[0] if late else None
 
 
 def install(ctx, *, asked, active=lambda: True):
@@ -148,19 +151,19 @@ def install(ctx, *, asked, active=lambda: True):
             now, why = look(path, found['files'], follow)
             if asked and now != 'kept' and link(path) and name not in found['linked']:
                 found['linked'].append(name)
-            if now == 'missing':
-                now = 'deleted' if not asked and name in found['files'] else 'added'
-            elif now == 'ours':
-                now = 'current' if path.read_bytes() == content else 'updated'
-            if now in ('added', 'updated'):
-                try:
-                    why = write(ctx, found, path, content, follow)
-                    now = 'kept' if why else now
-                except OSError as error:        # The other agent can still get its file.
-                    linked = link(path)
-                    now, why = 'failed', f'The skill file could not be written: {path}: ' + (
-                        f'{linked} is a link to a folder that does not exist.' if linked and not linked.exists() else f'{error.strerror}.')
-            elif now == 'current' and (asked or found['files'].get(name) != [digest(content)]):
+            before = now
+            try:
+                if now == 'missing':
+                    now = 'deleted' if not asked and name in found['files'] else 'added'
+                elif now == 'ours':
+                    now = 'current' if path.read_bytes() == content else 'updated'
+                if now in ('added', 'updated'):
+                    now, why = write(ctx, found, path, content, follow, before) or (now, None)
+            except OSError as error:        # The other agent can still get its file.
+                linked = link(path)
+                now, why = 'failed', f'The skill file could not be written: {path}: ' + (
+                    f'{linked} is a link to a folder that does not exist.' if linked and not linked.exists() else f'{error.strerror}.')
+            if now == 'current' and (asked or found['files'].get(name) != [digest(content)]):
                 found['files'][name] = [digest(content)]
                 save(ctx, found)
             done.append((agent, path, now, why))
@@ -177,15 +180,21 @@ def remove(ctx, *, remember):
         found = found or EMPTY
         # All looks come first, because links can join two places.
         looks = [(path, *look(path, found['files'], follow=True)) for path in map(Path, found['files'])]
+        removed, deleted = set(), {}
         for path, now, why in looks:
-            if now == 'ours' and look(path, found['files'], follow=True)[0] == 'ours':
-                path.unlink()
-                if not any(path.parent.iterdir()):
-                    path.parent.rmdir()
-                now = 'removed'
+            if now == 'ours' and path.resolve() not in removed:
+                now, why = look(path, found['files'], follow=True)
+                if now == 'ours':
+                    removed.add(path.resolve())
+                    path.unlink()
+                    if not any(path.parent.iterdir()):
+                        path.parent.rmdir()
+                    now = 'removed'
             if now in ('removed', 'kept'):
                 done.append((path, now, why))
-        save(ctx, {**EMPTY, 'enabled': found['enabled'] and not remember, 'files': {str(path): [] for path, now, _ in looks if now == 'missing'},
+            elif now == 'missing':
+                deleted[str(path)] = []
+        save(ctx, {**EMPTY, 'enabled': found['enabled'] and not remember, 'files': deleted,
                    'linked': [] if remember else found['linked']})
     return done
 

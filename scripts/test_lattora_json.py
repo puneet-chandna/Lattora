@@ -264,6 +264,10 @@ class RunTest(Call, test_lattora_runs.RunFolder):
                     with self.subTest(command=command, name=name):
                         self.refused('RUN_NOT_FOUND', *command, name)
             self.assertTrue(self.frame('status', self.folder.name)[1]['ok'])
+            shutil.copytree(self.folder, self.folder.name)
+            for place, expected in (([], Path.cwd()), (['--output-dir', self.output], self.output), (['--output-dir', self.output/'new'], Path.cwd())):
+                found = self.frame('status', self.folder.name, *place)[1]['data']['runs'][0]
+                self.assertEqual(str(expected/self.folder.name), found['directory'], 'the folder that was asked for comes first')
 
     def test_validate_report_and_compare(self):
         logs = ['--output-dir', self.output.parent/'logs']
@@ -340,6 +344,21 @@ class OneObjectTest(Call):
                  patch.object(commands, 'existing', return_value=Path('.')):
                 self.refused('CANCELLED', 'report', 'latest', exit=128 + number)
             self.assertEqual({signal.SIG_DFL}, {signal.getsignal(each) for each in lattora_json.SIGNALS})
+
+    def test_a_signal_while_an_error_is_described_gives_one_object(self):
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        describe = lattora_json.failure
+
+        def interrupted(error, arguments=()):
+            if not isinstance(error, KeyboardInterrupt):
+                signal.raise_signal(signal.SIGTERM)
+            return describe(error, arguments)
+        with patch.object(lattora_json, 'failure', side_effect=interrupted):
+            self.refused('CANCELLED', 'results', 'show', 'no-such-run', exit=143)
+
+    def test_help_after_two_dashes_is_a_name(self):
+        code, output, _ = self.call('status', '--json', '--', '--help')
+        self.assertEqual((2, 'RUN_NOT_FOUND'), (code, json.loads(output)['error']['code']))
 
     def test_a_signal_that_is_ignored_stays_ignored(self):
         self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))

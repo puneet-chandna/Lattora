@@ -103,6 +103,38 @@ class SkillTest(unittest.TestCase):
         self.assertEqual('a late change', self.claude.read_text())
         self.assertIn(str(self.claude), ' '.join(agent.refresh(self.ctx)))
 
+    def test_a_file_deleted_at_the_last_moment_stays_deleted(self):
+        def before(name):
+            step = getattr(agent, name)
+
+            def late(*given):
+                if self.claude.exists():
+                    shutil.rmtree(self.claude.parent)
+                return step(*given)
+            return patch.object(agent, name, side_effect=late)
+        for name in ('write', 'digest', 'save'):
+            with self.subTest(name=name):
+                agent.install(self.ctx, asked=True)
+                self.new_version(f'before {name}\n')
+                with before(name):
+                    agent.install(self.ctx, asked=False)
+                self.assertFalse(self.claude.parent.exists())
+                agent.refresh(self.ctx)
+                self.assertEqual((False, f'before {name}\n'), (self.claude.exists(), self.codex.read_text()))
+        agent.install(self.ctx, asked=True)
+        with before('digest'):
+            agent.remove(self.ctx, remember=False)
+        agent.refresh(self.ctx)
+        self.assertEqual((False, True), (self.claude.exists(), self.codex.exists()), 'also while a rollback takes the skill away')
+
+    def test_a_copy_that_the_user_made_is_not_ours(self):
+        self.claude.parent.mkdir(parents=True)
+        shutil.copy(agent.SKILL, self.claude)
+        for _ in range(2):
+            agent.refresh(self.ctx)
+        agent.remove(self.ctx, remember=True)
+        self.assertEqual((True, False), (self.claude.exists(), self.codex.exists()))
+
     def test_a_stop_between_the_state_and_the_file_does_no_harm(self):
         for last_step in (True, False):
             with self.subTest(replaced=last_step):

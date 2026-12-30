@@ -1,4 +1,5 @@
 """Fast runner contract checks; controlled children never execute the research matrix."""
+import errno
 import hashlib
 import importlib.util
 import io
@@ -233,6 +234,12 @@ class RunnerChecks(unittest.TestCase):
         def mutate(outcome): outcome['java_command'].clear()
         self.assertEqual(runner.finish(control,metadata,0,on_complete=mutate),0)
         self.assertEqual(metadata['java_command'],['java','-jar','app.jar'])
+
+    def test_a_failure_is_recorded_with_its_code(self):
+        for error, code in ((OSError(errno.ENOSPC,'No space left on device'),'DISK_LOW'), (runner.CodedError('ENGINE_FAILED','stop'),'ENGINE_FAILED'), (ValueError('stop'),None)):
+            metadata = {}
+            runner.failed(metadata,error)
+            self.assertEqual(('failed',code),(metadata['status'],metadata.get('error_code')))
 
     def test_close_failure_restores_handlers_and_marks_failure(self):
         class Broken(RecordingDashboard):

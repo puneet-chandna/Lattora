@@ -1279,7 +1279,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         record['run_directory'] = str(run)
         metadata['run_directory'] = str(run)
         if shared.sha256(retained) != digest:
-            raise ValueError('Retained JAR changed after launch')
+            raise CodedError('VALIDATION_FAILED', 'Retained JAR changed after launch')
         metadata['status'] = 'production-validation'
         shared.save_metadata(outer, metadata)
         shared.require_memory(512)
@@ -1292,7 +1292,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         control.check(deadline)
         completed_run(parent, digest, resolved)
         if shared.sha256(retained) != digest:
-            raise ValueError('Retained JAR changed during validation')
+            raise CodedError('VALIDATION_FAILED', 'Retained JAR changed during validation')
         record['validation'] = 'PASS'
         record['replay'] = replay_status(block/'validation.log')
         record['validation_wall_seconds'] = control.last_measurement['wall_seconds']

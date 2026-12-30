@@ -420,7 +420,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         run = completed_run(parent, digest, *recorded)
         record['run_directory'] = metadata['run_directory'] = str(run)
         if shared.sha256(retained) != digest:
-            raise ValueError('Retained JAR changed after launch')
+            raise CodedError('VALIDATION_FAILED', 'Retained JAR changed after launch')
         metadata['status'] = 'production-validation'
         shared.save_metadata(outer, metadata)
         shared.require_memory(512)
@@ -432,7 +432,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
             raise CodedError('VALIDATION_FAILED', f'Independent production validation failed with exit {code}; see {block/"validation.log"}')
         completed_run(parent, digest, *recorded)
         if shared.sha256(retained) != digest:
-            raise ValueError('Retained JAR changed during validation')
+            raise CodedError('VALIDATION_FAILED', 'Retained JAR changed during validation')
         record.update(validation='PASS', validation_wall_seconds=control.last_measurement['wall_seconds'],
                       replay=scenario.replay_status(block/'validation.log', validator.VALID_PREFIX))
         artifact = json.loads((run/'run.json').read_text())

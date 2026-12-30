@@ -70,6 +70,10 @@ def active(ctx):
     return ctx.bundled and (install.install_root()/'current').resolve() == ctx.root
 
 
+def asks_help(arguments):
+    return bool({'--help','-h'} & set(arguments[:arguments.index('--') if '--' in arguments else None]))
+
+
 def refresh_skill(ctx, arguments):
     """An older version installs an update without knowing about the skill, so the first command of the active version writes it."""
     own = arguments[:1] == ['agent'] and {'install','remove'} & set(arguments)
@@ -79,8 +83,8 @@ def refresh_skill(ctx, arguments):
 
 def _main(arguments, as_json):
     ctx = context.get_context()
-    asks_help = bool({'--help','-h'} & set(arguments))
-    if as_json and not asks_help:
+    wants_help = asks_help(arguments)
+    if as_json and not wants_help:
         if arguments[0].startswith('-'): arguments = ['run',*arguments]
         if arguments[0] not in commands.WITH_JSON:
             known = arguments[0] in COMMANDS.split()
@@ -135,14 +139,14 @@ def _main(arguments, as_json):
         for line in agent.after_install(ctx,lambda: active(ctx)) if ctx.bundled else (): print(line)
         return 0
     # Help reads nothing that an update could take away.
-    with install.session_lock(ctx.root) if ctx.bundled and not asks_help else nullcontext():
+    with install.session_lock(ctx.root) if ctx.bundled and not wants_help else nullcontext():
         if arguments and arguments[0] == 'doctor':
             with redirect_stdout(sys.stderr) if as_json else nullcontext():
                 ctx.verify()
                 print('Lattora '+ctx.version+' ('+('installed' if ctx.bundled else 'source')+')')
                 print('Application: '+str(ctx.root)+'\nSettings: '+str(ctx.config)+'\nResults: '+str(ctx.results)+'\nCache: '+str(ctx.cache))
                 if ctx.bundled: health(ctx)
-        if arguments and (arguments[0] in commands.READERS or as_json and not asks_help):
+        if arguments and (arguments[0] in commands.READERS or as_json and not wants_help):
             return commands.main(arguments[0],arguments[1:],as_json)
         if arguments and arguments[0] == 'doctor':
             return cloudsim.main(['--check','--plain',*arguments[1:]])
@@ -163,7 +167,10 @@ def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
     options = arguments[:arguments.index('--') if '--' in arguments else None]
     as_json = any(argument.split('=')[0] == '--json' for argument in options)
-    with lattora_json.one_answer() if as_json else nullcontext(): return answer(arguments,options,as_json)
+    if not as_json: return answer(arguments,options,False)
+    with lattora_json.one_answer():
+        try: return answer(arguments,options,True)
+        except KeyboardInterrupt as error: return lattora_json.show_failure(error,arguments,True)  # Also while an error is described.
 
 
 def json_help(arguments):
@@ -178,7 +185,7 @@ def answer(arguments, options, as_json):
     try:
         if as_json and '--json' not in options: raise lattora_json.Failure('USAGE','--json has no value.',fix='Write only --json.')
         refresh_skill(context.get_context(),arguments)
-        return json_help(arguments) if as_json and {'--help','-h'} & set(arguments) else _main(arguments,as_json)
+        return json_help(arguments) if as_json and asks_help(arguments) else _main(arguments,as_json)
     except Exception as error:
         if as_json or isinstance(error,lattora_json.Failure):
             return lattora_json.show_failure(error,arguments,as_json)
@@ -188,8 +195,8 @@ def answer(arguments, options, as_json):
             better = error.command(arguments)
             print('Use: '+better if better else error.advice(),file=sys.stderr)
         return 1
-    except KeyboardInterrupt as error:
-        if as_json: return lattora_json.show_failure(error,arguments,True)
+    except KeyboardInterrupt:
+        if as_json: raise
         print('Lattora: interrupted; the active installation and retained results are preserved.',file=sys.stderr); return 130
 
 

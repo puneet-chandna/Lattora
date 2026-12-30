@@ -260,6 +260,12 @@ class ResultTest(RunFolder):
             changed.write_bytes(text)
         self.assertIsNone(runs.repeat(self.read())[1])
 
+    def test_an_input_that_cannot_be_read_does_not_hide_the_result(self):
+        with patch.object(runs.shared, 'sha256', side_effect=PermissionError):
+            again, why = runs.repeat(self.read())
+        self.assertIsNone(again)
+        self.assertIn('gone or has changed', why)
+
     def test_a_preset_of_another_version_is_not_the_same_experiment(self):
         name, document = 'day-hosts-off', dynamic.preset_config('day-hosts-off')
         copy = Path(self.read()['run_directory'])/'config/requested.json'

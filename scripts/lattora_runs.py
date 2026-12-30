@@ -107,11 +107,11 @@ def around(path):
 
 
 def find(name, output_dir=None):
-    """One run by its folder name, the last part of that name, `latest` or a path."""
+    """One run by its folder name, the last part of that name, `latest` or a path. A name is searched in `output_dir` first, if it is given."""
     path = Path(name)
-    data = around(path) if path.is_dir() else None
-    if data:
-        return data
+    given = around(path) if path.is_dir() else None
+    if given and (output_dir is None or '/' in name):
+        return given
     searched = folders(output_dir)
     if name == 'latest':
         found = every(output_dir)[:1]
@@ -120,6 +120,8 @@ def find(name, output_dir=None):
                  if name in (path.name, path.name.rpartition('-')[2]) and (data := read(path))]
     if len(found) == 1:
         return found[0]
+    if given:
+        return given
     if found:
         raise Failure('RUN_AMBIGUOUS', 'These runs have this name: ' + ', '.join(data['output_directory'] for data in found))
     raise Failure('RUN_NOT_FOUND', f'There is no run at {name}.' if '/' in name else f'No run "{name}" in ' + ' or '.join(map(str, searched)) + '.', value=name)
@@ -222,7 +224,12 @@ def same_input(data, option, value):
         if found and all(recorded.get(key) == found[key] for key in found):
             return [option, value], None
         return None, f'{value} is gone or has changed. The run used ' + ' and '.join(f'{key}={recorded.get(key)}' for key in ('master.seed', 'log.level')) + '.'
-    same = lambda path, digest: path.is_file() and shared.sha256(path) == digest
+
+    def same(path, digest):
+        try:
+            return path.is_file() and shared.sha256(path) == digest
+        except OSError:
+            return False
     presets = cloudsim.CONFIGURED[data['profile']]
     if option == '--preset' and value in presets.PRESETS and scenario.request_digest(presets.preset_config(value)) == data.get('config_sha256'):
         return [option, value], None

@@ -448,14 +448,14 @@ def agent(arguments, parse):
 
 def existing(path, output_dir=None):
     """The given folder, or the run with this name: first in the --output-dir of the command, which can also be a new place for its files."""
-    if path.is_dir():
+    if path.is_dir() and (output_dir is None or path.is_absolute()):
         return path.resolve()
     try:
         return Path(runs.find(str(path), output_dir)['output_directory'])
     except Failure as error:
         if output_dir is None or error.code != 'RUN_NOT_FOUND':
             raise
-        return Path(runs.find(str(path))['output_directory'])
+        return path.resolve() if path.is_dir() else Path(runs.find(str(path))['output_directory'])
 
 
 def main(name, arguments, as_json):
