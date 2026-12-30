@@ -28,7 +28,7 @@ for phones, such as `gaps-narrow-dark.svg`. All runs are from 2.9.0 on 30 Decemb
 ## Installation
 
 `install-dark.gif` and `install-light.gif` show the installer of 2.10.0 with a real package on Linux x86-64, recorded on 30 December 2026 in a
-terminal of 80 by 24 cells and an empty home folder. The package came from a server on the same computer at about 30 MB/s, so a normal connection needs
+terminal of 80 by 24 cells and an empty home folder. The package came from a server on the same computer at about 40 MB/s, so a normal connection needs
 longer. Some seconds of waiting are cut out, but the time at the end is the measured one. `install-still-*.png` are the last pictures, for readers whose
 system asks for less motion.
 
@@ -70,7 +70,7 @@ it does not prevent browsing complete retained evidence.
 SVG exports were rendered with the installed ffmpeg/librsvg decoder at
 1482 × 880. PNGs retain that resolution. Pillow resized the GIF frames to
 1200 × 713 and quantized them to 256 colors; no UI content was composited,
-repainted or replaced. The README links each image to its full-size file.
+repainted or replaced.
 
 ### Scientific evidence
 

@@ -122,7 +122,8 @@ native free/reclaimable page evidence with the same heap headroom. Mac RSS is
 a sampled maximum, not a kernel high-water mark. Intel Macs are outside scope.
 Native macOS CI must pass before treating macOS execution as verified.
 Stable release requires 450 complete cases, independent output/analysis checks,
-artifact/environment provenance and two independent reviewer approvals.
+artifact/environment provenance and two independent reviews. The maintainer arranges
+the reviews, so you do not need to look for reviewers.
 Smoke/explore are beta validation, not full research acceptance. Publication
 and bundled-dependency licensing remain separate decisions.
 

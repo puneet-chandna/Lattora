@@ -36,7 +36,8 @@ should these eight VMs go? Save this as `scenario.json`:
 
 - `pes` are cores, and `mips_per_pe` is the speed of one core. If you do not know it and your cores are similar, write the
   same number everywhere, such as 1000.
-- `idle_w` and `max_w` are the power of a server without work and at full load.
+- `idle_w` and `max_w` are the power of a server without work and at full load. Read them from the management page of the
+  server or a power meter, or use its data sheet. The result is only as good as these two numbers.
 - `length_seconds` says how long a VM works, from 1 to 1440. It does not change the predicted power.
 
 The program calls a server a *host*. Now run it and look at the best placement:
@@ -61,7 +62,7 @@ HOST  KIND     CORES  MEMORY       NETWORK     DISK            POWER W
 The best placement of this run uses two of the newer servers and leaves the other four off. `FirstFit` uses the two old
 servers, because they come first in the list, and needs 696.2 W (`lattora placement latest --algorithm FirstFit`).
 
-Several placements can need the same power. So the [first page](README.md#a-real-question-old-servers-and-new-ones) shows
+Several placements can need the same power. So the [first page](README.md#an-example-old-servers-and-new-ones) shows
 another one for these VMs, also with 338.8 W: its run has another name, and the name changes the random numbers.
 
 You do not have to write the file by hand. [`lattora config new`](EXPERIMENTS.md#experiments-without-a-json-file) makes it from

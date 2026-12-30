@@ -45,6 +45,8 @@ This works on Linux (x86-64 and ARM64, but not Alpine) and on Macs with Apple Si
 [requirements](DISTRIBUTION.md#requirements). You need no Python, Java or Git. The download is 100 to 134 MB. The installer
 checks it and puts the app in your home folder.
 
+You can [read the script](https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh) first.
+
 Then open a new terminal. If it does not find `lattora`, run this first:
 
 ```sh
@@ -73,7 +75,8 @@ lattora compare latest
 ```
 
 This compares nine methods on ten small workloads. A workload is a set of VMs, here 8 VMs for 4 servers. That is small
-enough to prove the best possible answer. The column `Mean gap` in the terminal says how far each method is away from it.
+enough to prove the best possible answer. The column `Mean gap` in
+the table *Algorithms* (scroll up a little) says how far each method is away from it.
 Here it is as a chart:
 
 <p align="center">
@@ -89,10 +92,11 @@ Here it is as a chart:
 A simple rule places each VM once. A search tries many placements and keeps the best one: `HO` stands for Hippopotamus
 Optimization, `GA` for genetic algorithm. Here the searches came much closer. On other workloads a simple rule can be just as good, as it was in the banner.
 
-`lattora report latest` turns the run into a page with charts for your browser. All nine methods are built in. To test
-one of your own, you have to change the source code.
+`lattora report latest` turns the run into a page with charts for your browser. All nine methods are built in. You can
+also give Lattora [a placement that you made yourself](SCENARIOS.md#compare-where-your-vms-run-now). To add a rule of your own, you have to
+change the source code: [Contributing](CONTRIBUTING.md#how-the-project-is-built-and-released) says where.
 
-## A real question: old servers and new ones
+## An example: old servers and new ones
 
 Say you have two old servers, four newer ones that need less power, and eight VMs. `FirstFit` takes the first server that has room, and in
 this list the old ones come first:
@@ -133,13 +137,15 @@ HOST  KIND     CORES  MEMORY       NETWORK     DISK            POWER W
 a *host*.
 
 For your own servers, give their sizes to [`lattora config new`](EXPERIMENTS.md#experiments-without-a-json-file), or turn two CSV
-lists into an experiment with [`lattora inventory`](SCENARIOS.md#your-own-vms-and-hosts).
+lists into an experiment with [`lattora inventory`](SCENARIOS.md#your-own-vms-and-hosts). You also need the power of each server without
+work and at full load: the result is only as good as these two numbers.
 
 ## What you can do
 
 | You want to | Start with |
 | --- | --- |
 | [Compare rules on a fixed set of VMs](SCENARIOS.md) | `lattora run --profile scenario --preset provable-optimum` |
+| [See if your placement of today is a good one](SCENARIOS.md#compare-where-your-vms-run-now) | `lattora inventory --vms vms.csv --hosts hosts.csv --placement now.csv --output mine.json` |
 | [See which VM goes on which server](SCENARIOS.md#which-vm-goes-on-which-host) | `lattora placement latest` |
 | [Let VMs come, go and move during a day](EXPERIMENTS.md#dynamic-workloads) | `lattora run --profile dynamic --preset day-hosts-off` |
 | [Get a report with charts, tables and data](EXPERIMENTS.md#turn-a-run-into-a-report) | `lattora report latest` |
@@ -148,17 +154,7 @@ lists into an experiment with [`lattora inventory`](SCENARIOS.md#your-own-vms-an
 
 Experiments and reports work offline. Only the installation, updates and the download of the example above need the internet.
 
-`lattora` alone opens the terminal app, where you can plan a run, watch it and
-look at its results:
-
-<!-- SLOT app: 900 px wide, dark and light, at most 20 s. The redesigned terminal app: start a run, watch the servers fill, open the result.
-     Files: media/app-dark.gif and media/app-light.gif. They replace workbench.gif, which shows version 2.1.0. -->
-<p align="center">
-  <a href="media/workbench.gif"><img src="media/workbench.gif" alt="The terminal app of version 2.1.0: results of a run, its evidence, the settings of a stress run and three colour themes" width="100%"></a>
-</p>
-<p align="center">
-  <sub>The app of version 2.1.0. The stress screens show settings only, nothing was run there. <a href="media/README.md">How this was recorded</a>.</sub>
-</p>
+`lattora` alone opens the terminal app, where you can plan a run, watch it and look at its results.
 
 ## Why you can check every number
 
@@ -177,13 +173,14 @@ look at its results:
 
 **What it cannot tell you.** These are simulations with generated or listed VMs, not measurements in a datacenter. Lattora
 does not say how much you would really save, and it names no best method in general. Packing saves power only if you
-really switch empty servers off, and static runs do not count the time or energy to start them again. The [experiment guide](EXPERIMENTS.md) and [the dynamic
-model](docs/dynamic-model.md) list all assumptions.
+really switch empty servers off, and static runs do not count the time or energy to start them again. Static runs give
+every VM all its cores all the time, and keep no room free for a server that fails. The assumptions are in
+[Scenarios](SCENARIOS.md#objectives-and-normalization) and [the dynamic model](docs/dynamic-model.md).
 
 ## What we measured
 
 **Power.** Ten generated workloads with 10,000 VMs and 2,000 servers each. The search `HO` predicted 15.6 to 15.8 % less power than `FirstFit`
-in every one. `GA` predicted 74 to 75 % more, and `BestFit` the same. The searches were short, with 930 tries each. All ten are the same kind of workload, so this shows nothing about others.
+in every one. `GA` predicted 74 to 75 % more, and `BestFit` the same. [The command](docs/measured-limits.md#ten-workloads-with-10000-vms) repeats it. The searches were short, with 930 tries each. All ten are the same kind of workload, so this shows nothing about others.
 
 **Moving VMs.** In the example day with 12 servers, moving VMs with the rule `Drain` used 1.9 to 3.9 % less energy. With short VMs and a slow network it
 used 3.2 to 6.1 % *more*. These are three generated days each, too few for a general claim.
@@ -196,7 +193,8 @@ used 3.2 to 6.1 % *more*. These are three generated days each, too few for a gen
 | Static, ten workloads | 10,000 / 2,000 | 36 min | 4,071 MiB |
 | Dynamic, one day | 100,000 / 1,000 | 5 s | 289 MiB |
 
-These are times of the simulation on one computer that was also in use, so they are rough. [All measurements and their limits](docs/measured-limits.md) ·
+These are times of the simulation alone, without the check, with versions 2.2.0 and 2.5.1. They come from a Windows laptop that was also in use,
+so they are rough. Lattora itself does not support Windows. [All measurements and their limits](docs/measured-limits.md) ·
 [Study of the search methods](docs/ho-improvement.md) · [Study of the rules that move VMs](docs/dynamic-planners.md)
 
 <a name="results-and-interpretation"></a>
@@ -225,7 +223,7 @@ These are times of the simulation on one computer that was also in use, so they 
 
 | Command | What it does |
 | --- | --- |
-| `lattora` | Open the terminal workbench |
+| `lattora` | Open the terminal app |
 | `lattora run --profile PROFILE` | Run Smoke, Explore, Research, Stress, Scenario or Dynamic |
 | `lattora run --profile scenario --config FILE` | Run a configured static scenario from a versioned document |
 | `lattora run --profile dynamic --preset day-hosts-off` | Run a ready example with arriving and moving VMs |
@@ -233,7 +231,8 @@ These are times of the simulation on one computer that was also in use, so they 
 | `lattora inventory --vms CSV --hosts CSV --output FILE` | Turn your own VM and host lists into a scenario document. `--placement CSV` adds where your VMs run now, to see if a better placement exists ([guide](SCENARIOS.md#compare-where-your-vms-run-now)) |
 | `lattora validate RUN` | Check saved results again with the separate program; it repeats searches up to a limit, and `--replay` removes the limit |
 | `lattora placement RUN` | Show which VM goes on which host in a finished scenario run ([guide](SCENARIOS.md#which-vm-goes-on-which-host)) |
-| `lattora compare RUN` | Compare a scenario run's algorithms with simple rules, random search and proven optimums |
+| `lattora config new` | Make a configuration from options; `lattora config schema` lists every key |
+| `lattora compare RUN` | Compare a scenario run with simple rules and proven optimums, or a dynamic run with one that moves nothing |
 | `lattora report RUN` | Turn a finished scenario or dynamic run into tables, charts and a readable report ([guide](EXPERIMENTS.md#turn-a-run-into-a-report)) |
 | `lattora start --profile PROFILE` | Run in the background, also after the terminal has closed ([guide](EXPERIMENTS.md#long-runs-in-the-background)) |
 | `lattora wait RUN` | Wait for the result of a run |
