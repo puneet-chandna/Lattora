@@ -72,7 +72,7 @@ def _scenario_keys():
         Key('algorithms', 'list', values=scenario.ALGORITHMS, required='no', default=scenario.DEFAULT_ALGORITHMS, meaning='what is compared, each at most once'),
         Key('placement', 'object', required='if algorithms has Given, else an error', meaning='where your VMs run now, or any other placement that you made'),
         Key('placement.file', TEXT, required='if there is a placement',
-            meaning='CSV file with the columns host_id and vm_id or vm (the name of the VM), relative to the folder of the configuration'),
+            meaning='CSV file with the columns vm (the name of the VM) or vm_id, and host (the name of the host) or host_id, relative to the folder of the configuration'),
         Key('objective', 'object', required='no', default={'kind': 'power'}, meaning='what the search makes small'),
         Key('objective.kind', TEXT, values=('power', 'utilization', 'weighted'), required='if there is an objective', meaning='power, highest CPU use of a host, or both'),
         Key('objective.weights', 'object', required=weighted, meaning='share of each in the score'),
@@ -81,6 +81,7 @@ def _scenario_keys():
         *_optimizer('if algorithms has ' + ', '.join(scenario.SEARCH_ALGORITHMS)),
         Key('hosts', 'list of objects', required='yes', meaning=f'1 to {limits["MAX_HOST_CLASSES"]} kinds of hosts'),
         *(_whole('hosts[].' + key, *host[key], HOST[key]) for key in scenario.HOST_KEYS),
+        Key('hosts[].names', 'list of texts', required='no', meaning='your own name for each of these hosts, if all hosts have one'),
         Key('vms', 'object or list of objects', required='yes', meaning='an object draws VMs at random; a list has your own VMs'),
         _whole('vms.count', 1, limits['MAX_VMS'], 'number of drawn VMs', 'if vms is an object'),
         *(_whole('vms.' + key, low, high, VM[key], 'if vms is an object', step, LISTED if step else DRAWN) for key, low, high, step in sizes),
@@ -278,7 +279,7 @@ def add_document_options(parser):
 
 def add_placement(parser, profile=''):
     parser.add_argument('--placement', type=Path, metavar='FILE.csv',
-                        help=profile + 'where your VMs run now: a row for every VM with host_id and vm_id or vm. The run compares it as the algorithm Given')
+                        help=profile + 'where your VMs run now: a row for every VM with vm (its name) or vm_id, and host (its name) or host_id. The run compares it as the algorithm Given')
 
 
 def use_placement(document, options, chosen):

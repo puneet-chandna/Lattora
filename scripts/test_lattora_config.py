@@ -104,7 +104,7 @@ class SchemaTest(test_lattora_json.Call):
         return accepts(profile, document, key.path != 'generate.gap_ms')
 
     def test_every_key_of_the_readers_is_listed(self):
-        for profile, places in (('scenario', {'': scenario.TOP_KEYS, 'placement': ('file',), 'hosts[]': scenario.HOST_KEYS, 'objective': scenario.OBJECTIVE_KEYS, 'objective.weights': scenario.WEIGHT_KEYS,
+        for profile, places in (('scenario', {'': scenario.TOP_KEYS, 'placement': ('file',), 'hosts[]': (*scenario.HOST_KEYS, 'names'), 'objective': scenario.OBJECTIVE_KEYS, 'objective.weights': scenario.WEIGHT_KEYS,
                                               'optimizer': scenario.OPTIMIZER_KEYS, 'vms': ('count', *scenario.DEMANDS), 'vms[]': scenario.LISTED_KEYS, 'workload': scenario.WORKLOAD_KEYS}),
                                 ('dynamic', {'': model.TOP_KEYS, 'hosts[]': (*model.HOST_BOUNDS, *model.BOOT_BOUNDS), 'optimizer': scenario.OPTIMIZER_KEYS, 'trace': ('file',),
                                              'generate': ('vms', *model.DRAWS)})):
@@ -230,7 +230,7 @@ class InputTest(test_lattora_json.Call):
         found = self.refused('CONFIG_INVALID', 'run', *example, 'hosts.0.count=0')
         self.assertEqual('hosts[0].count', found['error']['field'])
         found = self.refused('CONFIG_INVALID', 'run', *example, 'hosts.0.cuont=1')
-        self.assertEqual(('hosts[0]', ', '.join(scenario.HOST_KEYS)), (found['error']['field'], found['error']['allowed']))
+        self.assertEqual(('hosts[0]', ', '.join((*scenario.HOST_KEYS, 'names'))), (found['error']['field'], found['error']['allowed']))
         self.refused('INFEASIBLE', 'run', *example, 'hosts.0.count=1')
         code, output, errors = self.call('run', *example, 'hosts.0.cuont=1')
         self.assertEqual((2, ''), (code, output))
@@ -570,6 +570,18 @@ class InventoryTest(NewTest):
         self.refused('USAGE', *self.lists, 'now.csv', '--replace', '--placement', 'now.csv')
         (self.folder/'now.csv').write_text('vm_id,host_id\n0,0\n')
         self.assertIn('placement has no host for 2 VMs', self.refused('CONFIG_INVALID', *self.lists, 'a.json', '--replace', '--placement', 'now.csv')['error']['message'])
+
+    def test_the_placement_with_names_of_hosts(self):
+        lines = test_scenario_inventory.HOSTS.splitlines()
+        (self.folder/'hosts.csv').write_text('\n'.join(name + ',' + line for name, line in zip(('name', 'big', 'small'), lines)))
+        (self.folder/'now.csv').write_text('vm,host\nweb-1,big\nweb-2,big\ndb,small\n')
+        self.assertTrue(self.frame(*self.lists, 'a.json', '--placement', 'now.csv')[1]['ok'])
+        self.assertEqual([['big'], ['small']], [kind['names'] for kind in json.loads((self.folder/'a.json').read_text())['hosts']])
+        (self.folder/'now.csv').write_text('vm,host\nweb-1,Big\n')
+        self.assertIn('host Big is not in the list of hosts, but big is. Upper and lower case must be the same',
+                      self.refused('CONFIG_INVALID', *self.lists, 'a.json', '--replace', '--placement', 'now.csv')['error']['message'])
+        (self.folder/'hosts.csv').write_text('\n'.join(lines))
+        self.assertIn('Add the column name to hosts.csv, or use host_id', self.refused('CONFIG_INVALID', *self.lists, 'a.json', '--replace', '--placement', 'now.csv')['error']['message'])
 
     def test_a_wrong_cell_names_its_place(self):
         (self.folder/'vms.csv').write_text(test_scenario_inventory.VMS.replace(',3000,', ',2500,'))
