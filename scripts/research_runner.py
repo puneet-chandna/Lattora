@@ -302,7 +302,8 @@ class ProcessControl:
         return self.present('render',stage,progress,pid,force=force)
 
     def install(self):
-        for number in (signal.SIGINT,signal.SIGTERM):
+        # With nohup a closed terminal must not stop the run.
+        for number in (signal.SIGINT,signal.SIGTERM,*([signal.SIGHUP] if signal.getsignal(signal.SIGHUP)!=signal.SIG_IGN else [])):
             self.handlers[number] = signal.signal(number,self.on_signal)
 
     def on_signal(self,number,frame): self.signum = number

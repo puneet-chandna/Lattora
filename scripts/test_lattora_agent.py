@@ -1,4 +1,5 @@
 """The guide and the skill file: what Lattora may write into the folders of an agent, and what it must leave alone."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -77,6 +78,50 @@ class SkillTest(unittest.TestCase):
         self.assertEqual(('a newer skill\n', 'my own rules'), (self.claude.read_text(), self.codex.read_text()))
         self.assertEqual([], agent.refresh(self.ctx), 'it is said only once')
 
+    def test_only_the_last_text_is_ours(self):
+        agent.refresh(self.ctx)
+        first = self.claude.read_bytes()
+        self.new_version()
+        agent.refresh(self.ctx)
+        self.claude.write_bytes(first)
+        self.new_version('the newest skill\n')
+        agent.refresh(self.ctx)
+        self.assertEqual((first, b'the newest skill\n'), (self.claude.read_bytes(), self.codex.read_bytes()), 'the user put the first text back')
+        agent.remove(self.ctx, remember=True)
+        self.assertEqual((True, False), (self.claude.exists(), self.codex.exists()))
+
+    def test_a_change_at_the_last_moment_is_kept(self):
+        agent.refresh(self.ctx)
+        self.new_version()
+        save = agent.save
+
+        def late(ctx, found):
+            save(ctx, found)
+            self.claude.write_text('a late change')
+        with patch.object(agent, 'save', side_effect=late):
+            agent.install(self.ctx, asked=False)
+        self.assertEqual('a late change', self.claude.read_text())
+        self.assertIn(str(self.claude), ' '.join(agent.refresh(self.ctx)))
+
+    def test_a_stop_between_the_state_and_the_file_does_no_harm(self):
+        for last_step in (True, False):
+            with self.subTest(replaced=last_step):
+                agent.install(self.ctx, asked=True)
+                self.new_version(f'second {last_step}\n')
+                move = os.replace
+
+                def stopped(source, target):
+                    if target != self.claude:
+                        return move(source, target)
+                    if last_step:
+                        move(source, target)
+                    raise KeyboardInterrupt
+                with patch.object(agent.os, 'replace', side_effect=stopped), self.assertRaises(KeyboardInterrupt):
+                    agent.refresh(self.ctx)
+                self.new_version(f'third {last_step}\n')
+                agent.refresh(self.ctx)
+                self.assertEqual(f'third {last_step}\n', self.claude.read_text())
+
     def test_a_file_of_the_user_is_never_touched(self):
         self.claude.parent.mkdir(parents=True)
         self.claude.write_text('not from Lattora')
@@ -94,6 +139,24 @@ class SkillTest(unittest.TestCase):
         self.assertFalse(self.claude.exists())
         agent.install(self.ctx, asked=True)
         self.assertTrue(self.claude.exists())
+
+    def test_a_deleted_file_stays_deleted_after_a_version_without_the_skill(self):
+        agent.refresh(self.ctx)
+        self.claude.unlink()
+        agent.withdraw(self.ctx)
+        self.assertFalse(self.codex.exists())
+        agent.refresh(self.ctx)
+        self.assertEqual((False, True), (self.claude.exists(), self.codex.exists()))
+
+    def test_a_version_that_is_no_longer_active_writes_nothing(self):
+        def active():
+            with self.assertRaises(BlockingIOError):    # Whoever changes the skill after the active version has to wait for this look.
+                folder = os.open(self.ctx.config.parent, os.O_RDONLY)
+                self.addCleanup(os.close, folder)
+                fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return False
+        self.assertEqual([], agent.refresh(self.ctx, active))
+        self.assertFalse(self.claude.exists())
 
     def test_removal_is_remembered_until_install(self):
         agent.refresh(self.ctx)
@@ -145,7 +208,10 @@ class SkillTest(unittest.TestCase):
                 self.assertEqual(['removed'], [now for _, now, _ in agent.remove(self.ctx, remember=False)])
                 self.assertFalse(self.claude.parent.exists())
                 agent.refresh(self.ctx)
-                self.assertFalse(self.claude.exists(), 'after the removal it needs a new request')
+                self.assertTrue(self.claude.exists(), 'Lattora took it away itself, so the request still counts')
+                agent.remove(self.ctx, remember=True)
+                agent.refresh(self.ctx)
+                self.assertFalse(self.claude.exists())
         for link in (self.claude.parent, self.claude):
             with self.subTest(link=link.name):
                 outside = self.linked(link)
@@ -309,10 +375,26 @@ class InstalledSkillTest(unittest.TestCase):
         self.assertIn('Removed: ' + str(self.skill), [call.args[0] for call in said.call_args_list])
         self.assertFalse(self.skill.exists())
 
+    def test_the_first_command_after_an_old_updater_brings_the_skill(self):
+        self.activate('3.0.0')
+        for arguments in (['--version'], ['completion', 'bash'], ['uninstall', '--help']):
+            self.call(*arguments)
+            self.assertFalse(self.skill.exists(), arguments)
+        for arguments in (['agent'], ['--help'], ['run', '--help'], ['agent', '--json'], ['--help', '--json']):
+            with self.subTest(arguments=arguments):
+                found = self.call(*arguments)
+                self.assertTrue(self.skill.exists())
+                self.assertIn('Added the skill', found.stderr)
+                self.assertNotIn('Added the skill', found.stdout)
+                if '--json' in arguments:
+                    self.assertTrue(json.loads(found.stdout)['ok'])
+                self.assertEqual('', self.call(*arguments).stderr)
+                shutil.rmtree(self.skill.parent)
+                agent.state_file(lattora_context.ExecutionContext(self.home, True, self.env)).unlink()
+        self.assertEqual(agent.GUIDE.read_text(), self.call('agent').stdout)
+
     def test_the_agent_command(self):
         self.activate('3.0.0')
-        self.assertEqual(agent.GUIDE.read_text(), self.call('agent').stdout)
-        self.assertFalse(self.skill.exists(), 'reading the guide writes nothing')
         added = json.loads(self.call('agent', 'install', '--json').stdout)
         self.assertEqual([{'agent': 'Claude Code', 'path': str(self.skill), 'result': 'added', 'reason': None}], added['data']['files'])
         self.assertIn(str(self.skill), self.call('agent', 'remove').stdout)

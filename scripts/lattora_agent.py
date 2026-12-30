@@ -17,7 +17,8 @@ GUIDE = Path(__file__).with_name('agent_guide.md')
 SKILL = Path(__file__).with_name('agent_skill.md')
 NAME = 'lattora-vm-placement'
 OPT_OUT = 'LATTORA_NO_AGENT_SKILL'
-# `files`: the hashes of every text that was written to a path. `linked`: the paths behind a link that the user asked for.
+# `files`: the hash of the text that was written last to a path, and none if the user deleted the file. While a file is replaced,
+# it has the old and the new one. `linked`: the paths behind a link that the user asked for.
 EMPTY = {'schema': 1, 'enabled': True, 'files': {}, 'linked': [], 'told': {}}
 
 
@@ -66,14 +67,13 @@ def save(ctx, found):
     replace(state_file(ctx), json.dumps(found, indent=2).encode() + b'\n')
 
 
-def replace(path, content, before=None):
-    """Write a whole file at once. `before` runs when only the last step is left."""
+def replace(path, content, check=lambda: True):
+    """Write a whole file at once, if `check` still allows it when only the last step is left."""
     temporary = path.with_name('.' + path.name + '.' + uuid.uuid4().hex)
     try:
         temporary.write_bytes(content)
-        if before:
-            before()
-        os.replace(temporary, path)
+        if check():
+            os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -88,7 +88,7 @@ def digest(content):
 
 
 def look(path, files, follow):
-    """(`missing`, `ours` or `kept`, why it is kept). A text that Lattora wrote to any place is ours: links can join two places."""
+    """(`missing`, `ours` or `kept`, why it is kept). The last text of any place is ours, because links can join two places."""
     linked = link(path, follow)
     if linked:
         return 'kept', f'The skill file was not touched, because {linked} is a symbolic link: {path}' + (
@@ -100,74 +100,97 @@ def look(path, files, follow):
     return 'kept', f'This skill file was changed or is not from Lattora, so it was not touched: {path}'
 
 
-def write(ctx, found, path, content):
-    """Record the file first: a stopped command may forget to write it, but never leaves a file that nobody knows."""
-    folder = path.parent
+def write(ctx, found, path, content, follow):
+    """Write the skill, unless the file changed since the last look. Return why it was kept, or None.
+
+    The new hash is recorded before the file: a stopped command never leaves a file that nobody knows.
+    """
+    folder, old, why = path.parent, found['files'].get(str(path), []), []
     new = not folder.exists()
+
+    def check():
+        found['files'][str(path)] = [*old, digest(content)]
+        save(ctx, found)
+        now, reason = look(path, found['files'], follow)
+        why.append(reason)
+        return now != 'kept'
     folder.mkdir(parents=True, exist_ok=True)
-    known = found['files'].setdefault(str(path), [])
-    if digest(content) not in known:
-        known.append(digest(content))
     try:
-        replace(path, content, lambda: save(ctx, found))
+        replace(path, content, check)
     except OSError:
         if new:
             folder.rmdir()
         raise
+    found['files'][str(path)] = old if why[0] else [digest(content)]
+    save(ctx, found)
+    return why[0]
 
 
-def install(ctx, *, asked):
+def install(ctx, *, asked, active=lambda: True):
     """Write the skill of this version. Return [(agent, path, added | updated | current | kept | deleted, why it is kept)].
 
     Not `asked`: only if the user did not remove it, a file that the user deleted stays deleted, and links are not followed.
+    `active` says if this is still the active version. The answer counts until the state is free again: an installer changes
+    the active version first and the skill afterwards.
     """
     content, done = SKILL.read_bytes(), []
     with state(ctx) as found:
+        if not active():
+            return []
         if asked:
             found = {**(found or copy.deepcopy(EMPTY)), 'enabled': True, 'told': {}}
             save(ctx, found)
         elif not found or not found['enabled']:
             return []
         for agent, path in places(ctx.env).items():
-            now, why = look(path, found['files'], follow=asked or str(path) in found['linked'])
-            if asked and now != 'kept' and link(path) and str(path) not in found['linked']:
-                found['linked'].append(str(path))
-                found['files'].setdefault(str(path), [])
-                save(ctx, found)
+            name = str(path)
+            follow = asked or name in found['linked']
+            now, why = look(path, found['files'], follow)
+            if asked and now != 'kept' and link(path) and name not in found['linked']:
+                found['linked'].append(name)
             if now == 'missing':
-                now = 'deleted' if not asked and str(path) in found['files'] else 'added'
+                now = 'deleted' if not asked and name in found['files'] else 'added'
             elif now == 'ours':
                 now = 'current' if path.read_bytes() == content else 'updated'
             if now in ('added', 'updated'):
-                write(ctx, found, path, content)
+                why = write(ctx, found, path, content, follow)
+                now = 'kept' if why else now
+            elif now == 'current' and (asked or found['files'].get(name) != [digest(content)]):
+                found['files'][name] = [digest(content)]
+                save(ctx, found)
             done.append((agent, path, now, why))
     return done
 
 
 def remove(ctx, *, remember):
-    """Delete the unchanged files that Lattora wrote. Return [(path, removed | kept, why)]. `remember` that the user wants none."""
+    """Delete the unchanged files that Lattora wrote. Return [(path, removed | kept, why)]. `remember` that the user wants none.
+
+    A file that the user deleted is remembered either way, so it does not come back with a later version.
+    """
     done = []
     with state(ctx) as found:
         found = found or EMPTY
-        for path in map(Path, found['files']):
-            now, why = look(path, found['files'], follow=True)
-            if now == 'ours':
+        # All looks come first, because links can join two places.
+        looks = [(path, *look(path, found['files'], follow=True)) for path in map(Path, found['files'])]
+        for path, now, why in looks:
+            if now == 'ours' and look(path, found['files'], follow=True)[0] == 'ours':
                 path.unlink()
                 if not any(path.parent.iterdir()):
                     path.parent.rmdir()
                 now = 'removed'
-            if now != 'missing':
+            if now in ('removed', 'kept'):
                 done.append((path, now, why))
-        save(ctx, {**EMPTY, 'enabled': found['enabled'] and not remember})
+        save(ctx, {**EMPTY, 'enabled': found['enabled'] and not remember, 'files': {str(path): [] for path, now, _ in looks if now == 'missing'},
+                   'linked': [] if remember else found['linked']})
     return done
 
 
-def refresh(ctx):
+def refresh(ctx, active=lambda: True):
     """Keep the skill of the active version up to date. Return lines for the user, each said only once. Never an error."""
     try:
         if ctx.env.get(OPT_OUT) or not places(ctx.env):
             return []
-        done = install(ctx, asked=False)
+        done = install(ctx, asked=False, active=active)
         added = [agent for agent, _, now, _ in done if now == 'added']
         lines = [f'Added the skill "{NAME}" for ' + ' and '.join(added) + '. Remove it with: lattora agent remove'] if added else []
         news = {str(path): why for _, path, now, why in done if now == 'kept'}
@@ -176,18 +199,18 @@ def refresh(ctx):
                 lines += [line for path, line in news.items() if found['told'].get(path) != line]
                 save(ctx, {**found, 'told': news})
         return lines
-    except (OSError, ValueError, KeyError, TypeError):
+    except Exception:       # The command that the user asked for must work whatever is wrong here.
         return []
 
 
-def after_install(ctx):
+def after_install(ctx, active=lambda: True):
     """For an installer that starts the version it has just activated. The opt-out counts for all later commands too."""
     try:
         if ctx.env.get(OPT_OUT):
             remove(ctx, remember=True)
     except OSError:
         pass
-    return refresh(ctx)
+    return refresh(ctx, active)
 
 
 def withdraw(ctx):

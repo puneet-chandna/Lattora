@@ -100,7 +100,7 @@ def agent_session(command, env, cwd, logs):
     require(ask(command,['compare',directory,*place],env,cwd,logs)['data']['workloads']==1,'Wrong comparison')
     require(Path(ask(command,['report',directory],env,cwd,logs)['data']['files']['html']).is_file(),'No report')
     moved=ask(command,['run','--profile','dynamic','--preset','day-hosts-off',*place],env,cwd,logs)['data']['overall']
-    require(len(moved)==1 and moved[0]['saving_kj']>0 and moved[0]['caution'] is None,'Wrong saving')
+    require(len(moved)==1 and moved[0]['saving_kj']>0 and moved[0]['cautions']==[],'Wrong saving')
     ask(command,['run','--profile','scenario','--preset','known-answer-infeasible',*place],env,cwd,logs,error='INFEASIBLE')
     ask(command,['run','--profile','research'],env,cwd,logs,error='CONFIRMATION_NEEDED')
     ask(command,['results','show','no-such-run'],env,cwd,logs,error='RUN_NOT_FOUND')
@@ -316,7 +316,13 @@ def accept(archive, report):
             require(skills(home)[0].read_text()=='changed by the user' and not skills(home)[1].exists(),'Wrong removal of the skill')
             skills(home)[0].unlink(); run([command,'results'],env,cwd,logs/'results.log'); check_skills(home,None)
             run([command,'agent','install'],env,cwd,logs/'agent-install-again.log'); check_skills(home,root)
-            evidence['checks'].append('skill for AI agents: automatic, opt-out, install, remove and a changed file')
+            # A version before the skill activates this one and starts nothing afterwards.
+            for path in skills(home): shutil.rmtree(path.parent)
+            state,=home.rglob('agent-skills.json'); state.unlink()
+            run([python,'-B','-c','import sys; sys.path.insert(0,sys.argv[1]); import lattora_install; lattora_install.install_staged(sys.argv[2],modify_path=False)',
+                 root/'scripts',staged],env,cwd,logs/'old-updater.log')
+            check_skills(home,None); run([command,'agent'],env,cwd,logs/'agent-after-old-updater.log'); check_skills(home,root)
+            evidence['checks'].append('skill for AI agents: automatic, opt-out, install, remove, a changed file and an update by an older version')
             evidence['checks'].append('checksum bootstrap, fresh installation, spaced paths, PATH setup and rerun')
             for arguments in (['--version'],['doctor'],['run','--help'],['completion','bash'],['completion','zsh'],['completion','fish']):
                 run([command,*arguments],env,cwd,logs/(arguments[0].replace('-','')+'-'+arguments[-1]+'.log'))

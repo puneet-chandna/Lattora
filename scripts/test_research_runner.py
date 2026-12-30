@@ -244,6 +244,15 @@ class RunnerChecks(unittest.TestCase):
         self.assertEqual(metadata['status'],'failed')
         self.assertEqual({n:signal.getsignal(n) for n in previous},previous)
 
+    def test_a_closed_terminal_stops_a_run_but_not_with_nohup(self):
+        before=signal.getsignal(signal.SIGHUP); self.addCleanup(signal.signal,signal.SIGHUP,before)
+        for handler,stops in ((signal.SIG_DFL,True),(signal.SIG_IGN,False)):
+            signal.signal(signal.SIGHUP,handler)
+            control=runner.ProcessControl(RecordingDashboard(),self.base); control.install()
+            signal.raise_signal(signal.SIGHUP)
+            self.assertEqual(control.signum,signal.SIGHUP if stops else None)
+            control.restore(); self.assertEqual(signal.getsignal(signal.SIGHUP),handler)
+
     def test_embedded_dashboard_retains_console_events(self):
         root,env=self.fixture(); dashboard=RecordingDashboard()
         with patch.dict(os.environ,env,clear=True),patch.object(runner,'ROOT',root),patch.object(runner,'require_memory',return_value=4*1024**3):

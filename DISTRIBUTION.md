@@ -108,7 +108,9 @@ the computer: `~/.claude/skills/lattora-vm-placement/SKILL.md` for Claude Code
 for Codex. It says when to use Lattora and to run `lattora agent` first.
 
 - Updates and rollbacks keep the file equal to the active version. After an update
-  by a version before this feature, the first command of the new version writes it.
+  by a version before this feature (2.5.1 or older), the first command of the new
+  version writes it, also `lattora agent` or `lattora --help`. Only `--version`,
+  `completion`, `update`, `rollback` and `uninstall` do not.
 - A file that you changed or wrote yourself is never replaced or removed.
 - If `~/.claude`, `~/.agents` or their `skills` folder is a symbolic link, the file is
   not written by itself. Run `lattora agent install` once; then updates keep it too.

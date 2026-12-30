@@ -3,6 +3,7 @@
 import argparse
 from contextlib import nullcontext, redirect_stdout
 import importlib.metadata
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -20,6 +21,7 @@ import run_report
 import scenario_inventory
 
 COMMANDS = 'run results status explain presets validate compare report inventory agent doctor update rollback uninstall completion'
+WITHOUT_SKILL = ('--version','-v','version','completion','update','rollback','uninstall','_install','_health','_skill')
 PROFILES = 'smoke explore research stress scenario dynamic'
 
 
@@ -64,10 +66,15 @@ def show_help(command):
     parser.print_help()
 
 
-def refresh_skill(ctx):
+def active(ctx):
+    return ctx.bundled and (install.install_root()/'current').resolve() == ctx.root
+
+
+def refresh_skill(ctx, arguments):
     """An older version installs an update without knowing about the skill, so the first command of the active version writes it."""
-    if ctx.bundled and (install.install_root()/'current').resolve() == ctx.root:
-        for line in agent.refresh(ctx): print(line,file=sys.stderr)
+    own = arguments[:1] == ['agent'] and {'install','remove'} & set(arguments)
+    if active(ctx) and not own and not (arguments and arguments[0] in WITHOUT_SKILL):
+        for line in agent.refresh(ctx,lambda: active(ctx)): print(line,file=sys.stderr)
 
 
 def _main(arguments, as_json):
@@ -125,11 +132,10 @@ def _main(arguments, as_json):
         if len(arguments) != 1 or not ctx.bundled: raise ValueError('Internal health check requires a standalone bundle')
         health(ctx); return 0
     if arguments == ['_skill']:
-        for line in agent.after_install(ctx) if ctx.bundled else (): print(line)
+        for line in agent.after_install(ctx,lambda: active(ctx)) if ctx.bundled else (): print(line)
         return 0
     # Help reads nothing that an update could take away.
     with install.session_lock(ctx.root) if ctx.bundled and not asks_help else nullcontext():
-        if not asks_help and arguments[:1] != ['agent']: refresh_skill(ctx)
         if arguments and arguments[0] == 'doctor':
             with redirect_stdout(sys.stderr) if as_json else nullcontext():
                 ctx.verify()
@@ -157,9 +163,22 @@ def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
     options = arguments[:arguments.index('--') if '--' in arguments else None]
     as_json = any(argument.split('=')[0] == '--json' for argument in options)
+    with lattora_json.one_answer() if as_json else nullcontext(): return answer(arguments,options,as_json)
+
+
+def json_help(arguments):
+    text = io.StringIO()
+    with redirect_stdout(text):
+        try: lattora_json.parsed(lambda given: _main(given,True),arguments)
+        except SystemExit: pass
+    return lattora_json.show(lattora_json.Answer('help',{'text':text.getvalue()}),True)
+
+
+def answer(arguments, options, as_json):
     try:
         if as_json and '--json' not in options: raise lattora_json.Failure('USAGE','--json has no value.',fix='Write only --json.')
-        return _main(arguments,as_json)
+        refresh_skill(context.get_context(),arguments)
+        return json_help(arguments) if as_json and {'--help','-h'} & set(arguments) else _main(arguments,as_json)
     except Exception as error:
         if as_json or isinstance(error,lattora_json.Failure):
             return lattora_json.show_failure(error,arguments,as_json)

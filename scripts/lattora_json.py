@@ -4,11 +4,12 @@ A command returns an `Answer` or raises a `Failure`. The JSON format is beta. Re
 and stop at an unknown first number of `schema_version`. The names of the error codes do not change.
 """
 from collections import namedtuple
-from contextlib import redirect_stderr
+from contextlib import contextmanager, redirect_stderr
 import io
 import json
 import re
 import shlex
+import signal
 import sys
 
 import dynamic_model
@@ -18,6 +19,7 @@ import scenario_runner as scenario
 
 SCHEMA_VERSION = '1.0'
 ROOM = 1000
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 Answer = namedtuple('Answer', 'kind data text warnings next exit', defaults=('', (), (), 0))
 Code = namedtuple('Code', 'exit retry meaning fix')
@@ -120,7 +122,8 @@ def failure(error, arguments=()):
     if isinstance(error, OSError) and error.errno in context.DISK_FULL:
         return Failure('DISK_LOW', text)
     if isinstance(error, KeyboardInterrupt):
-        return Failure('CANCELLED', 'Stopped by Ctrl+C.')
+        number = getattr(error, 'number', signal.SIGINT)
+        return Failure('CANCELLED', f'Stopped by the signal {signal.Signals(number).name}.', exit=128 + number)
     code = getattr(error, 'error_code', None)
     if not code and not isinstance(error, (OSError, ValueError, KeyError)):
         return Failure('INTERNAL', f'{type(error).__name__}: {text}')
@@ -151,6 +154,33 @@ def parsed(parse, arguments):
         raise Failure('PRESET_UNKNOWN' if text.startswith('argument --preset: invalid choice') else 'USAGE', text) from stop
 
 
+class Stopped(KeyboardInterrupt):
+    """A signal that ends the command."""
+    def __init__(self, number):
+        super().__init__()
+        self.number = number
+
+
+@contextmanager
+def one_answer():
+    """Turn the signals that end a program into an exception, so a stopped command also prints its object. A runner that starts
+    puts its own handling in place and gives this one back at its end. A signal that is ignored, as with nohup, stays ignored."""
+    def stop(number, frame):
+        ignore_signals()
+        raise Stopped(number)
+    before = {number: signal.signal(number, stop) for number in SIGNALS if signal.getsignal(number) != signal.SIG_IGN}
+    try:
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+
+
+def ignore_signals():
+    for number in SIGNALS:
+        signal.signal(number, signal.SIG_IGN)
+
+
 def show(answer, as_json):
     if as_json:
         print_json({'kind': answer.kind, 'ok': True, 'data': answer.data, 'warnings': list(answer.warnings), 'next': list(answer.next)})
@@ -168,8 +198,8 @@ def show_failure(error, arguments, as_json):
     if as_json:
         try:
             print_json({'kind': 'error', 'ok': False, 'error': error.facts(), 'warnings': [], 'next': list(error.next)})
-        except (TypeError, ValueError):     # A value that JSON or the output cannot hold, such as a path that is not UTF-8.
-            error = Failure(error.code, error.message.encode('ascii', 'replace').decode(), fix=CODES[error.code].fix, exit=error.exit)
+        except (TypeError, ValueError):     # A value that JSON cannot hold.
+            error = Failure(error.code, error.message, fix=CODES[error.code].fix, exit=error.exit)
             print_json({'kind': 'error', 'ok': False, 'error': error.facts(), 'warnings': [], 'next': []})
     print('Lattora: ' + error.message, file=sys.stderr)
     if not as_json:
@@ -178,4 +208,7 @@ def show_failure(error, arguments, as_json):
 
 
 def print_json(frame):
-    print(json.dumps({'schema_version': SCHEMA_VERSION, **frame}, ensure_ascii=False, allow_nan=False), flush=True)
+    """One line of ASCII, because the bytes of a path need not be UTF-8. From here on no signal can add a second object."""
+    text = json.dumps({'schema_version': SCHEMA_VERSION, **frame}, allow_nan=False)
+    ignore_signals()
+    print(text, flush=True)
