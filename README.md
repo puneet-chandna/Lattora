@@ -140,9 +140,10 @@ Use `lattora run --help` for all experiment options.
 
 In a terminal, `lattora update` shows a moving picture of the update, and at the end
 what is new and how to go back. `LATTORA_MOTION=off` shows a quiet list instead, and
-`NO_COLOR` turns the colours off. In a script or a pipe it prints plain lines. Failed updates keep the active installation usable. Existing sessions keep
-their release; new commands use the activated version. Updates and rollback
-preserve user data.
+`NO_COLOR` turns the colours off. In a script or a pipe it prints plain lines.
+Failed updates keep the active installation usable. Existing sessions keep their
+release; new commands use the activated version. Updates and rollback preserve user
+data.
 
 ## Results and interpretation
 
