@@ -3,6 +3,15 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.7.0 (2026-12-30)
+
+**New: long runs in the background**
+
+- `lattora start` begins a run and answers at once. The run goes on after the command, the terminal or your AI agent has ended.
+- `lattora wait RUN` shows the result when the run ends. If it still works after 100 seconds (or `--timeout`), the exit code is 3.
+- `lattora logs RUN` shows the last lines of its log. `lattora cancel RUN` stops it as Ctrl+C does.
+- If the program that leads a run was killed but its Java process still works, Lattora now says so and names the process.
+
 ## 2.6.0 (2026-12-30)
 
 **New: let your AI agent use Lattora**

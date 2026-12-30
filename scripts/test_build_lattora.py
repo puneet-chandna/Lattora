@@ -1,3 +1,6 @@
+from email.message import Message
+import hashlib
+import io
 from pathlib import Path
 import tempfile
 import os
@@ -5,6 +8,7 @@ import shlex
 import subprocess
 import tarfile
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 import build_lattora as builder
@@ -72,6 +76,17 @@ class PackagingTests(unittest.TestCase):
                 source.write_bytes(b'corrupt cache')
                 with self.assertRaisesRegex(ValueError,'checksum'):
                     builder.release_sources(root/'output','2.1.0')
+
+    def test_a_busy_download_server_is_asked_again(self):
+        refused = lambda code: urllib.error.HTTPError('https://example.org/a',code,'refused',Message(),None)
+        record = {'url':'https://example.org/a','sha256':hashlib.sha256(b'archive').hexdigest()}
+        for answers, asked in (([refused(429),ConnectionResetError(),io.BytesIO(b'archive')],3), ([refused(404)],1), ([refused(503)]*4,4)):
+            with self.subTest(asked=asked), tempfile.TemporaryDirectory() as temporary, patch.object(builder.time,'sleep'), \
+                 patch.object(builder.urllib.request,'urlopen',side_effect=answers) as request:
+                if asked == 3: self.assertEqual(b'archive',builder.cached_runtime(Path(temporary),'any','python',record).read_bytes())
+                else:
+                    with self.assertRaises(urllib.error.HTTPError): builder.cached_runtime(Path(temporary),'any','python',record)
+                self.assertEqual(asked,request.call_count)
 
     def test_inventory_rejects_external_symlinks(self):
         with tempfile.TemporaryDirectory() as temporary:
