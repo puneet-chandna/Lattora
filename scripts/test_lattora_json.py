@@ -219,6 +219,7 @@ class InstalledJsonTest(Call):
         better = 'lattora run --profile smoke --json --output-dir ./lattora-results'
         found = self.refused('DATA_FOLDER_READ_ONLY', 'run', '--profile', 'smoke')
         self.assertEqual(('Run: ' + better, [better]), (found['error']['fix'], found['next']))
+        self.refused('DATA_FOLDER_READ_ONLY', 'run', '--profile', 'research')      # First a command that can work, then the question to the user.
         planned = self.frame('run', '--profile', 'smoke', '--dry-run')[1]
         self.assertEqual([better], planned['next'])
         self.assertTrue(planned['warnings'])

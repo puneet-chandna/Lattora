@@ -86,10 +86,10 @@ def run(arguments):
     plan, reasons = planned(options)
     if options.dry_run:
         again = [argument for argument in arguments if argument not in ('--dry-run', '--yes')]
-        folder = context.ReadOnlyFolder(options.output_dir)
-        better = again if context.writable(options.output_dir) else None
-        following = command('run', *again) if better else folder.command(['run', *again])
+        following = command('run', *again) if context.writable(options.output_dir) else context.ReadOnlyFolder(options.output_dir).command(['run', *again])
         return Answer('run.plan', plan['data'], '', plan['warnings'], [following] if following else [])
+    if not context.writable(options.output_dir):
+        raise context.ReadOnlyFolder(options.output_dir)
     if reasons and not options.yes:
         raise Failure('CONFIRMATION_NEEDED', 'This is a big run: ' + '; '.join(reasons) + '.',
                       fix='Ask the user first. After a yes, run: ' + command('run', *arguments, '--yes'))
@@ -126,7 +126,7 @@ def planned(options):
         warnings.append(f'Only {needs["memory_free_mib"]} MiB of memory is free, but {needs["memory_mib"]} MiB is needed. The run would stop with MEMORY_LOW.')
     reasons = []
     if options.profile == 'research':
-        reasons.append('research has 450 cases')
+        reasons.append(f'research has {work["cases"]} cases')
     if (work['vms'] or 0) >= BIG_VMS:
         reasons.append(f'it has {work["vms"]:,} VMs')
     if needs['disk_mib'] > min(BIG_DISK_MIB, needs['disk_free_mib'] / 2):
