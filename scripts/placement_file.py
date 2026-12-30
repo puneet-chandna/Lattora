@@ -5,6 +5,7 @@ code and gives the same sentences. The checker uses this reader on the copy that
 """
 from collections import Counter
 import csv
+import hashlib
 from math import isclose
 import os
 import re
@@ -29,6 +30,11 @@ def read(path, links=True):
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise OSError('not a regular file')
         return file.read(MAX_BYTES + 1)
+
+
+def kept_digest(path):
+    """SHA-256 of the copy that a run keeps. OSError if that is no regular file or only a link. A file that is too large has another hash."""
+    return hashlib.sha256(read(path, links=False)).hexdigest()
 
 
 def vm_names(resolved, count):

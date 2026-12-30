@@ -1268,8 +1268,13 @@ def completed_run(parent, digest, resolved, config_sha256, placement_sha256=None
         raise ValueError('Requested configuration does not match its recorded digest')
     if json.loads((run/'config'/'resolved.json').read_text()) != data.get('resolved_config'):
         raise ValueError('Recorded resolved.json differs from the recorded resolution')
-    if 'placement' in resolved and shared.sha256(run/'config'/'placement.csv') != placement_sha256:
-        raise ValueError('The run used another placement than the one that was checked. Do not change the file while a run starts.')
+    if 'placement' in resolved:
+        try:
+            kept = placement_file.kept_digest(run/'config'/'placement.csv')
+        except OSError as error:
+            raise ValueError('config/placement.csv is not a regular file') from error
+        if kept != placement_sha256:
+            raise ValueError('The run used another placement than the one that was checked. Do not change the file while a run starts.')
     return run
 
 

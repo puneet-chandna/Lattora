@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import os
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from pathlib import Path
@@ -841,8 +842,14 @@ class RetainedArtifacts(unittest.TestCase):
         with patch.object(runner, 'preset_config', return_value=document):
             parent, run, resolved = self.fixture()
         copy, digest = run/'config/placement.csv', hashlib.sha256(b'checked').hexdigest()
-        with self.assertRaises(OSError):
-            runner.completed_run(parent, self.digest, resolved, self.recorded, digest)
+        same = parent.parent/'same.csv'
+        same.write_bytes(b'checked')
+        # A pipe would block: nobody writes into it.
+        for make in (lambda: None, lambda: copy.symlink_to(same), lambda: (copy.unlink(), os.mkfifo(copy))):
+            make()
+            with self.assertRaisesRegex(ValueError, '^config/placement.csv is not a regular file$'):
+                runner.completed_run(parent, self.digest, resolved, self.recorded, digest)
+        copy.unlink()
         copy.write_bytes(b'checked')
         self.assertEqual(run, runner.completed_run(parent, self.digest, resolved, self.recorded, digest))
         copy.write_bytes(b'changed')
