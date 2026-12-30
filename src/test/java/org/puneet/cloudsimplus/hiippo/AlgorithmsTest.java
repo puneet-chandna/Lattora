@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.puneet.cloudsimplus.hiippo.placement.*;
 import org.puneet.cloudsimplus.hiippo.placement.PlacementAlgorithm.*;
 import org.puneet.cloudsimplus.hiippo.runtime.*;
+import java.io.IOException;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -63,6 +64,29 @@ class AlgorithmsTest {
         assertEquals(9,sent[0]);
         refused("ALGORITHM_BUDGET_MISMATCH","Mine must report 8 evaluations, not 7",true,reporting(7,sent),task(new Effort(2,1),1L));
         refused("ALGORITHM_BUDGET_MISMATCH","Mine must report 0 evaluations, not 1",false,reporting(1,sent),task(null,null));
+    }
+    @Test void evaluationsAreNumberedOneAfterTheOther() {
+        for(int number:List.of(1,3)) refused("ALGORITHM_BUDGET_MISMATCH","Mine must report evaluation 2 next, not "+number,true,task->{
+            for(int i:new int[]{1,number}) task.progress().accept(new Search.Evaluation(i,0,"MINE",0,false,null,false,null,null));
+            return Optional.of(GOOD);
+        },task(new Effort(2,1),1L));
+    }
+    @Test void anAlgorithmCannotHideThatItsEvaluationsWereNotWritten() {
+        PlacementAlgorithm quiet=task->{
+            for(int i=1;i<=8;i++) try { task.progress().accept(new Search.Evaluation(i,0,"MINE",0,false,null,false,null,null)); } catch(Exception ignored) {}
+            return Optional.of(GOOD);
+        };
+        PlacementAlgorithm wrapping=task->{
+            try { return reporting(8,new int[1]).place(task); } catch(Exception e) { throw new IllegalStateException("something else",e); }
+        };
+        for(var algorithm:List.of(quiet,wrapping)) for(var failure:List.of(new IOException("disk full"),new IllegalStateException("closed"))) {
+            int[] calls={0};
+            assertSame(failure,assertThrows(Exception.class,()->Algorithms.run(new Algorithms.Entry("Mine",true,"","","",algorithm),
+                new Task(SearchTest.tiny(),WEIGHTED,new Effort(2,1),1L,evaluation->{
+                    if(++calls[0]==3) { if(failure instanceof IOException io) throw io; throw (RuntimeException)failure; }
+                }))));
+            assertEquals(3,calls[0]);
+        }
     }
     @Test void onlyASearchHasAnEffortAndASeed() {
         PlacementAlgorithm never=task->fail("it must not start");

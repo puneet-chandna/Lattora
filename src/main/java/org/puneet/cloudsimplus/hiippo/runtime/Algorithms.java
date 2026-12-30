@@ -46,20 +46,43 @@ public final class Algorithms {
         return ALL.get(index);
     }
 
+    /** Passes the evaluations on while they are numbered 1, 2, 3, ... up to the budget. After the first failure nothing more gets through. */
+    private static final class Reports implements Search.EvaluationSink {
+        final Entry algorithm; final int budget; final Search.EvaluationSink next; int count; Exception failure;
+        Reports(Entry algorithm,int budget,Search.EvaluationSink next) { this.algorithm=algorithm; this.budget=budget; this.next=next; }
+        @Override public void accept(Search.Evaluation evaluation) throws IOException {
+            check();
+            try {
+                if(++count>budget) throw mismatch(budget+" evaluations, not "+count);
+                if(evaluation.evaluation()!=count) throw mismatch("evaluation "+count+" next, not "+evaluation.evaluation());
+                next.accept(evaluation);
+            } catch(IOException | RuntimeException error) { failure=error; throw error; }
+        }
+        void check() throws IOException {
+            if(failure instanceof IOException error) throw error;
+            if(failure!=null) throw (RuntimeException)failure;
+        }
+        AlgorithmFailure mismatch(String expected) {
+            return new AlgorithmFailure("ALGORITHM_BUDGET_MISMATCH",algorithm.name()+" must report "+expected,null);
+        }
+    }
+
     /**
-     * Runs one algorithm and trusts it in nothing: a search must report exactly its budget and is stopped at the first evaluation above it,
-     * any other algorithm reports none and counts as one evaluation. The plan is checked and scored here.
+     * Runs one algorithm. Checked here: a search gets an effort and a seed and reports exactly its budget, numbered in order; any other
+     * algorithm gets neither, reports nothing and counts as one evaluation; the plan places every VM within the limits of its host, and the
+     * score is computed from it. A failure of the sink ends the run even if the algorithm hides it.
+     * Not checked here: what the evaluations say. The writers of scenario and stress runs refuse a best value that does not follow from the
+     * reported evaluations or differs from the score of the final plan. The Python checker does the same from the files, and also checks
+     * the order of the stages. For scenario runs it builds the plans of the rules itself and, if the run is not too large, repeats every search.
      */
     public static Result run(Entry algorithm,PlacementAlgorithm.Task task) throws IOException {
         if((task.effort()!=null)!=algorithm.searches() || (task.seed()!=null)!=algorithm.searches())
             throw new AlgorithmFailure("ALGORITHM_SETTINGS",algorithm.name()+(algorithm.searches()?" needs":" cannot use")+" an effort and a seed",null);
         int budget=algorithm.searches()?Search.budget(task.effort().population(),task.effort().iterations()):0;
-        int[] reported={0};
-        var plan=algorithm.code().place(new PlacementAlgorithm.Task(task.inputs(),task.objective(),task.effort(),task.seed(),evaluation->{
-            if(++reported[0]>budget) throw overspent(algorithm,budget,reported[0]);
-            task.progress().accept(evaluation);
-        })).orElse(null);
-        if(reported[0]!=budget) throw overspent(algorithm,budget,reported[0]);
+        var reports=new Reports(algorithm,budget,task.progress()); PlacementPlan plan;
+        try { plan=algorithm.code().place(new PlacementAlgorithm.Task(task.inputs(),task.objective(),task.effort(),task.seed(),reports)).orElse(null); }
+        finally { reports.check(); }
+        if(reports.count!=budget) throw reports.mismatch(budget+" evaluations, not "+reports.count);
         int evaluations=algorithm.searches()?budget:1;
         if(plan==null) return new Result(null,null,evaluations);
         // The score validates the plan first.
@@ -67,8 +90,5 @@ public final class Algorithms {
         catch(IllegalArgumentException error) {
             throw new AlgorithmFailure("ALGORITHM_INVALID_PLACEMENT",algorithm.name()+" gave an invalid plan: "+error.getMessage(),error);
         }
-    }
-    private static AlgorithmFailure overspent(Entry algorithm,int budget,int reported) {
-        return new AlgorithmFailure("ALGORITHM_BUDGET_MISMATCH",algorithm.name()+" must report "+budget+" evaluations, not "+reported,null);
     }
 }
