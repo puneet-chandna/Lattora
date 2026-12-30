@@ -64,7 +64,11 @@ A new placement algorithm needs an entry in
 an entry written by hand in [`algorithm_table.py`](scripts/algorithm_table.py), and an
 independent check in Python: a rule in
 [`placement_reference.py`](scripts/placement_reference.py), a search in
-[`search_replay.py`](scripts/search_replay.py). `Algorithms.run` checks the plan and
+[`search_replay.py`](scripts/search_replay.py). For a search, look at two more places:
+`candidate_order` in [`scenario_validator.py`](scripts/scenario_validator.py) gives the
+order of its evaluations, and `findings` in
+[`placement_comparison.py`](scripts/placement_comparison.py) names the searches it
+compares with the rules. `Algorithms.run` checks the plan and
 the number of evaluations and computes the score, so the algorithm only proposes hosts.
 
 The only executable main is `App`. Current packages are `scenario`, `placement`
