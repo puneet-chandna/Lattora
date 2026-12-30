@@ -38,7 +38,7 @@ def hand_over(env):
         while time.monotonic() < end:
             told = (folder/'clock').read_text() if (folder/'clock').exists() else ''
             if told.endswith('\n'):
-                rows, clock, window = told.split(); lines, _, columns = window.partition('x')
+                rows, clock, *window = told.split(); lines, columns = window[0].split('x') if window else (given[2],given[1])
                 return [int(columns),int(lines),int(given[3]),int(given[4]),int(rows)], float(clock)
             time.sleep(.005)
     except (OSError,ValueError): pass
@@ -106,19 +106,18 @@ class Motion(Terminal):
             if self.change or version_tuple(self.new) > version_tuple(self.before): picture.meet(self.new,now,ghost=not self.change)
         if self.done and self.kind == 'install': picture.over = picture.over or now
         elif self.done: picture.turned = picture.turned or now
-        if self.kind in ('update','check') and picture.new and not picture.ghost:
-            for item in self.steps:
-                if item.name == 'download' and item.work: picture.arrive(now,item.work[0]/(item.work[1] or 1))
-                if item.name == 'unpack' and item.started and (goal := 1 if item.ended else item.work[0]/(item.work[1] or 1) if item.work else 0) and len(picture.landed) == len(picture.slots):
-                    picture.opened += max(0,min(goal-picture.opened,1.6*passed))
+        def share(name):
+            """How much of a step is done. The other thread may change it at any time."""
+            item = next((item for item in self.steps if item.name == name and item.started),None); work = item and item.work
+            return 0 if not item else 1 if item.ended else work[0]/(work[1] or 1) if work else 0
+        whole = self.kind == 'install' or picture.new and len(picture.landed) == len(picture.slots)
+        if self.kind == 'update' and picture.new:
+            picture.arrive(now,share('download'))
+            if whole: picture.opened += max(0,min(share('unpack')-picture.opened,1.6*passed))
+        # Checking is the light: the files that are checked, and all of them when the next step starts.
+        if whole: picture.checked += max(0,min(share('check')-picture.checked,1.4*passed))
         if step and step.name in ('install','test') and picture.checked >= 1 and not picture.armed: picture.armed = now
         if self.kind != 'install' and picture.turned and not picture.level and now > picture.turned+picture.ends()-.12: picture.level = now
-        # Checking is the light: the files that are checked, and all of them when the next step starts.
-        goal = 0
-        for item in self.steps:
-            if item.name == 'check' and item.started: goal = 1 if item.ended else (item.work[0]/(item.work[1] or 1) if item.work else 0)
-        goal = goal if (self.kind == 'install' or picture.new and (picture.back or len(picture.landed) == len(picture.slots))) else 0
-        picture.checked += max(0,min(goal-picture.checked,1.4*passed)) if goal else 0
 
     # Drawing.
     def lines_below(self, now):

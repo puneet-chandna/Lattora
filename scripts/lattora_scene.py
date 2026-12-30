@@ -233,7 +233,7 @@ class Hall:
         if turned:
             right, up, tall = self.shape; scale = right/4/math.sin(math.pi/4); pitch = math.degrees(math.asin(min(1,up*4/2/right))); self.final = self.final_scale()
             now_scale = scale+(self.final-scale)*ease((ended-self.OFF)/(self.TURN*.6)); view = View.looking(45*(1-turned),pitch*(1-turned),now_scale)
-            oy = round(oy+(16*self.final-oy)*turned)
+            ox, oy = round(ox-(ox-self.final%2*2)%4*turned), round(oy+(16*self.final-oy)*turned)       # At last the letters stand on whole cells.
         # The plates of the servers. Warm: it is on and has no work. Dark: it is off.
         gone = out((ended-self.OFF)/.45) if self.over else 0
         if gone < 1:

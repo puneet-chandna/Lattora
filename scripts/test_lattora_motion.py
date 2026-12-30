@@ -1,6 +1,5 @@
 """The pictures of an installation and of an update: what they show, and that they never harm the work."""
 import fcntl
-import hashlib
 import os
 import pty
 import re
@@ -16,16 +15,174 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import build_lattora as builder
 import lattora_context
 import lattora_motion as motion
 import lattora_scene as scene
+import lattora_screen as screen
+import test_lattora_screen as screens
 from test_lattora_screen import shown
 
 BASH = os.environ.get('LATTORA_TEST_BASH','/bin/bash')
 AWK = os.environ.get('LATTORA_TEST_AWK') or shutil.which('awk')
-END = '\x1b[?25h\x1b[?2026l'
+
+
+
+def cells(written, width, height):
+    """[[(sign, colour, colour behind it)]] after this output, whose lines never wrap."""
+    grid = [[(' ','','')]*width for _ in range(height)]; row = column = 0; fore = back = ''
+    for code, end, char in re.findall(r'\x1b\[([?\d;]*)([A-Za-z])|([^\x1b])',written):
+        if char == '\r': column = 0
+        elif char == '\n': row += 1
+        elif char:
+            if column < width: grid[row][column] = (char,fore if char != ' ' else '',back)
+            column += 1
+        elif end == 'A': row = max(0,row-int(code))
+        elif end == 'G': column = int(code)-1
+        elif end in 'KJ': grid[row][column:] = [(' ','','')]*(width-column)
+        elif end == 'm':
+            for part in re.findall(r'[34]8;2;\d+;\d+;\d+|[34]8;5;\d+|\d+',code):
+                if part == '0': fore = back = ''
+                elif part == '39': fore = ''
+                elif part == '49': back = ''
+                elif part[0] == '4' or part[:2] == '10': back = part
+                elif part != '1': fore = part
+    return grid
+
+
+NAME = '''
+                        ▐▌▐▌▐▌
+                        ▐▌▐▌▝▀▀▀▘
+                        ▐▌▝▀▀▀▀▀▘
+                        ▝▀▀▀▀▀▀▀▘
+             ▄
+             █     ▄▄▄ ▄█▄▄█▄▄  ▄▄   ▄▄  ▄▄▄
+             █    █  █  █  █   █  █ █   █  █
+             █▄▄▄ ▀▄▄█  █▄ █▄  ▀▄▄▀ █   ▀▄▄█'''.splitlines()[1:]
+
+
+def art(grid):
+    """Only the form."""
+    return [''.join('█' if back else sign for sign,_,back in line).rstrip() for line in grid]
+
+
+class SceneTests(unittest.TestCase):
+    """The drawings alone, at fixed moments."""
+    def hall(self, columns=79, lines=19, megabytes=135, **palette): return scene.Hall(columns,lines,megabytes,scene.Palette(**palette))
+
+    def test_the_name_at_the_end(self):
+        hall = self.hall(57,14); hall.checked = 1; hall.over = 5; hall.paint(99)
+        self.assertEqual(NAME,art(hall.canvas.cells())[:hall.height()])
+
+    def test_the_number_at_the_end(self):
+        counter = scene.Counter(57,14,'2.9.0',scene.Palette()); counter.meet('2.10.0',1); counter.landed = [1]*len(counter.slots); counter.opened = counter.checked = 1; counter.turned, counter.level = 3, 5
+        counter.paint(99); grid = counter.canvas.cells()[:counter.height()]; ink = {back or fore for line in grid for _,fore,back in line}
+        def light(cell): return sum(map(int,(cell[2] or cell[1]).split(';')[2:] or [0]))
+        rows = [''.join('#' if light(cell) > 330 else '.' if cell[2] or cell[1] else ' ' for cell in line).rstrip() for line in grid]
+        self.assertGreater(len(ink),3); self.assertTrue(all(set(row) <= set('#. ') for row in rows)); self.assertGreater(sum(row.count('#') for row in rows),30)
+
+    def test_servers_are_filled_in_whole_layers_from_the_front(self):
+        for megabytes in (0,1,134,135,136,400):
+            hall = self.hall(megabytes=megabytes); self.assertEqual(0,hall.blocks%4); self.assertGreaterEqual(hall.blocks,megabytes); self.assertLessEqual(hall.blocks,48*hall.high)
+            for number in range(0,hall.blocks,4):
+                layer = [hall.flat.far(*place) for place in hall.places[number:number+4]]; self.assertEqual(min(layer),layer[0]); self.assertEqual(max(layer),layer[3])
+
+    def installer(self, columns, lines, depth, light, feed):
+        with tempfile.TemporaryDirectory() as folder:
+            given = {'columns':columns,'lines':lines,'size':134_733_102,'version':'2.10.0','depth':depth,'light':light,'back':'/dev/null','clock':folder+'/clock'}
+            written = subprocess.run([AWK,*(part for name, value in given.items() for part in ('-v',f'{name}={value}')),'-f',str(builder.ROOT/'packaging/scene.awk')],
+                                     input=('\n'.join(feed)+'\n').encode(),capture_output=True,env={'LC_ALL':'C','PATH':os.environ['PATH']})
+            self.assertEqual(b'',written.stderr); return written.stdout.decode(), (Path(folder)/'clock').read_text().split()
+
+    def test_the_program_goes_on_with_exactly_the_picture_of_the_installer(self):
+        feed = [f'0 {1000+turn/30:.3f} {min(134_733_102,turn*1_500_000)} Downloading 0 0x0' for turn in range(120)]+['0 1004.100 134733102 end 0 0x0']
+        for columns, lines in ((57,14),(79,19),(119,29)):
+            for depth in (24,8,4):
+                for light in (0,1):
+                    with self.subTest(columns=columns,lines=lines,depth=depth,light=light):
+                        written, (rows,clock) = self.installer(columns,lines,depth,light,feed)
+                        hall = self.hall(columns,lines,depth=depth,theme='light' if light else 'dark'); hall.paint(float(clock)); self.assertEqual(lines+3,int(rows))
+                        got = cells(written,columns,lines+6); want = [[(sign,fore if sign != ' ' else '',back) for sign, fore, back in line] for line in hall.canvas.cells()]
+                        self.assertEqual(want,got[1:lines+1])
+
+    def test_a_slow_download_shows_the_block_that_comes(self):
+        def moment(end): return self.installer(79,19,24,0,[f'0 {1000+turn/30:.3f} {turn*8000} Downloading 0 0x0' for turn in range(end)])[0]
+        def bright(written): return sum((back or fore).split(';')[2:3] > ['4'] and int((back or fore).split(';')[3]) > 150 for line in cells(written,79,25)[1:20] for _, fore, back in line if (back or fore).startswith(('38;2','48;2')))
+        early, late = bright(moment(30)), bright(moment(110)); self.assertGreater(late,early)         # Its bytes, before a megabyte is there.
+        # The download stopped, and the picture still moves.
+        self.assertNotEqual(self.installer(79,19,24,0,['0 1000 0 Downloading 0 0x0','0 1001 0 Downloading 0 0x0'])[0].count('\x1b[38'),0)
+
+    def test_colours_without_a_hint_can_be_read_on_white_and_on_black(self):
+        def light(colour): return sum(share*((value/255+.055)/1.055)**2.4 for share, value in zip((.2126,.7152,.0722),colour))+.05
+        palette = scene.Palette(theme=''); name = palette.colours[palette('block',palette.name)]
+        for colour in (name,screen.ACCENT[0],screen.MUTED[0]): self.assertGreater(1.05/light(colour),3); self.assertGreater(light(colour)/.05,3)
+        for env, expected in (({},''),({'COLORFGBG':'0;15'},'light'),({'COLORFGBG':'15;0'},'dark'),({'COLORFGBG':'0;default;15','LATTORA_THEME':'dark'},'dark'),({'LATTORA_THEME':'light'},'light')):
+            self.assertEqual(expected,motion.ground(env))
+
+    def test_every_terminal_gets_only_what_it_knows(self):
+        for depth, unicode, codes, signs in ((8,True,r'[34]8;5;\d+',None),(4,True,r'(3|4|9|10)[0-7]',None),(0,True,'',' ░▒▓█'),(0,False,'',' .:-=+*#@'),(24,False,'',' .:-=+*#@')):
+            for theme in ('dark','light',''):
+                counter = scene.Counter(79,19,'2.9.0',scene.Palette(depth,theme,unicode)); counter.meet('2.10.0',0); counter.arrive(1,.5); counter.paint(3)
+                hall = self.hall(depth=depth,theme=theme,unicode=unicode); hall.paint(3)
+                for sign, *colours in (cell for picture in (counter,hall) for line in picture.canvas.cells() for cell in line):
+                    self.assertTrue(signs is None or sign in signs,sign)
+                    for colour in colours: self.assertRegex(colour,f'^({codes})?$')
+
+
+class UpdateTests(screens.ScreenTests):
+    """An update with its picture, when something is wrong with the picture."""
+    picture = True
+    for name in dir(screens.ScreenTests):
+        if name.startswith('test_'): locals()[name] = None
+    del name
+
+    def assertList(self, rows): self.assertIn('  ✓ Installed and tested',rows); self.assertIn('  ✓ Lattora 2.10.0 is ready',rows); self.assertEqual(['','  Lattora  2.8.0 → 2.10.0',''],rows[:3])
+
+    def test_a_picture_that_breaks_leaves_the_list(self):
+        paint = scene.Counter.paint
+        def broken(counter, now):
+            if counter.new: raise ZeroDivisionError
+            return paint(counter,now)
+        def late(counter, now):
+            if counter.level: raise ValueError('at the end')
+            return paint(counter,now)
+        for name, fault in (('paint',broken),('paint',late),('meet',lambda *_, **__: {}['x']),('fit',lambda _: [][0]),('height',lambda _: 1/0)):
+            with self.subTest(fault=name), patch.object(scene.Counter,name,fault): code, _, rows = self.terminal('update')
+            self.assertEqual((0,'2.10.0'),(code,self.active())); self.assertList(rows); self.back()
+        def refuse(root): raise ValueError('no health')
+        with patch.object(scene.Counter,'alone',lambda *_: 1/0): code, _, rows = self.terminal('update',health=refuse)
+        self.assertEqual((1,'2.8.0'),(code,self.active())); self.assertIn('  ✗ Install and test it',rows); self.assertIn('    no health',rows)
+
+    def test_a_computer_that_is_too_slow_gets_the_list(self):
+        gave_up = threading.Event(); give_up = motion.Motion.give_up
+        with patch.object(motion,'SLOW',-1), patch.object(motion.Motion,'give_up',lambda steps: give_up(steps) or gave_up.set()): code, _, rows = self.terminal('update',health=lambda root: self.assertTrue(gave_up.wait(20)))
+        self.assertEqual(0,code); self.assertList(rows)
+
+    def test_other_windows_during_an_update(self):
+        for sizes, listed in ((((100,30),(60,20),(80,24)),False),(((100,30),(40,10),(80,24)),True)):
+            process, got, slave = self.child('health_check')
+            for columns, lines in sizes:
+                had = len(b''.join(got)); fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',lines,columns,0,0))
+                self.until(lambda: len(b''.join(got)) > had); time.sleep(.2)
+            (self.folder/'go').touch(); self.assertEnd(process,0); self.until(lambda: b'Go back' in b''.join(got)); self.back(); written = b''.join(got).decode(); self.assertCursor(written)
+            self.assertEqual(listed,'✓ Installed and tested' in re.sub(r'\x1b\[[^m]*m','',written))
+
+    def test_a_download_that_stands_still_keeps_the_picture_moving(self):
+        drawn = []; paint = scene.Counter.paint
+        def seen(counter, now): drawn.append(len(counter.landed)); return paint(counter,now)
+        def download(url, target, record, progress):
+            progress(record['size']//2,record['size']); self.until(lambda: len(drawn) > 5 and drawn[-5] > 0)
+            screens.real_download((self.folder/'archive.tar.gz').as_uri(),target,record,progress)
+        with patch.object(scene.Counter,'paint',seen): self.assertEqual(0,self.terminal('update',download=download)[0])
+
+    def test_without_movement_only_the_list(self):
+        self.env['LATTORA_MOTION'] = 'off'; quiet = []
+        def health(root): time.sleep(.7); quiet.append(len(self.written)); time.sleep(.4); quiet.append(len(self.written))
+        self.written = []; write = screen.Terminal.write
+        with patch.object(screen.Terminal,'write',lambda steps, text: self.written.append(text) or write(steps,text)): code, _, rows = self.terminal('update',health=health,animation=True)
+        self.assertEqual(0,code); self.assertList(rows); self.assertLessEqual(quiet[1]-quiet[0],2); self.assertNotRegex(''.join(self.written),'[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏▀▄]')
 
 
 class InstallerTests(unittest.TestCase):
@@ -98,7 +255,7 @@ class InstallerTests(unittest.TestCase):
         return shown(text,columns,lines)
 
     def assertInstalled(self, rows):
-        text = '\n'.join(rows); self.assertRegex(text,r'(?m)^ +Installed 2\.10\.0  in \d+ s$'); self.assertRegex(text,'▐ ▌ ▐ ▌ ▐ ▌|▐▌▐▌▐▌'); self.assertNotIn('✓',text); self.assertTrue((self.folder/'installed').exists())
+        text = '\n'.join(rows); self.assertRegex(text,r'(?m)^ +Installed 2\.10\.0  in \d+ s$'); self.assertNotIn('✓',text); self.assertTrue((self.folder/'installed').exists())
 
     def assertLines(self, rows, sign='✓'):
         self.assertRegex('\n'.join(rows),re.escape(f'  {sign} Lattora 2.10.0 is installed')); self.assertTrue((self.folder/'installed').exists())
@@ -146,7 +303,7 @@ class InstallerTests(unittest.TestCase):
     def test_another_window_during_the_download(self):
         process, got = self.start(); self.painted(got)
         for lines, columns in ((30,100),(10,40),(20,70)):
-            fcntl.ioctl(self.slave,termios.TIOCSWINSZ,struct.pack('HHHH',lines,columns,0,0)); time.sleep(.7)
+            fcntl.ioctl(self.slave,termios.TIOCSWINSZ,struct.pack('HHHH',lines,columns,0,0)); time.sleep(.7)          # Nothing is drawn in the small one.
         self.go(); rows = self.assertEnd(process,got,columns=100,lines=30); self.assertInstalled(rows)
 
     def test_each_failure_is_told_below_the_picture(self):
@@ -169,7 +326,6 @@ class InstallerTests(unittest.TestCase):
 
 def child(folder):
     """The program in the archive: the real screen, and work that is only a file."""
-    import lattora_screen as screen
     active = [None]
     with screen.show('install',lambda: active[0],retry='the same installer',new='2.10.0') as steps:
         steps.begin('check'); steps.begin('install'); (Path(folder)/'installed').touch(); time.sleep(20 if (Path(folder)/'slow').exists() else 0); steps.begin('switch'); active[0] = '2.10.0'; steps.changed('2.10.0'); steps.hurry = True; steps.then('Start with:','lattora')

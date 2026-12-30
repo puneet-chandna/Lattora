@@ -23,6 +23,7 @@ from unittest.mock import patch
 import lattora
 import lattora_context
 import lattora_install as install
+import lattora_motion as motion
 import lattora_screen as screen
 
 
@@ -49,6 +50,9 @@ def shown(written, width, height):
 
 
 class ScreenTests(unittest.TestCase):
+    """All of this with the list of steps, and what is not about the list again with the picture, in PictureTests."""
+    picture = False
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
         self.addCleanup(signal.signal,signal.SIGINT,signal.signal(signal.SIGINT,signal.default_int_handler))    # A shell turns Ctrl+C off for its background jobs.
@@ -80,7 +84,7 @@ class ScreenTests(unittest.TestCase):
 
     def run_in(self, stream, arguments, env=(), **options):
         """The exit code of one command whose output goes to this stream."""
-        with patch.dict(os.environ,{**self.env,**dict(env)},clear=True), patch('sys.stdout',stream):
+        with patch.dict(os.environ,{**self.env,**dict(env)},clear=True), patch('sys.stdout',stream), patch.object(motion,'room',motion.room if self.picture else lambda window: False):
             patches = self.patched(**options)
             try:
                 for item in patches: item.start()
@@ -93,15 +97,19 @@ class ScreenTests(unittest.TestCase):
         master, slave = pty.openpty(); kept = os.dup(slave); fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',lines,columns,0,0)); got = []
         def read():
             while not got or not got[-1].endswith(b'\0'): got.append(os.read(master,65536))
-        reader = threading.Thread(target=read); reader.start(); finish = screen.Terminal.finish
+        reader = threading.Thread(target=read); reader.start(); finish = motion.Motion.finish if self.picture else screen.Terminal.finish
         def quick(steps): steps.hurry = not animation; finish(steps)
         try:
-            with patch.object(screen.Terminal,'finish',quick), open(slave,'w',encoding='utf-8',newline='') as stream: code = self.run_in(stream,list(arguments),env,**options)
+            with patch.object(motion.Motion if self.picture else screen.Terminal,'finish',quick), open(slave,'w',encoding='utf-8',newline='') as stream: code = self.run_in(stream,list(arguments),env,**options)
         finally: os.write(kept,b'\0'); reader.join(10); os.close(kept); os.close(master)     # macOS may drop what is unread at the last close.
         written = b''.join(got).decode().removesuffix('\0')
         self.assertCursor(written); self.assertEqual(live,'\x1b' in written)
         # A busy computer can need some seconds.
         return code, written, [re.sub(r'(, in)? +\d+ s$','',row) for row in shown(written,columns,lines)]
+
+    def words(self, rows):
+        """What stands below the picture."""
+        return ['',*rows[next(index for index, row in enumerate(rows) if re.match(r'  ([✓✗+x] |Lattora )',row)):]] if self.picture else rows
 
     def drawn(self): return screen.Terminal('update',lambda: '2.8.0','again',None,io.StringIO(),self.env)
 
@@ -125,12 +133,12 @@ class ScreenTests(unittest.TestCase):
         self.assertIn('\x1b[38;2;',written); self.assertEqual(written.count('\x1b[?2026h'),written.count('\x1b[?2026l'))
 
     def test_other_terminals_get_the_same_text(self):
-        expected = self.terminal('update','--check')[2]
+        expected = self.words(self.terminal('update','--check')[2])
         for env in ({'NO_COLOR':'1'},{'COLORTERM':''},{'COLORTERM':'','TERM':'xterm'}):
             with self.subTest(env=env):
                 _, written, rows = self.terminal('update','--check',env=env)
-                self.assertEqual(expected,rows); self.assertNotIn('38;2;',written)
-                self.assertEqual('NO_COLOR' in env,not re.search(r'\x1b\[[\d;]*3\d',written))
+                self.assertEqual(expected,self.words(rows)); self.assertNotIn('38;2;',written)
+                self.assertEqual('NO_COLOR' in env,not re.search(r'\x1b\[[\d;]*3\d[\d;]*m',written))
         for env in ({'LC_ALL':'C'},{'TERM':'linux'}): self.assertTrue(''.join(self.terminal('update',env=env)[2]).isascii()); self.back()
 
     def back(self): install.rollback(env=self.env,health=lambda root: None)
@@ -154,9 +162,9 @@ class ScreenTests(unittest.TestCase):
     def test_check_says_what_is_new_and_changes_nothing(self):
         code, _, rows = self.terminal('update','--check')
         self.assertEqual((0,'2.8.0'),(code,self.active()))
-        self.assertEqual('  Lattora 2.10.0 is available. You have 2.8.0.',rows[1]); self.assertIn('  Update with: lattora update',rows)
+        self.assertEqual('  Lattora 2.10.0 is available. You have 2.8.0.',self.words(rows)[1]); self.assertIn('  Update with: lattora update',rows)
         for arguments in (['update'],['update','--check']):
-            self.assertEqual(['','  ✓ Lattora 2.8.0 is up to date.','',''],[row for row in self.terminal(*arguments,version='2.8.0')[2] if 'skill' not in row])
+            self.assertEqual(['','  ✓ Lattora 2.8.0 is up to date.','',''],[row for row in self.words(self.terminal(*arguments,version='2.8.0')[2]) if 'skill' not in row])
             self.assertIn('  ✓ Lattora 2.8.0 is newer than the release 2.7.0.',self.terminal(*arguments,version='2.7.0')[2])
 
     def test_rollback_and_a_first_installation_look_the_same(self):
@@ -197,7 +205,7 @@ class ScreenTests(unittest.TestCase):
         # After the switch the new version is there, and the screen says so.
         code, _, rows = self.terminal('update',follow=interrupt)
         self.assertEqual((130,'2.10.0'),(code,self.active())); self.assertIn('  Lattora 2.10.0 is active now. Only the skill for AI agents may still be old.',rows)
-        self.assertNotIn('✗',''.join(rows)); self.assertIn('  ✓ Switched to the new version',rows)
+        self.assertNotIn('✗',''.join(rows)); self.assertEqual(not self.picture,'  ✓ Switched to the new version' in rows)
 
     def test_ctrl_c_at_the_end_only_ends_the_animation(self):
         draw = screen.Terminal.draw
@@ -274,7 +282,7 @@ class ScreenTests(unittest.TestCase):
             self.assertIn('    No managed installation; use the installer first.',rows)
             self.assertFalse([row for row in rows if 'Try again' in row or 'not installed' in row])
         code, written, rows = self.terminal('update','2.9\t\x1b[31m0')
-        self.assertEqual((1,'  ✗ Invalid stable version: 2.9 0'),(code,rows[3])); self.assertNotIn('Try again',''.join(rows)); self.assertNotIn('\t',written)
+        self.assertEqual((1,'  ✗ Invalid stable version: 2.9 0'),(code,(self.words(rows) if self.picture else rows[2:])[1])); self.assertNotIn('Try again',''.join(rows)); self.assertNotIn('\t',written)
         # A file that cannot be written is not a problem of the network.
         with self.assertRaises(ValueError) as caught: real_download((self.folder/'bundle-2.8.0/files/1').as_uri(),self.folder/'none/x',{'size':1,'sha256':''})
         self.assertNotIsInstance(caught.exception,lattora_context.NetworkError); self.assertNotIn('GitHub',screen.reason(caught.exception)[0])
@@ -305,7 +313,7 @@ class ScreenTests(unittest.TestCase):
         # The shell that runs the tests can have switched off some signals.
         def signals():
             for number in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP,signal.SIGTSTP): signal.signal(number,signal.SIG_IGN if number in ignored else signal.SIG_DFL)
-        process = subprocess.Popen([sys.executable,'-B',__file__,'child',str(self.folder),point],stdout=stdout or slave,stderr=subprocess.PIPE,env=self.env,process_group=0,preexec_fn=signals)
+        process = subprocess.Popen([sys.executable,'-B',__file__,'child',str(self.folder),point,'picture'*self.picture],stdout=stdout or slave,stderr=subprocess.PIPE,env=self.env,process_group=0,preexec_fn=signals)
         def read():
             try:
                 while data := os.read(master,65536): got.append(data)
@@ -338,7 +346,10 @@ class ScreenTests(unittest.TestCase):
                 self.until(lambda: b'Lattora' in b''.join(got).partition(b'shell %d' % turn)[2])        # The whole list again.
             (self.folder/'go').touch(); self.assertEnd(process,0); self.until(lambda: b'Go back' in b''.join(got)); self.back()
             written = b''.join(got).decode(); self.assertCursor(re.sub(r'shell \d\r\r?\n','',written)); rows = shown(written,80,24)
-            for turn in range(4): self.assertEqual([f'shell {turn}','','  Lattora  2.8.0 → 2.10.0'],rows[rows.index(f'shell {turn}'):][:3])
+            for turn in range(4): 
+                place = rows.index(f'shell {turn}'); after = rows[place:rows.index(f'shell {turn+1}') if turn < 3 else None]
+                if self.picture: self.assertIn('  Lattora 2.8.0 → 2.10.0 ' if turn < 3 else '  ✓ Lattora 2.10.0 is ready','\n'.join(after)); self.assertGreater(len(after),15)
+                else: self.assertEqual([f'shell {turn}','','  Lattora  2.8.0 → 2.10.0'],after[:3])
 
     def test_one_ctrl_c_ends_a_program_whose_terminal_stands_still(self):
         # While it works.
@@ -349,7 +360,7 @@ class ScreenTests(unittest.TestCase):
         for point, code, active in (('failure',1,'2.8.0'),('follow_version',0,'2.10.0')):
             process, got, slave = self.child(point)
             # The switch is over before the rest is.
-            if not code: self.until(lambda: '✓ Switched' in re.sub(r'\x1b\[[^m]*m','',b''.join(got).decode(errors='ignore')))
+            if not code: self.until(lambda: 'Switched' in re.sub(r'\x1b\[[^m]*m','',b''.join(got).decode(errors='ignore')))
             termios.tcflow(slave,termios.TCOOFF); (self.folder/'go').touch(); time.sleep(1.2)
             # macOS takes the last lines even now, so there the program may be over already.
             if sys.platform != 'darwin': self.assertIsNone(process.poll())
@@ -377,11 +388,21 @@ class ScreenTests(unittest.TestCase):
         with patch('sys.stdout',None): self.assertIsInstance(screen.show('update',lambda: None,retry=''),screen.Plain)
 
 
+class PictureTests(ScreenTests):
+    """The same promises with the picture of an update."""
+    picture = True
+    test_an_update_shows_every_step_and_what_is_new = test_narrow_and_low_terminals = test_rollback_and_a_first_installation_look_the_same = None
+    test_ctrl_c_at_the_end_only_ends_the_animation = test_a_first_installation = test_a_slow_terminal_gets_fewer_frames = None
+    test_a_step_that_ends_while_a_low_window_is_drawn = test_a_thread_that_stood_still_draws_on = test_the_bar_can_be_read_on_white_and_on_black = None
+    test_downloaded_text_is_only_text = test_a_connection_error_says_what_to_do = test_without_a_terminal_the_lines_stay_plain = None
+
+
 real_download = install.download
 
 
-def child(folder, point):
+def child(folder, point, picture):
     """The other process: a real `lattora update` that stops at one place until the test goes on."""
+    if not picture: motion.room = lambda window: False
     case = ScreenTests(); case.folder = Path(folder); case.home = case.folder/'home'; case.notes = []
     def wait(*_, **__):
         (case.folder/'waits').touch()
