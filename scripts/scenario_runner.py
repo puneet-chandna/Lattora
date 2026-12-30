@@ -1273,7 +1273,7 @@ def your_placement(run, resolved):
     if 'placement' not in resolved:
         return []
     with (run/'raw/cases.csv').open(encoding='utf-8', newline='') as file:
-        return [placement_file.compared(run, csv.DictReader(file), resolved['objective']['kind'])['text']]
+        return [placement_file.compared(run, csv.DictReader(file), resolved['objective']['kind'], resolved['unused_hosts'])['text']]
 
 
 def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocation=None) -> int:

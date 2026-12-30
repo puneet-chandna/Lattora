@@ -117,7 +117,7 @@ def collect(run, baseline=None, validation=None):
     return {'tables': {table.name: table for table in tables}, 'resolved': resolved, 'manifest': manifest, 'names': names,
             'baseline': baseline, 'default_baseline': default, 'searches': searches, 'budget': budget, 'workloads': workloads,
             'listed': scenario.is_listed(resolved), 'unused_idle': scenario.unused_idle(resolved),
-            'your_placement': placement_file.compared(run, rows(run/'raw/cases.csv'), resolved['objective']['kind']) if GIVEN in names else None}
+            'your_placement': placement_file.compared(run, rows(run/'raw/cases.csv'), resolved['objective']['kind'], resolved['unused_hosts']) if GIVEN in names else None}
 
 
 def run_table(resolved, manifest, workloads, baseline, budget, validation):

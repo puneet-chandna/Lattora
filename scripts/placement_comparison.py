@@ -127,15 +127,15 @@ def analyze(run, state_limit=placement_reference.DEFAULT_STATE_LIMIT):
 def _your_placement(run, resolved, spec, optimum, scores):
     """What `lattora run` says about the user's placement, but against the proven optimum if there is one."""
     kind = resolved['objective']['kind']
-    found = placement_file.compared(run, _rows(run/'raw/cases.csv'), kind)
+    found = placement_file.compared(run, _rows(run/'raw/cases.csv'), kind, resolved['unused_hosts'])
     if optimum['status'] != 'PROVEN':
         return found
     better = None
     if scores[0, GIVEN] != optimum['scaled']:
         metrics = scenario_validator.placement_metrics(spec, list(optimum['placement']), resolved['objective'], scenario_runner.unused_idle(resolved))
-        better = {'algorithms': [], 'hosts_in_use': len(set(optimum['placement'])), 'power_w': metrics['power'],
+        better = {'algorithm': None, 'equally_good': [], 'hosts_in_use': len(set(optimum['placement'])), 'power_w': metrics['power'],
                   'objective_value': metrics['objective']}
-    return {**found, 'better': better, 'proven': True, 'text': placement_file.verdict(found, better, kind, proven=True)}
+    return {**found, 'better': better, 'proven': True, 'text': placement_file.verdict(found, better, kind, resolved['unused_hosts'], proven=True)}
 
 
 def _versus(pairs, a, b):

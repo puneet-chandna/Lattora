@@ -260,19 +260,23 @@ class ScenarioValidatorTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Wrong required files'): validator.validate(self.directory)
 
     def test_the_answer_about_the_placement_of_the_user(self):
-        four='Your placement (Given) uses 4 hosts and 888.0 W. '
+        four='Your placement (Given) uses 4 hosts and 888.0 W. '; two='uses 2 hosts and 588.0 W, which saves 33.8 % of the power. '; unproven='It is not proven that this is the best possible one.'
+        notes=' The watts are calculated with every VM at full CPU load and empty hosts %s. Moving the VMs and keeping a host free for a failure are not part of this answer.'
         for name,hosts,changes,limit,proven,text in (
-                ('proven',(0,1,1,2,2,3,3),{},20000,True,four+'The best possible one uses 2 hosts and 588.0 W, which is 33.8 % less power. This is proven.'),
-                ('no proof',(0,1,1,2,2,3,3),{},1,False,four+'The best one that was found, by FirstFit, uses 2 hosts and 588.0 W, which is 33.8 % less power. It is not proven that this is the best possible one.'),
+                ('proven',(0,1,1,2,2,3,3),{},20000,True,four+'The best possible one '+two+'This is proven.'),
+                ('no proof',(0,1,1,2,2,3,3),{},1,False,four+'The best one that was found, by FirstFit, '+two+unproven),
+                # Every host is the same and the two empty ones need 150 W each, so nothing is saved.
+                ('empty hosts on',(0,1,1,2,2,3,3),{'unused_hosts':'idle'},1,False,four+'No algorithm of this run found a better one, but that is no proof that none exists.'),
                 # All seven VMs need 24 cores, so two hosts are the fewest. Other hosts and other VMs together, the same power.
                 ('best',(3,3,3,3,3,1,1),{},20000,True,'Your placement (Given) uses 2 hosts and 588.0 W. It is the best possible one. This is proven.'),
                 ('best, no proof',(3,3,3,3,3,1,1),{},1,False,'Your placement (Given) uses 2 hosts and 588.0 W. No algorithm of this run found a better one, but that is no proof that none exists.'),
                 ('alone',(0,1,1,2,2,3,3),{'algorithms':['Given']},1,False,four+'This run has no other algorithm to compare it with.'),
                 # 8 of 16 cores at 2400 of 2500 MIPS are 48 % of a host. FirstFit fills host 0 to 96 %.
                 ('highest load',(0,1,1,2,2,3,3),{'objective':{'kind':'utilization'}},1,False,
-                 'Your placement (Given) uses 4 hosts and 888.0 W (objective utilization: 0.48). No algorithm of this run found a better one, but that is no proof that none exists.')):
+                 'Your placement (Given) uses 4 hosts and 888.0 W (objective utilization: 0.48, lower is better). No algorithm of this run found a better one, but that is no proof that none exists.')):
             self.example(hosts,**changes)
             result=placement_comparison.analyze(self.directory,limit); own=result['your_placement']
+            text+=notes%('left on' if 'unused_hosts' in changes else 'switched off')
             with self.subTest(name):
                 self.assertEqual((proven,text),(own['proven'],own['text']))
                 report=placement_comparison.report(result,'scenario-fixture')

@@ -199,7 +199,7 @@ class StaticTableTest(Folder):
             f'{number},{name},{vm},{vm if name == "Given" else 0}\n' for number in (0, 1) for name in self.SCORES if name != 'BestFit' for vm in (0, 1))
             + ''.join(f'{number},Given,{vm},{vm}\n' for number in (0, 1) for vm in (0, 1)))
         shown = text()
-        self.assertIn('Your placement (Given) uses 2 hosts and 10.0 W. The best one that was found, by HO, uses 1 host and 5.0 W, which is 50.0 % less power.', shown)
+        self.assertIn('Your placement (Given) uses 2 hosts and 10.0 W. The best one that was found, by HO, uses 1 host and 5.0 W, which saves 50.0 % of the power.', shown)
         self.assertIn('make this report with `--baseline Given`', shown)
         self.assertIn('set `placement.file` in the copied request to `placement.csv`', shown)
         self.assertNotIn('make this report with', text('Given'))

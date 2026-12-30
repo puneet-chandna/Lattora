@@ -881,9 +881,15 @@ class RetainedArtifacts(unittest.TestCase):
         (run/'raw/placements.csv').write_text('replication,algorithm,vm_id,host_id\n0,FirstFit,0,0\n0,FirstFit,1,0\n0,Given,0,0\n0,Given,1,1\n')
         (run/'raw/cases.csv').write_text('replication,algorithm,status,objective_score,predicted_power_w\n0,FirstFit,RUN_OK,0.5,150.0\n0,Given,RUN_OK,1.0,200.0\n')
         objective = {'objective': {'kind': 'power'}}
-        self.assertEqual(['Your placement (Given) uses 2 hosts and 200.0 W. The best one that was found, by FirstFit, uses 1 host and 150.0 W, '
-                          'which is 25.0 % less power. It is not proven that this is the best possible one.'],
-                         runner.your_placement(run, {**objective, 'placement': {'file': 'now.csv'}}))
+        def last_line(unused_hosts):
+            return runner.your_placement(run, {**objective, 'unused_hosts': unused_hosts, 'placement': {'file': 'now.csv'}})
+        text = ('Your placement (Given) uses 2 hosts and 200.0 W. The best one that was found, by FirstFit, uses 1 host and 150.0 W, which saves 25.0 % of the power. '
+                'It is not proven that this is the best possible one. The watts are calculated with every VM at full CPU load and empty hosts switched off. Moving the VMs and keeping a host free for a failure are not part of this answer.')
+        self.assertEqual([text], last_line('off'))
+        self.assertEqual([text.replace('switched off', 'left on')], last_line('idle'))
+        cases = run/'raw/cases.csv'
+        cases.write_text(cases.read_text().replace('150.0', '199.95'))
+        self.assertIn('which saves less than 0.1 % of the power', last_line('off')[0])
         self.assertEqual([], runner.your_placement(run, objective))
 
     def test_rejects_a_directory_that_is_not_a_run(self):
@@ -1028,14 +1034,14 @@ class EngineCommand(unittest.TestCase):
         self.assertEqual(command[command.index('--output-dir') + 1], '/out/artifacts')
         self.assertNotIn('/out/artifacts/research', command)
         self.assertEqual(command[-2:], ['--config', '/cfg/request.json'])
+        self.assertEqual(['--config', '/cfg/request.json', '--placement', '/cfg/now.csv'], runner.java_command(
+            Path('java'), Path('/cfg/request.json'), Path('app.jar'), Path('out'), placement=Path('/cfg/now.csv'))[-4:])
         single = runner.java_command(Path('/jdk/bin/java'), Path('/cfg/request.json'), Path('/jars/scenario.jar'),
                                      Path('/out/artifacts'), 1)
         self.assertIn('-Xmx1024m', single)
         self.assertNotIn('-Dcloudsim.workers=1', single)
 
 
-        self.assertEqual(['--config', '/cfg/request.json', '--placement', '/cfg/now.csv'], runner.java_command(
-            Path('java'), Path('/cfg/request.json'), Path('app.jar'), Path('out'), placement=Path('/cfg/now.csv'))[-4:])
 class ProgressAndPreview(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='scenario progress ')

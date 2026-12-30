@@ -188,36 +188,44 @@ def _error(row, message):
 
 # What a result says about it
 
-def compared(run, cases, objective):
+def compared(run, cases, objective, unused_hosts):
     """The user's placement next to the best one of the run, by the objective that the run used. `cases` are the rows of its raw/cases.csv.
-    `better` is None if no placement is better. Every replication has the same VMs, so all cases count."""
+    `better` is None if no placement is better. Its numbers belong to `algorithm`. The `equally_good` ones have the same objective value,
+    but can use other hosts and watts. Every replication has the same VMs, so all cases count."""
     cases, used = list(cases), {}
     with (run/'raw/placements.csv').open(encoding='utf-8', newline='') as file:
         for row in csv.DictReader(file):
             used.setdefault((row['replication'], row['algorithm']), set()).add(row['host_id'])
-    rows = [{'algorithms': [case['algorithm']], 'hosts_in_use': len(used[case['replication'], case['algorithm']]),
+    rows = [{'algorithm': case['algorithm'], 'hosts_in_use': len(used[case['replication'], case['algorithm']]),
              'power_w': float(case['predicted_power_w']), 'objective_value': float(case['objective_score'])} for case in cases if case['status'] == 'RUN_OK']
-    own = next(row for row in rows if row['algorithms'] == [GIVEN])
+    own = next(row for row in rows if row['algorithm'] == GIVEN)
     best = min(rows, key=lambda row: row['objective_value'])
     # The same hosts in another order can differ in the last digits.
     equal = [row for row in rows if isclose(row['objective_value'], best['objective_value'], rel_tol=2e-12)]
-    better = None if own in equal else {**best, 'algorithms': list(dict.fromkeys(row['algorithms'][0] for row in equal))}
-    del own['algorithms']
-    return {**own, 'better': better, 'proven': False, 'text': verdict(own, better, objective, alone=all(case['algorithm'] == GIVEN for case in cases))}
+    better = None if own in equal else {**equal[0], 'equally_good': [name for name in dict.fromkeys(row['algorithm'] for row in equal) if name != equal[0]['algorithm']]}
+    del own['algorithm']
+    return {**own, 'better': better, 'proven': False, 'text': verdict(own, better, objective, unused_hosts, alone=all(case['algorithm'] == GIVEN for case in cases))}
 
 
-def verdict(own, better, objective, proven=False, alone=False):
-    """One paragraph for the person who asked. `proven`: `better`, or their own placement if that is None, is the best possible one."""
-    def size(row):
+def verdict(own, better, objective, unused_hosts, proven=False, alone=False):
+    """One paragraph for the person who asked, with what decides the numbers and what the answer leaves out.
+    `proven`: `better`, or their own placement if that is None, is the best possible one."""
+    def size(row, note=''):
         return (f'{row["hosts_in_use"]:,} host{"" if row["hosts_in_use"] == 1 else "s"} and {row["power_w"]:,.1f} W'
-                + ('' if objective == 'power' else f' (objective {objective}: {row["objective_value"]:,.6g})'))
-    text = f'Your placement (Given) uses {size(own)}. '
+                + ('' if objective == 'power' else f' (objective {objective}: {row["objective_value"]:,.6g}{note})'))
+    text = f'Your placement (Given) uses {size(own, ", lower is better")}. '
     if better is None:
-        return text + ('It is the best possible one. This is proven.' if proven else 'This run has no other algorithm to compare it with.' if alone
-                       else 'No algorithm of this run found a better one, but that is no proof that none exists.')
-    less = f', which is {100 * (1 - better["power_w"] / own["power_w"]):.1f} % less power' if objective == 'power' else ''
-    if proven:
-        return text + f'The best possible one uses {size(better)}{less}. This is proven.'
-    *others, last = better['algorithms']
-    names = f'{", ".join(others)} and {last}' if others else last
-    return text + f'The best one that was found, by {names}, uses {size(better)}{less}. It is not proven that this is the best possible one.'
+        text += ('It is the best possible one. This is proven.' if proven else 'This run has no other algorithm to compare it with.' if alone
+                 else 'No algorithm of this run found a better one, but that is no proof that none exists.')
+    else:
+        text += f'The best possible one uses {size(better)}' if proven else f'The best one that was found, by {better["algorithm"]}, uses {size(better)}'
+        if objective == 'power':
+            saved = f'{100 * (1 - better["power_w"] / own["power_w"]):.1f}'
+            text += f', which saves {"less than 0.1" if saved == "0.0" else saved} % of the power'
+        text += '. '
+        if better['equally_good']:
+            *others, last = better['equally_good']
+            text += f'{", ".join(others)} and {last} found equally good ones. ' if others else f'{last} found an equally good one. '
+        text += 'This is proven.' if proven else 'It is not proven that this is the best possible one.'
+    return text + (f' The watts are calculated with every VM at full CPU load and empty hosts {"left on" if unused_hosts == "idle" else "switched off"}. '
+                   'Moving the VMs and keeping a host free for a failure are not part of this answer.')

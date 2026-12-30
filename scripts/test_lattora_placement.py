@@ -60,6 +60,11 @@ class PlacementTest(test_lattora_json.Call):
         (run/'scenarios').mkdir()
         (run/'config').mkdir()
         (run/'config/resolved.json').write_text(json.dumps(resolved))
+        kept = {}
+        if 'placement' in resolved:
+            file = run/'config/placement.csv'
+            file.write_text('vm_id,host_id\n' + ''.join(f'{vm},{host}\n' for vm, host in enumerate(places[0, 'Given'])))
+            kept['placement_sha256'] = shared.sha256(file)
         for replication, spec in enumerate(specs):
             (run/f'scenarios/replication-{replication}.json').write_text(json.dumps(spec))
         missing = sum(place is None for place in places.values())
@@ -70,7 +75,7 @@ class PlacementTest(test_lattora_json.Call):
             'files': {path.relative_to(run).as_posix(): shared.sha256(path) for path in run.rglob('*') if path.is_file()}}))
         (self.folder/'runner.json').write_text(json.dumps({
             'profile': 'scenario', 'status': 'complete', 'exit_code': 0, 'validation': 'PASS', 'output_directory': str(self.folder), 'run_directory': str(run),
-            'artifact_sha256': '0' * 64, 'resolved_config': resolved, 'effective_config': {}, 'arguments': [], 'production': {}, 'execution': {},
+            'artifact_sha256': '0' * 64, 'resolved_config': resolved, **kept, 'effective_config': {}, 'arguments': [], 'production': {}, 'execution': {},
             'started_at': '2026-12-30T10:00:00+00:00', 'finished_at': '2026-12-30T10:00:01+00:00'}))
         return run
 
@@ -133,11 +138,11 @@ class PlacementTest(test_lattora_json.Call):
         # A small host in use needs 100 W, and 12.5 W for each VM: 2 of 8 cores at half the speed.
         self.make(config([{}, {}], **own), {(0, 'FirstFit'): [0, 0], (0, 'BestFit'): [1, 1], (0, 'Given'): [0, 1]})
         found = show()
-        text = ('Your placement (Given) uses 2 hosts and 225.0 W. The best one that was found, by FirstFit and BestFit, uses 1 host and 125.0 W, '
-                'which is 44.4 % less power. It is not proven that this is the best possible one.')
+        text = ('Your placement (Given) uses 2 hosts and 225.0 W. The best one that was found, by FirstFit, uses 1 host and 125.0 W, which saves 44.4 % of the power. '
+                'BestFit found an equally good one. It is not proven that this is the best possible one. The watts are calculated with every VM at full CPU load and empty hosts switched off. Moving the VMs and keeping a host free for a failure are not part of this answer.')
         self.assertEqual((text, text, False), (found['your_placement']['text'], found['notes'][0], found['your_placement']['proven']))
         better = found['your_placement']['better']
-        self.assertEqual((['FirstFit', 'BestFit'], 1, 125.0), tuple(better[key] for key in ('algorithms', 'hosts_in_use', 'power_w')))
+        self.assertEqual(('FirstFit', ['BestFit'], 1, 125.0), tuple(better[key] for key in ('algorithm', 'equally_good', 'hosts_in_use', 'power_w')))
         self.assertEqual({'FirstFit': False, 'BestFit': False, 'Given': True}, {row['name']: row['time_ms_mean'] is None for row in found['algorithms']}, 'nobody knows its time')
         self.assertIn('Given is faster', ' '.join(found['claims']['do_not_say']))
         shown = self.call('results', 'show', self.folder)[1]
@@ -154,6 +159,24 @@ class PlacementTest(test_lattora_json.Call):
         placements.unlink()
         os.mkfifo(placements)
         self.refused('VALIDATION_FAILED', 'results', 'show', self.folder)
+        # The file of the user that the run kept: changed, another one than the checked one, and a link.
+        for changed in ('file', 'record', 'file and record', 'link'):
+            kept = self.make(config([{}, {}], **own), {(0, 'FirstFit'): [0, 0], (0, 'BestFit'): None, (0, 'Given'): [0, 1]})/'config/placement.csv'
+            show()
+            if 'file' in changed:
+                kept.write_text('vm_id,host_id\n0,0\n1,0\n')
+            if 'record' in changed:
+                self.change(placement_sha256=shared.sha256(kept) if 'file' in changed else '0' * 64)
+            if changed == 'link':
+                kept.rename(self.folder/'elsewhere.csv')
+                kept.symlink_to(self.folder/'elsewhere.csv')
+            with self.subTest(changed):
+                self.assertIn('placement.csv' if changed != 'link' else 'symlink', self.refused('VALIDATION_FAILED', 'results', 'show', self.folder)['error']['message'])
+        # The same highest load on hosts that need other watts.
+        self.make(config([{}, {}], hosts=({'count': 2, **SMALL}, {'count': 2, **SMALL, 'idle_w': 40}), objective={'kind': 'utilization'}, **own),
+                  {(0, 'FirstFit'): [0, 1], (0, 'BestFit'): [2, 3], (0, 'Given'): [0, 0]})
+        self.assertEqual('Your placement (Given) uses 1 host and 125.0 W (objective utilization: 0.25, lower is better). The best one that was found, by FirstFit, uses 2 hosts and '
+                         '225.0 W (objective utilization: 0.125). BestFit found an equally good one. It is not proven that this is the best possible one. The watts are calculated with every VM at full CPU load and empty hosts switched off. Moving the VMs and keeping a host free for a failure are not part of this answer.', show()['your_placement']['text'])
         # Nothing of this without Given.
         self.make(config([{}]), {(0, 'FirstFit'): [0], (0, 'BestFit'): [0]})
         found = show()

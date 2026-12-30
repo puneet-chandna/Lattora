@@ -293,7 +293,9 @@ def build_result_summary(metadata):
             _require((run/'raw/placements.csv').is_file(),'Result evidence is missing: raw/placements.csv')     # A pipe would block.
             with (run/'raw/placements.csv').open('rb') as file:
                 _require(hashlib.file_digest(file,'sha256').hexdigest()==manifest['files'].get('raw/placements.csv'),'Result evidence changed: raw/placements.csv')
-            result['your_placement']=placement_file.compared(run,raw,config['objective.kind'])
+            kept=hashlib.sha256(_read(root,run/'config/placement.csv',placement_file.MAX_BYTES)).hexdigest()
+            _require(kept==manifest['files'].get('config/placement.csv')==metadata.get('placement_sha256'),'Result evidence changed: config/placement.csv')
+            result['your_placement']=placement_file.compared(run,raw,config['objective.kind'],config['power.unused_hosts'])
             result['notes'].insert(0,result['your_placement']['text'])
         if metadata.get('diagnostic'): result['notes'].append('Diagnostic provenance: this is not clean-source research evidence.')
         result['algorithms']=algorithms
