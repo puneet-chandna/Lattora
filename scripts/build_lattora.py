@@ -211,6 +211,7 @@ def assemble(target, receipt_path, output, cache, *, allow_dirty=False, wheelhou
                 source = path.resolve(); path.unlink()
                 if source.is_dir(): shutil.copytree(source,path)
                 else: shutil.copy2(source,path)
+        compile_python(bundle)
         validate_receipt(root,receipt,allow_dirty=allow_dirty)
         manifest = {'schema':1,'product':'lattora','version':version,'platform':target,
                     'source_revision':revision,'source_dirty':dirty,'diagnostic':bool(dirty or inputs_dirty(receipt)),
@@ -226,6 +227,23 @@ def assemble(target, receipt_path, output, cache, *, allow_dirty=False, wheelhou
     asset = {'name':archive.name,'sha256':sha256(archive),'size':archive.stat().st_size,'diagnostic':manifest['diagnostic']}
     (output/(target+'.json')).write_text(json.dumps(asset,indent=2)+'\n')
     return archive
+
+
+COMPILE = '''
+import importlib, py_compile, sys
+from pathlib import Path
+root = Path(sys.argv[1]).resolve(); scripts = root/'scripts'; sys.path.insert(0,str(scripts))
+for path in sorted(scripts.glob('*.py')): importlib.import_module(path.stem)
+used = {Path(module.__file__) for module in list(sys.modules.values()) if (getattr(module,'__file__',None) or '').endswith('.py')}
+for package in ('textual','rich'): used.update(Path(sys.modules[package].__file__).parent.rglob('*.py'))
+for path in sorted(path for path in used if path.is_relative_to(root)):
+    py_compile.compile(str(path),doraise=True,dfile=path.relative_to(root).as_posix(),invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+'''
+
+
+def compile_python(bundle):
+    """Compile what Lattora imports. An installation is never written to, so without this every command would compile the same files again."""
+    subprocess.run([str(bundle/'runtime/python/bin/python3'),'-I','-B','-c',COMPILE,str(bundle)],check=True)
 
 
 def inputs_dirty(receipt): return receipt.get('inputs',{}).get('source_dirty') is not False
