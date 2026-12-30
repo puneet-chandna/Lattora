@@ -378,8 +378,10 @@ def doctor(arguments):
     data = execute(parsed(cloudsim.parse_args, ['--check', *arguments]))
     if data['exit_code']:
         raise failure(ValueError(data['error']))
+    free = context.writable(ctx.results)
     return Answer('doctor', {'version': ctx.version, 'installed': ctx.bundled, 'application': str(ctx.root), 'settings': str(ctx.config), 'results': str(ctx.results),
-                             'results_writable': context.writable(ctx.results), 'java': data['java'], 'memory_free_mib': data['usable_memory_bytes'] // shared.MIB})
+                             'results_writable': free, 'java': data['java'], 'memory_free_mib': data['usable_memory_bytes'] // shared.MIB},
+                  warnings=[] if free else ['Results cannot be written to the results folder from here: add --output-dir ./lattora-results to commands that write.'])
 
 
 # What an agent reads

@@ -88,7 +88,9 @@ class ErrorTest(Call):
                            ('SCENARIO_INFEASIBLE: total ram', 'INFEASIBLE'), ('Production child failed with exit 1', 'ENGINE_FAILED'),
                            ('Distribution integrity failed: payload', 'INSTALL_DAMAGED'), ('something new', 'FAILED')):
             self.assertEqual(code, lattora_json.code_of(text), text)
-        self.assertEqual('DISK_LOW', lattora_json.failure(OSError(errno.ENOSPC, 'No space left on device')).code)
+        for number in (errno.ENOSPC, errno.EDQUOT):
+            self.assertEqual('DISK_LOW', lattora_json.failure(OSError(number, os.strerror(number))).code)
+            self.assertEqual('DISK_LOW', lattora_json.code_of(str(OSError(number, os.strerror(number)))))
         self.assertEqual('INTERNAL', lattora_json.failure(TypeError('a bug')).code)
 
     def test_an_unexpected_error_and_ctrl_c_still_give_one_object(self):

@@ -55,7 +55,7 @@ CODES = {
     'INTERNAL': Code(1, False, 'A bug in Lattora.', 'Report it at https://github.com/puneet-chandna/Lattora/issues.')}
 # An error text is all that a finished run records, so the same rules serve new and old runs. The first match counts.
 TEXTS = tuple((re.compile(pattern), code) for pattern, code in (
-    ('Insufficient usable memory', 'MEMORY_LOW'), ('SCENARIO_INFEASIBLE', 'INFEASIBLE'), ('No space left on device', 'DISK_LOW'),
+    ('Insufficient usable memory', 'MEMORY_LOW'), ('SCENARIO_INFEASIBLE', 'INFEASIBLE'), ('No space left on device|Disk quota exceeded', 'DISK_LOW'),
     ('[Ii]ndependent .*validation failed|did not report its replay status|did not validate|(Case|Result) .*changed', 'VALIDATION_FAILED'),
     ('child failed with exit', 'ENGINE_FAILED'), ('Build/check failed|Build inputs|Maven|Java (verification|test)|packaged (target|JAR)|Packaged JAR', 'BUILD_FAILED'),
     ('Distribution|manifest|reinstall Lattora|engine (provenance|integrity)', 'INSTALL_DAMAGED'),
@@ -115,7 +115,7 @@ def failure(error, arguments=()):
         return Failure('CONFIG_INVALID', text, field=field and field[1], allowed=allowed and clip(allowed[1]))
     if isinstance(error, FileExistsError):
         return Failure('FILE_EXISTS', text)
-    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+    if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
         return Failure('DISK_LOW', text)
     if isinstance(error, KeyboardInterrupt):
         return Failure('CANCELLED', 'Stopped by Ctrl+C.')
