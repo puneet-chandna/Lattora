@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -209,6 +210,8 @@ class InstallTests(unittest.TestCase):
             replace(source,target)
         with patch.object(install.os,'link',side_effect=PermissionError(1,'Operation not permitted')):
             with patch.object(install.os,'replace',refused), self.assertRaises(OSError): self.install('2.1.0')
+            self.assertFalse(command.exists())
+            with patch.object(install.os,'fchmod',side_effect=OSError(28,'No space left on device')), self.assertRaises(OSError): self.install('2.1.0')
             self.assertFalse(command.exists()); self.install('2.1.0'); self.assertEqual(install.shim(self.base),command.read_text()); self.assertTrue(os.access(command,os.X_OK))
         self.assertEqual([command],list(command.parent.iterdir()))
 
@@ -220,6 +223,17 @@ class InstallTests(unittest.TestCase):
         self.home.chmod(0o500); self.addCleanup(self.home.chmod,0o700)
         self.assertIn('File too large',subprocess.run([os.sys.executable,'-B','-c',code],env=self.env,capture_output=True,text=True).stderr)
         self.assertEqual('mine',config.read_text())
+        # Another program writes here before the disk is full: its line is kept.
+        class Full(io.FileIO):
+            def write(self, data):
+                if data[:1] != b'\n' or self.tell() > 4:
+                    with open(config,'a') as other: other.write('theirs')
+                    raise OSError(28,'No space left on device')
+                return super().write(data[:1])
+        opened = Path.open
+        with patch.object(Path,'open',lambda path, mode='r', *rest, **named: Full(path,mode) if mode == 'ab' else opened(path,mode,*rest,**named)):
+            with self.assertRaises(OSError): install.configure_path(self.env)
+        self.assertEqual('mine\ntheirs',config.read_text()); config.write_text('mine')
         self.assertEqual(config,install.configure_path(self.env)); text = config.read_text()
         self.assertTrue(text.startswith('mine\n\n# >>> lattora PATH >>>')); self.assertEqual((before.st_ino,before.st_mode),(config.stat().st_ino,config.stat().st_mode))
         self.assertEqual(config,install.configure_path(self.env)); self.assertEqual(text,config.read_text())

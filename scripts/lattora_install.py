@@ -152,10 +152,12 @@ def configure_path(env=None):
     # Only the block is written, so what is there cannot be lost. The file can also be a mount.
     data = (('\n' if existing and not existing.endswith('\n') else '')+'\n'+block).encode()
     with config.open('ab',buffering=0) as stream:
-        size = stream.tell()
+        size = stream.tell(); written = 0
         try:
-            while data: data = data[stream.write(data):]
-        except BaseException: stream.truncate(size); raise
+            while written < len(data): written += stream.write(data[written:])
+        except BaseException:       # Not if another program has written here too.
+            if os.fstat(stream.fileno()).st_size == size+written: stream.truncate(size)
+            raise
     return config
 
 
@@ -195,7 +197,10 @@ def _activate(base, version, previous, env):
             made = temporary.stat().st_ino
             try: os.link(temporary,command)         # Never over a file that somebody puts there now.
             except FileExistsError: _check_command(base,env)
-            except OSError: command.open('x').close(); os.replace(temporary,command)       # No hard links here.
+            except OSError:         # No hard links here.
+                with command.open('x',encoding='utf-8') as stream:
+                    made = os.fstat(stream.fileno()).st_ino
+                    os.fchmod(stream.fileno(),0o755); stream.write(shim(base))
         # One pointer commits version and its already-complete rollback history.
         os.replace(link,current)
     finally:
