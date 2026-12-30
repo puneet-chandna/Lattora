@@ -56,6 +56,16 @@ Each of the ten replications drew other VMs. Every search was the small one, wit
 So the workload above was no exception. But all ten are the same kind of generated workload. Replication 0 is the one from
 above, and it gave exactly the same values as before.
 
+This command draws the same workloads and does the same searches (master seed 123456):
+
+```sh
+lattora run --profile stress --preset large --population 30 --iterations 10 --replications 10 \
+  --seed 123456 --workers 8 --heap-mib 4096 --time-limit 2h
+```
+
+It needs about 5 GiB of free memory. A single replication (`--replications 1`) worked with two workers and a
+heap of 512 MiB.
+
 **Eight workers are not eight times faster.** One search of `HO` took 24.5 to 26.5 minutes with eight at the same time, but 6 minutes
 with two workers. The last two searches took 8 minutes each. All ten replications took 36 minutes together.
 

@@ -1,5 +1,18 @@
 # Running and interpreting experiments
 
+Pick the part that fits your question. You need only one of them to start:
+
+| You want to | Read |
+| --- | --- |
+| Compare placement rules on your own servers and VMs, without writing a file | [Experiments without a JSON file](#experiments-without-a-json-file) |
+| See if moving VMs during the day saves energy | [Dynamic workloads](#dynamic-workloads) |
+| Turn a finished run into charts, tables and data | [Turn a run into a report](#turn-a-run-into-a-report) |
+| Leave a long run in the background | [Long runs](#long-runs-in-the-background) |
+| Let an AI agent run the experiments | [Use an AI agent](#use-an-ai-agent) |
+| Repeat the fixed experiments of this project | [Frozen profiles](#frozen-profiles) |
+| Try a size of your own, up to thousands of VMs | [Static Stress](#static-stress) |
+| Understand the numbers and files of a run | [What is measured](#what-is-measured) and [retained outputs](#retained-outputs) |
+
 The commands in this guide use the installed `lattora` app on Linux and native
 Apple Silicon macOS. Start with `lattora run --help`, or open `lattora` to review
 the run plan in the terminal. Source contributors can use the same profile flags
@@ -280,12 +293,12 @@ app shows dynamic runs, but you start them from the command line.
 ## Turn a run into a report
 
 ```sh
-lattora report DIRECTORY
-lattora report DIRECTORY --baseline BestFit --output "./my report"
+lattora report latest
+lattora report RUN --baseline BestFit --output "./my report"
 ```
 
-`DIRECTORY` is a finished `scenario` or `dynamic` experiment. In a source checkout, `python3 scripts/run_report.py` does
-the same with the same arguments. The command checks the run with its independent validator, reads it, and writes a new
+`RUN` is a finished `scenario` or `dynamic` experiment: its folder, its name or `latest`. In a source checkout, `python3 scripts/run_report.py` does
+the same with the folder of a run. The command checks the run with its independent validator, reads it, and writes a new
 folder next to it, `<experiment>-report`:
 
 - `report.html`: the report with charts, in one file. Open it in a browser. It needs no network.
@@ -349,7 +362,7 @@ Both commands take `--placement FILE.csv` to [compare where your VMs run now](SC
 ## Configuration and paths
 
 Use `--output-dir DIRECTORY` to choose a parent for unique retained runs, or
-leave it unset to use the [central results library](README.md#results-and-interpretation).
+leave it unset to use the [central results library](README.md#reference).
 Explicit output and configuration paths are resolved from the invocation
 directory. Preview a profile without running it with `--dry-run`; add `--plain`
 for plain progress. Inspect all available options with `lattora run --help`.
@@ -533,4 +546,4 @@ separate from the lightweight integrity check used to display a summary.
 Stress remains descriptive; Research shows its recorded claim decisions.
 Saved evidence includes paths, commands and raw metadata.
 
-[Quickstart](README.md#your-first-experiment) · [Development](DEVELOPMENT.md) · [Distribution](DISTRIBUTION.md)
+[Quickstart](README.md#a-first-result-in-a-minute) · [Development](DEVELOPMENT.md) · [Distribution](DISTRIBUTION.md)

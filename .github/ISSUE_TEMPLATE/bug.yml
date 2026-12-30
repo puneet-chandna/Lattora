@@ -1,0 +1,42 @@
+name: Bug
+description: Something does not work, or a result looks wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: Also say what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: The command and its output
+      description: With the exit code, if you know it.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `lattora --version`, or the commit of your source checkout.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Linux x86-64
+        - Linux ARM64
+        - macOS on Apple Silicon
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files of the run
+      description: If the run has a folder, add its `runner.json` and `console.log`, and your configuration. Look through them first. They can contain paths and the names of your VMs.

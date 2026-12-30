@@ -1,10 +1,46 @@
-# README capture notes
+# Pictures of the README
+
+Every picture shows real results. This page says where they come from and how to draw them again.
+
+## Banner
+
+`banner-dark.svg` and `banner-light.svg` show a run of Lattora 2.9.0 from 30 December 2026: 26 VMs and 10 equal servers with 32 cores each.
+Each block is one VM, and its area is its number of cores. A block falls into the server that the run chose for it, in the
+order of the list. The place inside the server is only for the picture. The best placement uses four servers, and the other six switch off.
+`lattora compare` proved that no placement needs less power. `FirstFit` found an equally good one in this run.
+
+- `banner/scenario.json` is the experiment: `lattora run --profile scenario --config media/banner/scenario.json`
+- `banner/placement.csv` is the answer of `lattora placement RUN --output placement.csv`
+- `python3 media/banner/make_banner.py` draws the files again, and the two files in `logo/`. Colours, times and sizes are at its top.
+
+The movement is CSS inside the file. `banner-still-*.svg` is the same picture without it, for readers whose system asks for less motion.
+
+## Charts
+
+`python3 media/make_pictures.py FOLDER_WITH_JETBRAINS_MONO` draws these pictures from the files in `examples/`. Each has a narrow version
+for phones, such as `gaps-narrow-dark.svg`. All runs are from 2.9.0 on 30 December 2026.
+
+| Picture | Run | Data |
+| --- | --- | --- |
+| `gaps-*.svg` | preset `provable-optimum`, then `lattora compare latest` | `provable-optimum-cases.csv`, the file `cases.csv` of the comparison |
+| `office-*.svg` | `office.json` | `office-FirstFit.csv` and `office-HO.csv`, both from `lattora placement --output` |
+
+## Installation
+
+`install-dark.gif` and `install-light.gif` show the installer of 2.10.0 with a real package on Linux x86-64, recorded on 30 December 2026 in a
+terminal of 80 by 24 cells and an empty home folder. The package came from a server on the same computer at about 40 MB/s, so a normal connection needs
+longer. Some seconds of waiting are cut out, but the time at the end is the measured one. `install-still-*.png` are the last pictures, for readers whose
+system asks for less motion.
+
+## Terminal app
+
+The rest of this page is about `workbench.gif`, `smoke-results.png` and `stress-paper.png`. The README does not show them now.
 
 These are actual Lattora 2.1.0 preview screens, captured on Linux x86-64 on
 2026-10-05. No screen, measurement, progress counter or scientific verdict is a
-fixture. Version 2.1.0 remains unpublished.
+fixture.
 
-## App and method
+### App and method
 
 The standalone archive records source revision
 `dfd8b9bca5baae7be69c814de9c8e1d722dddd85`, Python 3.14.8,
@@ -34,9 +70,9 @@ it does not prevent browsing complete retained evidence.
 SVG exports were rendered with the installed ffmpeg/librsvg decoder at
 1482 × 880. PNGs retain that resolution. Pillow resized the GIF frames to
 1200 × 713 and quantized them to 256 colors; no UI content was composited,
-repainted or replaced. The README links each image to its full-size file.
+repainted or replaced.
 
-## Scientific evidence
+### Scientific evidence
 
 The displayed campaign is `smoke-20261005T022829Z-5zr3i_t3`, run
 `3e1f8c2e-9dbb-47f3-917b-1b9a74963b51`. It ran earlier on 2026-10-05 from

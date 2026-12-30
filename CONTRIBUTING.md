@@ -1,17 +1,39 @@
 # Contributing
 
+Thank you for helping. A clear bug report is worth as much as code.
+
+## Found a bug? What to send
+
+[Open an issue](https://github.com/puneet-chandna/Lattora/issues/new/choose) with:
+
+- the version (`lattora --version`), or the commit of your source checkout
+- the exact command
+- your system and, if you use your own Java, the JDK
+- what you expected and what happened, with the exit code
+- the run manifest and logs from the folder of the run, if there is one. Look through them first: they can contain paths and
+  the names of your VMs
+
+Do not treat pre-v2 results or partial datasets as evidence. A security problem does not belong in an issue: see
+[SECURITY.md](SECURITY.md).
+
+## Set up the source
+
+Use a full Java 21 JDK, Git, Python 3.11+ available as `python3`, and the included
+Maven 3.9.16 Wrapper on Linux or Apple Silicon macOS. Follow the
+[source setup guide](DEVELOPMENT.md#source-setup).
+
+## Before you change behavior
+
 Read the [frozen configuration](src/main/resources/protocol.properties),
 [`RunConfig.effective()`](src/main/java/org/puneet/cloudsimplus/hiippo/runtime/RunConfig.java),
 [search implementation](src/main/java/org/puneet/cloudsimplus/hiippo/placement/Search.java)
 and independent [optimizer oracle](scripts/optimizer_oracle.py),
 [search replay](scripts/search_replay.py) and
-[output validator](scripts/statistics_validator.py) before changing behavior.
-Report defects with source/JAR version, command, JDK/OS, exit code and retained
-run manifest/logs. Do not treat pre-v2 results or partial datasets as evidence.
+[output validator](scripts/statistics_validator.py).
 
-Use a full Java 21 JDK, Git, Python 3.11+ available as `python3`, and the included
-Maven 3.9.16 Wrapper on Linux or Apple Silicon macOS. Follow the
-[source setup guide](DEVELOPMENT.md#source-setup). Run a focused test during changes, then:
+## Test your change
+
+Run a focused test during changes, then:
 
 ```sh
 ./mvnw -B clean verify
@@ -57,7 +79,9 @@ Use hand-computed expectations or an independent oracle for new tests, assert
 the failure reason for rejected inputs, and keep real process tests bounded
 with unconditional cleanup. Document a newly discovered bug with its command,
 expected/actual behavior and regression criterion before changing production
-behavior. Findings and their regression evidence are tracked in [TEST_FINDINGS.md](TEST_FINDINGS.md).
+behavior. Findings and their regression evidence are tracked in [docs/TEST_FINDINGS.md](docs/TEST_FINDINGS.md).
+
+## How the project is built and released
 
 A new placement algorithm needs an entry in
 [`Algorithms.java`](src/main/java/org/puneet/cloudsimplus/hiippo/runtime/Algorithms.java),
@@ -98,13 +122,16 @@ native free/reclaimable page evidence with the same heap headroom. Mac RSS is
 a sampled maximum, not a kernel high-water mark. Intel Macs are outside scope.
 Native macOS CI must pass before treating macOS execution as verified.
 Stable release requires 450 complete cases, independent output/analysis checks,
-artifact/environment provenance and two independent reviewer approvals.
+artifact/environment provenance and two independent reviews. The maintainer arranges
+the reviews, so you do not need to look for reviewers.
 Smoke/explore are beta validation, not full research acceptance. Publication
 and bundled-dependency licensing remain separate decisions.
 
+## Your pull request
+
 Keep README and companion documentation consistent with tested commands,
 configuration keys, outputs and limitations. Explain behavioral/protocol changes
-and evidence in the PR; obtain two reviews before integration. Follow the
+and evidence in the PR. The maintainer arranges the reviews. Follow the
 [code of conduct](CODE_OF_CONDUCT.md).
 
 Standalone Lattora archives and release acceptance: [distribution guide](DISTRIBUTION.md).

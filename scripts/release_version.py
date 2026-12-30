@@ -6,6 +6,7 @@ Usage: python3 scripts/release_version.py set 2.3.0 [--date 2026-12-30]
        python3 scripts/release_version.py notes
 
 pom.xml decides the version. `set` also changes every place that repeats it. CHANGELOG.md is written by hand.
+A picture there, such as ![What it shows](media/office-light.svg), also appears on the release page.
 """
 import argparse
 from datetime import date
@@ -28,6 +29,14 @@ PLACES = [
     ('DISTRIBUTION.md', r'(--version )VERSION()$', 1),
     ('src/test/java/org/puneet/cloudsimplus/hiippo/PackagedCliIT.java', r'(target/lattora-)VERSION(\.jar)', 1),
 ]
+
+# People come to a release page from a link, so it first says what this is.
+INTRODUCTION = ('Lattora compares, in a simulation, the rules that decide which server each virtual machine runs on. '
+                '[See what it does](README.md).\n\n')
+# In this order: code, which stays as it is, then a picture or a link (also `[name]: path`), and an address in HTML. A path in <> stands for itself.
+ADDRESSES = re.compile(r'''(?P<code>^[ ]*(?P<fence>```+|~~~+).*?(?:^[ ]*(?P=fence)[`~]*[ ]*$|\Z)|(?P<ticks>`+)(?!`)(?:(?!\n\n).)*?(?<!`)(?P=ticks)(?!`))'''
+                       r'''|(?P<start>(?P<picture>!\[(?:[^\[\]]|\[[^\[\]]*\])*)?\]\(<?|^[ ]{0,3}\[[^\]\n]+\]:[ ]+<?)(?P<path>(?<=<)[^<>\n]+|(?<!<)[^)\s<>]+)'''
+                       r'''|(?P<name>\b(?:src|srcset|href)=)(?P<quote>["'])(?P<value>.*?)(?P=quote)''', re.DOTALL | re.MULTILINE)
 
 
 def matches(root, file, pattern, count):
@@ -54,9 +63,27 @@ def set_version(root, version, day):
 def notes(root, version):
     """The changelog text of one version, without its heading."""
     text = (root/'CHANGELOG.md').read_text(encoding='utf-8')
-    section = re.search(rf'(?ms)^## {re.escape(version)} \(\d{{4}}-\d\d-\d\d\)\n(.*?)(?=^## |\Z)', text)
+    section = re.search(rf'(?ms)^## {re.escape(version)} \(\d{{4}}-\d\d-\d\d\)\n(.*?)(?=^## \d+\.\d+\.\d+ \(|\Z)', text)
     if section is None or not section.group(1).strip(): raise ValueError(f'CHANGELOG.md has no text for {version}')
     return section.group(1).strip()+'\n'
+
+
+def release_page(text, version):
+    """Release notes with complete addresses: the release page is not in the repository, so it cannot follow short links."""
+    def full(path, kind):
+        # Only a path of the repository changes, not #heading, /path, mailto: or https:.
+        return path if re.match(r'[#/]|[A-Za-z][A-Za-z0-9+.-]*:', path) else f'https://github.com/{REPOSITORY}/{kind}/v{version}/{path}'
+
+    def complete(match):
+        if match['code']: return match[0]
+        # A page about a file (blob) is not a picture, so pictures need the file itself (raw).
+        if match['path']: return match['start']+full(match['path'], 'raw' if match['picture'] else 'blob')
+        kind = 'blob' if match['name'] == 'href=' else 'raw'
+        parts = re.split(r'(,\s*)', match['value']) if match['name'] == 'srcset=' else [match['value']]
+        value = ''.join(part if part.startswith(',') or not part else full(part, kind) for part in parts)
+        return match['name']+match['quote']+value+match['quote']
+
+    return ADDRESSES.sub(complete, INTRODUCTION+text)
 
 
 def check(root):
@@ -82,8 +109,7 @@ def main():
         elif args.command == 'check': print(check(ROOT))
         else:
             version = check(ROOT)
-            # The release page is not in the repository, so its links to files must be complete.
-            print(re.sub(r'\]\((?!https?:)', f'](https://github.com/{REPOSITORY}/blob/v{version}/', notes(ROOT, version)), end='')
+            print(release_page(notes(ROOT, version), version), end='')
     except (OSError, ValueError) as error:
         print(f'ERROR: {error}', file=sys.stderr)
         return 1

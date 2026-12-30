@@ -2,5 +2,5 @@
   <title id="title">Lattora</title>
   <rect x="12" y="16" width="96" height="96" rx="18" fill="#132b34"/>
   <path d="M34 39v49h51M50 39v32h35M66 39v15h19" fill="none" stroke="#72d1bd" stroke-width="7" stroke-linejoin="round"/>
-  <text x="136" y="94" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="76" font-weight="600" letter-spacing="-4" textLength="292" lengthAdjust="spacingAndGlyphs" fill="#72d1bd">Lattora</text>
+  <g transform="translate(136 97.8) scale(0.6253)" fill="none" stroke="#f2f6f3" stroke-width="14" stroke-linejoin="round"><path d="M7 -108V-7H62"/><path d="M136 0V-67H108q-22 0 -22 22V-29q0 22 22 22H136"/><path d="M177 -96V-25q0 18 18 18h12M224 -96V-25q0 18 18 18h12M158 -67h97"/><path d="M298 -7H304q22 0 22 -22V-45q0 -22 -22 -22H298q-22 0 -22 22V-29q0 22 22 22z"/><path d="M359 0V-45q0 -22 22 -22h11"/><path d="M460 0V-67H432q-22 0 -22 22V-29q0 22 22 22H460"/></g>
 </svg>

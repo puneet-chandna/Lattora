@@ -149,7 +149,7 @@ before activation. Integrity failures reject experiments before Java execution.
 Release verification records never claim local tests ran in an installed
 experiment.
 
-Data locations and commands are documented in the [README](README.md#results-and-interpretation).
+Data locations and commands are documented in the [README](README.md#reference).
 Linux cache uses `${XDG_CACHE_HOME:-~/.cache}/lattora`; macOS cache uses
 `~/Library/Caches/lattora/`. Linux settings and results respect their XDG locations;
 macOS stores both under `~/Library/Application Support/lattora/`.
@@ -160,6 +160,11 @@ managed app versions, its command and activation state. It preserves experiments
 settings and the marked PATH block. Reinstalling is safe and idempotent. A damaged
 same-version directory is preserved and rejected; restore it from a trusted
 archive before activating it, or activate another retained healthy version.
+
+### Requirements
+
+Lattora needs Linux with glibc on x86-64 or ARM64, or macOS on Apple Silicon, and at least 3 GiB of usable memory.
+A larger Java heap needs more. After the installation, `lattora doctor` checks your computer.
 
 Linux packages require glibc and the existing readable `/proc` and
 cgroup-v2 memory view. macOS requires a native ARM64 terminal. Memory preflight,
