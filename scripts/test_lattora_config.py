@@ -1,10 +1,12 @@
 """Configurations from options: the listed limits are those of the readers, --set changes what it says, and a new file is right or not there."""
+from contextlib import contextmanager
 import io
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import time
 import unittest
 from unittest.mock import patch
 
@@ -418,7 +420,7 @@ class EstimateTest(test_lattora_json.Call, test_lattora_runs.RunFolder):
     def test_frozen_and_stress_runs(self):
         times = {'started_at': '2026-01-01T00:00:00+00:00', 'finished_at': '2026-01-01T00:00:05+00:00', 'status': 'complete', 'exit_code': 0}
         size = {'vms': 100, 'hosts': 20, 'population': 30, 'iterations': 40, 'replications': 5}
-        for name, more in (('smoke', {}), ('stress', {'effective_config': {**size, 'seed': 9}})):
+        for name, more in (('smoke', {'invocation': {'effective_config': {'master.seed': '123456', 'log.level': 'INFO'}}}), ('stress', {'effective_config': {**size, 'seed': 123456}})):
             folder = self.output/f'{name}-20260101T000000Z-aaaaaaaa'
             folder.mkdir()
             (folder/'runner.json').write_text(json.dumps({**times, 'profile': name, 'execution': {'workers': 1}, **more}))
@@ -426,6 +428,10 @@ class EstimateTest(test_lattora_json.Call, test_lattora_runs.RunFolder):
         self.assertIsNone(self.estimate('--profile', 'explore', '--workers', '1')['seconds'])
         self.assertEqual(5, self.estimate('--profile', 'stress', '--preset', 'tiny', '--workers', '1')['seconds'])
         self.assertIsNone(self.estimate('--profile', 'stress', '--preset', 'tiny', '--vms', '99', '--workers', '1')['seconds'])
+        self.assertIsNone(self.estimate('--profile', 'stress', '--preset', 'tiny', '--seed', '9', '--workers', '1')['seconds'], 'other VMs')
+        for text in ('master.seed=7', 'log.level=DEBUG'):
+            (self.output/'my.properties').write_text(text)
+            self.assertIsNone(self.estimate('--profile', 'smoke', '--config', self.output/'my.properties', '--workers', '1')['seconds'], text)
         with patch.object(cloudsim.shared, 'available_cpus', return_value=8):
             self.assertIsNone(self.estimate('--profile', 'smoke', '--workers', '2')['seconds'], 'another number of workers')
 
@@ -436,6 +442,19 @@ class EstimateTest(test_lattora_json.Call, test_lattora_runs.RunFolder):
         with patch.object(runs, 'LOOK_RUNS', 10), patch.object(Path, 'open', autospec=True, side_effect=lambda path, *mode, **more: opened.append(path.name) or real(path, *mode, **more)):
             self.assertIsNone(self.estimate('--profile', 'smoke')['seconds'])
         self.assertEqual(10, opened.count('runner.json'))
+
+    def test_the_time_limit_covers_a_slow_listing(self):
+        listed, real = [], os.scandir
+
+        @contextmanager
+        def slow(path):
+            with real(path) as entries:
+                yield (time.sleep(.01) or listed.append(entry.name) or entry for entry in entries)
+        for number in range(200):
+            (self.output/f'smoke-{number}').mkdir()
+        with patch.object(runs, 'LOOK_SECONDS', .1), patch.object(os, 'scandir', slow):
+            self.assertEqual([], runs.earlier({'profile': 'smoke', 'config_sha256': None}, self.output))
+        self.assertLess(len(listed), 100)
 
 
 if __name__ == '__main__':

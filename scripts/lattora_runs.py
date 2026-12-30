@@ -262,18 +262,27 @@ def repeat(data):
 
 def likeness(data):
     """What two runs must have in common to need about the same time."""
-    size = data.get('effective_config') or {}
+    settings, names = data.get('effective_config'), (*stress.FIELDS, 'seed') if data['profile'] == 'stress' else ()
+    if data['profile'] in shared.FROZEN_PROFILES:
+        settings, names = (data.get('invocation') or {}).get('effective_config'), ('master.seed', 'log.level')
     return (data['profile'], (data.get('execution') or {}).get('workers'), data.get('config_sha256'), data.get('trace_sha256'),
-            [size.get(field) for field in stress.FIELDS] if data['profile'] == 'stress' else None)
+            [(settings or {}).get(name) for name in names])
 
 
 def earlier(plan, output_dir):
     """The seconds of the newest finished runs on this computer that are like this plan. It looks at a limited number of runs, for a
-    limited time, so that a large library costs nothing. A run that also had to build Lattora says nothing about the next one."""
+    limited time that also counts the listing of the folders, so that a large library costs nothing. A run that also had to build Lattora says nothing about the next one."""
     found, end, digest = [], time.monotonic() + LOOK_SECONDS, plan['config_sha256']
     places = dict.fromkeys((*folders(), *folders(output_dir)))
-    names = sorted((path for parent in places if parent.is_dir() for path in parent.glob(plan['profile'] + '-*')), key=lambda path: path.name, reverse=True)
-    for folder in names[:LOOK_RUNS]:
+    names = []
+    for parent in filter(os.path.isdir, places):
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                if time.monotonic() > end:
+                    return found
+                if entry.name.startswith(plan['profile'] + '-'):
+                    names.append(entry.path)
+    for folder in map(Path, sorted(names, key=os.path.basename, reverse=True)[:LOOK_RUNS]):
         if len(found) == LIKE_RUNS or time.monotonic() > end:
             break
         try:
@@ -400,8 +409,10 @@ def decisions(data):
 def dynamic_result(data, shown):
     run = Path(data['run_directory'])
     hashes = json.loads((run/'run.json').read_text(encoding='utf-8'))['files']
-    if shared.sha256(run/'raw/vms.csv') != hashes.get('raw/vms.csv'):
-        raise Failure('VALIDATION_FAILED', 'Result evidence changed: raw/vms.csv', run=Path(data['output_directory']).name)
+    for name in ('raw/vms.csv', 'raw/moves.csv'):
+        if shared.sha256(run/name) != hashes.get(name):
+            raise Failure('VALIDATION_FAILED', 'Result evidence changed: ' + name, run=Path(data['output_directory']).name)
+    most = dynamic.most_hosts(run, data['resolved_config']['horizon_ms'])
     with (run/'raw/cases.csv').open(encoding='utf-8', newline='') as file:
         total, each = dynamic.comparison_facts(list(csv.DictReader(file)), dynamic.vm_outcomes(run/'raw/vms.csv'))
     rows = []
@@ -410,7 +421,7 @@ def dynamic_result(data, shown):
         rows.append({'name': entry['replanner'], 'energy_kj_total': number(entry['energy_mj'] / 1e6),
                      **{key: entry[key] for key in ('finished', 'rejected', 'unfinished')},
                      'sla_percent': {'min': number(100 * entry['violations'] / vms), 'max': number(100 * (entry['violations'] + entry['undecided']) / vms)},
-                     'moves': entry['moves_done'], 'boots': entry['boots']})
+                     'moves': entry['moves_done'], 'boots': entry['boots'], 'most_hosts_in_use': most[entry['replanner']]})
     for pair in total:
         savings = [entry['saving_kj'] for entry in each if entry['algorithm'] == pair['algorithm'] and entry['saving_kj'] is not None]
         pair.update(replications_with_less_energy=sum(saving > 0 for saving in savings), replications_with_more_energy=sum(saving < 0 for saving in savings))

@@ -1,5 +1,6 @@
 """Dynamic runs through the command: checks before the start, presets, results, failure and cancelling."""
 from contextlib import redirect_stderr, redirect_stdout
+import csv
 import io
 import json
 import os
@@ -401,6 +402,49 @@ class DynamicRunnerTest(unittest.TestCase):
         self.assertTrue(runner.progress(self.base, plan, None)['detail'].endswith('simulated 5.4 of 70.0 s'))
         (run/'progress.json').write_text('{"completed_cases": 7, "current_case": null}')
         self.assertIsNone(runner.progress(self.base, plan, None)['done'])
+
+
+class MostHostsTest(unittest.TestCase):
+    """The count from the files of a run against the state of the simulation itself."""
+    def check(self, resolved, supplied=None):
+        expected, step, state = {}, model.Simulation.next_instant, []
+
+        def watched(case):      # Every step of the last instant is done, and nothing changes before the next one.
+            used = sum(host.reserved > 0 for host in case.hosts)
+            expected[case.replanner] = max(expected.get(case.replanner, 0), used)
+            return step(case)
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(model.Simulation, 'next_instant', watched):
+                model.write_results(resolved, folder, supplied)
+            self.assertEqual(expected, runner.most_hosts(Path(folder), resolved['horizon_ms']))
+            with (Path(folder)/'raw/moves.csv').open() as file:
+                return expected, {row['result'] for row in csv.DictReader(file)}
+
+    def test_it_is_that_of_the_simulation(self):
+        results, seen = set(), set()
+        for number in range(12):
+            document = runner.preset_config('day-hosts-off')
+            document.update(master_seed=number, replications=2, horizon_ms=20000000, unused_hosts=('off', 'idle')[number % 2], arrival_rule=('FirstFit', 'BestFit', 'Greedy')[number % 3],
+                            replanners=['None', 'Drain', 'RandomSearch'], optimizer={'population': 4, 'iterations': 2}, replan_every_ms=700000, move_price_j_per_gib=0, max_wait_ms=1000000)
+            document['hosts'][0].update(count=5, migration_mib_per_s=(5, 20, 1000)[number % 3])
+            if number % 2:
+                del document['hosts'][0]['boot_ms'], document['hosts'][0]['boot_w']
+            document['generate'].update(vms=40, gap_ms={'min': 0, 'max': 600000}, run_ms={'min': 300000, 'max': 9000000})
+            expected, found = self.check(model.resolve(document))
+            results |= found
+            seen |= set(expected.values())
+        self.assertEqual({'DONE', 'ABORTED', 'CUT', 'DROPPED'}, results & {'DONE', 'ABORTED', 'CUT', 'DROPPED'}, 'every way in which a move can end')
+        self.assertGreater(len(seen), 1)
+
+    def test_vms_of_the_same_moment(self):
+        """One VM ends when the next one starts, and one gets no host at all."""
+        document = {**runner.preset_config('day-hosts-off'), 'replications': 1, 'horizon_ms': 100000, 'replanners': ['None'], 'max_wait_ms': 0, 'trace': {'file': 'x'}}
+        for key in ('generate', *model.REPLAN_BOUNDS):
+            document.pop(key, None)
+        document['hosts'] = [{**document['hosts'][0], 'count': 2, 'pes': 1, 'boot_ms': 0}]
+        rows = ((0, 10000), (0, 10000), (0, 5000), (10000, 200000))
+        trace = '\n'.join([','.join(model.TRACE_FIELDS), *(f'{number},{arrival},{run},1,2500,8192,1000,100000' for number, (arrival, run) in enumerate(rows))]) + '\n'
+        self.assertEqual({'None': 2}, self.check(model.resolve(document), trace.encode())[0])
 
 
 if __name__ == '__main__':
