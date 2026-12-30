@@ -347,6 +347,7 @@ real_download = install.download
 
 def child(folder, point):
     """The other process: a real `lattora update` that stops at one place until the test goes on."""
+    for number in (signal.SIGTERM,signal.SIGHUP,signal.SIGTSTP): signal.signal(number,signal.SIG_DFL)      # `nohup` turns one off.
     case = ScreenTests(); case.folder = Path(folder); case.home = case.folder/'home'; case.notes = []
     def wait(*_, **__):
         (case.folder/'waits').touch()
