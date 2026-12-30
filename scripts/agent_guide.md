@@ -20,7 +20,7 @@ RUN is a folder name, its last part, `latest` or a path. Prefer `run.directory`:
 | --- | --- |
 | `scenario` | One fixed set of VMs and hosts. |
 | `dynamic` | VMs arrive, finish and move. Does moving save energy? |
-| `stress` | Many drawn VMs, to test speed and size. Start with `--iterations 10`: with 10,000 VMs, a long search took hours for almost nothing. |
+| `stress` | Many drawn VMs, to test speed and size. Start with `--iterations 10`: long searches take hours for almost nothing. |
 | `smoke`, `explore` | Quick fixed tests of the installation |
 | `research` | The fixed study with 450 cases. Ask first. |
 
@@ -32,8 +32,8 @@ lattora config new scenario --name web --host count=2,pes=16,mips_per_pe=3000,ra
 
 - `lattora config schema scenario --json` (or `dynamic`): every key with unit, limits and meaning.
 - `lattora config new ... --output FILE --json` writes a file. `not_given`: the values that nobody chose. Tell the user.
-- `lattora inventory --vms vms.csv --hosts hosts.csv --output FILE --json`: a scenario from two CSV files. Columns: `label,count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds` and `count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w`.
-- Placement of today: add `--placement now.csv` (`vm,host_id`; host 0 is the first in `hosts.csv`) to `inventory` or `config new scenario`. Quote all of `your_placement.text`.
+- `lattora inventory --vms vms.csv --hosts hosts.csv --output FILE --json`: a scenario from two CSV files. Columns: `label,count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds` and `name,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w`.
+- Placement of today: add `--placement now.csv` to `inventory`. Columns `vm,host`: names as in the other files. Every run keeps them. Quote all of `your_placement.text`. Only `compare` can prove a best placement.
 
 `dynamic` takes your VMs from a CSV file with this header, sorted by arrival. Its hosts need three more keys:
 
@@ -69,7 +69,7 @@ In a scenario, `mips_per_pe` of a VM is a multiple of 8 and `length_seconds` at 
 - Outside a sandbox, `lattora start --profile PROFILE --json` takes the options of `run` and outlives your session.
 - `lattora wait RUN --json` returns the result and exit code of the run. **Exit code 3: it still works**, so wait again. It looks for 100 seconds, or `--timeout SECONDS`.
 - `lattora cancel RUN --json` stops a run. Stop only your own. After `CANCELLED`, ask before you start it again.
-- Start one run at a time: each needs about 3 GiB. After `MEMORY_LOW`, `wait` for other runs, or ask the user to close programs.
+- Start one run at a time: each needs about 3 GiB. After `MEMORY_LOW`, `wait` for other runs or ask the user.
 - `CONFIRMATION_NEEDED` means the run is big (research, 10,000 or more VMs, or much disk). Tell the user the numbers, and add `--yes` only after they agree.
 
 ## Sandbox
@@ -85,7 +85,7 @@ Do not guess in silence:
 - Do the VMs come and go (`dynamic`), or is it one fixed set (`scenario`)? How long do they run?
 - Do empty hosts switch off (`unused_hosts`)?
 
-Sizes are in MiB, not GB, and bandwidth in Mbit/s.
+Sizes are in MiB, not GB, bandwidth in Mbit/s.
 
 Also ask before `lattora update`, `lattora rollback` and `lattora uninstall`. Never delete results.
 

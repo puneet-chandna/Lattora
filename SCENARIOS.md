@@ -78,6 +78,7 @@ optional; unknown and duplicate keys are rejected.
 | `hosts[i].storage_mib` | MiB | yes | 1..2147483647 |
 | `hosts[i].idle_w` | W | yes | 1..2147483647; the simulator refuses less than 1 W |
 | `hosts[i].max_w` | W | yes | `idle_w`..2147483647; the total `count * max_w` over all classes is the power normalizer |
+| `hosts[i].names` | – | optional | your own name for each host of the class, as many as `count`: letters, digits, spaces and `. _ : / -`, at most 253, each name once. Either all hosts have a name or none. Recorded in the resolved document, used by [your own placement](#compare-where-your-vms-run-now) and [`lattora placement`](#which-vm-goes-on-which-host), never by an algorithm |
 | `vms.count` | VMs | yes | 1..100000; `vms.count * total host count` ≤ 2147483647 |
 | `vms.pes` | PEs | yes | non-empty non-decreasing positive list (duplicates are weights) or `{"min":a,"max":b}`, at most 4096 values |
 | `vms.mips_per_pe` | MIPS per PE | yes | same shape; every value must be a multiple of 8 |
@@ -141,13 +142,14 @@ count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w
 ```
 
 * The first row names the columns, in any order. `count` and `label` may be left out or empty;
-  all other columns are needed and unknown columns are rejected.
+  all other columns are needed and unknown columns are rejected. `hosts.csv` can also have the column `name`, see below.
 * Cells are whole numbers in the units above, without unit names or thousands separators.
 * A bad cell stops the command before anything is written, for example
   `vms.csv row 2, ram_mib: value 99999 exceeds every host class ram_mib (16384)`. Row 1 is the
   header, so row numbers match a spreadsheet.
 * Equal hosts on neighbouring rows become one class. At most 16 classes are supported, so sort
-  the hosts first if there are more groups than that.
+  the hosts first if there are more groups than that, or give them names.
+* With the column `name`, every row is one host with your own name for it, and equal hosts become one class in any order.
 * The result uses `HO`, `GA`, `FirstFit` and `BestFit`, one replication, N10/T4 and seed
   123456. Change them with `--set`, such as `--set replications=5`, or edit the file: it is an
   ordinary configuration. An existing file is only replaced with `--replace`.
@@ -173,9 +175,9 @@ You need three CSV files. Most tools that manage VMs can export the first and th
 
 | File | One row for each | What to put in it |
 | --- | --- | --- |
-| `hosts.csv` | host | Cores, speed of a core, memory, network, disk, and the power when idle and at full load |
+| `hosts.csv` | host | Its name (`name`), cores, speed of a core, memory, network, disk, and the power when idle and at full load |
 | `vms.csv` | VM | Its name (`label`), cores, speed of a core, memory, network, disk, and how long it runs in the simulation |
-| `now.csv` | VM | Its name (`vm`) and the number of its host (`host_id`) |
+| `now.csv` | VM | Its name (`vm`) and the name of its host (`host`) |
 
 Three values need an explanation:
 
@@ -185,25 +187,21 @@ Three values need an explanation:
 * **Memory and disk** (`ram_mib`, `storage_mib`) are in MiB. 64 GiB is `65536`.
 * **`length_seconds`**: how long a VM runs in the simulation. Use the same number for all, for example 600. It does not change the watts.
 
-**Hosts have numbers, not names.** The first host in `hosts.csv` is 0, the next one is 1. A row with `count` 4 is four hosts.
-A wrong number is often still a valid host, and then there is no message. So work in this order:
+The names in `now.csv` must be the names in the other two files, also in upper and lower case. You do not need to sort the rows:
+Lattora puts equal hosts into groups by itself. At most 16 groups are possible.
 
-1. Give every host its own row, and sort the rows so that equal hosts are next to each other. At most 16 groups of equal hosts are possible.
-   A name order such as `esx01`, `esx02` often mixes them.
-2. Number the hosts only after that. If you sort again, all numbers change.
-3. A spreadsheet can turn names into numbers. Put the names of the hosts into column A from row 2, in the order of `hosts.csv`, and
-   the host of each VM into column D. Then this formula in row 2 gives the number, and you can copy it down:
-   `=MATCH(D2,A:A,0)-2`. Some languages need `;` instead of `,`. `#N/A` means that the name is not in column A.
-   Save only the columns `vm` and `host_id` as `now.csv`.
-4. Before you trust the answer, look at a few hosts with `lattora placement latest --algorithm Given`. The same VMs must be together
-   on a host of the same size as in your own tool.
+**The names of your VMs and hosts are stored** in the configuration and in every run. If you want to share a run and nobody should see
+them, use other names in all three files from the start. You cannot change them in a finished run.
 
 This example works as it is. Copy all of it into a terminal:
 
 ```sh
 cat > hosts.csv <<'END'
-count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w
-4,16,2500,65536,10000,2000000,150,350
+name,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w
+esx01,16,2500,65536,10000,2000000,150,350
+esx02,16,2500,65536,10000,2000000,150,350
+esx03,16,2500,65536,10000,2000000,150,350
+esx04,16,2500,65536,10000,2000000,150,350
 END
 cat > vms.csv <<'END'
 label,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds
@@ -216,14 +214,14 @@ batch-1,4,2400,8192,500,100000,600
 batch-2,4,2400,8192,500,100000,600
 END
 cat > now.csv <<'END'
-vm,host_id
-db,0
-web-1,1
-web-2,1
-web-3,2
-web-4,2
-batch-1,3
-batch-2,3
+vm,host
+db,esx01
+web-1,esx02
+web-2,esx02
+web-3,esx03
+web-4,esx03
+batch-1,esx04
+batch-2,esx04
 END
 lattora inventory --vms vms.csv --hosts hosts.csv --placement now.csv --output mine.json
 lattora run --profile scenario --config mine.json
@@ -261,20 +259,25 @@ and keeping a host free for a failure are not part of this answer.
 * **Equally good** means the same value of the objective. With another objective than power, such a placement can use other hosts and watts.
 * Better means a lower [objective](#objectives-and-normalization). That is power, unless you choose another one.
 
-To see where each VM goes, use `lattora placement latest` for the best placement and `lattora placement latest --algorithm Given` for yours.
+To see which VM goes on which host, by their names, use `lattora placement latest` for the best placement and
+`lattora placement latest --algorithm Given` for yours.
 `lattora report latest --baseline Given` compares every algorithm with yours.
 
 **The file `now.csv`**
 
-* The first row names the columns, in any order. `host_id` is needed, and `vm` or `vm_id`. `vm_id` is the number of the VM: the first
-  one in `vms.csv` is 0. If two VMs have the same name, use `vm_id`.
-* Every VM needs exactly one row. An entry `web` with `count` 3 has the names `web-1`, `web-2` and `web-3`.
+* The first row names the columns, in any order. It needs `vm` or `vm_id`, and `host` or `host_id`.
+* Every VM needs exactly one row. An entry `web` with `count` 3 has the names `web-1`, `web-2` and `web-3`. If two VMs have the same
+  name, use `vm_id`: the first VM in `vms.csv` is 0.
 * `host_class`, `pes`, `mips_per_pe`, `ram_mib`, `bw_mbps` and `storage_mib` may be there too, and must then be right. So the file of
   `lattora placement RUN --output FILE.csv` works as it is. Remove all other columns.
+* **Without names of hosts,** `host_id` is the number of the host: the first one in `hosts.csv` is 0, and a row with `count` 4 is four hosts.
+  All numbers change if you sort `hosts.csv` again, and a wrong number that exists gives no message. So look at a few hosts with
+  `lattora placement latest --algorithm Given` before you trust the answer. With names you do not need this.
 * The file is UTF-8 text with commas, at most 32 MiB. Quotes around a whole cell are fine.
-* A mistake stops the command before anything runs, and the message names the row: `placement row 7: host_id 9 is unknown; ids go from 0 to 3`.
+* A mistake stops the command before anything runs, and the message names the row:
+  `placement row 7: host esx9 is not in the list of hosts; the first is esx01, the last esx04`.
 * **Your placement must fit.** If the VMs on a host need more than it has, the message names the host, what they need and what is
-  there: `the VMs on host 0 (hosts.0) need 40 CPU cores (pes), but the host has 16`. Lattora does not simulate overcommitted hosts.
+  there: `the VMs on host esx01 (hosts.0) need 40 CPU cores (pes), but the host has 16`. Lattora does not simulate overcommitted hosts.
 
 In a configuration, the same is `"placement": {"file": "now.csv"}` together with `"Given"` in `algorithms`. The path is relative to the
 folder of the configuration. `lattora config new scenario` has the option `--placement` too. `Given` needs the same VMs in every
@@ -405,9 +408,9 @@ lattora placement RUN --output placement.csv
   are others each time, so there is no best replication. Then you see replication 0, or the one of `--replication`.
 * **Names:** a VM has its `label`. An entry `web` with `count` 3 gives `web-1`, `web-2` and `web-3`, in the order of the VM
   ids. A VM without a label is `vm-ID`, such as `vm-0`. If a name occurs twice, the id is added: `web (id 4)`.
-* **Kind of host:** `hosts.0` is the first entry of `hosts` in the configuration, as in `--set hosts.0.count=8`.
+* **Hosts:** a host has its name from the configuration, or else its number from 0. **Kind of host:** `hosts.0` is the first entry of `hosts` in the configuration, as in `--set hosts.0.count=8`.
 * **Big runs:** at most 30 hosts with together 200 VMs are shown, and the answer says so. `--output FILE.csv` writes
-  one row for each VM: `vm_id`, `vm`, `host_id`, `host_class` and what the VM needs. An existing file is only replaced with `--replace`,
+  one row for each VM: `vm_id`, `vm`, `host_id`, `host` if the hosts have names, `host_class` and what the VM needs. This file can be used as `--placement` for the same VMs and hosts. An existing file is only replaced with `--replace`,
   and a file inside a run never.
 * An algorithm that placed nothing gives the error `NO_PLACEMENT`. It names the replications and the algorithms that have a placement.
 
