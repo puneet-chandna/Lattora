@@ -73,11 +73,14 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             throw new IllegalArgumentException("Requested configuration does not match its recorded digest");
     }
 
-    public static ScenarioConfig load(Path file) throws IOException {
+    public static ScenarioConfig load(Path file) throws IOException { return load(file,null); }
+    /** {@code checked}: the launcher's own copy of the placement that it checked, or null for the file that the configuration names. */
+    public static ScenarioConfig load(Path file,Path checked) throws IOException {
         var config=resolve(read(file));
+        if(checked!=null && config.placementFile==null) throw new IllegalArgumentException("--placement is unused: algorithms has no Given");
         if(config.placementFile==null) return config;
         var inputs=ScenarioGenerator.configuredInputs(config.masterSeed,PHASE,config.name,0,config.generationSpec);
-        var placement=PlacementFile.load(file.toAbsolutePath().getParent(),config.placementFile,config.generationSpec,inputs);
+        var placement=PlacementFile.load(checked,file.toAbsolutePath().getParent(),config.placementFile,config.generationSpec,inputs);
         return new ScenarioConfig(config.name,config.masterSeed,config.replications,config.algorithms,config.optimizer,config.objective,config.powerMaxWSum,
             config.generationSpec,config.request,config.configSha256,config.canonicalJson,config.placementFile,placement);
     }

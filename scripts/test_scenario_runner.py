@@ -7,6 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 import re
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -849,7 +850,7 @@ class RetainedArtifacts(unittest.TestCase):
             runner.completed_run(parent, self.digest, resolved, self.recorded, digest)
 
     def test_the_copies_of_the_configuration_and_its_file_keep_their_names(self):
-        for file, content in (('now.csv', b'1'), ('../data/now.csv', b'2'), ('../../a/../now.csv', b'3'), ('scenario-request.json', b'4')):
+        for file, content in (('trace.csv', b'1'), ('../data/trace.csv', b'2'), ('../../a/../trace.csv', b'3'), ('scenario-request.json', b'4')):
             with self.subTest(file=file):
                 outer = Path(tempfile.mkdtemp(prefix='scenario-', dir=self.base))
                 copy = runner.write_request(outer, 'scenario-request.json', b'{}', file, content)
@@ -860,6 +861,19 @@ class RetainedArtifacts(unittest.TestCase):
         outer = Path(tempfile.mkdtemp(prefix='scenario-', dir=self.base))
         self.assertEqual(outer/'scenario-request.json', runner.write_request(outer, 'scenario-request.json', b'{}', str(outside), b'other'))
         self.assertEqual((b'mine', ['scenario-request.json']), (outside.read_bytes(), [path.name for path in outer.iterdir()]))
+
+    def test_the_engine_reads_the_checked_placement_and_not_the_path_in_the_configuration(self):
+        outside = self.base/'own.csv'
+        outside.write_bytes(b'changed later')
+        for file in ('now.csv', '../data/now.csv', 'link/../link', str(outside), 'scenario-request.json'):
+            with self.subTest(file=file):
+                outer = Path(tempfile.mkdtemp(prefix='scenario-', dir=self.base))
+                args = SimpleNamespace(resolved={'placement': {'file': file}}, request_data=b'{}', placement=b'checked')
+                request, placement = runner.write_inputs(outer, args)
+                self.assertEqual((b'{}', b'checked', b'changed later'), (request.read_bytes(), placement.read_bytes(), outside.read_bytes()))
+                self.assertEqual({outer/'input'}, {request.parent, placement.parent})
+        outer = Path(tempfile.mkdtemp(prefix='scenario-', dir=self.base))
+        self.assertEqual((outer/'scenario-request.json', None), runner.write_inputs(outer, SimpleNamespace(resolved={}, request_data=b'{}', placement=None)))
 
     def test_the_last_line_of_a_run_says_what_the_placement_of_the_user_needs(self):
         run = self.base/'run'
@@ -1020,6 +1034,8 @@ class EngineCommand(unittest.TestCase):
         self.assertNotIn('-Dcloudsim.workers=1', single)
 
 
+        self.assertEqual(['--config', '/cfg/request.json', '--placement', '/cfg/now.csv'], runner.java_command(
+            Path('java'), Path('/cfg/request.json'), Path('app.jar'), Path('out'), placement=Path('/cfg/now.csv'))[-4:])
 class ProgressAndPreview(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='scenario progress ')

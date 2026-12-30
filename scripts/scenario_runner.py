@@ -1041,6 +1041,16 @@ def write_request(outer, name, request, file=None, content=None):
     return copy
 
 
+def write_inputs(outer, args):
+    """Write the checked configuration and placement into the folder of the run; return both paths. The engine reads the placement there,
+    whatever path the configuration has. So it reads the bytes that were checked."""
+    if args.placement is None:
+        return write_request(outer, 'scenario-request.json', args.request_data), None
+    name = Path(args.resolved['placement']['file']).name
+    request = write_request(outer, 'scenario-request.json', args.request_data, name, args.placement)
+    return request, request.parent/name
+
+
 def parse_args(argv=None, given=None):
     """`given` returns a lattora_config.Given, which replaces the bytes of --preset or --config."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
@@ -1094,12 +1104,12 @@ def parse_args(argv=None, given=None):
     return args
 
 
-def java_command(java, config_path, jar, output, workers=1, *, heap_mib=DEFAULT_HEAP_MIB, profile=PHASE):
+def java_command(java, config_path, jar, output, workers=1, *, heap_mib=DEFAULT_HEAP_MIB, profile=PHASE, placement=None):
     """The engine command; the shared helper only accepts frozen profiles, so --profile is replaced."""
     command = shared.java_command(java, heap_mib, jar, output, workers=workers)
     command[command.index('--profile') + 1] = profile
     command[command.index('--output-dir') + 1] = str(output)
-    return command + ['--config', str(config_path)]
+    return command + ['--config', str(config_path)] + ([] if placement is None else ['--placement', str(placement)])
 
 
 def memory_preview():
@@ -1144,7 +1154,8 @@ def warnings(args):
 def preview(args):
     """The --dry-run record: request, resolution, planned work, feasibility and the command template."""
     template = shlex.join(java_command(Path('JAVA_HOME/bin/java'), Path('<CONFIG>'), Path('<RETAINED>/scenario.jar'),
-                                      Path('<RETAINED>/production/artifacts'), 1, heap_mib=args.heap_mib))
+                                      Path('<RETAINED>/production/artifacts'), 1, heap_mib=args.heap_mib,
+                                      placement=args.placement and Path('<PLACEMENT>')))
     return {'action': 'dry-run', 'profile': PHASE, 'config': args.request, 'resolved_config': args.resolved,
             'planned_work': planned_work(args.resolved), 'feasibility': feasibilities(args.resolved),
             'execution': shared.execution_settings(args.workers, args.heap_mib), 'memory_evidence': memory_preview(),
@@ -1297,7 +1308,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
             print(json.dumps(preview(args), indent=2), file=rendered)
             print('Java command template: ' + shlex.join(java_command(Path('JAVA_HOME/bin/java'), Path('CONFIG/scenario-request.json'),
                                                                      Path('RETAINED/scenario.jar'), Path('RETAINED/production/artifacts'),
-                                                                     1, heap_mib=args.heap_mib)), file=rendered)
+                                                                     1, heap_mib=args.heap_mib, placement=args.placement and Path('PLACEMENT'))), file=rendered)
             if supplied_dashboard:
                 control.render('dry-run', {'detail': rendered.getvalue()}, force=True)
             else:
@@ -1320,7 +1331,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         console = (outer/'console.log').open('a')
         dashboard.console = console
         # The engine gets copies, so a later change of the user's files cannot reach the run.
-        request = write_request(outer, 'scenario-request.json', args.request_data, args.placement and resolved['placement']['file'], args.placement)
+        request, placement = write_inputs(outer, args)
         metadata.update(output_directory=str(outer), request_file=str(request))
         if args.config_path is not None:
             metadata['config_file'] = str(args.config_path.resolve())
@@ -1353,7 +1364,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         block = outer/'production'
         block.mkdir()
         parent = block/'artifacts'
-        command = java_command(java, request, retained, parent, metadata['execution']['workers'], heap_mib=args.heap_mib)
+        command = java_command(java, request, retained, parent, metadata['execution']['workers'], heap_mib=args.heap_mib, placement=placement)
         record = {'phase': PHASE, 'config': str(request), 'workers': metadata['execution']['workers'],
                   'java_command': command, 'validation': 'NOT_RUN', 'directory': str(block)}
         metadata['production'] = record

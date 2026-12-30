@@ -50,9 +50,24 @@ class PlacementFileTest {
         try(var file=new RandomAccessFile(temp.resolve("now.csv").toFile(),"rw")) { file.setLength(32*1024*1024+1); }
         assertEquals("placement must be at most 32 MiB",assertThrows(IllegalArgumentException.class,()->load(new JsonObject())).getMessage());
     }
+    @Test void theLauncherCanSayWhereTheCheckedFileLies() throws Exception {
+        load(CASES.getAsJsonArray("good").get(0).getAsJsonObject());        // Writes the configuration and now.csv.
+        var config=temp.resolve("scenario.json"); var checked=Files.writeString(temp.resolve("checked.csv"),"vm_id,host_id\n0,0\n1,2\n2,2\n3,0\n4,0\n5,1\n");
+        for(boolean there:new boolean[]{true,false}) {
+            var found=ScenarioConfig.load(config,checked);
+            assertEquals(List.of(0,2,2,0,0,1),found.given().hostIds()); assertEquals(RunOutput.sha256(checked),found.placement().sha256());
+            assertEquals("now.csv",found.placementFile()); assertEquals(RunOutput.sha256(config),found.configSha256());
+            if(there) Files.delete(temp.resolve("now.csv"));
+        }
+        var plain=Files.writeString(temp.resolve("plain.json"),Files.readString(config).replace("\"Given\",","").replace("\"placement\":{\"file\":\"now.csv\"},",""));
+        assertNull(ScenarioConfig.load(plain).given());
+        assertEquals("--placement is unused: algorithms has no Given",assertThrows(IllegalArgumentException.class,()->ScenarioConfig.load(plain,checked)).getMessage());
+    }
     @Test void onlyARegularFileIsRead() throws Exception {
         String unreadable="placement.file is missing or unreadable: now.csv";
         assertEquals(unreadable,assertThrows(IOException.class,()->load(new JsonObject())).getMessage());
+        for(var test:CASES.getAsJsonArray("unreadable")) assertEquals(test.getAsJsonObject().get("error").getAsString(),
+            assertThrows(IOException.class,()->load(test.getAsJsonObject())).getMessage(),test.getAsJsonObject().get("name").getAsString());
         Files.createDirectory(temp.resolve("now.csv"));
         assertEquals(unreadable,assertThrows(IOException.class,()->load(new JsonObject())).getMessage());
         Files.delete(temp.resolve("now.csv"));
@@ -60,5 +75,3 @@ class PlacementFileTest {
         assertTimeoutPreemptively(java.time.Duration.ofSeconds(5),()->assertEquals(unreadable,assertThrows(IOException.class,()->load(new JsonObject())).getMessage()));
     }
 }
-        for(var test:CASES.getAsJsonArray("unreadable")) assertEquals(test.getAsJsonObject().get("error").getAsString(),
-            assertThrows(IOException.class,()->load(test.getAsJsonObject())).getMessage(),test.getAsJsonObject().get("name").getAsString());

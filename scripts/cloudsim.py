@@ -279,7 +279,7 @@ def preview(options: argparse.Namespace) -> dict:
         plan = dict(scenario.planned_work(arguments_.resolved))
         commands = [scenario.java_command(java, Path('<CONFIG>'), retained/'scenario.jar',
                                           retained/'production'/'artifacts', execution['workers'],
-                                          heap_mib=options.heap_mib)]
+                                          heap_mib=options.heap_mib, placement=arguments_.placement and Path('<PLACEMENT>'))]
         effective['config'] = arguments_.source
     elif options.profile == 'dynamic':
         plan = options.dynamic_options.planned_work

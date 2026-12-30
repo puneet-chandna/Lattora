@@ -19,11 +19,11 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
     /** What the VMs of a host share. {@code mips_per_pe} is a limit for each VM alone. */
     private static final List<String> SHARED=List.of("CPU cores (pes)","MiB of memory (ram_mib)","Mb/s of network (bw_mbps)","MiB of disk (storage_mib)");
 
-    /** {@code name} is the path in the configuration, relative to {@code folder}. */
-    static PlacementFile load(Path folder,String name,GenerationSpec spec,ScenarioSpec.Inputs inputs) throws IOException {
+    /** Reads {@code checked}, or without it {@code name}: the path in the configuration, relative to {@code folder}. */
+    static PlacementFile load(Path checked,Path folder,String name,GenerationSpec spec,ScenarioSpec.Inputs inputs) throws IOException {
         byte[] bytes;
         try {
-            var file=folder.resolve(name);
+            var file=checked!=null?checked:folder.resolve(name);
             if(!Files.isRegularFile(file)) throw new IOException("not a regular file");
             try(var stream=Files.newInputStream(file)) { bytes=stream.readNBytes(MAX_BYTES+1); }
         } catch(IOException | RuntimeException error) { throw new IOException("placement.file is missing or unreadable: "+shownPath(name),error); }
