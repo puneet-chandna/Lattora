@@ -55,6 +55,8 @@ if sys.argv[1] == '_start':
         sys.exit('no memory for Python')
     if broken == 'slow':
         time.sleep(60)
+    if broken == 'late':
+        time.sleep(1)
 sys.exit(lattora.main(sys.argv[1:]))
 '''
 
@@ -166,7 +168,7 @@ class BackgroundTest(unittest.TestCase):
         waiting = [self.begin('wait', folder) for _ in range(2)]
         other, found = self.start(HANG='production')
         self.assertEqual(1, found['data']['other_runs'])
-        self.assertIn('1 other', found['warnings'][0])
+        self.assertIn('work now: 1.', found['warnings'][0])
         self.at(other, 'production')
         for code, found in map(self.answer, [self.begin('cancel', folder.name, '--output-dir', self.output) for _ in range(2)]):
             self.assertEqual((0, True, 'cancelled', 130), (code, found['data']['changed'], found['data']['run']['state'], found['data']['run']['exit_code']))
@@ -225,6 +227,15 @@ class BackgroundTest(unittest.TestCase):
         self.assertEqual((143, 'CANCELLED'), (code, found['error']['code']))
         self.until(lambda: not self.lives(runner))
         self.assertFalse(self.output.exists())
+
+    def test_a_start_that_is_killed_before_its_answer_leaves_no_working_run(self):
+        process = self.begin('start', *self.dynamic, '--output-dir', self.output, BROKEN='late', HANG='production')
+        self.until(lambda: self.pid.is_file() and self.pid.read_text())
+        process.kill()
+        process.communicate()
+        folder, = self.until(lambda: self.output.is_dir() and list(self.output.iterdir()))
+        code, found = self.ask('wait', folder)
+        self.assertEqual((143, 'CANCELLED'), (code, found['error']['code']))
 
 
 class RefusedStartTest(test_lattora_json.Call):

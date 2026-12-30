@@ -450,9 +450,9 @@ def last_lines(path, limit):
                 useful.pop()
             else:
                 total += 1
-            useful.append(shared.sanitize(short(line.rstrip()))[:300])
+            useful.append(line)
             last = shape
-    return list(useful), total
+    return [shared.sanitize(short(line.rstrip()))[:300] for line in useful], total
 
 
 def log(data, code=None, limit=SHOWN, part=None):

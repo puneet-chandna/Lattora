@@ -322,7 +322,10 @@ class Started(Progress):
     def poll(self, control):
         if self.console and not self.named:
             self.named = True
-            print(json.dumps({'directory': str(Path(self.console.name).parent)}), file=sys.stderr, flush=True)
+            try:
+                os.write(1, json.dumps({'directory': str(Path(self.console.name).parent)}).encode() + b'\n')
+            except BrokenPipeError:     # `start` was killed, so nobody would know of this run.
+                control.on_signal(signal.SIGTERM, None)
             for number in (1, 2):
                 os.dup2(self.console.fileno(), number)
 
@@ -344,7 +347,7 @@ def start(arguments, _):
     if data['state'] not in (*runs.WORKING, 'complete', 'unknown'):
         ended(data, data['output_directory'])
     row = {key: value for key, value in runs.row(data).items() if key in ('id', 'profile', 'name', 'state', 'directory')}
-    warnings = [f'{len(others)} other runs work now, and each run needs about 3 GiB of memory.'] if others else []
+    warnings = [f'Other runs that work now: {len(others)}. Each run needs about 3 GiB of memory.'] if others else []
     if data['state'] == 'unknown':
         warnings.append('This file system has no locks, so nobody can see if the run still works. Use "lattora run" here.')
     following = command('wait', row['directory'], '--json')
