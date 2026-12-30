@@ -108,13 +108,9 @@ public final class RunCoordinator {
             var best=result.best().orElseThrow(()->new NoFeasiblePlacement(result.trace()));
             plan=best.plan(); watts=best.watts(); evaluations=trace.size();
         } else {
-            var result=switch(key.algorithm()) {
-                case "FirstFit" -> BaselinePlanner.firstFit(spec.inputs());
-                case "BestFit" -> BaselinePlanner.bestFit(spec.inputs());
-                default -> throw new IllegalArgumentException("Unknown algorithm");
-            };
-            var best=result.orElseThrow(()->new NoFeasiblePlacement(List.of()));
-            plan=best.plan(); watts=best.objectiveWatts(); evaluations=best.evaluations();
+            var found=Algorithms.run(Algorithms.named(key.algorithm()),new PlacementAlgorithm.Task(spec.inputs(),Objective.power(),null,null,value->{}));
+            if(found.plan()==null) throw new NoFeasiblePlacement(List.of());
+            plan=found.plan(); watts=found.score().powerW(); evaluations=found.evaluations();
         }
         long nanos=System.nanoTime()-started;
         try { return new CaseResult(plan,watts,evaluations,trace,NativeMetrics.run(spec,plan),nanos); }
