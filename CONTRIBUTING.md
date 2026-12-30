@@ -131,7 +131,7 @@ and bundled-dependency licensing remain separate decisions.
 
 Keep README and companion documentation consistent with tested commands,
 configuration keys, outputs and limitations. Explain behavioral/protocol changes
-and evidence in the PR; obtain two reviews before integration. Follow the
+and evidence in the PR. The maintainer arranges the reviews. Follow the
 [code of conduct](CODE_OF_CONDUCT.md).
 
 Standalone Lattora archives and release acceptance: [distribution guide](DISTRIBUTION.md).

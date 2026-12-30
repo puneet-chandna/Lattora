@@ -152,6 +152,9 @@ work and at full load: the result is only as good as these two numbers.
 | [Leave a long run in the background](EXPERIMENTS.md#long-runs-in-the-background) | `lattora start --profile stress --preset medium` |
 | [Let your AI agent do the work](EXPERIMENTS.md#use-an-ai-agent) | Ask it: "Use lattora: does moving VMs save energy?" |
 
+The second one only writes the experiment. Then run it with `lattora run --profile scenario --config mine.json`, and look at
+`lattora compare latest`.
+
 Experiments and reports work offline. Only the installation, updates and the download of the example above need the internet.
 
 `lattora` alone opens the terminal app, where you can plan a run, watch it and look at its results.
@@ -175,12 +178,13 @@ Experiments and reports work offline. Only the installation, updates and the dow
 does not say how much you would really save, and it names no best method in general. Packing saves power only if you
 really switch empty servers off, and static runs do not count the time or energy to start them again. Static runs give
 every VM all its cores all the time, and keep no room free for a server that fails. The assumptions are in
-[Scenarios](SCENARIOS.md#objectives-and-normalization) and [the dynamic model](docs/dynamic-model.md).
+[Scenarios](SCENARIOS.md#supported-simulator-models) and [the dynamic model](docs/dynamic-model.md).
 
 ## What we measured
 
 **Power.** Ten generated workloads with 10,000 VMs and 2,000 servers each. The search `HO` predicted 15.6 to 15.8 % less power than `FirstFit`
-in every one. `GA` predicted 74 to 75 % more, and `BestFit` the same. [The command](docs/measured-limits.md#ten-workloads-with-10000-vms) repeats it. The searches were short, with 930 tries each. All ten are the same kind of workload, so this shows nothing about others.
+in every one. `GA` predicted 74 to 75 % more, and `BestFit` the same. The searches were short, with 930 tries each. All ten are the same kind of workload, so this shows nothing about others.
+You can repeat this with [one command](docs/measured-limits.md#ten-workloads-with-10000-vms); it needs about 5 GiB of free memory.
 
 **Moving VMs.** In the example day with 12 servers, moving VMs with the rule `Drain` used 1.9 to 3.9 % less energy. With short VMs and a slow network it
 used 3.2 to 6.1 % *more*. These are three generated days each, too few for a general claim.
@@ -231,7 +235,7 @@ so they are rough. Lattora itself does not support Windows. [All measurements an
 | `lattora inventory --vms CSV --hosts CSV --output FILE` | Turn your own VM and host lists into a scenario document. `--placement CSV` adds where your VMs run now, to see if a better placement exists ([guide](SCENARIOS.md#compare-where-your-vms-run-now)) |
 | `lattora validate RUN` | Check saved results again with the separate program; it repeats searches up to a limit, and `--replay` removes the limit |
 | `lattora placement RUN` | Show which VM goes on which host in a finished scenario run ([guide](SCENARIOS.md#which-vm-goes-on-which-host)) |
-| `lattora config new` | Make a configuration from options; `lattora config schema` lists every key |
+| `lattora config new` | Make a configuration from options; `lattora config schema scenario` (or `dynamic`) lists every key |
 | `lattora compare RUN` | Compare a scenario run with simple rules and proven optimums, or a dynamic run with one that moves nothing |
 | `lattora report RUN` | Turn a finished scenario or dynamic run into tables, charts and a readable report ([guide](EXPERIMENTS.md#turn-a-run-into-a-report)) |
 | `lattora start --profile PROFILE` | Run in the background, also after the terminal has closed ([guide](EXPERIMENTS.md#long-runs-in-the-background)) |

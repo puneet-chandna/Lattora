@@ -34,7 +34,7 @@ system asks for less motion.
 
 ## Terminal app
 
-The rest of this page is about `workbench.gif`, `smoke-results.png` and `stress-paper.png`.
+The rest of this page is about `workbench.gif`, `smoke-results.png` and `stress-paper.png`. The README does not show them now.
 
 These are actual Lattora 2.1.0 preview screens, captured on Linux x86-64 on
 2026-10-05. No screen, measurement, progress counter or scientific verdict is a
