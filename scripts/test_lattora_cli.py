@@ -76,6 +76,23 @@ class InstalledTests(unittest.TestCase):
         self.assertIn('--replay',self.call('validate','--help')[1])
         self.hashed.assert_not_called()
 
+    def test_report_and_validate_know_the_names_of_runs(self):
+        library=lattora_context.get_context().results; other=self.work/'other'
+        for folder,started in ((library/'scenario-1-old','2026-01-01'),(library/'scenario-2-new','2026-01-02'),(other/'scenario-3-other','2026-01-03')):
+            folder.mkdir(parents=True)
+            (folder/'runner.json').write_text(json.dumps({'output_directory':str(folder),'profile':'scenario','status':'complete','started_at':started+'T00:00:00+00:00'}))
+        (self.work/'old').mkdir()
+        for given,expected in (('latest',library/'scenario-2-new'),('new',library/'scenario-2-new'),('scenario-1-old',library/'scenario-1-old'),
+                               ('old',Path('old')),('nope',Path('nope'))):
+            with self.subTest(given=given):
+                with patch('run_report.make',return_value=self.work) as made:
+                    self.assertEqual(self.call('report','--output','x',given)[0],0)
+                self.assertEqual(made.call_args.args[0].directory.resolve(),expected.resolve())
+                with patch('lattora.cloudsim.main',return_value=0) as main: self.call('validate',given,'--plain')
+                self.assertEqual(Path(main.call_args.args[0][1]).resolve(),expected.resolve())
+        with patch('lattora.cloudsim.main',return_value=0) as main: self.call('validate','latest','--output-dir','other')
+        self.assertEqual(main.call_args.args[0],['--validate',str(other/'scenario-3-other'),'--output-dir','other'])
+
     def test_planning_commands_do_not_hash(self):
         for arguments in (['run','--profile','smoke'],['run','--profile','stress','--preset','micro'],
                           ['run','--profile','scenario','--preset','resource-pressure'],['run','--profile','dynamic','--preset','day-hosts-off']):

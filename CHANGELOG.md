@@ -19,6 +19,7 @@ Frozen Research results are the same as in 2.1.0.
 - An installation that is stopped in the middle can no longer leave a first version without its command.
 - The installer only adds its lines to your shell configuration. On a full disk, your own lines stay as they were.
 - `lattora update | head -1` now finishes the update without an error.
+- `lattora report` and `lattora validate` now also take the name of a run or `latest`, as the other commands do.
 
 ## 2.9.0 (2026-12-30)
 

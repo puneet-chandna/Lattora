@@ -59,7 +59,7 @@ def show_help(command):
         'doctor':'Check the installation, Java 21 and the free memory. No experiment is run.',
         'rollback':'Activate the previously installed version. Results and settings are kept.'}[command])
     if command == 'validate':
-        parser.add_argument('directory',help='finished experiment, or a run directory in it')
+        parser.add_argument('directory',help='finished experiment: '+commands.NAMES+'; or a run directory in it')
         parser.add_argument('--replay',action='store_true',help='repeat every search of a scenario or dynamic run, whatever its size')
     if command == 'start':
         parser.add_argument('--profile',required=True,choices=PROFILES.split())
@@ -178,8 +178,14 @@ def _main(arguments, as_json):
             options = placement_comparison.parse_args(arguments[1:])
             if planners := commands.planners(options,arguments[1:]): return lattora_json.show(planners,False)
             return placement_comparison.main(options=options,default_output=ctx.results if ctx.bundled else None)
-        if arguments and arguments[0] == 'report': return run_report.main(arguments[1:])
-        if arguments and arguments[0] == 'validate': return cloudsim.main(['--validate',*arguments[1:]])
+        if arguments and arguments[0] == 'report':
+            options = run_report.parse_args(arguments[1:]); options.directory = commands.named(options.directory)
+            return run_report.main(options=options)
+        if arguments and arguments[0] == 'validate':
+            given = ['--validate',*arguments[1:]]; options = cloudsim.parse_args(given)
+            run = commands.named(context.given_run(given[1]),*commands.where(options)[1:])
+            if run.is_dir() and not options.validate.is_dir(): given[1] = str(run)
+            return cloudsim.main(given)
         if arguments and not arguments[0].startswith('-'): raise ValueError('Unknown command: '+arguments[0])
         return cloudsim.main(arguments)
 
