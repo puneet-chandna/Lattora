@@ -16,7 +16,7 @@ from algorithm_table import GIVEN
 MAX_BYTES = 32 << 20
 SIZES = {'pes': 'pes', 'mips_per_pe': 'mipsPerPe', 'ram_mib': 'ramMiB', 'bw_mbps': 'bwMbps', 'storage_mib': 'storageMiB'}
 COLUMNS = ('vm_id', 'vm', 'host_id', 'host', 'host_class', *SIZES)
-# How other tools call the names. With `vm` and `host`, only upper and lower case is wrong.
+# How other tools call the names, also with a space. With `vm` and `host`, only upper and lower case is wrong.
 OTHER_NAMES = ('name', 'label', 'vm_name', 'host_name', 'hostname', 'vm', 'host')
 # What the VMs of a host share. mips_per_pe is a limit for each VM alone.
 SHARED = {'pes': 'CPU cores (pes)', 'ram_mib': 'MiB of memory (ram_mib)', 'bw_mbps': 'Mb/s of network (bw_mbps)',
@@ -75,9 +75,7 @@ def parse(data, resolved, inputs):
     shown = lambda vm: f'VM {vm} ({names[vm]})'
     named = host_names(resolved)
     titles, ids = named or [str(host) for host in range(len(hosts))], {name: host for host, name in enumerate(named or [])}
-    header = _header(lines[0])
-    if 'host' in header and not named:
-        raise _error(1, 'host needs the names of the hosts, but the configuration has none. Add the column name to hosts.csv, or use host_id')
+    header = _header(lines[0], named)
     place, seen = [None] * len(vms), {}
     for row, line in enumerate(lines[1:], 2):
         if not line.strip(' \t,"'):
@@ -125,7 +123,7 @@ def _fits(place, vms, hosts, classes, shown, titles):
                          f'has {hosts[host][SIZES[column]]}. Hosts that are too full: {len(full)}. Lattora does not simulate overcommitted hosts')
 
 
-def _header(line):
+def _header(line, named):
     if not line.strip(' \t,"'):
         raise _error(1, 'the names of the columns are missing')
     if ',' not in line and (';' in line or '\t' in line):
@@ -135,15 +133,20 @@ def _header(line):
         if not name:
             raise _error(1, f'column {position + 1} has no name')
         if name not in COLUMNS:
-            if name.isascii() and name.lower() in OTHER_NAMES:
+            if name.isascii() and name.lower().replace(' ', '_') in OTHER_NAMES:
                 raise _error(1, f'unknown column: {name}; use vm for the name of a VM and host for the name of its host')
             raise _error(1, f'unknown column: {_clip(name)}; rename or remove it. The columns are ' + ', '.join(COLUMNS))
         if name in header[:position]:
             raise _error(1, f'duplicate column: {name}')
+    if named and 'host' not in header:
+        raise _error(1, 'host is needed, because the hosts have names')
     if 'host_id' not in header and 'host' not in header:
         raise _error(1, 'host_id or host is needed')
     if 'vm_id' not in header and 'vm' not in header:
         raise _error(1, 'vm_id or vm is needed')
+    if 'host' in header and not named:
+        raise _error(1, 'host needs the names of the hosts, but the configuration has none. Add the column name to hosts.csv or names to hosts in the '
+                        'configuration, or use host_id')
     return header
 
 
@@ -181,19 +184,23 @@ def _vm(number, name, names, known, row):
 
 
 def _host(number, name, titles, ids, row):
-    if not number:
+    if ids:
+        # Lattora groups equal hosts, so the number of a named host is often not its place in hosts.csv. It only checks the name.
         if not name:
-            raise _error(row, 'host_id or host is needed')
+            raise _error(row, 'host is needed, because the hosts have names')
         if name not in ids:
             raise _unknown(row, 'host', name, 'hosts', ids, titles)
+        if number and _whole(number) != ids[name]:
+            raise _error(row, f'host_id is {_clip(number)}, but host {name} has {ids[name]}. The numbers follow the order of the configuration, not of '
+                              'hosts.csv. You can leave out host_id')
         return ids[name]
+    if not number:
+        raise _error(row, 'host_id or host is needed')
     host = _whole(number)
     if host is None:
         raise _error(row, 'host_id must be a whole number: hosts are numbered from 0 in the order of the configuration. A name goes into the column host')
     if host >= len(titles):
         raise _error(row, f'host_id {host} is unknown; ids go from 0 to {len(titles) - 1}')
-    if name and name != titles[host]:
-        raise _error(row, f'host_id {host} is {titles[host]}, not {_clip(name)}')
     return host
 
 

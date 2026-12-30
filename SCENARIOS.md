@@ -270,12 +270,15 @@ To see which VM goes on which host, by their names, use `lattora placement lates
 
 **The file `now.csv`**
 
-* The first row names the columns, in any order. It needs `vm` or `vm_id`, and `host` or `host_id`.
+* The first row names the columns, in any order. It needs `vm` or `vm_id`, and `host`.
 * Every VM needs exactly one row. An entry `web` with `count` 3 has the names `web-1`, `web-2` and `web-3`. If two VMs have the same
   name, use `vm_id`: the first VM in `vms.csv` is 0.
 * `host_class`, `pes`, `mips_per_pe`, `ram_mib`, `bw_mbps` and `storage_mib` may be there too, and must then be right. So the file of
   `lattora placement RUN --output FILE.csv` works as it is. Remove all other columns.
-* **Without names of hosts,** `host_id` is the number of the host: the first one in `hosts.csv` is 0, and a row with `count` 4 is four hosts.
+* `host_id` is not needed beside `host`. If it is there, it must be the number of the host in the configuration, as in that file. This is often
+  not its place in `hosts.csv`, because Lattora puts equal hosts together. So `host_id` alone is refused if your hosts have names.
+* **Without names of hosts,** use `host_id` instead of `host`. It is the number of the host: the first one in `hosts.csv` is 0, and a row with
+  `count` 4 is four hosts.
   All numbers change if you sort `hosts.csv` again, and a wrong number that exists gives no message. So look at a few hosts with
   `lattora placement latest --algorithm Given` before you trust the answer. With names you do not need this.
 * The file is UTF-8 text with commas, at most 32 MiB. Quotes around a whole cell are fine.

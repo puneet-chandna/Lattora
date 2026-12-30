@@ -72,7 +72,7 @@ def _scenario_keys():
         Key('algorithms', 'list', values=scenario.ALGORITHMS, required='no', default=scenario.DEFAULT_ALGORITHMS, meaning='what is compared, each at most once'),
         Key('placement', 'object', required='if algorithms has Given, else an error', meaning='where your VMs run now, or any other placement that you made'),
         Key('placement.file', TEXT, required='if there is a placement',
-            meaning='CSV file with the columns vm (the name of the VM) or vm_id, and host (the name of the host) or host_id, relative to the folder of the configuration'),
+            meaning='CSV file with the columns vm (the name of the VM) or vm_id, and host (the name of the host), or host_id if the hosts have no names, relative to the folder of the configuration'),
         Key('objective', 'object', required='no', default={'kind': 'power'}, meaning='what the search makes small'),
         Key('objective.kind', TEXT, values=('power', 'utilization', 'weighted'), required='if there is an objective', meaning='power, highest CPU use of a host, or both'),
         Key('objective.weights', 'object', required=weighted, meaning='share of each in the score'),
@@ -279,7 +279,7 @@ def add_document_options(parser):
 
 def add_placement(parser, profile=''):
     parser.add_argument('--placement', type=Path, metavar='FILE.csv',
-                        help=profile + 'where your VMs run now: a row for every VM with vm (its name) or vm_id, and host (its name) or host_id. The run compares it as the algorithm Given')
+                        help=profile + 'where your VMs run now: a row for every VM with vm (its name) or vm_id, and host (its name), or host_id if the hosts have no names. The run compares it as the algorithm Given')
 
 
 def use_placement(document, options, chosen):

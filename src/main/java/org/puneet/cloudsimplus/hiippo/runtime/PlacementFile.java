@@ -16,7 +16,7 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
     static final int MAX_BYTES=32<<20;
     private static final List<String> COLUMNS=List.of("vm_id","vm","host_id","host","host_class","pes","mips_per_pe","ram_mib","bw_mbps","storage_mib");
     private static final int VM_ID=0, VM=1, HOST_ID=2, HOST=3, HOST_CLASS=4, SIZES=5;
-    /** How other tools call the names. With {@code vm} and {@code host}, only upper and lower case is wrong. */
+    /** How other tools call the names, also with a space. With {@code vm} and {@code host}, only upper and lower case is wrong. */
     private static final Set<String> OTHER_NAMES=Set.of("name","label","vm_name","host_name","hostname","vm","host");
     /** What the VMs of a host share. {@code mips_per_pe} is a limit for each VM alone. */
     private static final List<String> SHARED=List.of("CPU cores (pes)","MiB of memory (ram_mib)","Mb/s of network (bw_mbps)","MiB of disk (storage_mib)");
@@ -54,9 +54,7 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
             boolean blank=strip(line," \t,\"").isEmpty();
             if(at==null) {
                 if(blank) throw error(1,"the names of the columns are missing");
-                String[] header=header(line); width=header.length; at=positions(header);
-                if(at[HOST]>=0 && !named) throw error(1,"host needs the names of the hosts, but the configuration has none. Add the column name to hosts.csv, or use host_id");
-                continue;
+                String[] header=header(line); width=header.length; at=positions(header,named); continue;
             }
             if(blank) continue;
             int found=1+(int)line.chars().filter(character->character==',').count();
@@ -85,19 +83,22 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
         if(line.indexOf(',')<0 && (line.indexOf(';')>=0 || line.indexOf('\t')>=0)) throw error(1,"the cells must be separated by commas");
         return cells(line,1);
     }
-    private static int[] positions(String[] header) {
+    private static int[] positions(String[] header,boolean named) {
         int[] at=new int[COLUMNS.size()]; Arrays.fill(at,-1);
         for(int position=0;position<header.length;position++) {
             if(header[position].isEmpty()) throw error(1,"column "+(position+1)+" has no name");
             int column=COLUMNS.indexOf(header[position]);
-            if(column<0 && ascii(header[position]) && OTHER_NAMES.contains(header[position].toLowerCase(Locale.ROOT)))
+            if(column<0 && ascii(header[position]) && OTHER_NAMES.contains(header[position].toLowerCase(Locale.ROOT).replace(' ','_')))
                 throw error(1,"unknown column: "+header[position]+"; use vm for the name of a VM and host for the name of its host");
             if(column<0) throw error(1,"unknown column: "+clip(header[position])+"; rename or remove it. The columns are "+String.join(", ",COLUMNS));
             if(at[column]>=0) throw error(1,"duplicate column: "+header[position]);
             at[column]=position;
         }
+        if(named && at[HOST]<0) throw error(1,"host is needed, because the hosts have names");
         if(at[HOST_ID]<0 && at[HOST]<0) throw error(1,"host_id or host is needed");
         if(at[VM_ID]<0 && at[VM]<0) throw error(1,"vm_id or vm is needed");
+        if(at[HOST]>=0 && !named) throw error(1,"host needs the names of the hosts, but the configuration has none. Add the column name to hosts.csv or names to hosts in the "
+            +"configuration, or use host_id");
         return at;
     }
     /** Double quotes may enclose a whole cell. No cell can hold a comma or a quote, so every comma separates two cells. */
@@ -127,15 +128,19 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
         return (int)vm;
     }
     private static int host(String id,String name,List<String> titles,Map<String,Integer> ids,int row) {
-        if(id.isEmpty()) {
-            if(name.isEmpty()) throw error(row,"host_id or host is needed");
+        if(!ids.isEmpty()) {
+            // Lattora groups equal hosts, so the number of a named host is often not its place in hosts.csv. It only checks the name.
+            if(name.isEmpty()) throw error(row,"host is needed, because the hosts have names");
             if(!ids.containsKey(name)) throw unknown(row,"host",name,"hosts",ids.keySet(),titles);
-            return ids.get(name);
+            int host=ids.get(name);
+            if(!id.isEmpty() && !(whole(id) && Long.parseLong(id)==host)) throw error(row,"host_id is "+clip(id)+", but host "+name+" has "+host
+                +". The numbers follow the order of the configuration, not of hosts.csv. You can leave out host_id");
+            return host;
         }
+        if(id.isEmpty()) throw error(row,"host_id or host is needed");
         if(!whole(id)) throw error(row,"host_id must be a whole number: hosts are numbered from 0 in the order of the configuration. A name goes into the column host");
         long host=Long.parseLong(id);
         if(host>=titles.size()) throw error(row,"host_id "+host+" is unknown; ids go from 0 to "+(titles.size()-1));
-        if(!name.isEmpty() && !name.equals(titles.get((int)host))) throw error(row,"host_id "+host+" is "+titles.get((int)host)+", not "+clip(name));
         return (int)host;
     }
     private static IllegalArgumentException unknown(int row,String column,String name,String things,Collection<String> known,List<String> names) {

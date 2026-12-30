@@ -604,7 +604,20 @@ class InventoryTest(NewTest):
         self.assertIn('host Big is not in the list of hosts, but big is. Upper and lower case must be the same',
                       self.refused('CONFIG_INVALID', *self.lists, 'a.json', '--replace', '--placement', 'now.csv')['error']['message'])
         (self.folder/'hosts.csv').write_text('\n'.join(lines))
-        self.assertIn('Add the column name to hosts.csv, or use host_id', self.refused('CONFIG_INVALID', *self.lists, 'a.json', '--replace', '--placement', 'now.csv')['error']['message'])
+        self.assertIn('Add the column name to hosts.csv or names to hosts in the configuration, or use host_id', self.refused('CONFIG_INVALID', *self.lists, 'a.json', '--replace', '--placement', 'now.csv')['error']['message'])
+
+    def test_grouping_never_moves_a_vm_to_another_host(self):
+        header, *sizes = test_scenario_inventory.HOSTS.splitlines()
+        # a and c are equal, so the configuration has a, c, b: number 1 is b in the file, but c in the configuration.
+        (self.folder/'hosts.csv').write_text('\n'.join(name + ',' + line for name, line in (('name', header), ('a', sizes[0]), ('b', sizes[1]), ('c', sizes[0]))))
+        rows = [('web-1', 0), ('web-2', 0), ('db', 1)]
+        (self.folder/'now.csv').write_text('vm,host_id\n' + ''.join(f'{vm},{host}\n' for vm, host in rows))
+        refused = lambda: self.refused('CONFIG_INVALID', *self.lists, 'a.json', '--placement', 'now.csv')['error']['message']
+        self.assertEqual('placement row 1: host is needed, because the hosts have names', refused())
+        (self.folder/'now.csv').write_text('vm,host_id,host\n' + ''.join(f'{vm},{host},{"abc"[host]}\n' for vm, host in rows))
+        self.assertIn('host_id is 1, but host b has 2. The numbers follow the order of the configuration, not of hosts.csv', refused())
+        (self.folder/'now.csv').write_text('vm,host\n' + ''.join(f'{vm},{"abc"[host]}\n' for vm, host in rows))
+        self.assertTrue(self.frame(*self.lists, 'a.json', '--placement', 'now.csv')[1]['ok'])
 
     def test_a_wrong_cell_names_its_place(self):
         (self.folder/'vms.csv').write_text(test_scenario_inventory.VMS.replace(',3000,', ',2500,'))
