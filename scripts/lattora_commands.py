@@ -371,7 +371,7 @@ def start(arguments, _):
     others = working(options.output_dir)
     try:
         shared.require_memory(options.heap_mib)
-    except ValueError as error:
+    except context.CodedError as error:
         raise wait_for_others(failure(error), others) from error
     folder, known = launch([argument for argument in given if argument != '--yes'])
     data = runs.read(folder)

@@ -339,6 +339,8 @@ class RefusedCancelTest(test_lattora_json.Call, test_lattora_runs.RunFolder):
                 found = self.refused('MEMORY_LOW', *arguments)
                 self.assertIn('work now: 1.', found['error']['fix'])
                 self.assertIn(f'wait {commands.command(self.folder).split()[-1]}', found['next'][0])
+            with patch.object(shared, 'require_memory', side_effect=ValueError('Cannot verify memory')):
+                self.assertEqual([], self.refused('FAILED', 'start', '--profile', 'smoke', '--output-dir', self.output)['next'])
         self.assertIn('explain', self.refused('MEMORY_LOW', 'wait', failed)['next'][0])
 
     def test_what_to_do_after_a_run_without_a_result(self):
