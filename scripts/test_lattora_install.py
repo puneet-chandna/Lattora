@@ -177,8 +177,36 @@ class InstallTests(unittest.TestCase):
                 install.update(env=self.env)
         self.assertEqual((self.base/'current').resolve().name,'2.1.0')
 
+    def inodes(self, version): return [path.stat().st_ino for path in (self.base/'versions'/version).rglob('*')]
+
+    def test_a_first_switch_never_leaves_a_version_without_its_command(self):
+        command = self.home/'.local/bin/lattora'; current = self.base/'current'; replace = os.replace
+        def interrupted(after):
+            def change(source, target):
+                if Path(target) != current: return replace(source,target)
+                self.assertTrue(command.is_file(),'also if it is killed here')
+                if after: replace(source,target)
+                raise KeyboardInterrupt
+            return patch.object(install.os,'replace',change)
+        for after in (False,True):
+            with interrupted(after), self.assertRaises(KeyboardInterrupt): self.install('2.1.0')
+            self.assertEqual((after,after),(command.exists(),current.exists())); self.assertEqual([],list(self.base.glob('.current-*')))
+        # The same when only the command is missing: the old version and its history stay.
+        self.install('2.1.1'); command.unlink()
+        with interrupted(False), self.assertRaises(KeyboardInterrupt): install.rollback(env=self.env,health=lambda root:None)
+        self.assertEqual((False,'2.1.1'),(command.exists(),current.resolve().name))
+        self.assertEqual(install.rollback(env=self.env,health=lambda root:None),'2.1.0'); self.assertTrue(command.exists())
+
+    def test_a_shell_configuration_is_changed_whole_or_not_at_all(self):
+        config = self.home/('.bash_profile' if os.sys.platform=='darwin' else '.bashrc'); config.write_text('mine\n'); config.chmod(0o600)
+        with patch.object(install.os,'replace',side_effect=OSError(28,'No space left on device')), self.assertRaises(OSError): install.configure_path(self.env)
+        self.assertEqual(config.read_text(),'mine\n'); self.assertEqual([config],list(self.home.iterdir()))
+        install.configure_path(self.env)
+        self.assertTrue(config.read_text().startswith('mine\n')); self.assertIn('lattora PATH',config.read_text()); self.assertEqual(0o600,config.stat().st_mode & 0o777)
+
     def test_an_update_reports_its_steps_and_removes_what_a_killed_one_left(self):
-        self.install('2.1.0'); told = []
+        self.install('2.1.0'); told = []; moved = []; extract = install.extract_bundle
+        def extracted(*arguments): root = extract(*arguments); moved.extend(path.stat().st_ino for path in root.rglob('*')); return root
         class Told(install.Steps):
             def begin(self, step): told.append(step)
             def part(self, title, start=0, end=1): return lambda done, total: told.append(title) if done == total and told[-1] != title else None
@@ -189,13 +217,17 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(archive,'w:gz') as stream: stream.add(self.bundle('2.1.1'),arcname='bundle')
         asset = {'name':'new.tar.gz','size':archive.stat().st_size,'sha256':lattora_context.sha256(archive)}
         with patch.object(install,'discover_release',return_value=({'version':'2.1.1'},asset)), patch.object(install,'health_check',lambda root: None), \
-             patch.object(install,'RELEASE_URL',Path(self.temp.name).as_uri()+'/'), patch('builtins.print') as said:
+             patch.object(install,'extract_bundle',extracted), patch.object(install,'RELEASE_URL',Path(self.temp.name).as_uri()+'/'), patch('builtins.print') as said:
             (Path(self.temp.name)/'v2.1.1').mkdir(); archive.rename(Path(self.temp.name)/'v2.1.1/new.tar.gz')
             install.update(check=True,env=self.env); self.assertTrue(all(path.exists() for path in left))
             install.update(env=self.env,steps=Told())
         said.assert_not_called()
         self.assertEqual(told,['find','download','Downloading','unpack','Unpacking','check','Checking','install','Installing','switch','2.1.1'])
-        self.assertFalse(any(path.exists() for path in left))
+        self.assertFalse(any(path.exists() for path in left)); self.assertEqual(sorted(moved),sorted(self.inodes('2.1.1')),'moved, not copied')
+        # Also when there is nothing to install.
+        left[0].mkdir()
+        with patch.object(install,'discover_release',return_value=({'version':'2.1.1'},asset)): self.assertEqual(install.update(env=self.env),'2.1.1')
+        self.assertFalse(left[0].exists())
         told.clear(); install.rollback(env=self.env,health=lambda root:None,steps=Told())
         self.assertEqual(told,['check','Checking','test','switch','2.1.0'])
         told.clear(); install.install_staged(self.bundle('2.1.2'),env=self.env,health=lambda root:None,steps=Told())
