@@ -17,9 +17,9 @@ class ReleaseVersionTests(unittest.TestCase):
                 (root/file).parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(release.ROOT/file, root/file)
             release.set_version(root, '98.7.6', '2031-02-03')
             with self.assertRaisesRegex(ValueError, 'no text for 98.7.6'): release.check(root)
-            with (root/'CHANGELOG.md').open('a', encoding='utf-8') as stream: stream.write('\n## 98.7.6 (2031-02-03)\n\n- New.\n')
+            with (root/'CHANGELOG.md').open('a', encoding='utf-8') as stream: stream.write('\n## 98.7.6 (2031-02-03)\n\n- New.\n\n## Example\n\n## 98.7.5 (2031-02-02)\n')
             self.assertEqual(release.check(root), '98.7.6')
-            self.assertEqual(release.notes(root, '98.7.6'), '- New.\n')
+            self.assertEqual(release.notes(root, '98.7.6'), '- New.\n\n## Example\n')
             self.assertIn('date-released: 2031-02-03\n', (root/'CITATION.cff').read_text())
             # Only the project's own version changes, not that of a dependency.
             old, new = ((folder/'pom.xml').read_text().splitlines() for folder in (release.ROOT, root))
@@ -47,7 +47,7 @@ class ReleaseVersionTests(unittest.TestCase):
                 ('One ` alone.\n\n[a](A.md) and `b`', f'One ` alone.\n\n[a]({blob}A.md) and `b`')):
             with self.subTest(text=text): self.assertEqual(release.release_page(text, '1.2.3').partition('\n\n')[2], expected)
         for text in ('[a](#b)', '[a](mailto:a@example.org)', '[a](https://example.org/)', '[a](/b)', '![a](HTTPS://example.org/a.png)', '<a href="#b">',
-                     '<img src="https://example.org/a.png">', '``[a](`b.md)``', 'x\n\n```sh\n[a](b.md) src="c"\n```\n', '- x\n\n  ~~~\n  [a](b.md)\n  ~~~\n'):
+                     '<img src="https://example.org/a.png">', '``[a](`b.md)``', 'x\n\n```sh\n[a](b.md) src="c"\n```\n', '```\n```html\n[a](b.md)\n```\n', '- x\n\n  ~~~\n  [a](b.md)\n  ~~~\n'):
             with self.subTest(text=text): self.assertEqual(release.release_page(text, '1.2.3').partition('\n\n')[2], text)
 
 

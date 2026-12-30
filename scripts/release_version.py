@@ -34,7 +34,7 @@ PLACES = [
 INTRODUCTION = ('Lattora compares, in a simulation, the rules that decide which server each virtual machine runs on. '
                 '[See what it does](README.md).\n\n')
 # In this order: code, which stays as it is, then a picture, a link, and an address in HTML.
-ADDRESSES = re.compile(r'''(?P<code>^[ ]*(?P<fence>```+|~~~+).*?(?:^[ ]*(?P=fence)|\Z)|(?P<ticks>`+)(?!`)(?:(?!\n\n).)*?(?<!`)(?P=ticks)(?!`))'''
+ADDRESSES = re.compile(r'''(?P<code>^[ ]*(?P<fence>```+|~~~+).*?(?:^[ ]*(?P=fence)[`~]*[ ]*$|\Z)|(?P<ticks>`+)(?!`)(?:(?!\n\n).)*?(?<!`)(?P=ticks)(?!`))'''
                        r'''|(?P<start>(?P<picture>!\[[^\]]*)?\]\()(?P<path>[^)\s]+)'''
                        r'''|(?P<name>\b(?:src|srcset|href)=)(?P<quote>["'])(?P<value>.*?)(?P=quote)''', re.DOTALL | re.MULTILINE)
 
@@ -63,7 +63,7 @@ def set_version(root, version, day):
 def notes(root, version):
     """The changelog text of one version, without its heading."""
     text = (root/'CHANGELOG.md').read_text(encoding='utf-8')
-    section = re.search(rf'(?ms)^## {re.escape(version)} \(\d{{4}}-\d\d-\d\d\)\n(.*?)(?=^## |\Z)', text)
+    section = re.search(rf'(?ms)^## {re.escape(version)} \(\d{{4}}-\d\d-\d\d\)\n(.*?)(?=^## \d+\.\d+\.\d+ \(|\Z)', text)
     if section is None or not section.group(1).strip(): raise ValueError(f'CHANGELOG.md has no text for {version}')
     return section.group(1).strip()+'\n'
 

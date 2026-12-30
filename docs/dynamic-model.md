@@ -8,7 +8,7 @@ makes a report from a finished run. [The user guide](../EXPERIMENTS.md#dynamic-w
 
 ## 1. What it is for
 
-Static runs compare rules for one fixed set of VMs: all VMs start together,
+For each workload, static runs give every rule the same fixed set of VMs: all VMs start together,
 nothing moves, and nobody ever waits. SLA violations are zero by construction.
 
 **The question for the dynamic model:** *VMs come and go. How much energy does moving

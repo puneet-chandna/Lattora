@@ -157,11 +157,12 @@ look at its results:
   checks the saved placements and calculates their power and energy again. A run counts only if both agree.
 - **Searches are repeated, up to a limit.** The random numbers of a search come from a saved seed, so the checker can do it
   again and must get the same answer. It does this only in scenario and dynamic runs. Large ones are repeated in part or not at
-  all, unless you add `--replay`. A run can pass without a full repeat, even with `--replay`, and the result then says so.
+  all, unless you add `--replay`. A run of any size can pass without a full repeat, even with `--replay`, because computers may
+  round the last digit differently. The result then says so.
 - **"Best possible" is proven or not said.** Lattora names a distance to the best answer only where it can prove that answer.
   Otherwise it says `UNKNOWN`.
 - **No claim without enough evidence.** A report calls one method better only with at least 10 independent workloads, a
-  difference of at least 1 %, and if all its statistical checks pass. Otherwise it says `NO_CLAIM`.
+  mean difference of at least 1 %, and if all its other checks pass. Otherwise it says `NO_CLAIM`.
 - **Nothing is thrown away.** Each run keeps its inputs, logs, raw results and check. You can check it again at any time with
   `lattora validate`.
 
