@@ -3,6 +3,7 @@
 The placement comes from the files that the run recorded; nothing is searched again. A run has one placement for each algorithm and
 replication, so this command first chooses one of them.
 """
+import argparse
 from collections import Counter
 import csv
 from functools import partial
@@ -15,6 +16,7 @@ import textwrap
 from lattora_config import numbers, save
 from lattora_json import Answer, Failure, command, failure, table
 import lattora_runs as runs
+import run_report
 import scenario_runner as scenario
 
 HOSTS, VMS = 30, 200      # So many hosts, with together so many VMs, fit into one answer.
@@ -22,10 +24,16 @@ FIELDS = dict(zip(scenario.DEMANDS, ('pes', 'mipsPerPe', 'ramMiB', 'bwMbps', 'st
 RESOURCES = {key: field for key, field in FIELDS.items() if key != 'mips_per_pe'}
 
 
+def output_file(text):
+    if not text.strip() or text == '-':
+        raise argparse.ArgumentTypeError('the CSV goes to a file, so give its name, such as placement.csv')
+    return Path(text)
+
+
 def add_options(parser):
     parser.add_argument('--algorithm', metavar='NAME', help='default: the one with the best value of the objective')
     parser.add_argument('--replication', type=int, metavar='N', help='default: the one with the best value, or 0 if each replication has other VMs')
-    parser.add_argument('--output', type=scenario.output_path, metavar='FILE.csv', help='also write the host of every VM to a new CSV file')
+    parser.add_argument('--output', type=output_file, metavar='FILE.csv', help='also write the host of every VM to a new CSV file')
     parser.add_argument('--replace', action='store_true', help='replace the CSV file if it exists')
     return parser
 
@@ -40,8 +48,9 @@ def answer(options):
         problem.next = (command('explain', folder, '--json'),)
         raise problem
     checked = runs.result(data)
-    run, resolved = Path(data['run_directory']), data['resolved_config']
-    case, warnings = choose(data, options)
+    run, resolved = Path(data['run_directory']), runs.recorded_config(data)
+    case, warnings = choose(data, resolved, options)
+    warnings += runs.diagnostic_warnings(data)
     replication, algorithm = int(case['replication']), case['algorithm']
     place = next(hosts for key, hosts in runs.placements(run) if key == (replication, algorithm))
     name = f'scenarios/replication-{replication}.json'
@@ -55,20 +64,27 @@ def answer(options):
                         for vm, host in zip(inputs['vms'], place)])
     shown = cut(hosts)
     exact = ['--algorithm', algorithm, '--replication', replication]
-    following = []
+    following = [command('compare', folder, '--json')]
     if len(shown) < len(hosts) or any(len(host['vms']) < host['vms_total'] for host in shown):
         warnings.append(f'Only {len(shown):,} of {len(hosts):,} hosts in use and {sum(len(host["vms"]) for host in shown):,} of {len(place):,} VMs are shown. '
                         + (f'All VMs are in {options.output}.' if options.output else 'Use --output FILE.csv for all VMs.'))
         if not options.output:
-            following = [command('placement', folder, *exact, '--output', 'placement.csv', '--json')]
+            following.insert(0, command('placement', folder, *exact, '--output', 'placement.csv', '--json'))
     of, held = Counter(classes), Counter(host['class'] for host in hosts)
     claims = checked['claims']
     found = {'run': folder.name, 'algorithm': algorithm, 'replication': replication, 'replications': resolved['replications'], **case['facts'],
-             'unused_hosts': resolved['unused_hosts'], 'hosts_total': len(classes), 'hosts_in_use': len(hosts), 'hosts_empty': len(empty), 'empty_host_ids': empty[:HOSTS],
+             'unused_hosts': resolved['unused_hosts'], 'hosts_total': len(classes), 'hosts_in_use': len(hosts), 'hosts_empty': len(empty), 'empty_hosts': ranges(empty),
              'host_classes': [{'class': name, 'hosts': count, 'in_use': held[name]} for name, count in of.items()], 'vms_total': len(place),
              'hosts': shown, 'hosts_shown': len(shown), 'file': options.output and str(options.output.absolute()),
-             'claims': {**claims, 'do_not_say': [*claims['do_not_say'], 'This is the smallest number of hosts that can hold the VMs: nobody checked that']}}
-    return Answer('placement', found, text(found, resolved, empty), warnings, following)
+             'claims': {**claims, 'do_not_say': [*claims['do_not_say'], 'This is the best possible placement, unless "lattora compare" proves it',
+                                                 'This is the smallest number of hosts that can hold the VMs: nobody checked that']}}
+    return Answer('placement', found, text(found, resolved, command('compare', folder)), warnings, following)
+
+
+def ranges(indexes):
+    """0, 1, 2, 5 as 0-2,5. If there are too many ranges, the text ends with three dots."""
+    groups = numbers(indexes).split(',')
+    return ','.join(groups[:runs.SHOWN]) + (',...' if len(groups) > runs.SHOWN else '')
 
 
 def supported(data):
@@ -84,9 +100,9 @@ def supported(data):
 
 # Which case
 
-def choose(data, options):
+def choose(data, resolved, options):
     """(the row of one case with its `facts`, warnings). Only cases with the same VMs are compared."""
-    run, resolved, warnings = Path(data['run_directory']), data['resolved_config'], []
+    warnings = []
     if options.algorithm not in (None, *resolved['algorithms']):
         raise Failure('USAGE', f'This run has no algorithm "{options.algorithm}".', value=options.algorithm, allowed=resolved['algorithms'],
                       fix='Use one of: ' + ', '.join(resolved['algorithms']) + '.')
@@ -97,15 +113,11 @@ def choose(data, options):
         replication = 0
         if count > 1:
             warnings.append(f'Each of the {count:,} replications has other VMs, so there is no best one. This is replication 0. Choose another with --replication.')
-    with (run/'raw/cases.csv').open(encoding='utf-8', newline='') as file:
-        rows = [row for row in csv.DictReader(file) if same_vms or int(row['replication']) == replication]
-    placed = [row for row in rows if row['status'] == 'RUN_OK']
+    everything = runs.scenario_cases(data)
+    placed = [row for row in everything if same_vms or int(row['replication']) == replication]
     wanted = [row for row in placed if options.algorithm in (None, row['algorithm']) and replication in (None, int(row['replication']))]
     if not wanted:
-        able = list(dict.fromkeys(row['algorithm'] for row in placed))
-        raise Failure('NO_PLACEMENT', (f'{options.algorithm} found no' if options.algorithm else 'No algorithm found a') + ' placement of all VMs'
-                      + ('.' if replication is None else f' in replication {replication}.'), run=Path(data['output_directory']).name, allowed=able or None,
-                      fix='These algorithms found one: ' + ', '.join(able) + '.' if able else None)
+        raise nothing_placed(data, everything, options.algorithm, replication)
     value = lambda row: float(row['objective_score'])
     # The same hosts in another order can differ in the last digits.
     equal = lambda row, other: isclose(value(row), value(other), rel_tol=2e-12)
@@ -115,12 +127,28 @@ def choose(data, options):
         if row is not chosen and equal(row, chosen):
             others.setdefault(row['algorithm'], []).append(int(row['replication']))
     better = not equal(chosen, best)
-    facts = {'objective': resolved['objective']['kind'], 'objective_value': runs.number(value(chosen)), 'best': not better,
+    facts = {'objective': resolved['objective']['kind'], 'objective_value': runs.number(value(chosen)), 'best_of_run': not better,
              'better_case': {'algorithm': best['algorithm'], 'replication': int(best['replication']), 'objective_value': runs.number(value(best))} if better else None,
              'same_value': [{'algorithm': name, 'cases': len(found), 'first_replication': found[0]} for name, found in others.items()],
              'predicted_power_w': runs.number(float(chosen['predicted_power_w'])),
              'highest_cpu_percent': runs.number(100 * float(chosen['predicted_reserved_peak_utilization']))}
     return {**chosen, 'facts': facts}, warnings
+
+
+def nothing_placed(data, placed, algorithm, replication):
+    """The Failure for a case without a placement. `placed` are all cases that have one; only those are named, and `next` shows one."""
+    here = list(dict.fromkeys(row['algorithm'] for row in placed if replication in (None, int(row['replication']))))
+    others = sorted({int(row['replication']) for row in placed if algorithm in (None, row['algorithm'])})
+    where = '' if replication is None else f' in replication {replication}'
+    fix, following = [], []
+    if others:
+        fix.append(f'{algorithm or "An algorithm"} found one in replication {ranges(others)}: use --replication {others[0]}.')
+        following.append((*(('--algorithm', algorithm) if algorithm else ()), '--replication', others[0]))
+    if here:
+        fix.append(f'Algorithms that found one{where}: ' + ', '.join(here) + '.')
+        following.append(('--algorithm', here[0], *(() if replication is None else ('--replication', replication))))
+    return Failure('NO_PLACEMENT', (f'{algorithm} found no' if algorithm else 'No algorithm found a') + f' placement of all VMs{where}.', allowed=here or None,
+                   run=Path(data['output_directory']).name, fix=' '.join(fix) or None, next=[command('placement', data['output_directory'], *more, '--json') for more in following])
 
 
 # Hosts and VMs
@@ -164,8 +192,8 @@ def cut(hosts):
 
 
 def write(options, rows):
-    if runs.around(options.output.resolve().parent):
-        raise Failure('USAGE', f'{options.output} is inside a run, and a run is never changed.', fix='Choose another --output.')
+    if inside := run_report.inside_run(options.output.resolve()):
+        raise Failure('USAGE', f'{options.output} is inside the run {inside}, and a run is never changed.', fix='Choose another --output.')
     file = io.StringIO()
     writer = csv.writer(file, lineterminator='\n')
     writer.writerow(('vm_id', 'vm', 'host_id', 'host_class', *FIELDS))
@@ -178,12 +206,12 @@ def write(options, rows):
 
 # Text
 
-def text(found, resolved, empty):
+def text(found, resolved, compare):
     listed, value = scenario.is_listed(resolved), lambda number: f'{number:,.6g}'
     where = 'run' if listed else 'replication'
-    if found['best']:
-        others = [row['algorithm'] + (f' ({row["cases"]} cases)' if listed and found['replications'] > 1 else '') for row in found['same_value']]
-        compared = [f'This is the best value of this {where}.', *(['The same value, perhaps with another placement: ' + ', '.join(others) + '.'] if others else [])]
+    if found['best_of_run']:
+        others = [row['algorithm'] + (f' ({row["cases"]} case{"s" if row["cases"] > 1 else ""})' if listed and found['replications'] > 1 else '') for row in found['same_value']]
+        compared = [f'This is the best value of this {where}.', *(['The same value up to rounding, perhaps with another placement: ' + ', '.join(others) + '.'] if others else [])]
     else:
         better = found['better_case']
         compared = [f'Not the best of this {where}: {better["algorithm"]} in replication {better["replication"]} has {value(better["objective_value"])}.']
@@ -191,12 +219,11 @@ def text(found, resolved, empty):
              f'Predicted power {found["predicted_power_w"]:,.1f} W, highest CPU use {found["highest_cpu_percent"]:.1f} %',
              f'Objective {found["objective"]}: {value(found["objective_value"])} (lower is better)', *compared, '',
              f'{found["hosts_in_use"]:,} of {found["hosts_total"]:,} hosts in use, {found["hosts_empty"]:,} empty'
-             + ({'off': ' (switched off)', 'idle': ' (on, so they use their idle power)'}[found['unused_hosts']] if empty else '')]
+             + ({'off': ' (switched off)', 'idle': ' (on, so they use their idle power)'}[found['unused_hosts']] if found['hosts_empty'] else '')]
     if len(found['host_classes']) > 1:
         lines.append('In use of each kind: ' + ', '.join(f'{row["class"]} {row["in_use"]:,} of {row["hosts"]:,}' for row in found['host_classes']))
-    if empty:
-        groups = numbers(empty).split(',')
-        lines.append('Ids of the empty hosts: ' + ', '.join(groups[:runs.SHOWN]) + (' and more' if len(groups) > runs.SHOWN else ''))
+    if found['hosts_empty']:
+        lines.append('Ids of the empty hosts: ' + found['empty_hosts'])
     share = lambda host, key: f'{host[key]["used"]}/{host[key]["total"]}'
     rows = table([('HOST', 'KIND', 'CORES', 'MEMORY', 'NETWORK', 'DISK', 'POWER W'), *(
         (host['id'], host['class'], *(share(host, key) for key in RESOURCES), f'{host["power_w"]:.1f}') for host in found['hosts'])])
@@ -205,5 +232,6 @@ def text(found, resolved, empty):
         hidden = host['vms_total'] - len(host['vms'])
         lines += [row, *textwrap.wrap(', '.join(vm['name'] for vm in host['vms']) + (f' and {hidden:,} more' if hidden else ''), 80, initial_indent='      ',
                                       subsequent_indent='      ', break_on_hyphens=False)]
-    lines += ['', 'Used/total. Memory and disk are in MiB, network in Mbit/s. KIND is the place in the configuration.']
+    lines += ['', 'Used/total. Memory and disk are in MiB, network in Mbit/s. KIND is the place in the configuration.', '',
+              'Nobody checked if fewer hosts are enough. This shows if a better placement is possible:', compare]
     return '\n'.join(lines + (['Wrote ' + found['file']] if found['file'] else []))

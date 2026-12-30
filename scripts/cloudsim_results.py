@@ -40,7 +40,7 @@ def _read(root,path,limit):
     _require(path.resolve().is_relative_to(root),'Result evidence is outside its campaign')
     _require(not any(p.is_symlink() for p in [path,*path.parents] if p!=root and p.is_relative_to(root)),
              'Result evidence uses an unsupported symlink')
-    _require(path.is_file() and path.stat().st_size<=limit,'Result evidence is missing or too large for a preview')
+    _require(path.is_file() and path.stat().st_size<=limit,'Result evidence is missing or too large for a preview: '+path.name)
     with path.open('rb') as stream: data=stream.read(limit+1)
     _require(len(data)<=limit,'Result evidence is too large for a preview')
     return data

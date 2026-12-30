@@ -1,8 +1,12 @@
 """`lattora placement`: which case is shown, names that are unique, how full each host is, and short answers for big runs."""
 import csv
 import json
+import os
+import shlex
+import shutil
 import unittest
 
+from lattora_json import command
 import lattora_placement as placement
 import lattora_runs as runs
 import research_runner as shared
@@ -54,6 +58,8 @@ class PlacementTest(test_lattora_json.Call):
                 writer.writeheader()
                 writer.writerows(rows)
         (run/'scenarios').mkdir()
+        (run/'config').mkdir()
+        (run/'config/resolved.json').write_text(json.dumps(resolved))
         for replication, spec in enumerate(specs):
             (run/f'scenarios/replication-{replication}.json').write_text(json.dumps(spec))
         missing = sum(place is None for place in places.values())
@@ -68,6 +74,11 @@ class PlacementTest(test_lattora_json.Call):
             'started_at': '2026-12-30T10:00:00+00:00', 'finished_at': '2026-12-30T10:00:01+00:00'}))
         return run
 
+    def change(self, **values):
+        """Change runner.json, which has no hash."""
+        path = self.folder/'runner.json'
+        path.write_text(json.dumps({**json.loads(path.read_text()), **values}))
+
     def shown(self, *options):
         return self.frame('placement', self.folder, *options)[1]['data']
 
@@ -79,7 +90,7 @@ class PlacementTest(test_lattora_json.Call):
             with self.subTest(unused=unused):
                 self.make(config(vms, ['FirstFit'], unused_hosts=unused), {(0, 'FirstFit'): place})
                 data = self.shown()
-                self.assertEqual((4, 2, 2, [1, 3]), tuple(data[key] for key in ('hosts_total', 'hosts_in_use', 'hosts_empty', 'empty_host_ids')))
+                self.assertEqual((4, 2, 2, '1,3'), tuple(data[key] for key in ('hosts_total', 'hosts_in_use', 'hosts_empty', 'empty_hosts')))
                 self.assertEqual([(0, 'hosts.0'), (2, 'hosts.1')], [(host['id'], host['class']) for host in data['hosts']])
                 self.assertEqual([('hosts.0', 2, 1), ('hosts.1', 2, 1)], [tuple(row.values()) for row in data['host_classes']])
                 self.assertEqual({(vm, names[vm], host) for vm, host in enumerate(place)},
@@ -92,17 +103,18 @@ class PlacementTest(test_lattora_json.Call):
                 text = self.call('placement', self.folder)[1]
                 self.assertIn('2 of 4 hosts in use, 2 empty (' + ('switched off' if unused == 'off' else 'on'), text)
                 self.assertIn('web-1 (id 1), web-2, web-1 (id 4)\n', text)
-                self.assertLessEqual(max(map(len, text.splitlines())), 100)
+                self.assertLessEqual(max(len(line) for line in text.splitlines() if str(self.folder) not in line), 100)
 
     def test_the_best_case_and_ties(self):
         apart, together, large = [0, 1], [0, 0], [2, 2]
         self.make(config([{'label': 'a'}, {'label': 'b'}], replications=2, algorithms=['FirstFit', 'BestFit', 'Greedy']), {
             (0, 'FirstFit'): apart, (0, 'BestFit'): None, (0, 'Greedy'): large, (1, 'FirstFit'): apart, (1, 'BestFit'): [1, 1], (1, 'Greedy'): together})
-        case = lambda data: (data['replication'], data['algorithm'], data['best'])
+        case = lambda data: (data['replication'], data['algorithm'], data['best_of_run'])
         data = self.shown()
         self.assertEqual((1, 'BestFit', True), case(data), 'the same VMs in every replication, so all cases are compared; the first one wins')
         self.assertEqual([{'algorithm': 'Greedy', 'cases': 1, 'first_replication': 1}], data['same_value'])
         self.assertIsNone(data['better_case'])
+        self.assertIn('The same value up to rounding, perhaps with another placement: Greedy (1 case).\n', self.call('placement', self.folder)[1])
         data = self.shown('--algorithm', 'FirstFit')
         self.assertEqual((0, 'FirstFit', False), case(data))
         self.assertEqual(('BestFit', 1), (data['better_case']['algorithm'], data['better_case']['replication']))
@@ -110,7 +122,8 @@ class PlacementTest(test_lattora_json.Call):
         self.assertEqual((0, 'Greedy', False), case(self.shown('--replication', '0')))
         self.assertEqual((1, 'Greedy', True), case(self.shown('--replication', '1', '--algorithm', 'Greedy')))
         found = self.refused('NO_PLACEMENT', 'placement', self.folder, '--replication', '0', '--algorithm', 'BestFit')['error']
-        self.assertEqual(['FirstFit', 'Greedy'], found['allowed'][:2])
+        self.assertEqual(['FirstFit', 'Greedy'], found['allowed'])
+        self.assertIn('BestFit found one in replication 1:', found['fix'])
         used = {row['name']: row['hosts_in_use'] for row in self.frame('results', 'show', self.folder)[1]['data']['algorithms']}
         self.assertEqual({'FirstFit': {'min': 2, 'max': 2}, 'BestFit': {'min': 1, 'max': 1}, 'Greedy': {'min': 1, 'max': 1}}, used)
 
@@ -124,7 +137,7 @@ class PlacementTest(test_lattora_json.Call):
         document = config(3, replications=2)
         self.make(document, {(0, 'FirstFit'): [0, 1, 2], (0, 'BestFit'): [0, 0, 2], (1, 'FirstFit'): [0, 0, 0], (1, 'BestFit'): [0, 0, 1]})
         _, found, _ = self.frame('placement', self.folder)
-        self.assertEqual((0, 'BestFit', True), tuple(found['data'][key] for key in ('replication', 'algorithm', 'best')))
+        self.assertEqual((0, 'BestFit', True), tuple(found['data'][key] for key in ('replication', 'algorithm', 'best_of_run')))
         self.assertIn('other VMs', found['warnings'][0])
         self.assertEqual(['vm-0', 'vm-1'], [vm['name'] for vm in found['data']['hosts'][0]['vms']])
         _, found, _ = self.frame('placement', self.folder, '--replication', '1')
@@ -133,9 +146,113 @@ class PlacementTest(test_lattora_json.Call):
         self.assertEqual([{'min': 1, 'max': 3}, {'min': 2, 'max': 2}], used)
         self.assertRegex(self.call('results', 'show', self.folder)[1], r'FirstFit +1-3 +2 ')
 
+    def works(self, following):
+        """The data of a `lattora placement` command in `next`, which must work."""
+        _, name, *words, last = shlex.split(following)
+        self.assertEqual(('placement', '--json'), (name, last))
+        return self.frame(name, *words)[1]['data']
+
+    def test_advice_after_no_placement_is_true(self):
+        self.make(config(3, ['FirstFit', 'BestFit', 'Greedy'], replications=4), {
+            **{(0, name): None for name in ('FirstFit', 'BestFit', 'Greedy')}, (1, 'FirstFit'): [0, 0, 1], (1, 'BestFit'): None, (1, 'Greedy'): None,
+            (2, 'FirstFit'): None, (2, 'BestFit'): [0, 0, 0], (2, 'Greedy'): None, (3, 'FirstFit'): [0, 0, 1], (3, 'BestFit'): None, (3, 'Greedy'): None})
+        for options, allowed, texts, shown in (
+                ([], None, ['An algorithm found one in replication 1-3:'], [(1, 'FirstFit')]),
+                (['--algorithm', 'FirstFit'], None, ['FirstFit found one in replication 1,3:'], [(1, 'FirstFit')]),
+                (['--algorithm', 'BestFit', '--replication', '1'], ['FirstFit'], ['BestFit found one in replication 2:', 'found one in replication 1: FirstFit.'], [(2, 'BestFit'), (1, 'FirstFit')]),
+                (['--algorithm', 'Greedy', '--replication', '2'], ['BestFit'], ['found one in replication 2: BestFit.'], [(2, 'BestFit')]),
+                (['--algorithm', 'Greedy'], None, ['larger hosts'], [])):
+            with self.subTest(options=options):
+                found = self.refused('NO_PLACEMENT', 'placement', self.folder, *options)
+                self.assertEqual(allowed, found['error']['allowed'])
+                for text in texts:
+                    self.assertIn(text, found['error']['fix'])
+                self.assertEqual(shown, [(data['replication'], data['algorithm']) for data in map(self.works, found['next'])])
+        # The commands that a finished run offers work too: replication 0 has nothing to show.
+        self.assertEqual(1, self.works(self.frame('results', 'show', self.folder)[1]['next'][0])['replication'])
+        self.assertIn('Which VM goes where: ' + command('placement', self.folder, '--replication', 1) + '\n', self.call('results', 'show', self.folder)[1])
+        # Listed VMs are the same in each replication, so no option is needed.
+        self.make(config([{}], ['FirstFit'], replications=2), {(0, 'FirstFit'): None, (1, 'FirstFit'): [0]})
+        following = self.frame('results', 'show', self.folder)[1]['next'][0]
+        self.assertNotIn('--replication', following)
+        self.assertEqual(1, self.works(following)['replication'])
+
+    def test_what_nobody_proved_is_said(self):
+        self.make(config([{}, {}]), {(0, 'FirstFit'): [0, 1], (0, 'BestFit'): [0, 0]})
+        found = self.frame('placement', self.folder)[1]
+        self.assertEqual([command('compare', self.folder, '--json')], found['next'])
+        self.assertNotIn('best', found['data'])
+        forbidden = ' '.join(found['data']['claims']['do_not_say'])
+        self.assertIn('best possible placement, unless "lattora compare" proves it', forbidden)
+        self.assertIn('smallest number of hosts', forbidden)
+        text = self.call('placement', self.folder)[1]
+        self.assertIn('Nobody checked if fewer hosts are enough.', text)
+        self.assertIn(command('compare', self.folder) + '\n', text)
+
+    def test_a_diagnostic_run_says_so(self):
+        self.make(config([{}]), {(0, 'FirstFit'): [0], (0, 'BestFit'): [0]})
+        self.assertEqual([], self.frame('placement', self.folder)[1]['warnings'])
+        self.change(diagnostic=True)
+        for words in (['placement'], ['results', 'show']):
+            self.assertIn('not clean evidence', ' '.join(self.frame(*words, self.folder)[1]['warnings']), words)
+        self.assertIn('not clean evidence', ''.join(self.call('placement', self.folder)[1:]))
+
+    def test_the_configuration_has_a_hash(self):
+        run = self.make(config([{'label': 'web'}]), {(0, 'FirstFit'): [0], (0, 'BestFit'): [0]})
+        before = self.shown()
+        other = scenario.resolve_config(config([{'label': 'other'}], unused_hosts='idle', objective={'kind': 'utilization'}))
+        self.change(resolved_config=other)
+        self.assertEqual(before, self.shown(), 'runner.json has no hash, so nothing is taken from it')
+        (run/'config/resolved.json').write_text(json.dumps(other))
+        self.assertIn('config/resolved.json', self.refused('VALIDATION_FAILED', 'placement', self.folder)['error']['message'])
+
+    def test_missing_files_and_pipes(self):
+        run = self.make(config([{}]), {(0, 'FirstFit'): [0], (0, 'BestFit'): [0]})
+        for name, commands in (('raw/cases.csv', (['placement'], ['results', 'show'])), ('raw/placements.csv', (['placement'], ['results', 'show'])), ('config/resolved.json', (['placement'],)), ('scenarios/replication-0.json', (['placement'],))):
+            data = (run/name).read_bytes()
+            (run/name).unlink()
+            for kind in ('missing', 'pipe'):
+                if kind == 'pipe':
+                    os.mkfifo(run/name)
+                for words in commands:
+                    with self.subTest(name=name, kind=kind, words=words):
+                        self.assertIn(name.rpartition('/')[2], self.refused('VALIDATION_FAILED', *words, self.folder)['error']['message'])
+            (run/name).unlink()
+            (run/name).write_bytes(data)
+        self.assertTrue(self.frame('placement', self.folder)[1]['ok'])
+
+    def test_the_csv_never_goes_into_a_run_or_a_pipe(self):
+        run = self.make(config([{}]), {(0, 'FirstFit'): [0], (0, 'BestFit'): [0]})
+        alone = self.folder_for_files()/'copy'
+        shutil.copytree(run, alone)       # An engine run without runner.json
+        link = self.folder_for_files()/'link'
+        link.symlink_to(alone)
+        before = (alone/'raw/placements.csv').read_bytes()
+        for output in (alone/'raw/placements.csv', alone/'new.csv', link/'raw/placements.csv', self.folder/'new.csv'):
+            self.assertIn('inside the run', self.refused('USAGE', 'placement', self.folder, '--output', output, '--replace')['error']['message'])
+        self.assertEqual(before, (alone/'raw/placements.csv').read_bytes())
+        self.assertFalse((alone/'new.csv').exists())
+        for output in ('-', ''):
+            message = self.refused('USAGE', 'placement', self.folder, '--output=' + output)['error']['message']
+            self.assertIn('file', message)
+            self.assertNotIn('directory', message)
+
+    def test_a_cut_list_of_empty_hosts(self):
+        used = 2 * runs.SHOWN
+        self.make(config(used, ['FirstFit'], [{'count': 2 * used, **LARGE}]), {(0, 'FirstFit'): [2 * vm for vm in range(used)]})
+        data = self.shown()
+        self.assertEqual((used, ','.join(str(2 * host + 1) for host in range(runs.SHOWN)) + ',...'), (data['hosts_empty'], data['empty_hosts']))
+        self.assertIn(f'Ids of the empty hosts: {data["empty_hosts"]}\n', self.call('placement', self.folder)[1])
+        self.make(config(2, ['FirstFit'], [{'count': 60, **LARGE}]), {(0, 'FirstFit'): [0, 4]})
+        self.assertEqual('1-3,5-59', self.shown()['empty_hosts'])
+        self.make(config(2, ['FirstFit'], [{'count': 1, **LARGE}]), {(0, 'FirstFit'): [0, 0]})
+        self.assertEqual((0, ''), tuple(self.shown()[key] for key in ('hosts_empty', 'empty_hosts')))
+        self.assertNotIn('Ids of', self.call('placement', self.folder)[1])
+
     def test_a_run_without_any_placement(self):
         self.make(config([{}]), {(0, 'FirstFit'): None, (0, 'BestFit'): None})
-        self.assertIsNone(self.refused('NO_PLACEMENT', 'placement', self.folder)['error']['allowed'])
+        found = self.refused('NO_PLACEMENT', 'placement', self.folder)
+        self.assertEqual((None, []), (found['error']['allowed'], found['next']))
         found = self.frame('results', 'show', self.folder)[1]
         self.assertEqual([None, None], [row['hosts_in_use'] for row in found['data']['algorithms']])
         self.assertFalse(any(' placement ' in following for following in found['next']))
@@ -169,7 +286,7 @@ class PlacementTest(test_lattora_json.Call):
         self.assertIn('--algorithm FirstFit --replication 0 --output placement.csv', found['next'][0])
         output = self.folder.parent.parent/'placement.csv'
         found = self.frame('placement', self.folder, '--output', output)[1]
-        self.assertEqual((str(output), []), (found['data']['file'], found['next']))
+        self.assertEqual((str(output), 1), (found['data']['file'], len(found['next'])))
         with output.open(newline='') as file:
             rows = list(csv.DictReader(file))
         self.assertEqual([(str(vm), f'{"a" * 20}-{vm + 1}', str(vm // 6), 'hosts.0', '2') for vm in range(count)],

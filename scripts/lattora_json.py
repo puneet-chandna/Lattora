@@ -34,7 +34,7 @@ CODES = {
     'FILE_EXISTS': Code(1, False, 'The output exists already and is not replaced.', 'Choose another output. "config new", "inventory" and "placement" also have --replace.'),
     'INFEASIBLE': Code(1, False, 'It is proven that these VMs do not fit on these hosts.', 'Use more or larger hosts, or fewer or smaller VMs.'),
     'NO_PLACEMENT': Code(1, False, 'The algorithm found no host for some VM, so there is no placement to show.',
-                         'Add other algorithms, such as GreedyDecreasing or RuleStartHO, or use more hosts.'),
+                         'Use more or larger hosts, a longer search or another algorithm.'),
     'MEMORY_LOW': Code(1, True, 'Not enough memory is free to start Java.', 'Close other programs, then start the experiment again.'),
     'DISK_LOW': Code(1, True, 'Not enough disk space is free.', 'Free some space, or use --output-dir on another disk.'),
     'DATA_FOLDER_READ_ONLY': Code(1, False, 'The results folder cannot be written, for example in a sandbox.',

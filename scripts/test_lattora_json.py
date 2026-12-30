@@ -317,6 +317,17 @@ class RunTest(Call, test_lattora_runs.RunFolder):
         for command in (['report', self.folder], ['compare', self.folder], ['validate', self.folder, *logs]):
             self.refused('RUN_NOT_COMPLETE', *command)
 
+    def test_compare_and_report_warn_about_a_diagnostic_run(self):
+        warned = lambda *words: 'not clean evidence' in ' '.join(self.frame(*words)[1]['warnings'])
+        for diagnostic in (False, True):
+            self.save(diagnostic=diagnostic, profile='dynamic')
+            self.assertEqual(diagnostic, warned('compare', self.folder))
+            self.assertEqual(diagnostic, warned('report', self.folder, '--overwrite'))
+            self.save(profile='scenario')
+            with patch.object(placement_comparison, 'compare', return_value=(self.output, {'references': [], 'algorithms': [], 'pairs': []})), \
+                 patch.object(placement_comparison, 'findings', return_value=[]):
+                self.assertEqual(diagnostic, warned('compare', self.folder))
+
     def test_a_moved_run_is_not_called_damaged_and_a_link_to_a_run_works(self):
         logs = ['--output-dir', self.output.parent/'logs']
         link = self.output.parent/'link'

@@ -113,12 +113,16 @@ def build(run, kind, baseline=None, replay=False):
     return files
 
 
+def inside_run(path):
+    """The run or experiment that a place is in, or None. A new or changed file there would make it invalid."""
+    return next((parent for parent in (path, *path.parents) if (parent/'run.json').is_file() or (parent/'runner.json').is_file()), None)
+
+
 def check_target(output, root, overwrite):
     """Refuse an output that could touch the run or anything that is not an old report."""
     if output == root or output.is_relative_to(root) or root.is_relative_to(output):
         raise ValueError('The report must be outside the experiment directory, and must not contain it')
-    other = next((parent for parent in (output, *output.parents) if (parent/'run.json').is_file() or (parent/'runner.json').is_file()), None)
-    if other:
+    if other := inside_run(output):
         raise ValueError(f'{other} is another run or experiment. A report in it would make that run invalid; choose another --output')
     if not output.exists() and not output.is_symlink():
         return

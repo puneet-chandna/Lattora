@@ -215,22 +215,18 @@ def planned_work(options, preview):
 
 # results, status, explain
 
-def has_placement(data, found):
-    """Can `lattora placement` show something of this finished run?"""
-    return data['profile'] == 'scenario' and any(row['hosts_in_use'] for row in found['algorithms'])
-
-
 def result_answer(kind, data, found, text=''):
     directory, following = data['output_directory'], []
     if data['state'] == 'complete':
         names = {'scenario': ('compare', 'report'), 'dynamic': ('report',)}.get(data['profile'], ())
-        following = [command(name, directory, '--json') for name in (*(('placement',) if has_placement(data, found) else ()), *names)]
+        following = [command(name, directory, '--json') for name in names]
+        if (options := runs.placement_options(data)) is not None:
+            following.insert(0, command('placement', directory, *options, '--json'))
     elif data['state'] in runs.WORKING:
         following = [command('wait', directory, '--json')]
     else:
         following = [command('explain', directory, '--json')]
-    warnings = ['Made with --skip-build or from changed source: not clean evidence.'] if data.get('diagnostic') else []
-    return Answer(kind, found, text, warnings, following)
+    return Answer(kind, found, text, runs.diagnostic_warnings(data), following)
 
 
 def reader(name, description, run=None):
@@ -291,8 +287,8 @@ def show_text(data, found):
         lines += ['', *table([('Algorithm', extra[0], 'Cases', 'Mean energy kJ', 'SLA %', 'Mean time ms'), *(
             (row['name'], extra[1](row), row['cases'], cell(row['energy_kj_mean'], 2), cell(row['sla_percent'], 2), cell(row['time_ms_mean'], 2))
             for row in found['algorithms'])]), '', *found['notes']]
-        if has_placement(data, found):
-            lines += ['', 'Which VM goes where: ' + command('placement', run['directory'])]
+        if (options := runs.placement_options(data)) is not None:
+            lines += ['', 'Which VM goes where: ' + command('placement', run['directory'], *options)]
     lines += ['', 'Folder: ' + run['directory'], 'Again: ' + (found['repeat'] or found['no_repeat_because']).removesuffix(' --json')]
     return '\n'.join(lines)
 
@@ -633,7 +629,7 @@ def compare(arguments):
         'pairs': [{'a': row['algorithm_a'], 'b': row['algorithm_b'], **{key: row[key] for key in placement_comparison.PAIRS[3:]}} for row in result['pairs']],
         'findings': placement_comparison.findings(result),
         'claims': {**claims, 'say': [*claims['say'], 'A gap is the distance to a proven optimum; null is unknown']},
-        'directory': str(output)})
+        'directory': str(output)}, warnings=runs.diagnostic_warnings(data))
 
 
 def planners(options, arguments, as_json=False):
@@ -655,7 +651,8 @@ def compare_planners(data, arguments):
         raise Failure('USAGE', '--state-limit is only for scenario runs: a dynamic run has no proven optimum.')
     found = runs.result(data, COMPARED)
     return Answer('compare', {'run': data['output_directory'], 'validation': 'PASS', **{key: found[key] for key in (
-        'overall', 'comparisons', 'comparisons_total', 'cautions', 'claims')}, 'directory': None}, dynamic.table(data['results']).rstrip(), next=[command('report', data['output_directory'], '--json')])
+        'overall', 'comparisons', 'comparisons_total', 'cautions', 'claims')}, 'directory': None}, dynamic.table(data['results']).rstrip(),
+        runs.diagnostic_warnings(data), [command('report', data['output_directory'], '--json')])
 
 
 def report(arguments):
@@ -664,7 +661,7 @@ def report(arguments):
     output = run_report.make(options, say=lambda text: print(text, file=sys.stderr, flush=True))
     return Answer('report', {'run': str(options.directory), 'directory': str(output),
                              'files': {'html': str(output/'report.html'), 'markdown': str(output/'report.md'), 'evidence': str(output/'evidence.json'),
-                                       'tables': str(output/'tables')}})
+                                       'tables': str(output/'tables')}}, warnings=runs.diagnostic_warnings(runs.around(options.directory) or {}))
 
 
 def doctor(arguments):
