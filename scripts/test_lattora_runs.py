@@ -14,6 +14,7 @@ import dynamic_runner as dynamic
 import lattora_json
 import lattora_runs as runs
 import research_runner as shared
+import test_cloudsim_results
 import test_dynamic_runner
 
 HOLDER = '''import sys, time
@@ -215,6 +216,29 @@ class ResultTest(RunFolder):
             self.save(production={'replay': text})
             self.assertEqual(expected, runs.replayed(self.read()), text)
             self.assertEqual(expected == 'partial', 'Every search was repeated' in runs.claims(self.read())['do_not_say'])
+
+
+class StaticResultTest(unittest.TestCase):
+    def result(self, prepare=lambda fixture: None):
+        fixture = test_cloudsim_results.ResultSummaryTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        prepare(fixture)
+        (fixture.root/'runner.json').write_text(json.dumps(fixture.meta))
+        return runs.result(runs.read(fixture.root))
+
+    def test_a_stress_run(self):
+        found = self.result()
+        self.assertEqual([('HO', 0.1), ('GA', 0.12), ('FirstFit', 0.13), ('BestFit', 0.13)],
+                         [(row['name'], row['energy_kj_mean']) for row in found['algorithms']])
+        self.assertEqual(('descriptive', 12), (found['claims']['kind'], found['run']['elapsed_s']))
+        self.assertNotIn('decisions', found)
+
+    def test_a_research_run_gives_its_recorded_decisions(self):
+        found = self.result(lambda fixture: fixture.frozen('research'))
+        self.assertEqual({'NO_CLAIM'}, {row['decision'] for row in found['decisions']})
+        self.assertEqual((18, 12, 'research'), (len(found['decisions']), len(found['algorithms']), found['claims']['kind']))
+        self.assertLess(len(json.dumps(found)), 16 * 1024)
 
 
 class LogTest(RunFolder):
