@@ -233,7 +233,7 @@ def runner_args(options: argparse.Namespace) -> list[str]:
     if options.force_build: arguments.append('--force-build')
     if options.profile != 'dynamic': arguments += ['--workers', str(options.workers)]
     if options.config is not None: arguments += ['--config', str(options.config)]
-    if options.placement is not None: arguments += ['--placement', str(options.placement)]
+    if options.placement is not None: arguments += ['--placement', str(options.placement.absolute())]     # Never starts with --.
     if options.profile in CONFIGURED and options.preset is not None:
         arguments += ['--preset', options.preset]
     if options.profile in CONFIGURED and getattr(options, 'time_limit', None) is not None:

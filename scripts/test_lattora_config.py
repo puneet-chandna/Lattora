@@ -394,8 +394,10 @@ class NewTest(test_lattora_json.Call):
             self.assertEqual(other.read_bytes(), read('--config', 'a.json', '--placement', 'other.csv').placement)
             # The options that the runner gets and that the run records.
             options = cloudsim.parse_args(['--profile', 'scenario', '--config', 'a.json', '--placement', 'other.csv'])
-            self.assertIn('--placement other.csv', ' '.join(cloudsim.runner_args(options)))
-            for arguments, code, message in ((['--config', 'a.json'], 1, 'placement.file is missing or unreadable: now.csv'), (['--config', 'a.json', '--placement', 'no.csv'], 1, '--placement is missing or unreadable: no.csv'),
+            self.assertIn(f'--placement {other.resolve()}', ' '.join(cloudsim.runner_args(options)))
+            (self.folder/'--replacement.csv').write_bytes(other.read_bytes())
+            self.assertEqual(other.read_bytes(), read('--config', 'a.json', '--placement=--replacement.csv').placement)
+            for arguments, code, message in ((['--config', 'a.json'], 1, 'placement.file is missing or unreadable: now.csv'), (['--config', 'a.json', '--placement', 'no.csv'], 1, '/no.csv'),
                                              (['--preset', 'known-answer-tight', '--placement', 'other.csv'], 2, '--placement is unused: algorithms has no Given')):
                 with self.subTest(arguments), self.assertRaises(SystemExit) as stop:
                     read(*arguments)
