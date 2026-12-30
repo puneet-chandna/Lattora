@@ -1,28 +1,32 @@
 #!/usr/bin/env python3
 """Lattora: reproducible VM placement experiments, in your terminal."""
 import argparse
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout
 import importlib.metadata
+import io
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import tarfile
 
 import cloudsim
+import lattora_agent as agent
+import lattora_commands as commands
 import lattora_context as context
 import lattora_install as install
+import lattora_json
 import placement_comparison
 import run_report
 import scenario_inventory
 
-COMMANDS = 'run validate compare report inventory doctor update rollback uninstall completion'
+COMMANDS = 'run results status explain presets validate compare report inventory agent doctor update rollback uninstall completion'
+WITHOUT_SKILL = ('--version','-v','version','completion','update','rollback','uninstall','_install','_health','_skill')
 PROFILES = 'smoke explore research stress scenario dynamic'
 
 
 def completion(shell):
-    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay --baseline --overwrite'
+    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --json --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay --baseline --overwrite'
     if shell == 'bash':
         return '_lattora() { COMPREPLY=( $(compgen -W "'+words+'" -- "${COMP_WORDS[COMP_CWORD]}") ); }\ncomplete -F _lattora lattora'
     if shell == 'zsh':
@@ -30,6 +34,7 @@ def completion(shell):
     return '\n'.join('complete -c lattora -f -a '+word for word in words.split())
 
 
+@context.error_code('INSTALL_DAMAGED')
 def health(ctx):
     manifest = ctx.manifest()
     provenance = context.jar_provenance(ctx.root/'engine/app.jar')
@@ -56,43 +61,44 @@ def show_help(command):
         parser.add_argument('--replay',action='store_true',help='repeat every search of a scenario or dynamic run, whatever its size')
     if command == 'doctor': parser.add_argument('--heap-mib',help='Java heap that must fit in the free memory (default: 1024, minimum: 512)')
     if command != 'rollback': parser.add_argument('--output-dir',help='parent for the new folder with the logs')
+    if command != 'rollback': parser.add_argument('--json',action='store_true',help=commands.JSON_HELP)
     if command == 'validate': parser.add_argument('--plain',action='store_true',help='plain progress; automatic for nonterminal output')
     parser.print_help()
 
 
-def in_this_folder(arguments, error):
-    """The same command, with its results in the current folder. None if they cannot be there either."""
-    here = Path.cwd().resolve()
-    if not context.writable(here) or error.evidence and here.is_relative_to(error.evidence): return None
-    end = arguments.index('--') if '--' in arguments else len(arguments)
-    kept = []; skip = False
-    for argument in arguments[:end]:
-        if not skip and argument != error.option and not argument.startswith(error.option+'='): kept.append(argument)
-        skip = not skip and argument == error.option
-    launcher = 'lattora' if context.get_context().bundled else str(context.ROOT/'lattora.sh')
-    return shlex.join([launcher,*kept,error.option,error.value,*arguments[end:]])
+def active(ctx):
+    return ctx.bundled and (install.install_root()/'current').resolve() == ctx.root
 
 
-def _main(arguments):
+def asks_help(arguments):
+    return bool({'--help','-h'} & set(arguments[:arguments.index('--') if '--' in arguments else None]))
+
+
+def refresh_skill(ctx, arguments):
+    """An older version installs an update without knowing about the skill, so the first command of the active version writes it."""
+    own = arguments[:1] == ['agent'] and {'install','remove'} & set(arguments)
+    if active(ctx) and not own and not (arguments and arguments[0] in WITHOUT_SKILL):
+        for line in agent.refresh(ctx,lambda: active(ctx)): print(line,file=sys.stderr)
+
+
+def _main(arguments, as_json):
     ctx = context.get_context()
+    wants_help = asks_help(arguments)
+    if as_json and not wants_help:
+        if arguments[0].startswith('-'): arguments = ['run',*arguments]
+        if arguments[0] not in commands.WITH_JSON:
+            known = arguments[0] in COMMANDS.split()
+            raise lattora_json.Failure('NOT_SUPPORTED' if known else 'USAGE',
+                                       f'"lattora {arguments[0]}" has no JSON output.' if known else 'Unknown command: '+arguments[0],
+                                       fix='Run it without --json.' if known else 'Run "lattora agent" for all commands.')
     if arguments and arguments[0] in ('--version','-v','version'):
         if len(arguments) != 1: raise ValueError('Version accepts no additional arguments')
         print('Lattora '+ctx.version); return 0
     if arguments and arguments[0] in ('--help','-h'):
-        print(__doc__+'\n\nUsage: lattora [COMMAND]\n\n'+
-              '  lattora                       Open the terminal workbench\n'+
-              '  lattora run --profile PROFILE  smoke | explore | research | stress | scenario | dynamic\n'+
-              '  lattora validate DIRECTORY    Independently validate retained evidence (--replay repeats every search of a large run)\n'+
-              '  lattora compare DIRECTORY     Compare a scenario run with proven optimums\n'+
-              '  lattora report DIRECTORY      Turn a finished scenario or dynamic run into tables, charts and a report\n'+
-              '  lattora inventory             Turn your own VM and host CSV files into a scenario\n'+
-              '  lattora doctor                Check runtime, memory and installation\n'+
-              '  lattora update [VERSION]      Install a stable release (--check to inspect)\n'+
-              '  lattora rollback              Activate the previously installed version\n'+
-              '  lattora uninstall [--yes]     Remove app; retain results and settings\n'+
-              '  lattora completion SHELL      bash | zsh | fish\n'+
-              '  lattora --version             Print version\n\n'+
+        print(__doc__+'\n\nAI agents: run "lattora agent" first.\n\nUsage: lattora [COMMAND]\n\n'+
+              '\n'.join(f'  {name:<31} {does}' for name,does,_ in commands.COMMANDS)+'\n\n'+
               'Use lattora run --help for experiment options. Updates are manual.\n'+
+              'Commands about runs accept --json for one JSON object (beta: fields may still change).\n'+
               'Engine: CloudSim Plus 8.5.7. Simulated experiments; no real datacenter saving is claimed.')
         return 0
     if arguments and arguments[0] in ('validate','doctor','rollback') and {'--help','-h'} & set(arguments[1:]):
@@ -104,10 +110,12 @@ def _main(arguments):
     if arguments and arguments[0] == 'update':
         parser = argparse.ArgumentParser(prog='lattora update',allow_abbrev=False)
         parser.add_argument('version',nargs='?'); parser.add_argument('--check',action='store_true')
-        options = parser.parse_args(arguments[1:]); install.update(options.version,check=options.check); return 0
+        options = parser.parse_args(arguments[1:]); install.update(options.version,check=options.check)
+        if not options.check: install.follow_version()
+        return 0
     if arguments and arguments[0] == 'rollback':
         if len(arguments) != 1: raise ValueError('Rollback accepts no additional arguments')
-        print('Activated Lattora '+install.rollback()); return 0
+        print('Activated Lattora '+install.rollback()); install.follow_version(); return 0
     if arguments and arguments[0] == 'uninstall':
         parser = argparse.ArgumentParser(prog='lattora uninstall',allow_abbrev=False)
         parser.add_argument('--yes',action='store_true'); options = parser.parse_args(arguments[1:])
@@ -122,17 +130,25 @@ def _main(arguments):
         destination = install.install_staged(ctx.root,modify_path=not options.no_modify_path)
         print('Installed Lattora '+destination.name+' at '+str(destination))
         print('Open a new terminal, or activate now: export PATH="'+str(install.command_path().parent)+':$PATH"')
+        install.follow_version()
         return 0
     if arguments and arguments[0] == '_health':
         if len(arguments) != 1 or not ctx.bundled: raise ValueError('Internal health check requires a standalone bundle')
         health(ctx); return 0
+    if arguments == ['_skill']:
+        for line in agent.after_install(ctx,lambda: active(ctx)) if ctx.bundled else (): print(line)
+        return 0
     # Help reads nothing that an update could take away.
-    with install.session_lock(ctx.root) if ctx.bundled and not {'--help','-h'} & set(arguments) else nullcontext():
+    with install.session_lock(ctx.root) if ctx.bundled and not wants_help else nullcontext():
         if arguments and arguments[0] == 'doctor':
-            ctx.verify()
-            print('Lattora '+ctx.version+' ('+('installed' if ctx.bundled else 'source')+')')
-            print('Application: '+str(ctx.root)+'\nSettings: '+str(ctx.config)+'\nResults: '+str(ctx.results)+'\nCache: '+str(ctx.cache))
-            if ctx.bundled: health(ctx)
+            with redirect_stdout(sys.stderr) if as_json else nullcontext():
+                ctx.verify()
+                print('Lattora '+ctx.version+' ('+('installed' if ctx.bundled else 'source')+')')
+                print('Application: '+str(ctx.root)+'\nSettings: '+str(ctx.config)+'\nResults: '+str(ctx.results)+'\nCache: '+str(ctx.cache))
+                if ctx.bundled: health(ctx)
+        if arguments and (arguments[0] in commands.READERS or as_json and not wants_help):
+            return commands.main(arguments[0],arguments[1:],as_json)
+        if arguments and arguments[0] == 'doctor':
             return cloudsim.main(['--check','--plain',*arguments[1:]])
         if arguments and arguments[0] == 'run':
             if not any(arg == '--profile' or arg.startswith('--profile=') for arg in arguments[1:]) and not {'--help','-h'} & set(arguments[1:]):
@@ -149,16 +165,38 @@ def _main(arguments):
 
 def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
-    try: return _main(arguments)
-    except context.ReadOnlyFolder as error:
+    options = arguments[:arguments.index('--') if '--' in arguments else None]
+    as_json = any(argument.split('=')[0] == '--json' for argument in options)
+    if not as_json: return answer(arguments,options,False)
+    with lattora_json.one_answer():
+        try: return answer(arguments,options,True)
+        except KeyboardInterrupt as error: return lattora_json.show_failure(error,arguments,True)  # Also while an error is described.
+
+
+def json_help(arguments):
+    text = io.StringIO()
+    with redirect_stdout(text):
+        try: lattora_json.parsed(lambda given: _main(given,True),arguments)
+        except SystemExit: pass
+    return lattora_json.show(lattora_json.Answer('help',{'text':text.getvalue()}),True)
+
+
+def answer(arguments, options, as_json):
+    try:
+        if as_json and '--json' not in options: raise lattora_json.Failure('USAGE','--json has no value.',fix='Write only --json.')
+        refresh_skill(context.get_context(),arguments)
+        return json_help(arguments) if as_json and asks_help(arguments) else _main(arguments,as_json)
+    except Exception as error:
+        if as_json or isinstance(error,lattora_json.Failure):
+            return lattora_json.show_failure(error,arguments,as_json)
+        if not isinstance(error,(OSError,ValueError,KeyError,tarfile.TarError,subprocess.SubprocessError)): raise
         print('Lattora: '+cloudsim.shared.sanitize(error),file=sys.stderr)
-        command = in_this_folder(arguments,error)
-        print('Use: '+command if command else 'Run the command in a folder that can be written'
-              +(' and is outside the experiment.' if error.evidence else '.'),file=sys.stderr)
+        if isinstance(error,context.ReadOnlyFolder):
+            better = error.command(arguments)
+            print('Use: '+better if better else error.advice(),file=sys.stderr)
         return 1
-    except (OSError,ValueError,KeyError,tarfile.TarError,subprocess.SubprocessError) as error:
-        print('Lattora: '+cloudsim.shared.sanitize(error),file=sys.stderr); return 1
     except KeyboardInterrupt:
+        if as_json: raise
         print('Lattora: interrupted; the active installation and retained results are preserved.',file=sys.stderr); return 130
 
 

@@ -16,6 +16,7 @@ import tempfile
 
 import dynamic_validator
 import lattora_context
+from lattora_context import CodedError
 import report_dynamic
 import report_html
 import report_markdown
@@ -39,7 +40,7 @@ MANIFEST = 'manifest.json'
 
 
 def diagnose(directory):
-    """What an unfinished run or experiment says about itself, or None if it looks complete."""
+    """The error of an unfinished run or experiment, with what it says about itself, or None if it looks complete."""
     for name, state, good in (('runner.json', 'status', 'complete'), ('run.json', 'state', 'COMPLETE')):
         path = directory/name
         if not path.is_file():
@@ -47,9 +48,9 @@ def diagnose(directory):
         try:
             data = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError) as error:
-            return f'{name} cannot be read: {error}'
+            return CodedError('VALIDATION_FAILED', f'{name} cannot be read: {error}')
         if not isinstance(data, dict):
-            return f'{name} is not a JSON object'
+            return CodedError('VALIDATION_FAILED', f'{name} is not a JSON object')
         if data.get('action') not in (None, 'profile'):
             return None         # Not an experiment; run_validation says so in its own words.
         if data.get(state) == good and data.get('error') is None:
@@ -61,7 +62,7 @@ def diagnose(directory):
         error = data.get('error')
         if error:
             text += ' Recorded error: ' + (f'{error.get("code")}: {error.get("message")}' if isinstance(error, dict) else str(error)).rstrip('.') + '.'
-        return text + ' A partial run is not evidence, so no report was written.'
+        return CodedError('RUN_NOT_COMPLETE', text + ' A partial run is not evidence, so no report was written.')
     return None
 
 
@@ -72,11 +73,11 @@ def locate(directory):
         raise ValueError(f'Not a directory: {directory}')
     problem = diagnose(directory.resolve())
     if problem:
-        raise ValueError(problem)
+        raise problem
     targets = run_validation.validation_targets(directory)
     run, kind = targets[-1]
     if kind in UNSUPPORTED:
-        raise ValueError(UNSUPPORTED[kind])
+        raise CodedError('NOT_SUPPORTED', UNSUPPORTED[kind])
     # A run inside an experiment: a new folder next to it would break the validation of the experiment.
     root = next((parent for parent in run.parents if (parent/'runner.json').is_file()), run)
     return run, kind, root
@@ -92,13 +93,13 @@ def build(run, kind, baseline=None, replay=False):
     inputs = input_hashes(run)
     try:
         validation = validator.validate(run, replay)
-    except ValueError as error:
-        raise ValueError(f'The run did not validate, so no report was written: {error}') from error
+    except (OSError, ValueError, KeyError) as error:
+        raise CodedError('VALIDATION_FAILED', f'The run did not validate, so no report was written: {error}') from error
     data = collector.collect(run, baseline, validation)
     data['replay'] = replay
     report = writer.build(data)
     if input_hashes(run) != inputs:
-        raise ValueError('The run changed while the report was made; no report was written')
+        raise CodedError('VALIDATION_FAILED', 'The run changed while the report was made; no report was written')
     report.settings = {'baseline': data['baseline'], 'replay_all_searches': replay, **report_stats.settings(), **report.settings}
     files = {table.file: table.csv() for table in report.tables.values()}
     files['report.md'] = report_markdown.markdown(report)
@@ -122,7 +123,7 @@ def check_target(output, root, overwrite):
     if not output.exists() and not output.is_symlink():
         return
     if not overwrite:
-        raise ValueError(f'{output} exists. Choose another --output, or replace an old report with --overwrite')
+        raise CodedError('FILE_EXISTS', f'{output} exists. Choose another --output, or replace an old report with --overwrite')
     try:
         old = json.loads((output/MANIFEST).read_text(encoding='utf-8'))
         known = {MANIFEST, *old['outputs']} if 'report_version' in old else None
@@ -157,16 +158,21 @@ def write(files, output):
             new.rename(output)
 
 
-def main(argv=None):
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog='lattora report', description=__doc__, allow_abbrev=False,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('directory', type=Path, help='finished scenario or dynamic experiment, or its run directory')
+    parser.add_argument('directory', type=lattora_context.given_run, help='finished scenario or dynamic experiment, or its run directory')
     parser.add_argument('--output', type=Path, metavar='DIR', help='folder of the report (default: <experiment>-report next to it)')
     parser.add_argument('--overwrite', action='store_true', help='replace an older report in that folder')
     parser.add_argument('--baseline', metavar='NAME', help='scenario runs: the algorithm to compare with (default: the first of '
                         + ', '.join(report_static.RULES) + ' in the run)')
     parser.add_argument('--replay', action='store_true', help='repeat every search in the check, however long that takes')
-    args = parser.parse_args(argv)
+    parser.add_argument('--json', action='store_true', help='with "lattora report": one JSON object on stdout, messages on stderr (beta: fields may still change)')
+    return parser.parse_args(argv)
+
+
+def make(args, say):
+    """Check the run and write its report. Return the folder of the report."""
     run, kind, root = locate(args.directory)
     output = args.output.absolute() if args.output else root.with_name(root.name + '-report')
     output = output.parent.resolve()/output.name
@@ -176,10 +182,15 @@ def main(argv=None):
         free = next(name for number in itertools.count(1) if not os.path.lexists(name := output.name + (f'-{number}' if number > 1 else '')))
         raise lattora_context.ReadOnlyFolder(output, '--output', './'+free, root)
     lattora_context.get_context().verify()
-    print('Checking the run with its independent validator...', flush=True)
+    say('Checking the run with its independent validator...')
     files = build(run, kind, args.baseline, args.replay)
     check_target(output, root, args.overwrite)
     write(files, output)
+    return output
+
+
+def main(argv=None):
+    output = make(parse_args(argv), lambda text: print(text, flush=True))
     print(f'Report: {output/"report.html"}\nAlso there: report.md, tables/ (CSV), evidence.json and {MANIFEST}')
     return 0
 

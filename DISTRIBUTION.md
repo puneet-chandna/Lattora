@@ -19,7 +19,7 @@ Python 3.14.8 so the commands below use that interpreter:
 ./lattora.sh --test --plain
 .cloudsim/venv/bin/python -B scripts/build_lattora.py --target linux-x86_64
 .cloudsim/venv/bin/python -B scripts/accept_lattora.py \
-  --archive target/distribution/lattora-2.5.1-linux-x86_64.tar.gz \
+  --archive target/distribution/lattora-2.6.0-linux-x86_64.tar.gz \
   --report target/distribution/acceptance-linux-x86_64.json
 ```
 
@@ -84,8 +84,9 @@ Once the stable release is published, choose a pinned version or leave shell
 configuration untouched by passing options after `bash -s --`:
 
 ```sh
-curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --version 2.5.1
+curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --version 2.6.0
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --no-modify-path
+curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --no-agent-skill
 ```
 
 For an unpublished candidate, extract the verified archive and run its launcher
@@ -98,6 +99,30 @@ from that directory:
 This stages the bundle under the versioned installation root, performs its
 health check and prints activation instructions. Local candidate installation
 does not publish a release or activate the public bootstrap URL.
+
+## The skill for AI agents
+
+The installed app writes one short file for each AI agent that has a folder on
+the computer: `~/.claude/skills/lattora-vm-placement/SKILL.md` for Claude Code
+(or in `CLAUDE_CONFIG_DIR`) and `~/.agents/skills/lattora-vm-placement/SKILL.md`
+for Codex. It says when to use Lattora and to run `lattora agent` first.
+
+- Updates and rollbacks keep the file equal to the active version. After an update
+  by a version before this feature (2.5.1 or older), the first command of the new
+  version writes it, also `lattora agent` or `lattora --help`. Only `--version`,
+  `completion`, `update`, `rollback` and `uninstall` do not.
+- A file that you changed or wrote yourself is never replaced or removed.
+- If `~/.claude`, `~/.agents` or their `skills` folder is a symbolic link, the file is
+  not written by itself. Run `lattora agent install` once; then updates keep it too.
+  A link at the skill's own folder or file is never followed.
+- `lattora agent remove` deletes the unchanged files and remembers it;
+  `lattora agent install` turns them on again. A file that you deleted stays deleted.
+- `--no-agent-skill`, or `LATTORA_NO_AGENT_SKILL=1` in the environment, installs without it.
+- `lattora uninstall` removes the unchanged files and lists them.
+- If the file cannot be written, everything else works as usual.
+
+Lattora remembers what it wrote in `agent-skills.json` next to its settings. A
+source checkout writes no skill.
 
 ## Installation and recovery
 

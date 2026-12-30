@@ -255,6 +255,15 @@ class DynamicRunnerTest(unittest.TestCase):
         self.assertEqual(runner.summary(cases[:2], finished), [])
         self.assertEqual(runner.summary(cases[:4], {**finished, ('0', 'Drain'): 'z'}),
                          ['Drain against None, no saving: the work differs in every replication.'])
+        # The same facts as numbers: no saving where the text gives none, and a warning where the work done differs much.
+        total, each = runner.comparison_facts(cases, finished)
+        self.assertEqual([(pair['saving_kj'], pair['saving_percent'], pair['cautions']) for pair in each],
+                         [(10, 10, []), (None, None, ['UNEQUAL_WORK']), (-1, -1, ['UNEQUAL_PROGRESS'])])
+        self.assertEqual([(pair['replications'], pair['replications_with_same_outcome'], pair['saving_kj'], pair['saving_percent'],
+                           pair['work_done_difference_percent'], pair['work_done_mean_absolute_difference_percent']) for pair in total], [(3, 2, 9, 4.5, -5, 5)])
+        self.assertEqual([['PARTLY_EQUAL_WORK', 'UNEQUAL_PROGRESS']], [pair['cautions'] for pair in total])
+        opposite = [{'same_outcome': True, 'work_done_difference_percent': value} for value in (10, -10)]
+        self.assertEqual((10, ['UNEQUAL_PROGRESS']), (runner.mean_difference(opposite), runner.cautions(opposite)))
         text = runner.table({'totals': runner.totals(cases), 'comparisons': lines})
         self.assertIn('summed over 3 replications', text)
         self.assertRegex(text, r'None +300\.00 +24 +3 +3 +20\.0 to 30\.0 % +0 +0\n')

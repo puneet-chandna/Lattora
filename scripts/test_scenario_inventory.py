@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 
@@ -32,12 +33,13 @@ class InventoryTests(unittest.TestCase):
 
     def test_csv_files_become_the_documented_preset(self):
         vms, hosts = self.files()
-        output, printed = self.root/'scenario.json', io.StringIO()
+        output, printed = self.root/'my scenario.json', io.StringIO()
         arguments = ['inventory', '--vms', str(vms), '--hosts', str(hosts), '--output', str(output),
                      '--name', 'known-answer-inventory']
         with contextlib.redirect_stdout(printed):
             self.assertEqual(lattora.main(arguments), 0)
         self.assertIn('3 VMs, 2 hosts', printed.getvalue())
+        self.assertIn(str(output), shlex.split(printed.getvalue().partition('Next: ')[2]), 'the command can be copied')
         self.assertEqual(runner.resolve_config(runner.load_config(output)),
                          runner.resolve_config(runner.PRESETS['known-answer-inventory']))
         before = output.read_bytes()

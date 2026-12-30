@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 
+from lattora_context import CodedError, error_code
 import research_runner as shared
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -178,6 +179,7 @@ def java_command(java,config,jar,output,phase,*,workers=1):
     return command+['--seed',str(config.seed),'--experiment-phase',phase]
 
 
+@error_code('VALIDATION_FAILED')
 def completed_run(parent,digest,config,phase):
     paths=list(parent.iterdir())
     if len(paths)!=1 or not paths[0].is_dir() or paths[0].is_symlink():
@@ -343,7 +345,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
     try:
         args.output_dir=args.output_dir.resolve(); args.output_dir.mkdir(parents=True,exist_ok=True)
         outer=Path(tempfile.mkdtemp(prefix='stress-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-',dir=args.output_dir))
-        control.root=outer; console=(outer/'console.log').open('a'); dashboard.console=console
+        control.own(outer,metadata); console=(outer/'console.log').open('a'); dashboard.console=console
         metadata['output_directory']=str(outer); shared.save_metadata(outer,metadata)
         if menu_choices is None:
             if supplied_dashboard:
@@ -381,10 +383,10 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
             code=control.run(command,block/'java.log',name,cwd=block,timeout=None,deadline=deadline,progress_reader=reader)
             record.update(control.last_measurement)
             shared.save_metadata(outer,metadata)
-            if code: raise ValueError(f'{name} child failed with exit {code}; retained: {block}')
+            if code: raise shared.child_failure(parent,code,block,name)
             run=completed_run(parent,digest,config,phase); record['run_directory']=str(run)
             if phase=='stress': metadata['run_directory']=str(run)
-            if shared.sha256(retained)!=digest: raise ValueError('Retained JAR changed after launch')
+            if shared.sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed after launch')
             record['output_bytes']=sum(path.stat().st_size for path in block.rglob('*') if path.is_file())
             record['gc_log_files']=[str(path) for path in block.glob('gc.log*')]
             record.update(gc_measurements(block))
@@ -392,9 +394,9 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
             metadata['status']=name+'-validation'; shared.save_metadata(outer,metadata)
             shared.require_memory(512); control.check(deadline)
             code=control.run([sys.executable,'-B',str(ROOT/'scripts/stress_validator.py'),str(run)],block/'validation.log',name+'-validation',cwd=ROOT,timeout=None,deadline=deadline,progress_reader=reader)
-            if code: raise ValueError(f'Independent {name} validation failed with exit {code}; see {block/"validation.log"}')
+            if code: raise CodedError('VALIDATION_FAILED',f'Independent {name} validation failed with exit {code}; see {block/"validation.log"}')
             control.check(deadline); completed_run(parent,digest,config,phase)
-            if shared.sha256(retained)!=digest: raise ValueError('Retained JAR changed during validation')
+            if shared.sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed during validation')
             record['validation']='PASS'; record['validation_wall_seconds']=control.last_measurement['wall_seconds']
             artifact=json.loads((run/'run.json').read_text())
             record.update(artifact_revision=artifact.get('git_revision'),artifact_dirty=artifact.get('git_dirty'),max_heap_bytes=artifact.get('max_heap_bytes'))
@@ -411,7 +413,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
     except shared.DeadlineExceeded as error:
         code=124; metadata.update(status='timeout',error=str(error))
     except (OSError,ValueError,KeyError,subprocess.SubprocessError) as error:
-        code=getattr(error,'exit_code',0) or (code if code not in (0,1) else 1); metadata.update(status='failed',error=shared.sanitize(error))
+        code=getattr(error,'exit_code',0) or (code if code not in (0,1) else 1); shared.failed(metadata,error)
     finally:
         if metadata['status'] in ('failed','timeout','interrupted'):
             try: control.render(metadata['status'],{'detail':metadata['error']+f'; retained: {outer}'},force=True)

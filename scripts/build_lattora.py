@@ -165,7 +165,7 @@ def assemble(target, receipt_path, output, cache, *, allow_dirty=False, wheelhou
         if wheelhouse: command += ['--no-index','--find-links',str(Path(wheelhouse).resolve())]
         subprocess.run(command,check=True)
         verified_files = {record['path']:record['sha256'] for record in receipt['inputs']['files']}
-        for source in (root/'scripts').glob('*.py'):
+        for source in [*(root/'scripts').glob('*.py'),*(root/'scripts').glob('*.md')]:
             if not source.name.startswith('test_') and source.name not in ('build_lattora.py','accept_lattora.py','probe_frozen_metric_gaps.py'):
                 destination = bundle/'scripts'/source.name
                 shutil.copyfile(source,destination)

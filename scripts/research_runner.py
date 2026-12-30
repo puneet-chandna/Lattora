@@ -3,10 +3,12 @@
 import argparse
 import csv
 from copy import deepcopy
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import signal
@@ -18,6 +20,7 @@ import unicodedata
 import cloudsim_runtime
 import cloudsim_build
 import lattora_context
+from lattora_context import CodedError, error_code
 from datetime import datetime, timezone
 from contextlib import ExitStack
 
@@ -98,7 +101,7 @@ def require_memory(heap_mib, proc=None):
     available = usable_memory(proc)
     required = max(3072,heap_mib+1024)*MIB
     if available<required:
-        raise ValueError(f'Insufficient usable memory: {available//MIB} MiB available, {required//MIB} MiB required')
+        raise CodedError('MEMORY_LOW',f'Insufficient usable memory: {available//MIB} MiB available, {required//MIB} MiB required')
     return available
 
 
@@ -147,6 +150,7 @@ def read_progress(root, *, profile='research'):
         return {'stage':profile,'done':None,'total':total,'detail':'Progress snapshot unavailable; child/logs remain authoritative'}
 
 
+@error_code('VALIDATION_FAILED')
 def completed_run(root, artifact_hash, *, profile='research'):
     total = profile_total(profile)
     label = profile.capitalize()
@@ -263,6 +267,25 @@ class ProcessControl:
         self.signum = None
         self.handlers = {}
         self.warning = None
+        self.lock = None
+
+    def own(self,outer,metadata):
+        """Work in this folder and hold its lock until the end. The system frees the lock when the runner and its child have both ended,
+        so others can see that a run was killed. This only works on the same computer, so its name is recorded."""
+        self.root = outer
+        metadata['host'] = platform.node()
+        try:
+            self.lock = (outer/'run.lock').open('ab')
+            fcntl.flock(self.lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError:  # Not every file system has locks. Without the file the run counts as made by an older version.
+            self.release(); (outer/'run.lock').unlink(missing_ok=True)
+
+    def release(self):
+        if self.lock:
+            try: fcntl.flock(self.lock,fcntl.LOCK_UN)  # Also for a process that still has the file open.
+            except OSError: pass
+            self.lock.close()
+        self.lock = None
 
     def present(self,method,*args,**kwargs):
         try:
@@ -279,7 +302,8 @@ class ProcessControl:
         return self.present('render',stage,progress,pid,force=force)
 
     def install(self):
-        for number in (signal.SIGINT,signal.SIGTERM):
+        # With nohup a closed terminal must not stop the run.
+        for number in (signal.SIGINT,signal.SIGTERM,*([signal.SIGHUP] if signal.getsignal(signal.SIGHUP)!=signal.SIG_IGN else [])):
             self.handlers[number] = signal.signal(number,self.on_signal)
 
     def on_signal(self,number,frame): self.signum = number
@@ -329,7 +353,9 @@ class ProcessControl:
         with ExitStack() as files:
             output = files.enter_context(log.open('wb'))
             errors = files.enter_context(stderr_log.open('wb')) if stderr_log else subprocess.STDOUT
-            child = subprocess.Popen(command,cwd=cwd or self.root,stdout=output,stderr=errors,start_new_session=True,env=self.env)
+            # The child keeps the lock if this runner is killed. Not for git, which can start a service that never ends.
+            files_kept = (self.lock.fileno(),) if self.lock and stage!='provenance' else ()
+            child = subprocess.Popen(command,cwd=cwd or self.root,stdout=output,stderr=errors,start_new_session=True,env=self.env,pass_fds=files_kept)
             self.active_pid = child.pid
             started = time.monotonic()
             observed = 0
@@ -358,6 +384,30 @@ class ProcessControl:
 
 
 def stamp(): return datetime.now(timezone.utc).isoformat()
+
+
+def failed(metadata,error):
+    """Record why a run failed, with the code of the error if it has one."""
+    metadata.update(status='failed',error=sanitize(error))
+    code = 'DISK_LOW' if getattr(error,'errno',None) in lattora_context.DISK_FULL else getattr(error,'error_code',None)
+    if code: metadata['error_code'] = code
+
+
+def child_failure(parent, code, block, name='production'):
+    """The error the engine recorded; without a run directory, the last line it printed."""
+    reason, message = 'RUN_ERROR', 'unknown failure'
+    try:
+        lines = (block/'java.log').read_text(encoding='utf-8', errors='replace').split('\n')
+        message = next((line for line in reversed(lines) if line.strip()), message)[:1000]
+        paths = [path for path in parent.iterdir() if path.is_dir()]
+        if len(paths) == 1:
+            error = json.loads((paths[0]/'run.json').read_text()).get('error') or {}
+            reason = error.get('code') or 'RUN_ERROR'
+            message = error.get('message') or message
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return CodedError('INFEASIBLE' if reason == 'SCENARIO_INFEASIBLE' else 'ENGINE_FAILED',
+                      f'{name} child failed with exit {code}: {reason}: {message}; retained: {block}')
 
 
 def save_metadata(outer,metadata):
@@ -410,8 +460,9 @@ def check_environment(control, heap_mib: int) -> tuple[Path, int]:
             log = Path(temporary)/'java'
             code = control.run([str(java), '-version'], log, 'preflight', timeout=20)
             if code or not re.search(r'version\s+"21(?:[.\s"+-]|$)', log.read_text(errors='replace')):
-                raise ValueError('Bundled Java 21 is unavailable; reinstall Lattora.')
+                raise CodedError('INSTALL_DAMAGED','Bundled Java 21 is unavailable; reinstall Lattora.')
         return java, require_memory(heap_mib)
+    @error_code('JAVA_MISSING')
     def verify(home):
         tools = {}
         with tempfile.TemporaryDirectory(prefix='cloudsim-preflight-') as temporary:
@@ -433,11 +484,11 @@ def check_environment(control, heap_mib: int) -> tuple[Path, int]:
     java = Path(control.env['JAVA_HOME'])/'bin/java' if control.env.get('JAVA_HOME') else Path('/missing-java')
     try: java = java.resolve(strict=True)
     except OSError as error:
-        raise ValueError(f'Java setup required: the selected Java is unavailable at {java}. '
+        raise CodedError('JAVA_MISSING',f'Java setup required: the selected Java is unavailable at {java}. '
                          'Open Setup to select or install a full JDK 21, then Check again.') from error
     javac = java.parent/'javac'
     if not javac.is_file():
-        raise ValueError(f'Java setup required: {java} has no matching javac. '
+        raise CodedError('JAVA_MISSING',f'Java setup required: {java} has no matching javac. '
                          'Use Setup in the app, or run ./lattora.sh --setup to install a local JDK 21. '
                          'Run ./lattora.sh --check to confirm setup; changing experiment settings cannot fix this.')
     verify(java.parent.parent)
@@ -461,6 +512,7 @@ def finish(control, metadata, code, outer=None, console=None, on_complete=None):
                 metadata.update(status='failed',exit_code=code,error=f'Completion presentation failed: {sanitize(error)}')
                 if outer: save_metadata(outer,metadata)
     finally:
+        control.release()
         if console:
             console.close()
             if getattr(control.dashboard,'console',None) is console: control.dashboard.console = None
@@ -496,7 +548,7 @@ def main(argv=None, *, profile='research', dashboard=None, on_complete=None, inv
         args.output_dir = args.output_dir.resolve()
         args.output_dir.mkdir(parents=True,exist_ok=True)
         outer = Path(tempfile.mkdtemp(prefix=profile+'-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-',dir=args.output_dir))
-        control.root = outer
+        control.own(outer,metadata)
         console = (outer/'console.log').open('a'); dashboard.console = console
         metadata['output_directory'] = str(outer)
         save_metadata(outer,metadata)
@@ -517,7 +569,7 @@ def main(argv=None, *, profile='research', dashboard=None, on_complete=None, inv
         metadata.update(status='interrupted',error=f'Interrupted by signal {error.signum}')
     except (OSError,ValueError,KeyError,subprocess.SubprocessError) as error:
         code = getattr(error,'exit_code',0) or getattr(control,'last_exit_code',0) or 1
-        metadata.update(status='failed',error=sanitize(error))
+        failed(metadata,error)
     finally:
         outer = control.root if control.root!=ROOT else None
         console = getattr(dashboard,'console',None)
@@ -544,18 +596,18 @@ def prepare_artifact(args, metadata, control, outer, profile, *, root=None):
         if (provenance.get('Implementation-Version') != manifest['version']
                 or provenance.get('Git-Revision') != manifest['source_revision']
                 or provenance.get('Git-Dirty') != str(manifest['source_dirty']).lower()):
-            raise ValueError('Installed engine provenance does not match the distribution manifest.')
+            raise CodedError('INSTALL_DAMAGED','Installed engine provenance does not match the distribution manifest.')
         metadata.update(context.release_metadata())
         shutil.copyfile(source, retained)
         if sha256(retained) != manifest['files']['engine/app.jar']['sha256']:
-            raise ValueError('Retained engine integrity failed.')
+            raise CodedError('INSTALL_DAMAGED','Retained engine integrity failed.')
         control.render('build', {'detail':'Verified release engine; local build/tests NOT RUN. Experiment validation runs freshly.'}, force=True)
         return retained, source
     if args.skip_build:
         control.render('build', {'detail': 'SKIPPED: diagnostic build skip; verification NOT RUN.'}, force=True)
         with cloudsim_build.build_lock(root, control):
             jars = list((root/'target').glob('lattora-*.jar'))
-            if len(jars) != 1: raise ValueError('Expected exactly one packaged target JAR')
+            if len(jars) != 1: raise cloudsim_build.BuildFailure('Expected exactly one packaged target JAR')
             source = jars[0]
             shutil.copyfile(source, retained)
         metadata['build'] = 'SKIPPED_DIAGNOSTIC'
@@ -603,17 +655,17 @@ def run_profile(args,profile,total,java,metadata,control):
     require_memory(args.heap_mib); control.check()
     code = control.run(command,outer/f'{profile}.log',profile,cwd=outer,
                        progress_reader=lambda:read_progress(outer/profile,profile=profile))
-    if code: raise ValueError(f'{profile.capitalize()} child failed with exit {code}; see {outer/f"{profile}.log"}')
+    if code: raise CodedError('ENGINE_FAILED',f'{profile.capitalize()} child failed with exit {code}; see {outer/f"{profile}.log"}')
     run = completed_run(outer/profile,digest,profile=profile)
-    if sha256(retained)!=digest: raise ValueError('Retained JAR changed after launch')
+    if sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed after launch')
     artifact = json.loads((run/'run.json').read_text())
     metadata.update(status='validation',run_directory=str(run),artifact_revision=artifact.get('git_revision'),artifact_dirty=artifact.get('git_dirty'))
     save_metadata(outer,metadata)
     require_memory(512); control.check()
     code = control.run([sys.executable,'-B',str(ROOT/'scripts/statistics_validator.py'),str(run)],outer/'validation.log','validation',cwd=ROOT)
-    if code: raise ValueError(f'Independent validation failed with exit {code}; see {outer/"validation.log"}')
+    if code: raise CodedError('VALIDATION_FAILED',f'Independent validation failed with exit {code}; see {outer/"validation.log"}')
     completed_run(outer/profile,digest,profile=profile)
-    if sha256(retained)!=digest: raise ValueError('Retained JAR changed during validation')
+    if sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed during validation')
     diagnostic = bool(status) or artifact.get('git_dirty') is not False or artifact.get('git_revision')!=revision or args.skip_build
     detail = f'VALIDATED: {total}/{total}; '
     if profile=='research':

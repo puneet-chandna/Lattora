@@ -208,12 +208,8 @@ def pair_rows(raw, outcomes, by_key):
     """One row per replication and re-planner. Unless every VM ended the same way there is no saving, only both values."""
     sentences = iter(runner.comparisons(raw, outcomes))
     result = []
-    for row in raw:
-        if row['replanner'] == BASELINE:
-            continue
-        key, base_key = (row['replication'], row['replanner']), (row['replication'], BASELINE)
-        case, base = by_key[int(key[0]), key[1]], by_key[int(key[0]), BASELINE]
-        same = outcomes[key] == outcomes[base_key]
+    for row, _, same in runner.pairs(raw, outcomes):
+        case, base = by_key[int(row['replication']), row['replanner']], by_key[int(row['replication']), BASELINE]
         energy, percent = stats.difference(case['energy_kj'], base['energy_kj']) if same else (None, None)
         slowdown = stats.difference(case['slowdown_mean'], base['slowdown_mean'])[1] if same else None
         work = stats.difference(case['work_done_million_mi'], base['work_done_million_mi'])[1]

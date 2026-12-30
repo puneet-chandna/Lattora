@@ -8,8 +8,9 @@ requested_version=''
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-modify-path) modify_path=false; shift ;;
+    --no-agent-skill) export LATTORA_NO_AGENT_SKILL=1; shift ;;
     --version) [[ $# -ge 2 ]] || { echo 'Missing --version value' >&2; exit 2; }; requested_version="${2#v}"; shift 2 ;;
-    --help) echo 'Usage: install.sh [--version X.Y.Z] [--no-modify-path]'; exit 0 ;;
+    --help) echo 'Usage: install.sh [--version X.Y.Z] [--no-modify-path] [--no-agent-skill]'; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done

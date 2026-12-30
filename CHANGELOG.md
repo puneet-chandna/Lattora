@@ -3,6 +3,17 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.6.0 (2026-12-30)
+
+**New: let your AI agent use Lattora**
+
+- Installing or updating Lattora adds a small skill file for Claude Code and Codex, if you use them. So you can just ask your agent for an experiment. `lattora agent remove` takes it away and keeps it away; `install.sh --no-agent-skill` never adds it.
+- `lattora agent` prints a short guide for agents: the usual steps, what to ask you, and what a simulation does not prove.
+- `--json` gives one JSON object for `run`, `validate`, `compare`, `report` and `doctor`. Errors have a fixed code and say how to fix the problem. The format is beta, so fields may still change. With `--json`, a big run asks for `--yes` first.
+- New commands: `lattora results` lists your runs and shows their numbers, `status` shows what works now, `explain` says why a run failed, and `presets` lists the ready examples.
+- A run whose program was killed is now shown as `lost` instead of running forever.
+- Closing the terminal now stops a run cleanly, like Ctrl+C. Runs started with `nohup` go on.
+
 ## 2.5.1 (2026-12-30)
 
 - Lattora now works where the home folder cannot be written, such as in the sandbox of an AI agent. If the results folder is read-only, it stops before any work and prints the exact command to use.

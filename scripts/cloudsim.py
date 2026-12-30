@@ -17,6 +17,7 @@ import research_runner as shared
 import stress_runner as stress
 import scenario_runner as scenario
 import dynamic_runner as dynamic
+import statistics_validator
 
 ROOT = Path(__file__).resolve().parents[1]
 FROZEN_SETTINGS = {'smoke': (10, 4, 1, 'Micro'),
@@ -94,7 +95,7 @@ def _properties(text):
 def read_frozen_config(path: Path | None) -> dict:
     properties = {}
     if path is not None:
-        if not path.is_file(): raise ValueError('Config must be an existing UTF-8 properties file')
+        if not path.is_file(): raise FileNotFoundError(f'Config must be an existing UTF-8 properties file: {path}')
         try: properties = _properties(path.read_text(encoding='utf-8'))
         except UnicodeError as error: raise ValueError('Config must contain valid UTF-8') from error
     unknown = properties.keys() - {'master.seed', 'log.level'}
@@ -120,6 +121,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument('--replay', action='store_true', help='with --validate: repeat every search of a scenario or dynamic run, whatever its size')
     parser.add_argument('--plain', action='store_true', help='plain progress; automatic for nonterminal output')
     parser.add_argument('--dry-run', action='store_true', help='preview a profile without children or output creation')
+    parser.add_argument('--json', action='store_true', help='with "lattora run": one JSON object on stdout, progress on stderr (beta: fields may still change)')
+    parser.add_argument('--yes', action='store_true', help='with --json: start a big run (research, 10,000 or more VMs, or much disk) that the user agreed to')
     parser.add_argument('--heap-mib', type=shared.heap_value, default=1024)
     parser.add_argument('--output-dir', type=stress.output_path, help='parent for unique retained outputs')
     parser.add_argument('--config', type=stress.output_path, help='scenario and dynamic: JSON configuration; frozen profiles: properties file with master.seed and log.level')
@@ -138,6 +141,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     options.arguments = arguments
     options.action = 'profile' if options.profile else next((a for a in ('check', 'build', 'test', 'validate', 'setup') if getattr(options, a)), None)
     if arguments and options.action is None: parser.error('select an action: --profile, --check, --build, --test or --validate')
+    if options.yes and not options.json: parser.error('--yes requires --json; without it a run starts at once')
+    if options.json and options.action != 'profile': parser.error('--json requires --profile')
     if options.replay and options.action != 'validate': parser.error('--replay requires --validate')
     if options.action != 'profile':
         incompatible = {'--config', '--skip-build', '--force-build', '--workers', '--dry-run', *('--'+field.replace('_', '-') for field in STRESS_FLAGS)}
@@ -268,7 +273,9 @@ def preview(options: argparse.Namespace) -> dict:
                                         workers=1 if phase=='stress_calibration' else execution['workers'])
                     for config, phase, name in blocks]
     else:
-        plan = {'expected_cases': shared.profile_total(options.profile),
+        cases = statistics_validator.matrix(options.profile)
+        # A search uses its whole budget. A simple rule has no population and tries one placement.
+        plan = {'expected_cases': len(cases), 'expected_evaluations': sum(1 if n is None else n+3*n*t for *_, n, t in cases),
                 'main_cases': 360 if options.profile == 'research' else shared.profile_total(options.profile),
                 'sensitivity_cases': 90 if options.profile == 'research' else 0}
         commands = [shared.java_command(java, options.heap_mib, retained/(options.profile+'.jar'),
@@ -376,7 +383,7 @@ def _maintenance(options, dashboard, on_complete, invocation):
         code = 128+error.signum; metadata.update(status='interrupted', error=f'Interrupted by signal {error.signum}')
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         code = getattr(error, 'exit_code', 0) or getattr(control, 'last_exit_code', 0) or code or 1
-        metadata.update(status='failed', error=shared.sanitize(error))
+        shared.failed(metadata, error)
     finally:
         if metadata['status'] in ('failed', 'interrupted'):
             try: control.render(metadata['status'], {'detail': metadata['error']}, force=True)

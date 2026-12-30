@@ -1,4 +1,5 @@
 """Fast runner contract checks; controlled children never execute the research matrix."""
+import errno
 import hashlib
 import importlib.util
 import io
@@ -234,6 +235,12 @@ class RunnerChecks(unittest.TestCase):
         self.assertEqual(runner.finish(control,metadata,0,on_complete=mutate),0)
         self.assertEqual(metadata['java_command'],['java','-jar','app.jar'])
 
+    def test_a_failure_is_recorded_with_its_code(self):
+        for error, code in ((OSError(errno.ENOSPC,'No space left on device'),'DISK_LOW'), (runner.CodedError('ENGINE_FAILED','stop'),'ENGINE_FAILED'), (ValueError('stop'),None)):
+            metadata = {}
+            runner.failed(metadata,error)
+            self.assertEqual(('failed',code),(metadata['status'],metadata.get('error_code')))
+
     def test_close_failure_restores_handlers_and_marks_failure(self):
         class Broken(RecordingDashboard):
             def close(self): raise RuntimeError('close unavailable')
@@ -243,6 +250,15 @@ class RunnerChecks(unittest.TestCase):
         self.assertEqual(runner.finish(control,metadata,0),1)
         self.assertEqual(metadata['status'],'failed')
         self.assertEqual({n:signal.getsignal(n) for n in previous},previous)
+
+    def test_a_closed_terminal_stops_a_run_but_not_with_nohup(self):
+        before=signal.getsignal(signal.SIGHUP); self.addCleanup(signal.signal,signal.SIGHUP,before)
+        for handler,stops in ((signal.SIG_DFL,True),(signal.SIG_IGN,False)):
+            signal.signal(signal.SIGHUP,handler)
+            control=runner.ProcessControl(RecordingDashboard(),self.base); control.install()
+            signal.raise_signal(signal.SIGHUP)
+            self.assertEqual(control.signum,signal.SIGHUP if stops else None)
+            control.restore(); self.assertEqual(signal.getsignal(signal.SIGHUP),handler)
 
     def test_embedded_dashboard_retains_console_events(self):
         root,env=self.fixture(); dashboard=RecordingDashboard()

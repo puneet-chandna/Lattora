@@ -9,7 +9,7 @@
   <strong>Reproducible VM placement experiments, in your terminal.</strong>
 </p>
 <p align="center">
-  2.5.1 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
+  2.6.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
@@ -120,6 +120,11 @@ Use `lattora run --help` for all experiment options.
 | `lattora validate DIRECTORY` | Independently validate retained results; the searches of small scenario and dynamic runs are repeated too, those of larger dynamic runs in part (`--replay` repeats all of them) |
 | `lattora compare DIRECTORY` | Compare a scenario run's algorithms with simple rules, random search and proven optimums |
 | `lattora report DIRECTORY` | Turn a finished scenario or dynamic run into tables, charts and a readable report ([guide](EXPERIMENTS.md#turn-a-run-into-a-report)) |
+| `lattora results` | List your runs; `lattora results show RUN` shows one |
+| `lattora status` | Show what works now, and the last run that ended |
+| `lattora explain RUN` | Say why a run failed, or what may be said about it |
+| `lattora presets` | List the ready examples |
+| `lattora agent` | Print the [guide for AI agents](EXPERIMENTS.md#use-an-ai-agent) |
 | `lattora doctor` | Check installation, runtimes, memory and data paths |
 | `lattora --version` | Print the installed version |
 | `lattora update --check` | Check for a newer stable release |

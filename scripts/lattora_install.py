@@ -16,7 +16,8 @@ import urllib.error
 import urllib.request
 import uuid
 
-from lattora_context import READ_ONLY, REPOSITORY, get_context, load_json, target_platform, verify_distribution, version_tuple, writable
+import lattora_agent
+from lattora_context import READ_ONLY, REPOSITORY, ExecutionContext, get_context, load_json, target_platform, verify_distribution, version_tuple, writable
 
 RELEASE_URL = 'https://github.com/'+REPOSITORY+'/releases/download/'
 API_URL = 'https://api.github.com/repos/'+REPOSITORY+'/releases'
@@ -323,6 +324,20 @@ def rollback(*, env=None, health=health_check):
         return previous
 
 
+def follow_version(*, env=None):
+    """After a change of the active version, make the skill for AI agents fit it. A problem with the skill is never an error."""
+    env = dict(os.environ) if env is None else dict(env)
+    root = (install_root(env)/'current').resolve()
+    if not (root/'scripts/lattora_agent.py').is_file():      # This version has no guide that the skill could name.
+        lines = lattora_agent.withdraw(ExecutionContext(root,True,env))
+    else:
+        try:
+            result = subprocess.run([str(root/'bin/lattora'),'_skill'],env=env,capture_output=True,text=True,timeout=60)
+            lines = result.stdout.splitlines() if result.returncode == 0 else []
+        except (OSError,subprocess.SubprocessError): lines = []
+    for line in lines: print(line)
+
+
 def uninstall(*, env=None):
     env = dict(os.environ) if env is None else dict(env)
     with installation_lock(env) as base, ExitStack() as stack:
@@ -336,4 +351,5 @@ def uninstall(*, env=None):
         (base/'current').unlink(missing_ok=True)
         if (base/'activations').exists(): shutil.rmtree(base/'activations')
         if (base/'versions').exists(): shutil.rmtree(base/'versions')
+        for line in lattora_agent.withdraw(ExecutionContext(base,True,env)): print(line)
         print('Lattora uninstalled. Experiments, configuration and PATH setup were retained.')

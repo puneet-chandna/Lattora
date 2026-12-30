@@ -16,6 +16,7 @@ import stress_runner as stress
 import scenario_runner as scenario
 import dynamic_runner as dynamic
 import dynamic_validator
+from lattora_context import CodedError, error_code
 from stress_validator import load, require
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +44,8 @@ def _inside(root, value):
     path = Path(value)
     if not path.is_absolute(): path = root/path
     resolved = path.resolve()
-    require(resolved.is_relative_to(root), f'Evidence path outside selected directory: {path}; moved campaigns with stale paths must be restored')
+    if not resolved.is_relative_to(root):
+        raise CodedError('RUN_MOVED', f'Evidence path outside selected directory: {path}; moved campaigns with stale paths must be restored')
     require(resolved.exists(), f'Missing evidence: {path}')
     return resolved
 
@@ -80,7 +82,7 @@ def _kind(run):
                 and data.get('experiment_kind')=='static_stress' and data.get('profile')=='stress'
                 and 'scenario_schema_version' not in data, 'Unsupported stress schema')
         kind = 'stress'
-    require(data.get('state')=='COMPLETE' and data.get('error') is None, 'Run is not complete')
+    if data.get('state')!='COMPLETE' or data.get('error') is not None: raise CodedError('RUN_NOT_COMPLETE', 'Run is not complete')
     return kind
 
 
@@ -128,18 +130,21 @@ def _dynamic_config(metadata,request):
     return resolved
 
 
+@error_code('VALIDATION_FAILED')
 def _inspect(directory):
     directory=Path(directory)
     require(directory.is_dir() and not directory.is_symlink(), 'Select a run or campaign directory, not a file or symlink')
     root=directory.resolve(); _safe_tree(root)
     has_run=(root/'run.json').exists(); has_runner=(root/'runner.json').exists()
-    require(has_run != has_runner, 'Select exactly one supported Java run or runner campaign')
+    if has_run == has_runner: raise CodedError('RUN_NOT_FOUND', 'Select exactly one supported Java run or runner campaign')
     if has_run:
         require(set(root.rglob('run.json'))=={root/'run.json'}, 'Multiple unrelated runs in selected directory')
         return [(root,_kind(root))], None, None
     metadata=load(root/'runner.json')
     selection_error=campaign_selection_error(metadata)
-    require(selection_error is None, selection_error)
+    if selection_error:
+        unfinished=metadata.get('action') in (None,'profile') and metadata.get('profile') in PROFILES and metadata.get('status')!='checked'
+        raise CodedError('RUN_NOT_COMPLETE' if unfinished else 'NOT_SUPPORTED', selection_error)
     require(metadata.get('status')=='complete' and type(metadata.get('exit_code')) is int
             and metadata['exit_code']==0 and metadata.get('validation')=='PASS', 'Campaign is incomplete or unsuccessful')
     profile=metadata.get('profile')
@@ -204,20 +209,21 @@ def validate_existing(directory: Path, control: shared.ProcessControl, log_root:
     root=Path(directory).resolve(); logs=Path(log_root).resolve()
     require(not logs.is_relative_to(root), 'Validation logs must be outside selected evidence')
     targets,jar,digest=_inspect(directory)
-    require(not replay or any(kind in ('scenario','dynamic') for _,kind in targets), '--replay needs a scenario or dynamic run')
+    if replay and not any(kind in ('scenario','dynamic') for _,kind in targets): raise CodedError('NOT_SUPPORTED', '--replay needs a scenario or dynamic run')
     limitations='Independent validators retain their documented evidence limits; this is not optimizer replay.'
     logs.mkdir(parents=True,exist_ok=True)
-    for index,(run,kind) in enumerate(targets,1):
-        command=[sys.executable,'-B',str(ROOT/'scripts'/f'{kind}_validator.py'),str(run),*(['--replay'] if replay else [])]
-        log=logs/f'validation-{index}.log'
-        code=control.run(command,log,'validation',cwd=ROOT)
-        require(code==0, f'Independent validation failed with exit {code}; see {log}')
-        if jar: require(shared.sha256(jar)==digest, 'Retained JAR changed during validation')
-        if kind=='scenario': limitations=scenario.replay_status(log)
-        if kind=='dynamic': limitations=scenario.replay_status(log,dynamic_validator.VALID_PREFIX)
-    # Recheck completeness and binding after validators, without rewriting input.
-    require(_inspect(directory)==(targets,jar,digest), 'Evidence changed during validation')
-    return {'scope':'campaign' if jar else 'individual_run','validation':'PASS',
+    with error_code('VALIDATION_FAILED'):
+        for index,(run,kind) in enumerate(targets,1):
+            command=[sys.executable,'-B',str(ROOT/'scripts'/f'{kind}_validator.py'),str(run),*(['--replay'] if replay else [])]
+            log=logs/f'validation-{index}.log'
+            code=control.run(command,log,'validation',cwd=ROOT)
+            require(code==0, f'Independent validation failed with exit {code}; see {log}')
+            if jar: require(shared.sha256(jar)==digest, 'Retained JAR changed during validation')
+            if kind=='scenario': limitations=scenario.replay_status(log)
+            if kind=='dynamic': limitations=scenario.replay_status(log,dynamic_validator.VALID_PREFIX)
+        # Recheck completeness and binding after validators, without rewriting input.
+        require(_inspect(directory)==(targets,jar,digest), 'Evidence changed during validation')
+    return {'scope':'campaign' if jar else 'individual_run','kind':targets[-1][1],'validation':'PASS',
             'validated_runs':[str(path) for path,_ in targets],
             'artifact_binding':'retained JAR SHA-256 verified (identity, not authenticity)' if jar
                                else 'unavailable: individual run has no campaign-supplied retained JAR',
