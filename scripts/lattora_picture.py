@@ -1,0 +1,325 @@
+"""The packing as a picture: hosts are towers, VMs are blocks in them, and a host without a VM goes dark.
+
+Everything is drawn with block characters on a grid of 2 x 8 points for each character cell, so that it looks the same in every terminal. Nothing
+here knows Textual or a file: it gets hosts, VMs and places, and gives rows of (text, colour, background, bold).
+"""
+from dataclasses import dataclass, field
+from functools import lru_cache
+from itertools import groupby
+from math import ceil, pi, sin
+
+from lattora_palette import mix
+
+QUADRANTS = ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█'       # Bits: 1 top left, 2 top right, 4 bottom left, 8 bottom right.
+LOWER = ' ▁▂▃▄▅▆▇█'
+FIT = 0.3                              # Seconds that a block needs to fall into its place.
+MOVE = 0.42                            # Seconds that a block needs to change its host.
+DARK = 0.55                            # Seconds until an empty host is dark.
+MOVING_BLOCKS = 1500                   # With more VMs than this the new placement appears at once.
+
+
+@lru_cache(65536)
+def cell(ground, *points):
+    """(character, colour, background) of one character cell from its 2 x 8 points, given in rows."""
+    left, right = points[::2], points[1::2]
+    if left == right:
+        parts = [[colour, len(list(same))] for colour, same in groupby(left)]
+        while len(parts) > 2:       # A cell has only two colours: the smallest part goes to its larger neighbour.
+            least = min(range(len(parts)), key=lambda index: parts[index][1])
+            near = max((index for index in (least - 1, least + 1) if 0 <= index < len(parts)), key=lambda index: parts[index][1])
+            parts[near][1] += parts.pop(least)[1]
+        if len(parts) == 1:
+            return ' ', parts[0][0], parts[0][0]
+        return LOWER[parts[1][1]], parts[1][0], parts[0][0]
+    four = left[2], right[2], left[5], right[5]
+    often = sorted(set(four), key=lambda colour: (-four.count(colour), colour))
+    if len(often) == 1:
+        return ' ', often[0], often[0]
+    back = ground if ground in often else often[0]
+    fore = next(colour for colour in often if colour != back)
+    return QUADRANTS[sum(1 << bit for bit, colour in enumerate(four) if colour != back)], fore, back
+
+
+class Canvas:
+    """A picture with 2 points in the width and 8 in the height of every character cell."""
+    def __init__(self, columns, rows, ground):
+        self.columns, self.rows, self.ground = columns, rows, ground
+        self.width, self.height = 2 * columns, 8 * rows
+        self.points = [[ground] * self.width for _ in range(self.height)]
+        self.words = {}
+
+    def box(self, x, y, width, height, colour):
+        left, right = max(0, round(x)), min(self.width, round(x) + round(width))
+        if right > left:
+            for row in self.points[max(0, round(y)):max(0, min(self.height, round(y) + round(height)))]:
+                row[left:right] = [colour] * (right - left)
+
+    def write(self, column, row, text, colour, bold=False):
+        """Text on the picture. Its background is the picture below it."""
+        for offset, character in enumerate(text):
+            if 0 <= column + offset < self.columns and 0 <= row < self.rows:
+                self.words[row, column + offset] = character, colour, bold
+
+    def lines(self):
+        for row in range(self.rows):
+            rows, found = self.points[8 * row:8 * row + 8], []
+            for column, points in enumerate(zip(*(part for line in rows for part in (line[::2], line[1::2])))):
+                word = self.words.get((row, column))
+                found.append((word[0], word[1], points[6], word[2]) if word else (*cell(self.ground, *points), False))
+            yield [(''.join(part[0] for part in parts), *style) for style, parts in ((style, list(parts)) for style, parts in groupby(found, lambda part: part[1:]))]
+
+
+@dataclass
+class Tower:
+    x: int              # In half cells, as `width`.
+    foot: int           # The first point below the tower, in eighths of a row, as `height`.
+    width: int
+    height: int
+    label: int | None   # The character row below it, if there is room for one.
+
+
+def towers(sizes, columns, rows):
+    """A place for each host. The heights are to scale, so a block of one size is equally high in every host. None: too many hosts."""
+    count, best = len(sizes), None
+    for shelves in range(1, rows // 2 + 1):
+        each = ceil(count / shelves)
+        pitch = min(2 * columns // each, 42)
+        pitch -= pitch % 2 if pitch > 3 else 0      # Whole character cells, so that no cell needs three colours.
+        width = pitch - (2 if pitch > 3 else 1)
+        labels = width >= 8
+        largest = [max(sizes[start:start + each]) for start in range(0, count, each)]
+        free = rows - len(largest) * (3 if labels else 1) + (1 if labels else 0)
+        if width < 1 or free < 2 * len(largest):
+            continue
+        score = min(width * 4.25, 18 * free * max(largest) / sum(largest) / 3)
+        if best is None or score > best[0]:
+            best = score, each, pitch, width, labels, largest, free
+    if best is None:
+        return None
+    _, each, pitch, width, labels, largest, free = best
+    found, top, whole, given = [], 0, sum(largest), 0
+    for level, most in enumerate(largest):
+        high = max(1, round(free * (sum(largest[:level + 1])) / whole) - given)
+        given += high
+        for place, size in enumerate(sizes[level * each:(level + 1) * each]):
+            tall = max(4, round(8 * high * size / most))
+            found.append(Tower(place * pitch, 8 * (top + high), width, tall - tall % 4 if tall > 8 else tall, top + high + 1 if labels else None))
+        top += high + (3 if labels else 1)
+    return found
+
+
+def stack(tower, capacity, wanted):
+    """(top, height) of the blocks in one tower, from the bottom to the top."""
+    found, used, low = [], 0, 0
+    for size in wanted:
+        used += size
+        high = max(low + 1, round(tower.height * used / capacity)) if capacity else low + 1
+        found.append((tower.foot - high, high - low))
+        low = high
+    return found
+
+
+@dataclass
+class Placement:
+    """What is drawn: hosts and VMs with their size in one resource, and the host of each VM. `places` is None while nothing is placed."""
+    capacity: list
+    sizes: list
+    places: list | None = None
+    shade: list = field(default_factory=list)       # 0 to 1 for each VM.
+    names: list = field(default_factory=list)
+    power: list = field(default_factory=list)       # Watts of each host, or empty.
+    peak: float = 1
+    empty: str = 'off'                              # What a host without a VM does: off, idle or waits.
+
+
+class Picture:
+    """The placement on a canvas of one size, and the way from the last placement to this one."""
+    def __init__(self):
+        self.now = None
+        self.boxes, self.used, self.tiled = {}, set(), False
+        self.moves, self.switches, self.begin, self.end = [], {}, 0, 0
+        self.size = None
+
+    def show(self, placement, columns, rows, at, motion=True):
+        """Draw this placement from the time `at` on. Blocks that were visible go to their new host; new ones fall in from above."""
+        before, used, resized = self.boxes, self.used, self.size != (columns, rows)
+        self.now, self.size = placement, (columns, rows)
+        self.towers = towers(placement.capacity, columns, rows) if placement.capacity and columns > 3 and rows > 2 else None
+        self.boxes, self.used, self.moves, self.switches, self.begin, self.end = {}, set(), [], {}, at, at
+        if placement.places is None or not self.towers:
+            if placement.places is not None:
+                self.used = set(placement.places)
+            return
+        on = {}
+        for vm, host in enumerate(placement.places):
+            on.setdefault(host, []).append(vm)
+        for host, vms in on.items():
+            for place, (vm, (y, height)) in enumerate(zip(vms, stack(self.towers[host], placement.capacity[host], [placement.sizes[vm] for vm in vms]))):
+                self.boxes[vm] = self.towers[host].x, y, self.towers[host].width, height, place, host
+        # Blocks of a row and more are single tiles with a gap; thinner ones are layers that differ in their colour.
+        self.tiled = all(height >= 12 for _, _, _, height, *_ in self.boxes.values())
+        if self.tiled and len(set(placement.shade or ())) > 1:         # Two colours and a gap do not fit into one character.
+            self.boxes = {vm: (x, round(y / 4) * 4, width, round((y + height) / 4) * 4 - round(y / 4) * 4, *more) for vm, (x, y, width, height, *more) in self.boxes.items()}
+        self.used = set(on)
+        if not motion or resized and before or len(self.boxes) > MOVING_BLOCKS:
+            return
+        order = sorted(self.boxes, key=lambda vm: (self.boxes[vm][5], -self.boxes[vm][1]))
+        spread = min(.9, .035 * len(order))
+        for place, vm in enumerate(order):
+            old, new, start = before.get(vm), self.boxes[vm], at + spread * place / len(order)
+            if old is None:
+                self.moves.append((vm, None, new, start, FIT))
+            elif old[:4] != new[:4]:
+                self.moves.append((vm, old, new, start, MOVE))
+        self.end = max((start + length for *_, start, length in self.moves), default=at) + .12
+        for host in range(len(self.towers)):
+            if before and (host in used) != (host in self.used):
+                times = [start + length for vm, old, new, start, length in self.moves if (old if host in used else new) and (old if host in used else new)[5] == host]
+                self.switches[host] = (max if host in used else min)(times, default=at)
+            elif not before and host not in self.used:
+                self.switches[host] = self.end + .05 * (host % 12)
+        self.end = max(self.end, *(time + DARK for time in self.switches.values())) if self.switches else self.end
+
+    def moving(self, at):
+        return at < self.end
+
+    def draw(self, colours, at, marked=None):
+        """A canvas with the picture at the time `at`. `marked` is the host that the user looks at."""
+        c, now = colours, self.now
+        canvas = Canvas(*self.size, c['ground'])
+        if not self.towers:
+            if now.capacity:
+                self.tiles(canvas, c)
+            return canvas
+        for host, tower in enumerate(self.towers):
+            life, heat = self.life(host, at), 0
+            if host in self.switches and host not in self.used:
+                past = (at - self.switches[host]) / DARK
+                heat = max(0, 1 - past) if past > 0 else 1
+            slab = mix(c['off'], c['panel'], life)
+            canvas.box(tower.x, tower.foot - tower.height, tower.width, tower.height, mix(slab, c['line'], .6) if host == marked else slab)
+            watts = now.power[host] if now.power else 0
+            strip = mix(c['off'], c['warm'], .3 + .7 * watts / now.peak) if host in self.used and life == 1 else mix(c['off'], c['hot'], heat * .8)
+            canvas.box(tower.x, tower.foot, tower.width, 3, strip)
+            if tower.label is not None:
+                self.label(canvas, c, host, tower, watts, life, at)
+        landed, flying = {vm for vm, *_ in self.moves}, []
+        for vm, box in self.boxes.items():
+            if vm not in landed:
+                self.block(canvas, c, vm, box, marked)
+        for move in self.moves:
+            box = self.on_the_way(move, at)
+            if box:
+                flying.append((move[0], box))
+        for vm, box in flying:
+            self.block(canvas, c, vm, box, marked)
+        return canvas
+
+    def life(self, host, at):
+        """1: the host is on. 0: it is dark."""
+        if self.now.places is None:
+            return .55
+        past = (at - self.switches[host]) / DARK if host in self.switches else 1
+        on = max(0, min(1, past))
+        return on if host in self.used else (1 - on) + on * (.8 if self.now.empty == 'idle' else 0)
+
+    @staticmethod
+    def on_the_way(move, at):
+        vm, old, new, start, length = move
+        share = (at - start) / length
+        x, y, width, height, place, host = new
+        if old is None:
+            if share <= 0:
+                return None
+            if share < 1:
+                return x, y - (y + height) * (1 - share * share), width, height, place, host
+            after = (at - start - length) / .12         # One small bounce.
+            return (x, y - (4 * sin(pi * after) if after < 1 and height > 6 else 0), width, height, place, host)
+        share = max(0, min(1, share))
+        smooth = share * share * (3 - 2 * share)
+        far = min(20, abs(x - old[0]) / 2)
+        return (old[0] + (x - old[0]) * smooth, old[1] + (y - old[1]) * smooth - far * sin(pi * share), old[2] + (width - old[2]) * smooth,
+                old[3] + (height - old[3]) * smooth, place, host if share > .5 else old[5])
+
+    def block(self, canvas, c, vm, box, marked):
+        x, y, width, height, place, host = box
+        now, gap = self.now, 4 if self.tiled else 0
+        shade = now.shade[vm] if now.shade else .5
+        colour = mix(c['low'], c['high'], shade if self.tiled else .15 + .55 * shade + (.3 if place % 2 else 0))
+        if marked is not None and host == marked:
+            colour = mix(colour, c['bright'], .45)
+        canvas.box(x, y + gap, width, height - gap, colour)
+        columns, name = width // 2, now.names[vm] if vm < len(now.names) else ''
+        if name and self.tiled and columns >= 7:
+            row = round((y + gap + (height - gap) / 2) / 8 - .5)
+            if 8 * row >= y + gap and 8 * row + 8 <= y + height:
+                name = name if len(name) <= columns - 2 else name[:columns - 3] + '…'
+                canvas.write(round(x) // 2 + 1, row, name, c['ink'])
+
+    def label(self, canvas, c, host, tower, watts, life, at):
+        columns, column = tower.width // 2, tower.x // 2
+        waiting = self.now.places is None
+        value = '' if waiting or host not in self.used and at < self.switches.get(host, at) else f'{watts:,.0f} W' if host in self.used or self.now.empty == 'idle' else 'off'
+        name = str(host + 1)
+        if len(name) + len(value) + 2 > columns:
+            value = value.removesuffix(' W')
+        canvas.write(column, tower.label, name[:columns], c['muted'] if host in self.used else c['dim'])
+        if len(name) + len(value) < columns and self.now.power:
+            canvas.write(column + columns - len(value), tower.label, value, c['warm'] if value != 'off' and life == 1 else c['dim'])
+
+    def tiles(self, canvas, c):
+        """More hosts than towers fit: one tile for each host, the brighter the fuller."""
+        now, count = self.now, len(self.now.capacity)
+        held = [0] * count
+        for vm, host in enumerate(now.places or ()):
+            held[host] += now.sizes[vm]
+        for wide, high in ((6, 8), (4, 8), (2, 8), (2, 4), (1, 4)):
+            each = canvas.width // wide
+            if each * (canvas.height // high) >= count:
+                break
+        gap = 2 if wide > 2 else 0
+        for host in range(min(count, each * (canvas.height // high))):
+            row, place = divmod(host, each)
+            colour = c['off'] if not held[host] else mix(c['low'], c['high'], held[host] / now.capacity[host])
+            canvas.box(place * wide, row * high, wide - gap, high - (4 if wide > 2 else 0), mix(c['off'], c['panel'], .6) if now.places is None else colour)
+
+    def host_at(self, column, row):
+        """The host under a character cell, or None."""
+        for host, tower in enumerate(self.towers or ()):
+            if tower.x <= 2 * column + 1 and 2 * column < tower.x + tower.width and tower.foot - tower.height <= 8 * row + 4 and 8 * row < tower.foot + 16:
+                return host
+        return None
+
+
+def day(canvas, c, rows, horizon, until=None):
+    """Hosts from top to bottom, time from left to right. `rows` has for each host the (start, end, fullness) of the times with a VM on it."""
+    count = len(rows)
+    pitch = max(1, canvas.height // count)
+    pitch -= pitch % 4 if pitch > 4 else 0
+    thick = pitch - (4 if pitch > 8 else 2 if pitch > 4 else 0)
+    top = 0
+    for host, parts in enumerate(rows):
+        y = top + host * pitch
+        canvas.box(0, y, canvas.width, thick, c['off'])
+        for start, end, full in parts:
+            x = 2 * round(start / horizon * canvas.width / 2)       # Whole characters: with the gap below, a cell has no room for a third colour.
+            canvas.box(x, y, max(2, 2 * round(end / horizon * canvas.width / 2) - x), thick, mix(c['low'], c['high'], full))
+
+
+def curve(canvas, c, values, total):
+    """The best value found so far: it can only fall. `values` has (evaluation, best)."""
+    if not values:
+        return
+    low, high = min(value for _, value in values), max(value for _, value in values)
+    room, position, last = canvas.height - 4, 0, values[0][1]
+    for x in range(0, canvas.width, 2):          # Whole characters: two heights in one would need a third colour.
+        limit = (x + 2) / canvas.width * total
+        if values[position][0] > limit and position == 0 and x:
+            continue
+        while position + 1 < len(values) and values[position + 1][0] <= limit:
+            position += 1
+        if x / canvas.width * total > values[-1][0]:
+            break
+        last = values[position][1]
+        height = 4 + round(room * (last - low) / (high - low)) if high > low else 4
+        canvas.box(x, canvas.height - height, 2, height, mix(c['ground'], c['warm'], .45))

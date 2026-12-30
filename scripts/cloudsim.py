@@ -429,7 +429,7 @@ def main(argv=None) -> int:
             print('ERROR: terminal stdin/stdout required; select --profile smoke|explore|research|stress|scenario|dynamic, --check, --build, --test or --validate DIRECTORY.', file=sys.stderr)
             return 2
         if not cloudsim_runtime.ensure_ui(): return 2
-        try: from cloudsim_tui import run
+        try: from lattora_workbench import run
         except ImportError as error:
             print('ERROR: interactive terminal application unavailable: '+shared.sanitize(error), file=sys.stderr)
             return 2

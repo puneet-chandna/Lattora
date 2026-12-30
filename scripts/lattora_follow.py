@@ -1,0 +1,95 @@
+"""A working run, followed while it writes. Every number comes from its files."""
+from itertools import groupby
+import json
+from pathlib import Path
+
+from lattora_cases import CASE, Case
+from lattora_placement import vm_names
+
+TAIL = 1 << 20
+
+
+class Table:
+    """The new complete lines of a CSV file that another process still writes."""
+    def __init__(self, path):
+        self.path, self.place, self.names, self.rest = path, 0, None, b''
+
+    def rows(self):
+        try:
+            with self.path.open('rb') as file:
+                file.seek(self.place)
+                data = file.read(8 * TAIL)
+        except OSError:
+            return
+        self.place += len(data)
+        *lines, self.rest = (self.rest + data).split(b'\n')
+        for line in lines:
+            values = line.decode('utf-8', 'replace').rstrip('\r').split(',')
+            if self.names is None:
+                self.names = values
+            elif len(values) == len(self.names):
+                yield dict(zip(self.names, values))
+
+
+class Following:
+    """What a working run has written so far. Call `look` often; it reads only what is new."""
+    def __init__(self, folder, profile):
+        self.folder, self.profile, self.part = Path(folder), profile, None
+        self.cases, self.series, self.at, self.now, self.stage, self.tables = {}, {}, {}, {}, '', {}
+        self.evaluations, self.done, self.total, self.expected = 0, 0, None, None
+        self.config, self.power, self.current, self.group = None, {}, None, None
+
+    def look(self):
+        try:
+            data = json.loads((self.folder/'runner.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return
+        self.stage, self.config = str(data.get('status')), data.get('resolved_config')
+        parts = sorted(self.folder.glob('*/artifacts/*/progress.json') if self.profile in ('stress', 'scenario', 'dynamic') else self.folder.glob('*/run-*/raw'), key=lambda path: path.stat().st_ctime)
+        if not parts:
+            return
+        if parts[-1].parent != self.part:
+            self.part = parts[-1].parent
+            self.group = self.part.relative_to(self.folder).parts[0]
+            self.cases, self.series, self.at, self.power, self.evaluations, self.done = {}, {}, {}, {}, 0, 0
+            names = ('evaluations', 'placements', 'cases') if self.profile in ('stress', 'scenario') else ('optimizer_trace', 'placements', 'main_results')
+            self.tables = {kind: Table(self.part/f'raw/{name}.csv') for kind, name in zip(('evaluations', 'placements', 'cases'), names)}
+        try:
+            self.now = json.loads((self.part/'progress.json').read_text(encoding='utf-8'))
+            self.done = self.now.get('successful_cases', self.now.get('completed_cases', 0))
+            self.total, self.expected = self.now.get('expected_cases'), self.now.get('expected_evaluations')
+        except (OSError, ValueError):
+            pass
+        if self.profile == 'dynamic':
+            return
+        for row in self.tables['evaluations'].rows():
+            key = row['scenario'], int(row['replication']), row['algorithm']
+            value = row.get('best_power_w') or row.get('best_fitness_w')
+            self.evaluations += 1
+            self.current = key
+            if value:
+                found = self.series.setdefault(key, [])
+                if not found or float(value) < found[-1][1]:
+                    found.append((int(row['evaluation']), float(value)))
+                self.at[key] = int(row['evaluation'])
+        for key, rows in groupby(self.tables['placements'].rows(), CASE):
+            key = key[0], int(key[1]), key[2]
+            self.cases.setdefault(key, []).extend(int(row['host_id']) for row in rows)
+        for row in self.tables['cases'].rows():
+            if row.get('status') == 'RUN_OK':
+                self.power[row['scenario'], int(row['replication']), row['algorithm']] = float(row.get('predicted_power_w') or row.get('objective_w'))
+
+    def case(self, key):
+        """A finished case that can be drawn, or None."""
+        if key not in self.power:
+            return None
+        path = self.part/f'scenarios/replication-{key[1]}.json'
+        try:
+            inputs = json.loads(path.read_text(encoding='utf-8'))['inputs'] if path.is_file() else None
+        except (OSError, ValueError):
+            return None
+        places = self.cases[key]
+        if inputs and len(places) != len(inputs['vms']):
+            return None
+        config = self.config
+        return Case(key, places, inputs, (config or {}).get('unused_hosts', 'off'), vm_names(config, len(places)) if config else [f'vm-{vm}' for vm in range(len(places))])
