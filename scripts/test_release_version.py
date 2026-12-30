@@ -32,5 +32,15 @@ class ReleaseVersionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Invalid stable version'): release.set_version(root, '98.7', '2031-02-03')
             self.assertEqual(before, {file: (root/file).read_bytes() for file in before})
 
+    def test_release_page_says_what_lattora_is_and_has_complete_addresses(self):
+        page = release.release_page('- [Guide](A.md#b) and [web](https://example.org/).\n\n![Two servers](media/a.svg)\n'
+                                    '<source srcset="media/b.svg"><img src="https://example.org/c.png">\n', '1.2.3')
+        self.assertTrue(page.startswith('Lattora is a test bench for '))
+        files = f'https://github.com/{release.REPOSITORY}/'
+        self.assertEqual(page.partition('\n\n')[2],
+                         f'- [Guide]({files}blob/v1.2.3/A.md#b) and [web](https://example.org/).\n\n![Two servers]({files}raw/v1.2.3/media/a.svg)\n'
+                         f'<source srcset="{files}raw/v1.2.3/media/b.svg"><img src="https://example.org/c.png">\n')
+        self.assertIn(f'({files}blob/v1.2.3/README.md)', page.partition('\n\n')[0])
+
 
 if __name__ == '__main__': unittest.main()

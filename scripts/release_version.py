@@ -6,6 +6,7 @@ Usage: python3 scripts/release_version.py set 2.3.0 [--date 2026-12-30]
        python3 scripts/release_version.py notes
 
 pom.xml decides the version. `set` also changes every place that repeats it. CHANGELOG.md is written by hand.
+A picture there, such as ![What it shows](media/placement-light.svg), also appears on the release page.
 """
 import argparse
 from datetime import date
@@ -28,6 +29,10 @@ PLACES = [
     ('DISTRIBUTION.md', r'(--version )VERSION()$', 1),
     ('src/test/java/org/puneet/cloudsimplus/hiippo/PackagedCliIT.java', r'(target/lattora-)VERSION(\.jar)', 1),
 ]
+
+# People come to a release page from a link, so it first says what this is.
+INTRODUCTION = ('Lattora is a test bench for the rules that decide which server each virtual machine runs on. '
+                '[See what it does](README.md).\n\n')
 
 
 def matches(root, file, pattern, count):
@@ -59,6 +64,14 @@ def notes(root, version):
     return section.group(1).strip()+'\n'
 
 
+def release_page(text, version):
+    """Release notes with complete addresses: the release page is not in the repository, so it cannot follow short links."""
+    base = f'https://github.com/{REPOSITORY}'
+    # A page about a file is not a picture, so pictures need the file itself.
+    text = re.sub(r'(!\[[^\]]*\]\(|\b(?:src|srcset)=")(?!https?:)', rf'\g<1>{base}/raw/v{version}/', INTRODUCTION+text)
+    return re.sub(r'(?<=\]\()(?!https?:)', f'{base}/blob/v{version}/', text)
+
+
 def check(root):
     """The version, after making sure that every place agrees and that the changelog describes it."""
     found = {version for file, pattern, count in PLACES for version in matches(root, file, pattern, count)[2]}
@@ -82,8 +95,7 @@ def main():
         elif args.command == 'check': print(check(ROOT))
         else:
             version = check(ROOT)
-            # The release page is not in the repository, so its links to files must be complete.
-            print(re.sub(r'\]\((?!https?:)', f'](https://github.com/{REPOSITORY}/blob/v{version}/', notes(ROOT, version)), end='')
+            print(release_page(notes(ROOT, version), version), end='')
     except (OSError, ValueError) as error:
         print(f'ERROR: {error}', file=sys.stderr)
         return 1
