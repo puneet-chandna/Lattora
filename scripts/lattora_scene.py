@@ -9,6 +9,7 @@ a block is some slices of it, and a cell is a key of 16 letters whose best sign 
 """
 import math
 
+WIDEST = 132            # Columns that a picture uses at most; it stands in the middle of a wider window.
 ROOM = (56,14)          # Columns and lines that a picture needs.
 LETTERS = [code for code in range(33,127) if chr(code) not in '"\\']
 
@@ -185,15 +186,15 @@ def name_places():
     """[(x, z)] of every unit of the mark above the name. The middle is 0, 0."""
     places, x = [], 0
     for letter in 'Lattora':
-        form = LETTERFORMS[letter]; places += [(x+column,6-row-9) for row, line in enumerate(form) for column, unit in enumerate(line) if unit == 'X']; x += len(form[0])+1
-    return [(column-(x-1)/2,row) for column, row in places]+[(column-4,6-row+2) for row, line in enumerate(MARK) for column, unit in enumerate(line) if unit == 'X']
+        form = LETTERFORMS[letter]; places += [(x+column,6-row-8) for row, line in enumerate(form) for column, unit in enumerate(line) if unit == 'X']; x += len(form[0])+1
+    return [(column-(x-1)/2,row) for column, row in places]+[(column-4,6-row+1) for row, line in enumerate(MARK) for column, unit in enumerate(line) if unit == 'X']
 
 
 # ------------------------------------------------------------------------------------------------ The hall
 class Hall:
     """Twelve servers in three rows. Every megabyte that arrives is a block, and at the end the blocks are the name."""
     ROWS, DEEP = 4, 3
-    PITCH, RIM, GAP = 2.75, .2, 0
+    PITCH, RIM = 2.75, .2
     FALL = .42; EVERY = 1/45                # Seconds that a block falls, and at least between two of them.
     OFF, TURN, WELD, LIGHT = .5, 1.35, .2, .45       # The end: servers off, the camera turns, the blocks join, a light runs over the name.
 
@@ -203,7 +204,7 @@ class Hall:
         wide = (self.ROWS+self.DEEP)*self.PITCH-1.5+4*self.RIM
         for x in range(4*columns//4,3,-1):
             self.shape = shape or (x,max(1,round(.155*x)),round(.64*x)); right, up, tall = self.shape
-            if shape or wide*right <= 4*columns-8 and wide*up+(self.high+.45)*tall <= 4*lines: break
+            if shape or wide*right <= 4*min(columns,WIDEST)-8 and wide*up+(self.high+.45)*tall <= 4*lines: break
         right, up, tall = self.shape; self.flat = View((right,-right,0),(up,up,tall),(.67,.67,-.31))
         self.middle = (self.ROWS*self.PITCH-.75)/2, (self.DEEP*self.PITCH-.75)/2
         self.ox = 2*columns-round((self.ROWS-self.DEEP)/2*self.PITCH*right*0); self.oy = 4*lines-round((wide/2)*up+.45*tall)-1
@@ -240,7 +241,7 @@ class Hall:
         if turned:
             right, up, tall = self.shape; scale = right/4/math.sin(math.pi/4); pitch = math.degrees(math.asin(min(1,up*4/2/right))); self.final = self.final_scale()
             now_scale = scale+(self.final-scale)*ease((ended-self.OFF)/(self.TURN*.92)); view = View.looking(45*(1-turned),pitch*(1-turned),now_scale)
-            oy = round(oy+(canvas.high/2-oy)*turned)
+            oy = round(oy+(16*self.final-oy)*turned)
         # The plates of the servers. Warm: it is on and has no work. Dark: it is off.
         gone = out((ended-self.OFF)/.45) if self.over else 0
         if gone < 1:
@@ -256,7 +257,7 @@ class Hall:
                     elif work: letter = palette('floor',(.55+.4*light)*(1-gone))
                     else: letter = palette('warm',(.66+breath)*light*(1-off)*(1-gone)) if off < .97 else palette('floor',.3*light*(1-gone))
                     canvas.fill(plate[face],ox+x,oy+y,letter)
-        g = self.GAP*(1-turned); cube = view.box(g,g,0,1-2*g,1-2*g,1); shown = []
+        e = .05*(0 < turned < 1); cube = view.box(-e,-e,-e,1+2*e,1+2*e,1+2*e); shown = []
         if turned:
             for number, (block, (gx,gz)) in self.goals.items():
                 x, y, z = self.places[block]; share = ease((ended-self.OFF-.4*(gx+16)/32*self.TURN/1.35)/(self.TURN*.72)); lift = 2.4*math.sin(math.pi*share)*(1-turned)
@@ -291,7 +292,8 @@ class Hall:
         px, py = view.at(x,y,self.high+.9+.08*math.sin(now*2.4))
         for face, more in (('top',1),('side',.45),('front',.7)): self.canvas.fill(cube[face],ox+round(px),oy+round(py),self.palette('floor',(.35+.65*share)*more*seen))
 
-    def final_scale(self): return max(1,math.floor(min((self.canvas.columns-6)/31,self.canvas.lines*2/18)*2)/2)
+    def final_scale(self): return max(1,math.floor(min((min(self.canvas.columns,WIDEST)-6)/31,(self.canvas.lines*2-4)/16)*2)/2)
+    def height(self): return math.ceil(8*self.final_scale())       # Lines of the name.
     def ends(self): return self.OFF+self.TURN+self.LIGHT
 
 
@@ -300,7 +302,7 @@ class Counter:
     """Two versions on three wheels. In front is the one that runs, on top the next one, whose blocks are its real bytes. The switch turns the
     wheels to it. For the way back the eye looks from below: there the version before is still in its place, and the wheels turn up."""
     SIDE = 9; YAW, PITCH = 14, 32; DEEP = .6
-    FALL, EVERY = .38, 1/90; TURN, STEP = .55, .11; LEVEL, MEET = .5, .45
+    FALL, EVERY = .38, 1/90; TURN, STEP = .55, .11; LEVEL, MEET = .45, .45
 
     def __init__(self, columns, lines, old, palette, back=False):
         self.canvas = Canvas(columns,lines,palette); self.palette = palette; self.back = back; self.old = old.split('.'); self.new = None; self.opened = self.checked = 0.; self.armed = None
@@ -320,7 +322,7 @@ class Counter:
         self.new = None; self.met = now; self.before, self.widths = self.widths, [5*len(part)+1 for part in self.old]; self.fit()
 
     def fit(self):
-        wide = sum(self.widths)+2*len(self.widths)-2; a, b = math.radians(self.YAW), math.radians(self.PITCH); columns, lines = self.canvas.columns, self.canvas.lines
+        wide = sum(self.widths)+2*len(self.widths)-2; a, b = math.radians(self.YAW), math.radians(self.PITCH); columns, lines = min(self.canvas.columns,WIDEST), self.canvas.lines
         high = self.SIDE*math.sqrt(2)*1.03+wide*math.sin(a)*math.sin(b)
         self.scale = max(1,math.floor(8*min((columns-4)/(wide*math.cos(a)+self.SIDE*math.sin(a)),2*lines/high))/8)
         self.last = max(1,math.floor(2*min((columns-4)/wide,2*lines/self.SIDE,self.scale))/2)
@@ -337,6 +339,7 @@ class Counter:
         return (-90 if self.back else 90)*settle((now-self.turned-self.STEP*(len(self.widths)-1-wheel))/self.TURN)
 
     def ends(self): return self.TURN+self.STEP*(len(self.widths)-1)
+    def height(self): return math.ceil(self.SIDE*self.last/2)
 
     def paint(self, now):
         canvas, palette = self.canvas, self.palette; canvas.clear(); flat = ease((now-self.level)/self.LEVEL) if self.level else 0; half = self.SIDE/2
@@ -344,10 +347,10 @@ class Counter:
         tilt = self.PITCH*(1-flat)*(1-2*ease((now-self.met)/.6) if self.back and self.met else 1)
         self.seen = getattr(self,'seen',self.scale); self.seen += (self.scale-self.seen)*.2; scale = self.seen+(self.last-self.seen)*flat
         view = View.looking(self.YAW*(1-flat),tilt,scale); wide = sum(widths)+2*len(widths)-2
-        mx, my = view.at(wide/2,0,0); ox, oy = round(canvas.wide/2-mx), round(canvas.high/2-my); left = 0; starts = []
+        mx, my = view.at(wide/2,0,0); ox = canvas.wide/2-mx; oy = canvas.high/2-my; left = 0; starts = []
+        ox, oy = round(ox+(8-ox)*flat), round(oy+(self.SIDE*self.last-oy)*flat)       # At last the number stands at the left, where the words begin.
         for width in widths: starts.append(left); left += width+2
-        if flat == 1: ox -= ox%4; oy += round(self.SIDE*scale)%2     # The last picture stands exactly on the cells.
-        for number in reversed(range(len(widths))) if self.YAW < 0 else range(len(widths)-1,-1,-1):
+        for number in reversed(range(len(widths))):
             self.wheel(now,view,number,starts[number],widths[number],scale,ox,oy)
             if number:          # The points stand on the frame and do not turn.
                 cube = view.box(0,0,0,1,1,1); x = starts[number]-1.5; px, py = view.at(x,-half-.2,-half+1); tone = self.alive(x,now) if self.old or flat else 0

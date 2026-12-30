@@ -136,7 +136,7 @@ function caption(phase, share, now,   left, right_, n, mb, fast, rest, gap) {
     right_ = sprintf("%" length(total) "d of %d MB", int(bytes/1e6+.5), total)
     if (speed > 0 && now > 1) { fast = speed/1e6; rest = (size-bytes)/speed; if (rest < 1) rest = 1
       right_ = right_ "   " sprintf(fast >= 9.95 ? "%3.0f MB/s" : "%3.1f MB/s", fast) "   " sprintf("%6s left", rest < 99.5 ? sprintf("%.0f s", rest) : rest < 5970 ? sprintf("%.0f min", rest/60) : sprintf("%.0f h", rest/3600)) }
-  } else if (share > 0) right_ = sprintf("%3d %%", 100*share)
+  } else if (phase == "Unpacking") right_ = sprintf("%3d %%", 100*share)
   n = columns-4 < 74 ? columns-4 : 74; gap = n-8-length(version)-length(left)-length(right_)
   while (gap < 2 && right_ != "") { if (!sub(/   [^ ]+ [^ ]+( left)?$/, "", right_)) right_ = ""; gap = n-8-length(version)-length(left)-length(right_) }
   mb = int((columns-n)/2); if (mb < 2) mb = 2
@@ -147,7 +147,7 @@ function setup(   n, i, j) {
   wide = 4*columns; high = 4*lines
   for (right = int(4*columns/4); right > 3; right--) {
     rise = int(.155*right+.5); if (rise < 1) rise = 1; tall = int(.64*right+.5)
-    if (reach*right <= wide-8 && reach*rise+(storeys+.45)*tall <= high) break
+    if (reach*right <= (columns < 132 ? wide : 528)-8 && reach*rise+(storeys+.45)*tall <= high) break
   }
   middle = 2*columns; ground = high-round(reach/2*rise+.45*tall)-1
   servers = 0; for (n = 5; n >= 0; n--) for (i = 0; i < 4; i++) { j = n-i; if (j >= 0 && j < 3) { I[servers+0] = i; J[servers+0] = j; X[servers+0] = i*2.75-5.125; Y[servers+0] = j*2.75-3.75; servers++ } }
@@ -175,7 +175,7 @@ BEGIN {
   # Time: the fine clock of a new Bash, or the seconds of an old one divided by the frames in them.
   if ($2 > 0) { if (!started) started = $2; now = $2-started }
   else { if ($1 != second) { if (counted++ > 1) step = .5*step+.5/frames; second = $1; frames = 0 } frames++; now += step }
-  if ($6 != "" && $6 != window) { if (window != "") { split($6, n_, "x"); columns = n_[2]-1; lines = n_[1]-5; if (columns > 132) columns = 132; if (lines > 34) lines = 34; printf "\033[%dA\033[J", drawn+1; setup(); room_for_it(); whole = 1 } window = $6 }
+  if ($6 != "" && $6 != window) { if (window != "") { split($6, n_, "x"); columns = n_[2]-1; lines = n_[1]-5; if (lines > 34) lines = 34; printf "\033[%dA\033[J", drawn+1; setup(); room_for_it(); whole = 1 } window = $6 }
   if (columns < 55 || lines < 12) { print "." > back; fflush(back); next }
   bytes = $3; phase = $4; share = $5+0; gsub("_", " ", phase)
   if (phase != "Downloading" && phase != "failed" && !lost) bytes = size
@@ -183,6 +183,7 @@ BEGIN {
     when[marks-1] = mark = now; got[marks-1] = bytes; speed = now > when[0] ? (bytes-got[0])/(now-when[0]) : 0; if (marks > 9) marks = 10 }
   while (landed < blocks && landed < int(bytes/size*blocks+.000001)) { at[landed] = landed && at[landed-1]+1/45 > now ? at[landed-1]+1/45 : now; landed++ }
   if (phase == "Unpacking" && opened < share) { opened += share-opened > .06 ? .06 : share-opened; whole = 1 }
+  if (phase == "Unpacked" && opened < 1) { opened += 1-opened > .06 ? .06 : 1-opened; whole = 1 }
   if (phase == "end") { opened = 1; whole = 1; settled = fallen = landed = blocks }
   while (fallen < landed && now >= at[fallen]+.42) fallen++
   if (phase == "failed" && !lost) { lost = now; landed = fallen }

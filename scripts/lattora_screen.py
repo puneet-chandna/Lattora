@@ -340,7 +340,10 @@ class Terminal(Steps):
             while time.monotonic() < now+.55 and not self.hurry: self.draw(time.monotonic()); self.pause(FRAME)
             self.lit = None
         self.erased = idle              # Then one line says it, without steps.
-        self.draw(now+9); self.print()
+        self.draw(now+9); self.print(); self.words(took,idle)
+
+    def words(self, took, idle):
+        """What is true now, what is new and what to do next."""
         # Another command can have changed it since the lock is free.
         active = self.active()
         if active != (self.before if idle else self.new):

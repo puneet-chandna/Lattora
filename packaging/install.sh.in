@@ -77,7 +77,8 @@ phase() { if [[ -n "$painter" ]]; then echo "$1" > "$scratch/phase"; fi; }
 finish_picture() { if [[ -n "$painter" ]]; then phase "${1:-end}"; if [[ "${1:-end}" == failed ]]; then sleep 1; phase end; fi; wait "$painter" || true; painter=''; fi; }
 leave() {
   code=$?
-  if [[ -n "$painter" ]]; then kill "$painter" 2>/dev/null; wait "$painter" 2>/dev/null; printf '\033[0m\033[?7h\033[?25h\033[?2026l\n'; fi
+  # Only if the picture still moves, so somebody ended the installation: the terminal gets its cursor back.
+  if [[ -n "$painter" ]] && kill "$painter" 2>/dev/null; then wait "$painter" 2>/dev/null || true; printf '\033[0m\033[?7h\033[?25h\033[?2026l\n' || true; fi
   rm -rf -- "$scratch"; exit "$code"
 }
 trap leave EXIT
@@ -87,7 +88,7 @@ if painted; then
   case "${COLORTERM:-}" in truecolor|24bit) depth=24 ;; esac
   case "${LATTORA_THEME:-${COLORFGBG:-}}" in light|*\;7|*\;15) light=1 ;; esac
   : > "$scratch/phase"; : > "$scratch/bundle.tar.gz"
-  high=$((lines - 5 < 34 ? lines - 5 : 34)); wide=$((columns - 1 < 132 ? columns - 1 : 132)); options=''
+  high=$((lines - 5 < 34 ? lines - 5 : 34)); wide=$((columns - 1)); options=''
   if awk -W version < /dev/null 2>&1 | grep -q '^mawk'; then options='-W interactive'; fi
   LC_ALL=C awk $options -v columns="$wide" -v lines="$high" -v size="$size" -v version="$version" -v depth="$depth" -v light="$light" \
     -v back="$scratch/back" -v clock="$scratch/clock" '
@@ -122,8 +123,8 @@ if [[ -z "$painter" ]]; then tar -xzf "$scratch/bundle.tar.gz" -C "$scratch/extr
 else
   : > "$scratch/done"; phase Unpacking
   tar -xvzf "$scratch/bundle.tar.gz" -C "$scratch/extracted" > "$scratch/done" 2>&1 || { finish_picture failed; tail -n 3 "$scratch/done" >&2; exit 1; }
-  finish_picture
-  # The program goes on with this picture: the window, blocks, the lines that are drawn and the clock.
-  read -r rows now < "$scratch/clock" && export LATTORA_SCENE="$columns $lines $high $(((size + 500000) / 1000000)) $rows $now"
+  # The program goes on with this picture. Until it is ready the picture moves on: it writes "end" to the file with the phase.
+  phase Unpacked
+  export LATTORA_SCENE="$columns $lines $high $(((size + 500000) / 1000000)) $scratch"
 fi
 "$scratch/extracted/$root/bin/lattora" _install "$@"

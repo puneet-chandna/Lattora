@@ -7,12 +7,13 @@ import select
 import sys
 import termios
 import time
+from pathlib import Path
 
 import lattora_scene as scene
 import lattora_screen as screen
 from lattora_screen import ACCENT, GREEN, MUTED, RED, Terminal, clip_cells, seconds, sanitize, size, version_tuple
 
-HANDED = re.compile(r'(\d+) (\d+) (\d+) (\d+) (\d+) ([\d.]+)')    # Columns and lines of the terminal, lines of the picture, blocks, rows that are drawn, clock.
+HANDED = re.compile(r'(\d+) (\d+) (\d+) (\d+) (/.*)')      # Columns and lines of the terminal, lines of the picture, blocks, the folder of the installer.
 LINES = 5               # Below and above the picture: one empty line each, the caption and the cursor.
 TEXT = 74               # Width of the caption.
 
@@ -27,30 +28,42 @@ def ground(env):
     return 'light' if last in ('7','15') else 'dark'
 
 
+def hand_over(env):
+    """The installer draws until now. It puts everything in its place, and says how many rows it has drawn and what its clock shows."""
+    if not (given := HANDED.fullmatch(env.get('LATTORA_SCENE',''))): return None
+    folder = Path(given[5]); end = time.monotonic()+2
+    try:
+        (folder/'phase').write_text('end\n')
+        while time.monotonic() < end:
+            if len(told := (folder/'clock').read_text().split() if (folder/'clock').exists() else []) == 2: return [*map(int,given.groups()[:4]),int(told[0])], float(told[1])
+            time.sleep(.005)
+    except (OSError,ValueError): pass
+    return None
+
+
 def for_terminal(kind, *given):
     """A Motion where a picture fits and is wanted, else the list of steps."""
     stream, env = given[-2:]; columns, lines = size(stream)
     if not wanted(env) or columns < scene.ROOM[0] or lines < scene.ROOM[1]+LINES-2: return Terminal(kind,*given)
     # The hall shows what the installer has loaded. Without its picture there is nothing true to show.
-    if kind == 'install' and not HANDED.fullmatch(env.get('LATTORA_SCENE','')): return Terminal(kind,*given)
-    return Motion(kind,*given)
+    handed = hand_over(env) if kind == 'install' else None
+    return Terminal(kind,*given) if kind == 'install' and not handed else Motion(kind,*given,handed)
 
 
 class Motion(Terminal):
     frame = 1/30
-    def __init__(self, kind, active, retry, new, stream, env):
+    def __init__(self, kind, active, retry, new, stream, env, handed=None):
         super().__init__(kind,active,retry,new,stream,env)
         self.theme = ground(env); self.palette = scene.Palette(self.depth,self.theme,self.signs is screen.UNICODE); self.rows = []; self.shape = None; self.picture = None
         self.texts = []; self.share = 0.; self.handed = None
         if kind == 'install':
-            given = HANDED.fullmatch(env['LATTORA_SCENE'])
-            *self.handed, clock = *map(int,given.groups()[:5]), float(given[6]); self.began -= clock
+            self.handed, clock = handed; self.began = time.monotonic()-clock
             if [*size(stream)] == self.handed[:2]: self.rows = [None]*self.handed[4]
         self.fit()
 
     # The picture for this size of the terminal.
     def fit(self):
-        columns, lines = size(self.stream); self.shape = columns, lines; wide = min(columns-1,132); high = min(lines-LINES,34)
+        columns, lines = size(self.stream); self.shape = columns, lines; wide = columns-1; high = min(lines-LINES,34)
         if self.kind in ('check',): high = min(high,13)
         old = self.picture
         if self.kind == 'install':
@@ -62,7 +75,6 @@ class Motion(Terminal):
                 self.picture.meet('.'.join(old.new),old.met,old.ghost)
                 for name in ('landed','opened','checked','armed','turned','level','lost','shine'): setattr(self.picture,name,getattr(old,name))
                 self.picture.landed = old.landed[:len(self.picture.slots)]
-        self.indent = (columns-1-wide)//2
 
     def found(self, installed, available, notes=(), change=True):
         super().found(installed,available,notes,change); newer = version_tuple(available) > version_tuple(installed)
@@ -84,6 +96,7 @@ class Motion(Terminal):
                 if item.name == 'unpack' and item.started and (goal := 1 if item.ended else item.work[0]/(item.work[1] or 1) if item.work else 0) and len(picture.landed) == len(picture.slots):
                     picture.opened += max(0,min(goal-picture.opened,1.6*passed))
         if step and step.name in ('install','test') and self.kind != 'install' and picture.checked >= 1 and not picture.armed: picture.armed = now
+        if self.kind != 'install' and picture.turned and not picture.level and now > picture.turned+picture.ends()-.12: picture.level = now
         # Checking is the light: the files that are checked, and all of them when the next step starts.
         goal = 0
         for item in self.steps:
@@ -94,7 +107,7 @@ class Motion(Terminal):
     # Drawing.
     def lines_below(self, now):
         """The caption: name and step on the left, numbers on the right. Everything has its place, so nothing jumps."""
-        if self.texts: return self.texts
+        if self.kind == 'install' and self.picture.over: return [[]]         # Nothing beside the moment itself.
         wide = min(self.shape[0]-5,TEXT); left = [('Lattora ',None,True)]
         if self.new and self.before and self.new != self.before: left += [(self.before+' '+self.signs['to']+' ',MUTED,False),(self.new,ACCENT,True)]
         elif self.new or self.before: left += [(self.new or self.before,ACCENT,True)]
@@ -145,7 +158,7 @@ class Motion(Terminal):
         for index, cell in enumerate(row):
             if before is not None and before[index] == cell: continue
             if before is None and cell[0] == ' ' and not cell[2]: continue
-            if column != index: parts.append(f'\x1b[{index+self.indent+1}G')
+            if column != index: parts.append(f'\x1b[{index+1}G')
             sign, one, two = cell; codes = []
             if one != fore and sign != ' ':
                 codes.append(one or '39'); fore = one
@@ -161,8 +174,11 @@ class Motion(Terminal):
         if self.now: self.now.ended = now
         idle = self.kind == 'check' or not self.change
         with Keys() as keys:
+            self.stop_playing = False
             def play(until):
-                while (moment := time.monotonic())-self.began < until and not self.hurry and not keys.pressed(): self.draw(moment); self.pause(max(0,1/30-(time.monotonic()-moment)))
+                while (moment := time.monotonic())-self.began < until and not self.hurry and not self.stop_playing:
+                    if not (self.kind == 'install' and until-moment+self.began <= 1/30): self.draw(moment)
+                    self.pause(max(0,min(1/30,until-moment+self.began)-(time.monotonic()-moment))); self.stop_playing = keys.pressed()
             if self.kind == 'install': self.last_words(took,play)
             else: self.last_number(took,play,idle)
 
@@ -171,39 +187,30 @@ class Motion(Terminal):
         self.picture.paint(at); return self.picture.canvas.cells()
 
     def last_words(self, took, play):
-        hall = self.picture; joined = hall.over+hall.OFF+hall.TURN; play(joined+.1); wide = self.shape[0]-1
-        middle = lambda line: [(' '*max(2,(wide-sum(len(text) for text,*_ in line))//2),None,False),*line]
-        words = [middle([(f'{self.new} is installed',None,False),(f', in {seconds(took)}' if took >= .95 else '',MUTED,False)])]
+        hall = self.picture; joined = hall.over+hall.OFF+hall.TURN; play(joined); wide = self.shape[0]-1
+        middle = lambda line: [(' '*max(0,(wide-sum(len(text) for text,*_ in line))//2),None,False),*line]
+        words = [[],middle([('Installed',None,True),(' '+self.new,ACCENT,True),(f'  in {seconds(took)}',MUTED,False)])]
         words += [middle([(clip_cells(line,wide-4),MUTED,False)]) for line in self.extra]+[[]]
-        words += [middle([(label+' ',MUTED,False),(command,ACCENT,True)]) for label, command in self.next]
-        rows = len(self.rows)
-        for number in range(1,len(words)+1): self.texts = words[:number]; self.draw(time.monotonic()); play(self.clock()+.09)
-        play(hall.over+hall.ends()+.05); self.hurry = False
-        self.put([[]]+self.still(hall.over+99)+[[]]+words); self.rows = []; self.write('\r\n')
+        given = self.next; labels = [label for label,_ in given]
+        if labels == ['First open a new terminal, or run:','Start with:']: given = [('Open a new terminal and start with',given[1][1]),('or first run',given[0][1])]
+        for label, command in given:
+            one, two = (label+' ',MUTED,False), (command,ACCENT,True)
+            words += [middle([one,two])] if len(label)+len(command)+1 <= wide else [middle([one]),[two]]
+        # The words come one after the other while the light runs over the name.
+        while (now := self.clock()) < hall.over+hall.ends()+.12 and not self.hurry:
+            hall.paint(now); self.put([[]]+hall.canvas.cells()[:hall.height()]+words[:max(0,int((now-joined)/.09))]); play(now+1/30)
+            if self.stop_playing: break
+        self.hurry = False; self.put([[]]+self.still(hall.over+99)[:hall.height()]+words); self.rows = []; self.write('\r\n')
 
     def last_number(self, took, play, idle):
         counter = self.picture; now = self.clock()
         if not idle:
-            play(counter.turned+counter.ends()-.05); counter.old = counter.new if self.hurry else counter.old
-            counter.level = self.clock(); play(counter.level+counter.LEVEL)
+            play(counter.turned+counter.ends()-.08)
+            counter.level = counter.level or self.clock(); play(counter.level+counter.LEVEL)
         elif not counter.new: counter.level = now; counter.shine = now+.2; play(now+.75)
         else: play(counter.met+.9)
-        cells = self.still(self.clock() if counter.ghost else 1e6 if idle else counter.level+99); filled = [any(cell != (' ','','') for cell in row) for row in cells]
-        if any(filled): cells = cells[filled.index(True):len(filled)-filled[::-1].index(True)]
-        # The number stays where the words begin: at the left edge.
-        left = min((index for row in cells for index, cell in enumerate(row) if cell != (' ','','')),default=0); self.indent = 2; cells = [row[left:] for row in cells]
-        self.put([[]]+cells+[[]]); self.rows = []; self.finish_words(took,idle)
-
-    def finish_words(self, took, idle):
-        """The words of Terminal.finish without its list. PROTOTYPE: in the end both should share this."""
-        self.hurry = False; show, self.draw, start = self.draw, (lambda now: None), self.began; first, self.print = self.print, None
-        skipped = [2 if not idle else 1]
-        def say(*line, lit=None):
-            if not line and skipped[0]: skipped[0] = 0; return
-            first(*line,lit=lit)
-        self.print = say
-        try: Terminal.finish(self)
-        finally: self.draw, self.print = show, first
+        cells = self.still(self.clock() if counter.ghost else counter.level+99)
+        self.put([[]]+(cells if counter.ghost else cells[:counter.height()])+[[]]); self.rows = []; self.hurry = False; self.words(took,idle)
 
     def fail(self, error, stopped):
         now = self.clock(); picture = self.picture
@@ -215,8 +222,7 @@ class Motion(Terminal):
             if self.kind != 'install' and self.before and self.active() == self.before:
                 picture.alone(self.clock()); picture.level = self.clock(); until = self.clock()+picture.LEVEL
                 while self.clock() < until and not self.hurry: self.draw(time.monotonic()); self.pause(1/30)
-        cells = [] if self.kind == 'install' or not self.before else self.still(1e6); filled = [any(cell != (' ','','') for cell in row) for row in cells]
-        if any(filled): cells = cells[filled.index(True):len(filled)-filled[::-1].index(True)]; left = min(index for row in cells for index, cell in enumerate(row) if cell != (' ','','')); self.indent = 2; cells = [row[left:] for row in cells]
+        cells = [] if self.kind == 'install' or not self.before else self.still(1e6)[:picture.height()]
         self.put(([[]]+cells if cells else [])+[[]]); self.rows = []; self.drawn, self.cells = [], []
         failed = self.now
         if failed: self.steps = [failed]
