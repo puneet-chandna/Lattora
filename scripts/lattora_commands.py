@@ -22,6 +22,7 @@ import lattora_agent as skill
 import lattora_config
 import lattora_context as context
 from lattora_json import CODES, JSON_HELP, Answer, Failure, add_json, clip, command, failure, from_stdin, parsed, show, table
+import lattora_placement
 import lattora_runs as runs
 import placement_comparison
 import research_runner as shared
@@ -214,10 +215,16 @@ def planned_work(options, preview):
 
 # results, status, explain
 
+def has_placement(data, found):
+    """Can `lattora placement` show something of this finished run?"""
+    return data['profile'] == 'scenario' and any(row['hosts_in_use'] for row in found['algorithms'])
+
+
 def result_answer(kind, data, found, text=''):
     directory, following = data['output_directory'], []
     if data['state'] == 'complete':
-        following = [command(name, directory, '--json') for name in {'scenario': ('compare', 'report'), 'dynamic': ('report',)}.get(data['profile'], ())]
+        names = {'scenario': ('compare', 'report'), 'dynamic': ('report',)}.get(data['profile'], ())
+        following = [command(name, directory, '--json') for name in (*(('placement',) if has_placement(data, found) else ()), *names)]
     elif data['state'] in runs.WORKING:
         following = [command('wait', directory, '--json')]
     else:
@@ -264,6 +271,10 @@ def results(arguments, parse):
                   next=[command('results', 'show', shown[0]['directory'], '--json')] if shown else [])
 
 
+def hosts_range(used):
+    return '-' if used is None else f'{used["min"]:,}' if used['min'] == used['max'] else f'{used["min"]:,}-{used["max"]:,}'
+
+
 def show_text(data, found):
     run = found['run']
     lines = [f'{run["id"]}: {run["state"]}, check: {run["validation"]}', 'Name: ' + (run['name'] or '-'),
@@ -275,11 +286,20 @@ def show_text(data, found):
         lines += ['', dynamic.table(data['results']).rstrip()]
     else:
         cell = lambda value, digits: '-' if value is None else f'{value:,.{digits}f}'
-        lines += ['', *table([('Algorithm', 'Workload', 'Cases', 'Mean energy kJ', 'SLA %', 'Mean time ms'), *(
-            (row['name'], row['workload'], row['cases'], cell(row['energy_kj_mean'], 2), cell(row['sla_percent'], 2), cell(row['time_ms_mean'], 2))
+        # A scenario has only one workload, and its name is above.
+        extra = ('Hosts in use', lambda row: hosts_range(row['hosts_in_use'])) if data['profile'] == 'scenario' else ('Workload', lambda row: row['workload'])
+        lines += ['', *table([('Algorithm', extra[0], 'Cases', 'Mean energy kJ', 'SLA %', 'Mean time ms'), *(
+            (row['name'], extra[1](row), row['cases'], cell(row['energy_kj_mean'], 2), cell(row['sla_percent'], 2), cell(row['time_ms_mean'], 2))
             for row in found['algorithms'])]), '', *found['notes']]
+        if has_placement(data, found):
+            lines += ['', 'Which VM goes where: ' + command('placement', run['directory'])]
     lines += ['', 'Folder: ' + run['directory'], 'Again: ' + (found['repeat'] or found['no_repeat_because']).removesuffix(' --json')]
     return '\n'.join(lines)
+
+
+def placement(arguments, parse):
+    parser = reader('placement', 'Show which VM goes on which host in a finished scenario run, and how full each host is.', {'help': NAMES})
+    return lattora_placement.answer(parse(lattora_placement.add_options(parser), arguments))
 
 
 def status(arguments, parse):
@@ -660,7 +680,7 @@ def doctor(arguments):
 
 # What an agent reads
 
-READERS = ('start', 'wait', 'logs', 'cancel', 'results', 'status', 'explain', 'presets', 'config', 'inventory', 'agent')      # These have one implementation for text and JSON.
+READERS = ('start', 'wait', 'logs', 'cancel', 'results', 'status', 'explain', 'presets', 'config', 'inventory', 'placement', 'agent')      # These have one implementation for text and JSON.
 COMMANDS = (    # (command, what it does, does it have --json)
     ('lattora', 'Open the terminal workbench', False),
     ('lattora run --profile PROFILE', 'smoke | explore | research | stress | scenario | dynamic', True),
@@ -674,6 +694,7 @@ COMMANDS = (    # (command, what it does, does it have --json)
     ('lattora presets [NAME]', 'List the ready examples, or show the configuration of one', True),
     ('lattora config schema|new', 'List every key of a configuration, or make one from options', True),
     ('lattora validate DIRECTORY', 'Independently validate retained evidence (--replay repeats every search of a large run)', True),
+    ('lattora placement RUN', 'Show which VM goes on which host in a finished scenario run', True),
     ('lattora compare DIRECTORY', 'Compare a scenario run with proven optimums, or the planners of a dynamic run with no moves', True),
     ('lattora report DIRECTORY', 'Turn a finished scenario or dynamic run into tables, charts and a report', True),
     ('lattora inventory', 'Turn your own VM and host CSV files into a scenario', True),
@@ -737,7 +758,7 @@ def main(name, arguments, as_json):
     if name in READERS:
         parse = lambda parser, given: parsed(parser.parse_args, given) if as_json else parser.parse_args(given)
         answer = {'start': start, 'wait': wait, 'logs': logs, 'cancel': cancel, 'results': results, 'status': status, 'explain': explain, 'presets': presets,
-                  'config': lattora_config.config, 'inventory': lattora_config.inventory, 'agent': agent}[name](arguments, parse)
+                  'config': lattora_config.config, 'inventory': lattora_config.inventory, 'placement': placement, 'agent': agent}[name](arguments, parse)
     else:
         answer = {'run': run, 'validate': validate, 'compare': compare, 'report': report, 'doctor': doctor}[name](
             arguments if name == 'run' else [argument for argument in arguments if argument != '--json'])

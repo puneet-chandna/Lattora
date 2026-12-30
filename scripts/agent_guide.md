@@ -7,9 +7,10 @@ Add `--json` to a command to get one JSON object on stdout; progress goes to std
 ## Usual order
 
 1. `lattora presets --json`: ready examples; add NAME to see one in full.
-2. `lattora run --profile PROFILE --preset NAME --dry-run --json`: checks the input, shows the size and runs nothing. `estimate`: seconds of equal earlier runs, if any. `--set hosts.0.count=8` changes one value; repeat it for more. `--config FILE` takes your own file, `-` is stdin. `stress` has neither: use `--vms 300`.
+2. `lattora run --profile PROFILE --preset NAME --dry-run --json`: checks the input and shows the size. `estimate`: seconds of equal earlier runs, if any. `--set hosts.0.count=8` changes one value; repeat it for more. `--config FILE` takes your own file, `-` is stdin. `stress` has neither: use `--vms 300`.
 3. The same without `--dry-run`: runs, checks and returns the result.
-4. `lattora compare RUN --json` (scenario: distance to the proven optimum; dynamic: against no moves) or `lattora report RUN --json` (both: HTML report, tables and charts).
+4. `lattora placement RUN --json` (scenario): which VM goes on which host in the best case, and how full each host is. Another case: `--algorithm`, `--replication`. All VMs: `--output FILE.csv`.
+5. `lattora compare RUN --json` (scenario: distance to the proven optimum; dynamic: against no moves) or `lattora report RUN --json` (both: HTML report, tables and charts).
 
 RUN is a folder name, its last part, `latest` or a path. Prefer the path in `run.directory`: others may start runs too.
 
@@ -95,16 +96,15 @@ Each result has `claims` with `say` and `do_not_say`. Follow them.
 - Use numbers only if `validation` is `PASS`.
 - The result of a run is descriptive, except for `research`: do not say "significant" or "better in general". Give the statistical decisions of a `lattora report` only in its own words.
 - `saving_kj: null` means that the VMs ended differently: there is no saving to report. With `UNEQUAL_PROGRESS` in `cautions`, name the saving only together with `work_done_difference_percent`, in `overall` with `work_done_mean_absolute_difference_percent`.
-- `overall` can cover only some replications. With `PARTLY_EQUAL_WORK`, say "in N of M replications" (`replications_with_same_outcome` of `replications`).
+- With `PARTLY_EQUAL_WORK`, say "in N of M replications".
 - `without_placement` above 0: the algorithm found no placement for that many workloads. Do not compare its mean energy with that of an algorithm that placed others.
 - A diagnostic run (see `warnings`) used `--skip-build` or changed source. Say so.
 - A gap or optimum that is `null` is unknown.
 - `replay: partial` or `none` means that the rows were checked, but not every search was repeated.
 
-## A note for AGENTS.md or CLAUDE.md, if the user wants it
+## For AGENTS.md or CLAUDE.md, if the user wants it
 
 ```markdown
 ## Lattora
-Use the `lattora` command for VM placement experiments. Run `lattora agent` first.
-Results are simulated. Follow `claims` in the output.
+For VM placement experiments, run `lattora agent` first.
 ```

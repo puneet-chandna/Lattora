@@ -96,6 +96,8 @@ def agent_session(command, env, cwd, logs):
     done=ask(command,example,env,cwd,logs)['data']; directory=done['run']['directory']
     require(done['run']['validation']=='PASS' and len(done['algorithms'])==4 and done['claims']['kind']=='descriptive','Wrong result')
     require(ask(command,['results','show','latest',*place],env,cwd,logs)['data']['algorithms']==done['algorithms'],'Another result later')
+    placed=ask(command,['placement',directory],env,cwd,logs)['data']
+    require(placed['hosts_total']==10 and sum(len(host['vms']) for host in placed['hosts'])==36,'Not every VM has a host')
     require(ask(command,['validate',directory,*place],env,cwd,logs)['data']['validation']=='PASS','Validation failed')
     require(ask(command,['compare',directory,*place],env,cwd,logs)['data']['workloads']==1,'Wrong comparison')
     require(Path(ask(command,['report',directory],env,cwd,logs)['data']['files']['html']).is_file(),'No report')
