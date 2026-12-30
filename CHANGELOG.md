@@ -3,6 +3,11 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.5.0 (2026-12-30)
+
+- `lattora report DIRECTORY` turns a finished scenario or dynamic run into a readable report with tables and charts: one HTML file, a text version and CSV files. See [the guide](EXPERIMENTS.md#turn-a-run-into-a-report).
+- It says that one method is better only if enough independent workloads support it. Otherwise it says `NO_CLAIM` and why.
+
 ## 2.4.0 (2026-12-30)
 
 - `RuleStartHO` can now plan moves in dynamic runs. It is an `HO` that starts from the plan of the simple `Drain` rule, so no round is planned worse than by that rule.

@@ -255,6 +255,10 @@ def accept(archive, report):
                 saving=100*(energy['None']-energy[name])/energy['None']
                 require(f'`{name}` ' in shown and f'{saving:.2f} %' in shown.split(f'`{name}` ')[1][:12],f'The guide shows another saving for {name}: {saving:.2f} %')
             evidence['checks'].append('dynamic comparison of all planners, with the savings shown in the guide')
+            run([command,'report',outputs[0],'--output','planner report'],env,cwd,logs/'report.log')
+            made=load_json(cwd/'planner report'/'manifest.json')
+            require(made['kind']=='dynamic' and all(sha256(cwd/'planner report'/name)==value for name,value in made['outputs'].items()),'Wrong report files')
+            evidence['checks'].append('analysis report of a finished run')
             # Execute the same helper with bundled Python, importing installed modules.
             prefix=[python,'-B','-c','import runpy,sys; sys.path.insert(0,sys.argv[1]); sys.argv=sys.argv[2:]; runpy.run_path(sys.argv[0],run_name="__main__")',root/'scripts',Path(__file__).resolve()]
             run([*prefix,'--child','ui','--root',root],env,cwd,logs/'tui.log',timeout=300)

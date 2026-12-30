@@ -1,6 +1,6 @@
 # Lattora release sources and licenses
 
-The release page provides `lattora-2.4.0-sources.tar.gz` beside the three
+The release page provides `lattora-2.5.0-sources.tar.gz` beside the three
 standalone archives, with its checksum in `SHA256SUMS`. It contains the exact
 Lattora source snapshot, source archives and build materials for the bundled
 engine and runtimes, Maven dependency sources/POMs, and a source manifest.
@@ -16,7 +16,7 @@ uses the Sleepycat license. The standalone archive carries these texts in
 
 ## Source and build materials
 
-- Lattora: [v2.4.0](https://github.com/puneet-chandna/Lattora/tree/v2.4.0).
+- Lattora: [v2.5.0](https://github.com/puneet-chandna/Lattora/tree/v2.5.0).
   Each binary's `distribution.json` and the source manifest record the exact
   revision. See [DEVELOPMENT.md](DEVELOPMENT.md) and [DISTRIBUTION.md](DISTRIBUTION.md).
 - CloudSim Plus 8.5.7: source revision
@@ -43,7 +43,7 @@ uses the Sleepycat license. The standalone archive carries these texts in
 To build Lattora from the release tag:
 
 ```sh
-git clone --branch v2.4.0 https://github.com/puneet-chandna/Lattora.git
+git clone --branch v2.5.0 https://github.com/puneet-chandna/Lattora.git
 cd Lattora
 ./lattora.sh --setup
 ./lattora.sh --test --plain

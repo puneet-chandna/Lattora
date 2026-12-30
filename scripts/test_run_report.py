@@ -1,0 +1,180 @@
+"""The report command: same bytes twice, the run stays unchanged, and refusals that write nothing."""
+import contextlib
+import hashlib
+import io
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import dynamic_validator
+import lattora
+import run_report
+import test_scenario_validator
+from test_dynamic_validator import busy_config, rehash, write_run
+
+
+def tree(directory):
+    return {path.relative_to(directory).as_posix(): path.read_bytes() for path in sorted(directory.rglob('*')) if path.is_file()}
+
+
+class ReportCommandTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.original = Path(folder.name) / 'original'
+        write_run(cls.original, busy_config())
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+        self.run_directory = self.folder / 'run'
+        shutil.copytree(self.original, self.run_directory)
+        self.output = self.folder / 'run-report'
+
+    def report(self, *options, directory=None):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return run_report.main([str(directory or self.run_directory), *map(str, options)])
+
+    def refused(self, message, *options, directory=None):
+        before = tree(self.folder)
+        with self.assertRaisesRegex(ValueError, message):
+            self.report(*options, directory=directory)
+        self.assertEqual(before, tree(self.folder))
+
+    def manifest(self, **changes):
+        path = self.run_directory / 'run.json'
+        path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
+
+    def test_files_hashes_and_unchanged_run(self):
+        before = tree(self.run_directory)
+        self.assertEqual(0, self.report())
+        self.assertEqual(before, tree(self.run_directory))
+        files = tree(self.output)
+        manifest = json.loads(files.pop('manifest.json'))
+        hashes = lambda found: {name: hashlib.sha256(data).hexdigest() for name, data in found.items()}
+        self.assertEqual((hashes(before), hashes(files)), (manifest['inputs'], manifest['outputs']))
+        self.assertEqual(('dynamic', 'None', 18), (manifest['kind'], manifest['settings']['baseline'], manifest['settings']['seed']))
+        self.assertTrue({'report.html', 'report.md', 'evidence.json', 'tables/cases.csv', 'tables/comparisons.csv'} <= files.keys())
+        self.assertFalse(any(str(self.folder).encode() in data for data in files.values()))
+        self.assertEqual({'run', 'run-report'}, {path.name for path in self.folder.iterdir()})
+
+    def test_the_same_run_gives_the_same_bytes(self):
+        self.report()
+        self.report('--output', self.folder / 'other/place')
+        self.assertEqual(tree(self.output), tree(self.folder / 'other/place'))
+
+    def test_a_scenario_run(self):
+        fixture = test_scenario_validator.ScenarioValidatorTest('test_synthesized_fixture_validates')
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        before = tree(fixture.directory)
+        output = self.folder / 'scenario'
+        self.assertEqual(0, self.report('--output', output, directory=fixture.directory))
+        self.assertEqual(before, tree(fixture.directory))
+        self.assertIn('Algorithm', (output / 'report.md').read_text())
+        with self.assertRaisesRegex(ValueError, 'not in this run'):
+            self.report('--output', self.folder / 'none', '--baseline', 'None', directory=fixture.directory)
+        self.assertFalse((self.folder / 'none').exists())
+
+    def test_an_existing_folder_is_replaced_only_when_asked_and_only_if_it_is_a_report(self):
+        self.report()
+        self.refused('exists')
+        (self.output / 'report.md').write_text('old')
+        self.report('--overwrite')
+        self.assertNotEqual('old', (self.output / 'report.md').read_text())
+        (self.output / 'my notes.txt').write_text('keep')
+        self.refused('my notes.txt', '--overwrite')
+        (self.output / 'my notes.txt').unlink()
+        (self.output / 'empty').mkdir()
+        self.refused('empty', '--overwrite')
+        other = self.folder / 'other'
+        other.mkdir()
+        self.refused('not only a report', '--overwrite', '--output', other)
+
+    def test_a_report_never_goes_into_the_run_or_around_it(self):
+        for output in (self.run_directory, self.run_directory / 'raw/report', self.folder):
+            self.refused('outside the experiment', '--output', output, '--overwrite')
+
+    def test_a_report_never_goes_into_another_run(self):
+        for name in ('run.json', 'runner.json'):
+            other = self.folder / f'other {name}'
+            other.mkdir()
+            (other / name).write_text('{}')
+            self.refused('is another run', '--output', other / 'raw/report')
+            self.refused('is another run', '--output', other, '--overwrite')
+
+    def test_a_stopped_replacement_keeps_the_old_report(self):
+        self.report()
+        (self.output / 'report.md').write_text('old')
+        rename, moved = Path.rename, []
+
+        def stop(path, target):
+            if path.name == 'new' and not moved:
+                moved.append(path)
+                raise KeyboardInterrupt
+            return rename(path, target)
+        with patch.object(Path, 'rename', stop), self.assertRaises(KeyboardInterrupt):
+            self.report('--overwrite')
+        self.assertEqual('old', (self.output / 'report.md').read_text())
+
+    def test_the_printed_command_repeats_a_replayed_report(self):
+        self.report('--replay')
+        self.assertIn('lattora report RUN_DIRECTORY --replay --output', (self.output / 'report.md').read_text())
+
+    def test_a_run_inside_an_experiment_gets_its_report_next_to_the_experiment(self):
+        campaign = self.folder / 'campaign'
+        inner = campaign / 'production/artifacts/run'
+        shutil.copytree(self.original, inner)
+        (campaign / 'runner.json').write_text('{}')
+        self.refused('outside the experiment', '--output', inner.with_name('report'), directory=inner)
+        self.report(directory=inner)
+        self.assertTrue((self.folder / 'campaign-report/report.html').is_file())
+
+    def test_incomplete_runs_are_explained(self):
+        self.manifest(state='FAILED', completed_cases=1, error={'code': 'OUTPUT_ERROR', 'message': 'disk is full'})
+        self.refused('state is FAILED. 1 of 4 cases were done. Recorded error: OUTPUT_ERROR: disk is full')
+        campaign = self.folder / 'campaign'
+        campaign.mkdir()
+        (campaign / 'runner.json').write_text(json.dumps({'action': 'profile', 'status': 'interrupted', 'error': 'Stopped'}))
+        self.refused('status is interrupted. Recorded error: Stopped', directory=campaign)
+
+    def test_other_kinds_of_run_are_refused_with_the_place_to_look(self):
+        for kind, message in (('statistics', 'frozen analysis'), ('stress', 'descriptive only')):
+            with patch('run_report.run_validation.validation_targets', return_value=[(self.run_directory, kind)]):
+                self.refused(message)
+
+    def test_a_changed_result_gives_no_report(self):
+        cases = self.run_directory / 'raw/cases.csv'
+        lines = cases.read_text().splitlines()
+        cases.write_text('\n'.join([lines[0], lines[2], lines[1], *lines[3:]]) + '\n')
+        rehash(self.run_directory)
+        self.refused('did not validate')
+
+    def test_a_run_that_changes_during_the_report_gives_no_report(self):
+        original = dynamic_validator.validate
+
+        def change(run, replay):
+            result = original(run, replay)
+            path = run / 'timing/decisions.csv'
+            path.write_text(path.read_text() + '\n')
+            return result
+        with patch('dynamic_validator.validate', change), self.assertRaisesRegex(ValueError, 'changed while'):
+            self.report()
+        self.assertFalse(self.output.exists())
+
+    def test_the_lattora_command(self):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(0, lattora.main(['report', str(self.run_directory)]))
+            self.assertEqual(1, lattora.main(['report', str(self.run_directory)]))
+            self.assertEqual(1, lattora.main(['report', str(self.folder / 'missing')]))
+        self.assertIn('--overwrite', errors.getvalue())
+        self.assertIn('Not a directory', errors.getvalue())
+
+
+if __name__ == '__main__':
+    unittest.main()
