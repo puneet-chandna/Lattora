@@ -12,7 +12,10 @@ import java.util.function.Consumer;
 public final class StaticCampaignRunner {
     private StaticCampaignRunner() {}
     public static Path execute(StaticCampaign campaign,CampaignEvidence output) throws Exception {
-        if(output.workers()>1) return executeParallel(campaign,output);
+        return execute(campaign,output,StaticCampaignRunner::evaluate);
+    }
+    static Path execute(StaticCampaign campaign,CampaignEvidence output,CaseRunner runner) throws Exception {
+        if(output.workers()>1) return executeParallel(campaign,output,runner);
         ScenarioSpec spec=null;
         try {
             for(int replication=0;replication<campaign.replications();replication++) {
@@ -28,7 +31,7 @@ public final class StaticCampaignRunner {
                             code="OUTPUT_ERROR"; output.specification(spec);
                         }
                         code="RUN_ERROR";
-                        var result=evaluate(campaign,spec,key,output::evaluation,phase->{});
+                        var result=runner.run(campaign,spec,key,output::evaluation,phase->{});
                         code="OUTPUT_ERROR"; publish(output,spec,result);
                     } catch(Exception e) {
                         code=rejectedCode(e,code);
@@ -98,9 +101,6 @@ public final class StaticCampaignRunner {
         }
         catch(AlgorithmFailure e) { throw e; }
         catch(Exception e) { throw new CaseFailure(e instanceof java.io.IOException?"OUTPUT_ERROR":code,e); }
-    }
-    static Path executeParallel(StaticCampaign campaign,CampaignEvidence output) throws Exception {
-        return executeParallel(campaign,output,StaticCampaignRunner::evaluate);
     }
     static Path executeParallel(StaticCampaign campaign,CampaignEvidence output,CaseRunner runner) throws Exception {
         Path spools=output.directory().resolve("case-spools");

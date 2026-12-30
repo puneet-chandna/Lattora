@@ -162,7 +162,7 @@ class CaseParallelismTest {
         var config=new StressConfig(10,3,4,2,1,123456,"stress",temp);
         for(String count:List.of("1","2")) workers(count,()->{
             try(var output=StressOutput.create(config)) {
-                assertThrows(AlgorithmFailure.class,()->StaticCampaignRunner.executeParallel(config,output,(c,spec,key,sink,phase)->
+                assertThrows(AlgorithmFailure.class,()->StaticCampaignRunner.execute(config,output,(c,spec,key,sink,phase)->
                     StaticCampaignRunner.evaluate(key.algorithm().equals("HO")?broken:Algorithms.named(key.algorithm()),c,spec,key,sink,phase)));
                 var error=JsonParser.parseString(Files.readString(output.directory().resolve("run.json"))).getAsJsonObject().getAsJsonObject("error");
                 assertEquals("ALGORITHM_BUDGET_MISMATCH",error.get("code").getAsString());
