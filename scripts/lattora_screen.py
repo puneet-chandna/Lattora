@@ -32,7 +32,7 @@ PLANS = {'update': ('find','download','unpack','check','install','switch'), 'che
 
 # The green of the workbench in a tone that can be read on a dark and on a light background. Then the code for 16 colours.
 ACCENT, GREEN, RED, MUTED = ((50,160,136),36), ((79,160,67),32), ((217,83,79),31), ((125,139,143),90)
-TRACK, DEEP, MINT, LIGHT = ((106,119,123),90), ((35,120,106),36), ((92,199,167),36), ((190,240,222),96)
+TRACK, DEEP, MINT, LIGHT = ((106,119,123),90), ((35,120,106),36), ((46,154,130),36), ((190,240,222),96)
 
 PLATFORMS = {'linux-x86_64':'Linux x86-64', 'linux-arm64':'Linux ARM64', 'macos-arm64':'Apple Silicon'}
 
