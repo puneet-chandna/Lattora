@@ -283,7 +283,10 @@ class RunTest(Call, test_lattora_runs.RunFolder):
         compared, shown = self.frame('compare', self.folder)[1]['data'], self.frame('results', 'show', self.folder)[1]['data']
         self.assertEqual([shown[key] for key in ('overall', 'comparisons', 'claims')], [compared[key] for key in ('overall', 'comparisons', 'claims')])
         self.refused('USAGE', 'compare', self.folder, '--state-limit', '5')
-        self.assertEqual(1, self.call('compare', self.folder)[0], 'the text output has no comparison of planners')
+        code, text, _ = self.call('compare', self.folder)
+        self.assertEqual(0, code)
+        self.assertIn('Drain against None', text)
+        self.assertEqual(2, self.call('compare', self.folder, '--state-limit', '5')[0])
         made = self.frame('report', self.folder)[1]['data']
         self.assertTrue(all(Path(path).exists() for path in made['files'].values()))
         self.refused('FILE_EXISTS', 'report', self.folder)

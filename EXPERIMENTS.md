@@ -425,7 +425,7 @@ lattora results show latest --json
   Commands without `--json` start at once, as before.
 - The plan of `run --dry-run --json` has `estimate`: the seconds of finished runs of the same experiment on this computer.
   Without such a run it is `null`.
-- `lattora compare RUN --json` also compares the planners of a dynamic run with the case without moves.
+- `lattora compare RUN` also compares the planners of a dynamic run with the case without moves.
 - Each result has `claims`: what may be said about it, and what not. An energy
   saving is given only where the text output gives one.
 - A run whose program was killed is shown as `lost`, once its Java process has ended too.

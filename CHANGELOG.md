@@ -3,6 +3,17 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.8.0 (2026-12-30)
+
+**New: a whole experiment in one command, without a file**
+
+- `lattora config new` makes an experiment from options such as `--host count=2,pes=16,...` and `--vm count=9,pes=2,...`. With `--output -` you can send it straight to `lattora run --profile scenario --config -`. See [the guide](EXPERIMENTS.md#experiments-without-a-json-file).
+- `--set hosts.0.count=8` changes one value of a preset or a file for one run. The run keeps the changed version, so it can be repeated.
+- `lattora config schema scenario` and `lattora config schema dynamic` list every key with its unit, limits and meaning.
+- `lattora inventory` can now replace a file, change values with `--set`, write to a pipe and answer with `--json`.
+- `lattora compare` now also works for dynamic runs.
+- `lattora run --dry-run --json` says how long the same experiment took before on your computer.
+
 ## 2.7.0 (2026-12-30)
 
 **New: long runs in the background**

@@ -1,6 +1,6 @@
 # Lattora for AI agents
 
-Lattora simulates VM placement: which VM goes on which host, and what that costs in energy. A second program checks every result.
+Lattora simulates VM placement: which VM goes on which host, and what that costs in energy. A second program checks every result. It never touches real servers.
 
 Add `--json` to a command to get one JSON object on stdout; progress goes to stderr. The format is beta: ignore fields you do not know. Check `ok` first, then read `warnings`. On an error, read `error.code` and `error.fix`. `next` has ready commands.
 
@@ -19,7 +19,7 @@ RUN is a folder name, its last part, `latest` or a path. Prefer the path in `run
 | --- | --- |
 | `scenario` | One fixed set of VMs and hosts. |
 | `dynamic` | VMs arrive, finish and move. Does moving save energy? |
-| `stress` | Many drawn VMs, to test speed and size |
+| `stress` | Many drawn VMs, to test speed and size. Start with `--iterations 10`: for 10,000 VMs a long search took hours and gained almost nothing. |
 | `smoke`, `explore` | Quick fixed tests of the installation |
 | `research` | The fixed study with 450 cases. Ask first. |
 
@@ -48,7 +48,7 @@ In a scenario, `mips_per_pe` of a VM is a multiple of 8 and `length_seconds` at 
 ## Long and big runs
 
 - `--time-limit 30m` stops a scenario, dynamic or stress run after that time.
-- In a sandbox, use `run --json` in the background tool of your agent, because the sandbox can end a started run.
+- In a sandbox, use `run --json` in the background tool of your agent, because the sandbox can end a started run. The first line of stderr with `started` names the run.
 - Outside a sandbox, `lattora start --profile PROFILE --json` takes the options of `run`, answers at once and outlives your session.
 - `lattora wait RUN --json` returns the result and exit code of the run. **Exit code 3: it still works**, so wait again. It looks for 100 seconds, or `--timeout SECONDS`.
 - `lattora cancel RUN --json` stops a run. Stop only your own. After `CANCELLED`, ask before you start it again.
