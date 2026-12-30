@@ -58,16 +58,21 @@ final class CaseExecutor<T> implements AutoCloseable {
         catch(CancellationException e) {
             var failed=failure.get();
             if(failed!=null && failed.index()==index) return rethrow(failed.cause());
-            var cancelled=new InterruptedException("Case cancelled after case "+(failed==null?"window":failed.index())+" failed"+
-                (failed==null?"":": "+failed.cause()));
-            if(failed!=null) cancelled.initCause(failed.cause());
-            throw cancelled;
+            throw new Cancelled("Case cancelled after case "+(failed==null?"window":failed.index())+" failed"+
+                (failed==null?"":": "+failed.cause()),failed==null?null:failed.cause());
         }
+    }
+    /** Another case failed, not this one. Runs record it with the name of its parent. */
+    private static final class Cancelled extends InterruptedException {
+        Cancelled(String message,Throwable cause) { super(message); initCause(cause); }
+        @Override public String toString() { return InterruptedException.class.getName()+": "+getMessage(); }
     }
     /** Why the run ends: for a case that was only cancelled, the failure of the other case. */
     static Exception reason(Exception e) {
-        return e instanceof InterruptedException && e.getCause() instanceof Exception cause?cause:e;
+        return e instanceof Cancelled && e.getCause() instanceof Exception cause?cause:e;
     }
+    /** Keeps a second failure with the first one. The same object can come back from the writer, and Java refuses to attach it to itself. */
+    static void suppress(Exception first,Exception second) { if(second!=first) first.addSuppressed(second); }
     private T rethrow(Throwable cause) throws Exception {
         if(cause instanceof Exception e) throw e;
         throw new IllegalStateException("Case worker failed: "+cause,cause);

@@ -186,11 +186,11 @@ public final class ScenarioOutput implements CampaignEvidence {
         if(current.population()==null) completedEvaluations++;
         unplaced++; current=null; publish();
     }
-    public void failed(ScenarioSpec spec,String code,String message,String reasonCode,String reason) throws IOException {
+    public void failed(ScenarioSpec spec,String code,String message) throws IOException {
         if(current==null) throw new IllegalStateException("No active case");
         var row=caseRow(spec,"RUN_ERROR",code,message); row.add(caseEvaluations);
         while(row.size()<CASE.split(",").length) row.add(null);
-        cases.printRecord(row); failed++; flush(); fail(reasonCode,reason);
+        cases.printRecord(row); failed++; flush();
     }
     public void fail(String code,String message) throws IOException {
         if("FAILED".equals(manifest.get("state"))) return;

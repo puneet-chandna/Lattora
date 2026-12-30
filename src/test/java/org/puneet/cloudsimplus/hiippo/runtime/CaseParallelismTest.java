@@ -193,6 +193,21 @@ class CaseParallelismTest {
             }
         });
     }
+    @Test void theRunKeepsItsFirstFailureIfTheCaseCannotBeWritten() throws Exception {
+        var config=new StressConfig(10,3,4,2,1,123456,"stress",temp); var first=new java.io.IOException("disk full");
+        // The writer can also throw the very object that the case threw.
+        for(var second:List.of(first,new java.io.IOException("still full"))) for(String count:List.of("1","2")) workers(count,()->{
+            try(var output=StressOutput.create(config)) {
+                var broken=(CampaignEvidence)java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{CampaignEvidence.class},(proxy,method,arguments)->{
+                    if(method.getName().equals("failed")) throw second;
+                    return method.invoke(output,arguments);
+                });
+                assertSame(first,assertThrows(Exception.class,()->StaticCampaignRunner.execute(config,broken,(c,spec,key,sink,phase)->{ throw first; })));
+                var error=JsonParser.parseString(Files.readString(output.directory().resolve("run.json"))).getAsJsonObject().getAsJsonObject("error");
+                assertEquals("OUTPUT_ERROR",error.get("code").getAsString()); assertEquals("java.io.IOException: disk full",error.get("message").getAsString());
+            }
+        });
+    }
     private static Exception firstRunsUntilSecondFails(Profile.CaseKey key,CountDownLatch entered) throws Exception {
         if(key.algorithm().equals("HO")) { entered.countDown(); new CountDownLatch(1).await(); }
         if(!entered.await(3,TimeUnit.SECONDS)) throw new IllegalStateException("First case never started");

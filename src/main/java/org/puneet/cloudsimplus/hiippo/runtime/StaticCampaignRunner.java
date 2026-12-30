@@ -35,7 +35,8 @@ public final class StaticCampaignRunner {
                         code="OUTPUT_ERROR"; publish(output,spec,result);
                     } catch(Exception e) {
                         code=rejectedCode(e,code);
-                        try { output.failed(spec,code,e.toString(),code,e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+                        try { output.failed(spec,code,e.toString()); } catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
+                        try { output.fail(code,e.toString()); } catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
                         throw e;
                     }
                 }
@@ -44,7 +45,7 @@ public final class StaticCampaignRunner {
             return output.directory();
         } catch(Exception e) {
             // Also retain failures outside the active case (summary/hash publication).
-            try { output.fail(failureCode(e),e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+            try { output.fail(failureCode(e),e.toString()); } catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
             throw e;
         }
     }
@@ -152,10 +153,10 @@ public final class StaticCampaignRunner {
                         } catch(Exception e) {
                             executor.close();
                             if(!replayed) try { EvaluationSpool.replay(work.spool(),output::evaluation); }
-                            catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+                            catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
                             var reason=CaseExecutor.reason(e);
-                            try { output.failed(work.spec(),rejectedCode(e,"RUN_ERROR"),e.toString(),rejectedCode(reason,"RUN_ERROR"),reason.toString()); }
-                            catch(Exception diagnostic) { reason.addSuppressed(diagnostic); }
+                            try { output.failed(work.spec(),rejectedCode(e,"RUN_ERROR"),e.toString()); }
+                            catch(Exception diagnostic) { CaseExecutor.suppress(reason,diagnostic); }
                             throw reason;
                         }
                     }
@@ -166,12 +167,12 @@ public final class StaticCampaignRunner {
         } catch(Exception e) {
             terminalFailure=e;
             String code=failureCode(e);
-            try { output.fail(code,e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+            try { output.fail(code,e.toString()); } catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
             throw e;
         } finally {
             // Every owned worker has terminated before disposing unpublished evidence.
             try { deleteSpools(spools); }
-            catch(Exception cleanup) { if(terminalFailure!=null) terminalFailure.addSuppressed(cleanup); else throw cleanup; }
+            catch(Exception cleanup) { if(terminalFailure!=null) CaseExecutor.suppress(terminalFailure,cleanup); else throw cleanup; }
         }
     }
     private static void deleteSpools(Path directory) throws java.io.IOException {

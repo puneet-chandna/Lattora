@@ -39,14 +39,14 @@ public final class RunCoordinator {
                 } catch(Exception e) {
                     var trace=e instanceof NoFeasiblePlacement n?n.trace:e instanceof SimulationFailure s?s.trace:result==null?List.<Search.Trace>of():result.trace();
                     try { output.caseFailed(key,spec,code(e),e.toString(),trace); }
-                    catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+                    catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
                     throw e;
                 }
             }
             output.analyze();
             output.complete();
         } catch(Exception e) {
-            try { output.fail(code(e),e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+            try { output.fail(code(e),e.toString()); } catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
             throw e;
         }
     }
@@ -76,7 +76,7 @@ public final class RunCoordinator {
                             var trace=e instanceof NoFeasiblePlacement n?n.trace:e instanceof SimulationFailure s?s.trace:result==null?List.<Search.Trace>of():result.trace();
                             var reason=CaseExecutor.reason(e);
                             try { output.caseFailed(work.key(),work.spec(),code(e),e.toString(),trace); }
-                            catch(Exception diagnostic) { reason.addSuppressed(diagnostic); }
+                            catch(Exception diagnostic) { CaseExecutor.suppress(reason,diagnostic); }
                             throw reason;
                         }
                     }
@@ -84,7 +84,7 @@ public final class RunCoordinator {
             }
             output.analyze(); output.complete();
         } catch(Exception e) {
-            try { output.fail(code(e),e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+            try { output.fail(code(e),e.toString()); } catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
             throw e;
         }
     }

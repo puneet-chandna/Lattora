@@ -39,4 +39,10 @@ class CaseExecutorTest {
         try(var executor=new CaseExecutor<>(2,8,tasks)) { for(int i=0;i<8;i++) assertEquals(i,executor.await(i)); }
         assertEquals(2,maximum.get()); assertEquals(0,active.get());
     }
+    @Test void anInterruptionOfTheCaseItselfIsNotTakenForACancelledCase() throws Exception {
+        var own=new InterruptedException("the simulator stopped"); own.initCause(new IllegalStateException("why"));
+        try(var executor=new CaseExecutor<Integer>(1,List.of(()->{ throw own; }))) {
+            assertSame(own,CaseExecutor.reason(assertThrows(InterruptedException.class,()->executor.await(0))));
+        }
+    }
 }
