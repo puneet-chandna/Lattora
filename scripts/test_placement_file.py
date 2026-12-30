@@ -47,7 +47,7 @@ class PlacementFile(unittest.TestCase):
 
     def test_text_and_size(self):
         resolved = runner.resolve_config(document({}))
-        for data, message in ((b'vm_id,host_id\n\xff,0\n', 'placement must be UTF-8 text'), (b'\xff\xfev\0m\0', 'placement must be UTF-8 text')):
+        for data, message in ((b'vm_id,host_id\n\xff,0\n', '^placement must be UTF-8 text; in Excel, save it as CSV UTF-8$'), (b'\xff\xfev\0m\0', 'placement must be UTF-8 text')):
             self.file.write_bytes(data)
             with self.assertRaisesRegex(runner.ConfigError, message):
                 runner.read_placement(resolved, self.folder)
@@ -62,6 +62,10 @@ class PlacementFile(unittest.TestCase):
             with self.assertRaises(runner.UnreadableConfig) as caught:
                 runner.read_placement(resolved, self.folder)
             self.assertEqual(str(caught.exception), 'placement.file is missing or unreadable: now.csv')
+        for case in CASES['unreadable']:
+            with self.subTest(case['name']), self.assertRaises(runner.UnreadableConfig) as caught:
+                runner.read_placement(runner.resolve_config(document(case)), self.folder)
+            self.assertEqual(str(caught.exception), case['error'], case['name'])
         self.file.unlink()
         (self.folder/'real.csv').write_text(CASES['good'][0]['csv'])
         self.file.symlink_to('real.csv')

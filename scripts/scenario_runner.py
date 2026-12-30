@@ -772,7 +772,7 @@ def read_placement(resolved, folder):
     try:
         data = placement_file.read(Path(folder)/file)
     except OSError as error:
-        raise UnreadableConfig(f'placement.file is missing or unreadable: {file}') from error
+        raise UnreadableConfig(f'placement.file is missing or unreadable: {placement_file.shown_path(file)}') from error
     try:
         placement_file.parse(data, resolved, generated_spec(resolved, 0)['inputs'])
     except ValueError as error:

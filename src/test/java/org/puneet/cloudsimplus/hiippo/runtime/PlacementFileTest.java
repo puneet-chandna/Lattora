@@ -45,7 +45,7 @@ class PlacementFileTest {
     @Test void textAndSize() throws Exception {
         for(byte[] bytes:List.of(new byte[]{'v','m',(byte)0xff},new byte[]{(byte)0xff,(byte)0xfe,'v',0,'m',0})) {
             Files.write(temp.resolve("now.csv"),bytes);
-            assertEquals("placement must be UTF-8 text",assertThrows(IllegalArgumentException.class,()->load(new JsonObject())).getMessage());
+            assertEquals("placement must be UTF-8 text; in Excel, save it as CSV UTF-8",assertThrows(IllegalArgumentException.class,()->load(new JsonObject())).getMessage());
         }
         try(var file=new RandomAccessFile(temp.resolve("now.csv").toFile(),"rw")) { file.setLength(32*1024*1024+1); }
         assertEquals("placement must be at most 32 MiB",assertThrows(IllegalArgumentException.class,()->load(new JsonObject())).getMessage());
@@ -60,3 +60,5 @@ class PlacementFileTest {
         assertTimeoutPreemptively(java.time.Duration.ofSeconds(5),()->assertEquals(unreadable,assertThrows(IOException.class,()->load(new JsonObject())).getMessage()));
     }
 }
+        for(var test:CASES.getAsJsonArray("unreadable")) assertEquals(test.getAsJsonObject().get("error").getAsString(),
+            assertThrows(IOException.class,()->load(test.getAsJsonObject())).getMessage(),test.getAsJsonObject().get("name").getAsString());

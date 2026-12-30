@@ -105,7 +105,8 @@ def build(vms_path, hosts_path, name='inventory', change=lambda config: config, 
     vms, hosts = read_rows(vms_path, 'vms'), host_classes(read_rows(hosts_path, 'hosts'))
     if len(hosts) > scenario.LIMITS['MAX_HOST_CLASSES']:
         raise CodedError('CONFIG_INVALID', f'{hosts_path} has {len(hosts)} groups of equal hosts, but at most '
-                         f'{scenario.LIMITS["MAX_HOST_CLASSES"]} are supported. Put equal hosts on consecutive rows')
+                         f'{scenario.LIMITS["MAX_HOST_CLASSES"]} are supported. Put equal hosts on consecutive rows. Hosts are numbered in this order, '
+                         'so their numbers in a placement change too')
     config = change(document(name, [entry for _, entry in hosts], [entry for _, entry in vms]))
     try:
         return config, scenario.resolve_config(config)

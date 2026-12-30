@@ -26,7 +26,7 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
             var file=folder.resolve(name);
             if(!Files.isRegularFile(file)) throw new IOException("not a regular file");
             try(var stream=Files.newInputStream(file)) { bytes=stream.readNBytes(MAX_BYTES+1); }
-        } catch(IOException | RuntimeException error) { throw new IOException("placement.file is missing or unreadable: "+name,error); }
+        } catch(IOException | RuntimeException error) { throw new IOException("placement.file is missing or unreadable: "+shownPath(name),error); }
         return new PlacementFile(bytes,StrictJson.sha256(bytes),read(bytes,spec,inputs));
     }
 
@@ -34,7 +34,7 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
         if(bytes.length>MAX_BYTES) throw new IllegalArgumentException("placement must be at most 32 MiB");
         String text;
         try { text=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString(); }
-        catch(CharacterCodingException error) { throw new IllegalArgumentException("placement must be UTF-8 text",error); }
+        catch(CharacterCodingException error) { throw new IllegalArgumentException("placement must be UTF-8 text; in Excel, save it as CSV UTF-8",error); }
         if(text.startsWith("\uFEFF")) text=text.substring(1);
         var names=names(spec); var ids=ids(names,spec);
         var classes=new ArrayList<String>();
@@ -83,7 +83,7 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
         for(int position=0;position<header.length;position++) {
             if(header[position].isEmpty()) throw error(1,"column "+(position+1)+" has no name");
             int column=COLUMNS.indexOf(header[position]);
-            if(column<0) throw error(1,"unknown column: "+clip(header[position])+"; the columns are "+String.join(", ",COLUMNS));
+            if(column<0) throw error(1,"unknown column: "+clip(header[position])+"; rename or remove it. The columns are "+String.join(", ",COLUMNS));
             if(at[column]>=0) throw error(1,"duplicate column: "+header[position]);
             at[column]=position;
         }
@@ -107,7 +107,7 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
         if(id.isEmpty()) {
             if(name.isEmpty()) throw error(row,"vm_id or vm is needed");
             var found=ids.getOrDefault(name,List.of());
-            if(found.isEmpty()) throw error(row,"vm "+clip(name)+" is unknown; names go from "+names.getFirst()+" to "+names.getLast());
+            if(found.isEmpty()) throw error(row,"vm "+clip(name)+" is not in the list of VMs; the first is "+names.getFirst()+", the last "+names.getLast());
             if(found.size()>1) throw error(row,"vm "+name+" is the name of "+found.size()+" VMs; use vm_id");
             return found.getFirst();
         }
@@ -174,6 +174,12 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
     private static String clip(String text) {
         String safe=text.replaceAll("[^ -~]","?");
         return safe.length()>80?safe.substring(0,80)+"...":safe;
+    }
+    /** A path in a message: its last part, without control characters and marks that turn the text around. */
+    private static String shownPath(String path) {
+        String safe=path.replaceAll("[\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]","?");
+        int length=safe.codePointCount(0,safe.length());
+        return length>120?"..."+safe.substring(safe.offsetByCodePoints(0,length-120)):safe;
     }
     private static String strip(String text,String characters) {
         int start=0, end=text.length();

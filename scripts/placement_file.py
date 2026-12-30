@@ -49,7 +49,7 @@ def parse(data, resolved, inputs):
     try:
         text = data.decode('utf-8')
     except UnicodeDecodeError as error:
-        raise ValueError('placement must be UTF-8 text') from error
+        raise ValueError('placement must be UTF-8 text; in Excel, save it as CSV UTF-8') from error
     lines = [line.removesuffix('\r') for line in text.removeprefix('\ufeff').split('\n')]
     vms, hosts = inputs['vms'], inputs['hosts']
     names = vm_names(resolved, len(vms))
@@ -123,7 +123,7 @@ def _header(line):
         if not name:
             raise _error(1, f'column {position + 1} has no name')
         if name not in COLUMNS:
-            raise _error(1, f'unknown column: {_clip(name)}; the columns are ' + ', '.join(COLUMNS))
+            raise _error(1, f'unknown column: {_clip(name)}; rename or remove it. The columns are ' + ', '.join(COLUMNS))
         if name in header[:position]:
             raise _error(1, f'duplicate column: {name}')
     if 'host_id' not in header:
@@ -152,7 +152,7 @@ def _vm(number, name, names, known, row):
             raise _error(row, 'vm_id or vm is needed')
         found = known.get(name, [])
         if not found:
-            raise _error(row, f'vm {_clip(name)} is unknown; names go from {names[0]} to {names[-1]}')
+            raise _error(row, f'vm {_clip(name)} is not in the list of VMs; the first is {names[0]}, the last {names[-1]}')
         if len(found) > 1:
             raise _error(row, f'vm {name} is the name of {len(found)} VMs; use vm_id')
         return found[0]
@@ -174,6 +174,12 @@ def _clip(text):
     """Text of the file in a message: one short line without control characters."""
     safe = re.sub('[^ -~]', '?', text)
     return safe[:80] + '...' if len(safe) > 80 else safe
+
+
+def shown_path(path):
+    """A path in a message: its last part, without control characters and marks that turn the text around."""
+    safe = re.sub('[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]', '?', path)
+    return '...' + safe[-120:] if len(safe) > 120 else safe
 
 
 def _error(row, message):

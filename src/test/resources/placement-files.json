@@ -16,11 +16,11 @@
     {"name": "semicolons", "csv": "vm_id;host_id\n0;0\n", "error": "placement row 1: the cells must be separated by commas"},
     {"name": "tabs", "csv": "vm_id\thost_id\n0\t0\n", "error": "placement row 1: the cells must be separated by commas"},
     {"name": "column without a name", "csv": "vm_id,host_id,\n0,0,\n", "error": "placement row 1: column 3 has no name"},
-    {"name": "unknown column", "csv": "vm_id,host_id,rack\n", "error": "placement row 1: unknown column: rack; the columns are vm_id, vm, host_id, host_class, pes, mips_per_pe, ram_mib, bw_mbps, storage_mib"},
-    {"name": "no header", "csv": "0,0\n", "error": "placement row 1: unknown column: 0; the columns are vm_id, vm, host_id, host_class, pes, mips_per_pe, ram_mib, bw_mbps, storage_mib"},
-    {"name": "unsafe text", "csv": "vm_id,\u001b[2J\u00e9\ud83d\ude00\n", "error": "placement row 1: unknown column: ?[2J??; the columns are vm_id, vm, host_id, host_class, pes, mips_per_pe, ram_mib, bw_mbps, storage_mib"},
-    {"name": "long text", "csv": "vm_id,xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n", "error": "placement row 1: unknown column: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...; the columns are vm_id, vm, host_id, host_class, pes, mips_per_pe, ram_mib, bw_mbps, storage_mib"},
-    {"name": "many columns", "csv": "vm_id,vm,host_id,host_class,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,a,b\n", "error": "placement row 1: unknown column: a,b; the columns are vm_id, vm, host_id, host_class, pes, mips_per_pe, ram_mib, bw_mbps, storage_mib"},
+    {"name": "unknown column", "csv": "vm_id,host_id,rack\n", "error": "placement row 1: unknown column: rack; rename or remove it. The columns are vm_id, vm, host_id, host_class, pes, mips_per_pe, ram_mib, bw_mbps, storage_mib"},
+    {"name": "no header", "csv": "0,0\n", "error": "placement row 1: unknown column: 0; rename or remove it. The columns are vm_id, vm, host_id, host_class, pes, mips_per_pe, ram_mib, bw_mbps, storage_mib"},
+    {"name": "unsafe text", "csv": "vm_id,\u001b[2J\u00e9\ud83d\ude00\n", "error": "placement row 1: unknown column: ?[2J??; rename or remove it. The columns are vm_id, vm, host_id, host_class, pes, mips_per_pe, ram_mib, bw_mbps, storage_mib"},
+    {"name": "long text", "csv": "vm_id,xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n", "error": "placement row 1: unknown column: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...; rename or remove it. The columns are vm_id, vm, host_id, host_class, pes, mips_per_pe, ram_mib, bw_mbps, storage_mib"},
+    {"name": "many columns", "csv": "vm_id,vm,host_id,host_class,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,a,b\n", "error": "placement row 1: unknown column: a,b; rename or remove it. The columns are vm_id, vm, host_id, host_class, pes, mips_per_pe, ram_mib, bw_mbps, storage_mib"},
     {"name": "duplicate column", "csv": "vm_id,host_id,host_id\n", "error": "placement row 1: duplicate column: host_id"},
     {"name": "no host column", "csv": "vm_id,vm\n", "error": "placement row 1: host_id is missing"},
     {"name": "no VM column", "csv": "host_id,pes\n", "error": "placement row 1: vm_id or vm is needed"},
@@ -33,7 +33,7 @@
     {"name": "VM id is a name", "csv": "vm_id,host_id\ndb,0\n", "error": "placement row 2: vm_id must be a whole number"},
     {"name": "other digits", "csv": "vm_id,host_id\n\u0663,0\n", "error": "placement row 2: vm_id must be a whole number"},
     {"name": "unknown VM id", "csv": "vm_id,host_id\n6,0\n", "error": "placement row 2: vm_id 6 is unknown; ids go from 0 to 5"},
-    {"name": "unknown VM name", "csv": "vm,host_id\nweb-9,0\n", "error": "placement row 2: vm web-9 is unknown; names go from db to vm-5"},
+    {"name": "unknown VM name", "csv": "vm,host_id\nweb-9,0\n", "error": "placement row 2: vm web-9 is not in the list of VMs; the first is db, the last vm-5"},
     {"name": "name of several VMs", "csv": "vm,host_id\napp,0\n", "error": "placement row 2: vm app is the name of 2 VMs; use vm_id"},
     {"name": "id and name differ", "csv": "vm_id,vm,host_id\n0,web-1,0\n", "error": "placement row 2: vm_id 0 is db, not web-1"},
     {"name": "VM twice", "csv": "vm_id,vm,host_id\n0,,0\n\n,db,1\n", "error": "placement row 4: VM 0 (db) is already in row 2"},
@@ -71,5 +71,11 @@
     {"name": "file name: half a character", "config": {"placement": {"file": "\ud800"}}, "error": "placement.file must be the name of a file"},
     {"name": "unknown key", "config": {"placement": {"file": "now.csv", "sha256": ""}}, "error": "unknown field: placement.sha256"},
     {"name": "drawn VMs, several replications", "config": {"vms": {"count": 6, "pes": [1], "mips_per_pe": [1000], "ram_mib": [1024], "bw_mbps": [100], "storage_mib": [10000]}, "workload": {"length_seconds": [60], "utilization": 1.0, "release_seconds": 0.0}}, "error": "placement needs the same VMs in every replication: list your own VMs or set replications to 1"}
+  ],
+  "unreadable": [
+    {"name": "missing", "config": {"placement": {"file": "gone.csv"}}, "error": "placement.file is missing or unreadable: gone.csv"},
+    {"name": "control characters", "config": {"placement": {"file": "a\u001b[31m\u0085\u2028\u202e\nb.csv"}}, "error": "placement.file is missing or unreadable: a?[31m????b.csv"},
+    {"name": "other letters", "config": {"placement": {"file": "Ger\u00e4te \ud83d\ude00.csv"}}, "error": "placement.file is missing or unreadable: Ger\u00e4te \ud83d\ude00.csv"},
+    {"name": "long path", "config": {"placement": {"file": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/\ud83d\ude00ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/n.csv"}}, "error": "placement.file is missing or unreadable: ...xxxxxxxxxxxxxxxxxxxxxxxxxxx/\ud83d\ude00ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/n.csv"}
   ]
 }
