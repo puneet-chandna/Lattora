@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/puneet-chandna/Lattora/security
+    about: Report it in private with "Report a vulnerability", not in an issue.
+  - name: Guide
+    url: https://github.com/puneet-chandna/Lattora/blob/main/EXPERIMENTS.md
+    about: How to run experiments and read the results.

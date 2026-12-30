@@ -277,8 +277,9 @@ not run the project's own tests on your computer, so its runs say `NOT_RUN` for 
 [Experiment guide](EXPERIMENTS.md) · [Scenarios](SCENARIOS.md) · [Website](https://lattora.puneetchandna.com/) ·
 [Packaging and releases](DISTRIBUTION.md) · [Development](DEVELOPMENT.md)
 
-Found a bug or have an idea? [Open an issue](https://github.com/puneet-chandna/Lattora/issues). To change the code, read
-[Contributing](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md), and use `./lattora.sh` in a source checkout.
+Found a bug or have an idea? [Open an issue](https://github.com/puneet-chandna/Lattora/issues/new/choose). Report a security
+problem [in private](SECURITY.md). To change the code, read [Contributing](CONTRIBUTING.md) and the
+[code of conduct](CODE_OF_CONDUCT.md), and use `./lattora.sh` in a source checkout.
 
 The project's source has the [MIT license](LICENSE). The bundled software keeps its own licenses, and CloudSim Plus has
 GPL-3.0: see the [list of dependencies](src/main/resources/META-INF/third-party/DEPENDENCIES.txt), the
