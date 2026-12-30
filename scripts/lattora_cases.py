@@ -4,6 +4,7 @@ Every number comes from the files of the run or from lattora_runs; the only thin
 reserve, in the same way as lattora_placement does it.
 """
 import csv
+from dataclasses import dataclass, field
 from itertools import groupby
 import json
 from operator import itemgetter
@@ -11,9 +12,11 @@ from pathlib import Path
 
 from lattora_picture import Placement
 from algorithm_table import GIVEN
-from lattora_names import DAMAGED, titled
+import dynamic_runner as dynamic
+from lattora_names import DAMAGED, RULES, titled
 import lattora_runs as runs
 from placement_file import host_names, vm_names
+import report_stats as stats
 
 RESOURCES = {'memory': ('ramMiB', 1024, 'GiB'), 'cores': ('pes', 1, 'cores'), 'network': ('bwMbps', 1000, 'Gbit/s'), 'disk': ('storageMiB', 1024, 'GiB')}
 RENAMED = dict(zip(('pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib', 'idle_w', 'max_w'), ('pes', 'mipsPerPe', 'ramMiB', 'bwMbps', 'storageMiB', 'idleW', 'maxW')))
@@ -81,13 +84,51 @@ def waiting(config):
     return Placement([host[key] for host in hosts], [], None, power=[1] * len(hosts))
 
 
+@dataclass
+class Fair:
+    """What may be compared: only the sets of VMs, or the days, that every compared algorithm finished with the same work. The rules are those of
+    `lattora report`: a pair with a missing or unequal side says nothing, and two values that differ only by rounding are equal."""
+    of: int                                             # How many sets or days the run has.
+    sets: list = field(default_factory=list)            # Those that all of `rows` have.
+    rows: list = field(default_factory=list)            # (algorithm, energy in kJ, percent more than the base or None), the least first.
+    have: dict = field(default_factory=dict)            # For each algorithm the sets that it has.
+    pairs: dict = field(default_factory=dict)           # For each planner its comparison with no moves, over `sets`.
+    totals: dict = field(default_factory=dict)          # For each planner its sums over `sets`.
+
+    def percent(self, name):
+        return next((percent for other, _, percent in self.rows if other == name), None)
+
+
+def compared(values, of):
+    """The Fair of {algorithm: {set: value}}. An algorithm that finished nothing is not compared, so it does not take the others with it."""
+    have = {name: found for name, found in values.items() if found}
+    sets = sorted(set.intersection(*map(set, have.values()))) if have else []
+    means = sorted(((name, stats.average([found[number] for number in sets])) for name, found in have.items() if sets), key=itemgetter(1))
+    return Fair(of, sets, [(name, mean, stats.difference(mean, means[0][1])[1]) for name, mean in means], {name: sorted(found) for name, found in values.items()})
+
+
+def compared_days(cases, outcomes, names, of):
+    """The same for a dynamic run, whose base is always no moves. The numbers are those of dynamic_runner for the days that count."""
+    have = {name: [] for name in names if name != 'None'}
+    for case, _, same in dynamic.pairs(cases, outcomes):
+        if same:
+            have[case['replanner']].append(int(case['replication']))
+    found = {name: days for name, days in have.items() if days}
+    days = sorted(set.intersection(*map(set, found.values()))) if found else [] if have else list(range(of))
+    here = [case for case in cases if int(case['replication']) in days and case['replanner'] in (*found, 'None')]
+    pairs = {pair['algorithm']: pair for pair in dynamic.comparison_facts(here, outcomes)[0]}
+    totals = {row['replanner']: row for row in dynamic.totals(here)}
+    saved = lambda name: 0.0 if name == 'None' else pairs[name]['saving_percent'] and -pairs[name]['saving_percent']
+    return Fair(of, days, sorted(((name, row['energy_mj'] / 1e6, saved(name)) for name, row in totals.items()), key=itemgetter(1)), have, pairs, totals)
+
+
 class Scene:
     """A finished run with its placements. `cases` is in the order of the run."""
     def __init__(self, data):
         self.data, self.folder = data, Path(data['output_directory'])
         self.profile, self.name = data['profile'], titled(data)
         self.cases, self.result, self.problem, self.energy, self.improved = {}, None, None, {}, {}
-        self.day = None
+        self.day, self.found = None, {}
         try:
             self.problem = None if data['state'] in runs.WORKING else runs.problem(data)
             if data['state'] == 'complete':
@@ -125,29 +166,53 @@ class Scene:
 
     def best(self):
         """The first case to show: the first workload as the user placed it, or as the algorithm with the least mean energy did, so that the picture and the comparison agree."""
-        first = next(iter(self.cases))[:2]
-        if (*first, GIVEN) in self.cases:
-            return *first, GIVEN
-        means = {row['name']: row['energy_kj_mean'] for row in self.result['algorithms'] if row['workload'] == first[0] and row['energy_kj_mean'] is not None}
-        return min((key for key in self.cases if key[:2] == first and key[2] in means), key=lambda key: means[key[2]], default=next(iter(self.cases)))
+        first = next(iter(self.cases))
+        if (*first[:2], GIVEN) in self.cases:
+            return *first[:2], GIVEN
+        fair = self.fair(first[0])
+        return (first[0], fair.sets[0], fair.rows[0][0]) if fair.sets else first
 
-    def ranking(self, workload):
-        """The algorithms of this workload that found a placement, from the least mean energy to the most."""
-        rows = [row for row in self.result['algorithms'] if row['workload'] == workload and row['energy_kj_mean'] is not None]
-        return [row['name'] for row in sorted(rows, key=lambda row: row['energy_kj_mean'])]
+    def values(self, workload, value):
+        """{algorithm: {replication: value}} of this workload; `value` takes the row of a case."""
+        names = [row['name'] for row in self.result['algorithms'] if row['workload'] == workload]
+        return {name: {key[1]: value(row) for key, row in self.energy.items() if key[0] == workload and key[2] == name} for name in names}
+
+    def fair(self, workload):
+        """What may be compared for this workload, or for the days of a dynamic run."""
+        if self.day:
+            return self.day.fair
+        if workload not in self.found:
+            of = max((row['cases'] + row['without_placement'] for row in self.result['algorithms'] if row['workload'] == workload), default=0)
+            self.found[workload] = compared(self.values(workload, energy), of)
+        return self.found[workload]
+
+    def lost_to(self, key):
+        """(the simple rule that did best, was it measured by another goal than power) if one did better than this algorithm on the sets that all of them placed,
+        measured by what the algorithms had to make small; else None. Values that differ only by rounding are equal."""
+        fair = compared(self.values(key[0], lambda row: float(row.get('objective_score') or energy(row))), 0)
+        means = {name: mean for name, mean, _ in fair.rows}
+        rule = next((name for name in means if name in RULES), None)
+        if rule is None or key[2] not in means or (stats.difference(means[rule], means[key[2]])[0] or 0) >= 0:
+            return None
+        return rule, ((self.data.get('resolved_config') or {}).get('objective') or {}).get('kind', 'power') != 'power'
 
     def tries_of(self, key):
         value = self.energy.get(key, {}).get('evaluations')
         return int(value) if value else None
 
     def energy_of(self, key):
-        row = self.energy.get(key, {})
-        return float(row.get('observed_energy_j') or row.get('energy_j')) / 1000 if row else None
+        row = self.energy.get(key)
+        return energy(row) if row else None
 
     def power_of(self, key):
         row = self.energy.get(key, {})
         value = row.get('predicted_power_w') or row.get('objective_w')
         return float(value) if value else None
+
+
+def energy(row):
+    """The simulated energy of a recorded case in kJ."""
+    return float(row.get('observed_energy_j') or row.get('energy_j')) / 1000
 
 
 def read_places(path):
@@ -201,10 +266,9 @@ class Day:
                     stays.setdefault(key, []).append((host, since, int(move['end_ms']), need))
                     host, since = int(move['target']), int(move['start_ms'])
                 stays.setdefault(key, []).append((host, since, int(row['end_ms'] or self.horizon), need))
-        self.rows = {key: self.parts(found) for key, found in stays.items()}
-        self.moves = {}
-        for key, found in done.items():
-            self.moves[key[:2]] = self.moves.get(key[:2], 0) + len(found)
+        self.rows = {(number, name): self.parts(stays.get((number, name), ())) for number in range(self.replications) for name in self.names}
+        with (run/'raw/cases.csv').open(encoding='utf-8', newline='') as file:
+            self.fair = compared_days(list(csv.DictReader(file)), dynamic.vm_outcomes(run/'raw/vms.csv'), self.names, self.replications)
 
     def parts(self, stays):
         changes = [[] for _ in self.hosts]

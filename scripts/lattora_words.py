@@ -96,5 +96,7 @@ def fact(name, value):
     return name, value
 
 
-def note(text):
-    return said(NOTES, text)
+def note(text, unplaced=False):
+    """`unplaced`: some algorithm did not place every set of VMs. Then only those that did are compared, and the sentence says so."""
+    text = said(NOTES, text)
+    return text.replace(' needed the least energy on average', ' needed the least energy on average, of those that placed every set of VMs') if unplaced else text

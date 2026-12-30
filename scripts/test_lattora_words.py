@@ -55,6 +55,7 @@ class WordTests(unittest.TestCase):
 
     def test_numbers_and_unknown_sentences_stay(self):
         self.assertEqual(note('Lowest observed mean energy: HO, GA · 95.20 kJ.'), 'HO, GA needed the least energy on average: 95.20 kJ.')
+        self.assertIn('of those that placed every set of VMs: 95.20 kJ', note('Lowest observed mean energy: HO, GA · 95.20 kJ.', True))
         self.assertIn('4,186.39 kJ (2.60 %) less energy. Every VM ended the same way, with 0.04 % less work done.',
                       note('Replication 0, Drain against None: 4,186.39 kJ (2.60 %) less energy (same outcome for every VM, 0.04 % less work done).'))
         self.assertEqual(note('A new sentence.'), 'A new sentence.')

@@ -268,7 +268,7 @@ class Run(Page):
     def draw_side(self, c):
         scene, width = self.scene, max(20, self.query_one('#w-side').size.width or 36)
         self.query_one('#w-side').display = True
-        title, rows, lost = comparison(scene, self.key)
+        title, rows, lost, warned = comparison(scene, self.key)
         chosen, slim = self.key[-1] if self.key else None, self.has_class('slim')
         text = [Text(title, c['muted'])] + ([] if slim else [Text('')])
         high = self.query_one('#w-side').size.height
@@ -283,8 +283,8 @@ class Run(Page):
             else:
                 text += [Text.assemble(mark, (f'{called(name):<{width - 21}}', f'bold {tone}' if name == chosen else tone), (f'{amount:>11}', c['warm'] if name == chosen else tone), (f'{more:>8}', tone)),
                          Text.assemble(mark, bar(size, room, c, name == chosen)), Text.assemble(mark, (note, c['muted'])), Text('', end='gap')]
-        for name, sets in lost:
-            text.append(Text(f' {name}: no placement' + (f' for {spoken(sets, "workload")}' if sets else ''), c['muted']))
+        text += [Text(line, c['muted']) for name, why in lost for line in textwrap.wrap(f'{called(name)}: {why}', width - 1, initial_indent=' ', subsequent_indent='   ')]
+        text += [Text(line, c['text']) for line in textwrap.wrap(' '.join(warned), width - 1)]
         text += [Text('')] if tight and not slim else []
         said = textwrap.wrap(method(scene, self.key), width - 1) if self.key and not (slim and self.key[-1] == GIVEN) else []
         text += [Text(line, c['text']) for line in said[:1 if self.has_class('low') else 4]] + ([] if slim else [Text('')])
@@ -303,8 +303,8 @@ class Run(Page):
         """The cases with the same VMs."""
         if self.scene.day:
             return [(self.key[0], name) for name in self.scene.day.names]
-        means = {row['name']: row['energy_kj_mean'] or 0 for row in self.scene.result['algorithms'] if row['workload'] == self.key[0]} if self.scene.cases else {}
-        return sorted((key for key in self.scene.cases if key[:2] == self.key[:2]), key=lambda key: means.get(key[2], 0))       # As the bars stand.
+        place = {name: number for number, (name, *_) in enumerate(self.scene.fair(self.key[0]).rows if self.key else ())}
+        return sorted((key for key in self.scene.cases if key[:2] == self.key[:2]), key=lambda key: place.get(key[2], 0))       # As the bars stand.
 
     def workloads(self):
         if self.scene.day:

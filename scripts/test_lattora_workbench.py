@@ -183,7 +183,7 @@ class FollowingTests(unittest.TestCase):
 
 class TextTests(unittest.TestCase):
     def test_a_search_that_still_improved_at_its_end_is_called_too_short(self):
-        def scene(last, gain=0, order=()): return SimpleNamespace(day=None, improved={('s', 0, 'GA'): (last, gain)} if last else {}, tries_of=lambda key: 1 if key[2] == 'FirstFit' else 130, ranking=lambda workload: order)
+        def scene(last, gain=0): return SimpleNamespace(day=None, improved={('s', 0, 'GA'): (last, gain)} if last else {}, tries_of=lambda key: 1 if key[2] == 'FirstFit' else 130, lost_to=lambda key: None)
         self.assertIn('130 tries. The second half still saved 5.0 %: too short to show what GA can do.', method(scene(123, .05), ('s', 0, 'GA')))
         self.assertTrue(method(scene(77), ('s', 0, 'GA')).endswith('Nothing better after try 77.'))
         self.assertTrue(method(scene(123, .0001), ('s', 0, 'GA')).endswith('The second half saved less than 0.1 %.'))
@@ -203,13 +203,6 @@ class TextTests(unittest.TestCase):
         for length in range(1, 80):
             self.assertEqual(bar(length, 10, C, True).cell_len, 10)
             self.assertEqual(bar(min(length, 20), 10, C, True, thin=True).cell_len, 10)
-
-    def test_a_search_that_lost_to_a_simple_rule_is_never_excused(self):
-        def said(gain, order): return method(SimpleNamespace(day=None, improved={('s', 0, 'GA'): (9, gain)}, tries_of=lambda key: 130, ranking=lambda workload: order), ('s', 0, 'GA'))
-        for gain in (.3, 0):
-            self.assertTrue(said(gain, ['HO', 'FirstFit', 'GA', 'BestFit']).endswith(' FirstFit did better with one try.'))
-            self.assertNotIn('did better', said(gain, ['HO', 'GA', 'FirstFit']))
-            self.assertNotIn('did better', said(gain, ['HO', 'GA']))
 
     def test_a_late_step_that_saves_almost_nothing_does_not_make_a_search_too_short(self):
         with TemporaryDirectory() as folder:

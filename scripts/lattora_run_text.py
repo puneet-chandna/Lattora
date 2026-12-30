@@ -41,14 +41,15 @@ def method(scene, key):
     tries, text = scene.tries_of(key), METHODS.get(name, 'an algorithm')
     if not tries or tries == 1:
         return f'{called(name)}: {text}.'
-    text, order = f'{name}: {text}, {tries:,} tries.', scene.ranking(key[0])
+    text = f'{name}: {text}, {tries:,} tries.'
     last, gain = scene.improved.get(key, (None, 0))
     if gain >= LATE:
         text += f' The second half still saved {100 * gain:.1f} %: too short to show what {name} can do.'
     elif last:
         text += (f' Nothing better after try {last:,}.' if last <= tries / 2 or not gain else f' The second half saved {"only " + format(100 * gain, ".1f") if gain >= .001 else "less than 0.1"} %.')
-    rule = next((other for other in order if other in RULES), name)
-    return text + (f' {rule} did better with one try.' if name in order and order.index(rule) < order.index(name) else '')      # So that nothing is excused.
+    if name not in RULES and (lost := scene.lost_to(key)):          # So that nothing is excused.
+        text += f' {lost[0]} {"reached a better score" if lost[1] else "did better"}{" on average" if len(scene.fair(key[0]).sets) > 1 else ""} with one try.'
+    return text
 
 
 STAGES = {'preflight': 'Checking this computer', 'build': 'Checking the engine', 'configuration': 'Reading the experiment', 'validation': 'Checking the result a second time'}
@@ -79,34 +80,44 @@ def working(now, elapsed):
 # What a run found
 
 def comparison(scene, key):
-    """(the heading, a row for each algorithm, [(algorithm, for how many workloads it found nothing)]). The least energy is first. A row is (name, energy in kJ, that
-    as a text, how it compares, what else is worth knowing)."""
+    """(the heading, a row for each algorithm, [(algorithm, why it has no row or not all of them)], what else must be said with the numbers). The least energy is first.
+    A row is (name, energy in kJ, that as a text, how it compares, what else is worth knowing). Only sets and days that all of them finished count."""
+    unit = 'day' if scene.day else 'workload'
+    workload = None if scene.day else key[0] if key else scene.result['algorithms'][0]['workload']
+    fair = scene.fair(workload)
+    sets, rows, warned = len(fair.sets), [], []
+    title = 'No comparison' if not sets else 'Energy' if fair.of <= 1 and not scene.day else (
+        'Energy, ' + ('mean of ' if sets > 1 and not scene.day else '') + (f'{sets:,} of ' if sets < fair.of else '') + spoken(fair.of, unit))
     if scene.day:
-        title, lost = f'Energy, {spoken(scene.day.replications, "day")}', []
-        rows = [(row['name'], row['energy_kj_total'], f'{spoken(row["moves"], "move")}, {spoken(row["boots"], "host start")}') for row in scene.result['algorithms']]
+        lost = [(name, f'not the same VMs finished{"" if fair.of == 1 else " on any day"}') for name, days in fair.have.items() if not days]
     else:
-        workload = key[0] if key else scene.result['algorithms'][0]['workload']
-        here = [row for row in scene.result['algorithms'] if row['workload'] == workload]
-        cases = max((row['cases'] for row in here), default=1)
-        title = 'Energy' + (f', mean of {cases:,} workloads' if cases > 1 else '')
-        lost = [(row['name'], row['without_placement'] if row['cases'] else 0) for row in here if row['without_placement']]
-        rows = []
-        for row in here:
-            if row['energy_kj_mean'] is not None:
-                used = [case.used for (place, _, name), case in scene.cases.items() if place == workload and name == row['name']] or [0]
-                rows.append((row['name'], row['energy_kj_mean'], (f'{min(used):,} to {max(used):,} hosts' if max(used) > min(used) else spoken(max(used), 'host')) + ' in use'))
-    rows.sort(key=lambda row: row[1])
-    least, most, found = *((rows[0][1], rows[-1][1]) if rows else (0, 0)), []
-    base = next((energy for name, energy, _ in rows if name == 'None'), None) if scene.day else None
-    for name, energy, note in rows:
+        lost = [(name, 'no placement' + (f' for {spoken(fair.of - len(found), unit)}' if found or fair.of > 1 else '')) for name, found in fair.have.items() if len(found) < fair.of]
+    for name, kj, percent in fair.rows:
         if scene.day:
-            more = '' if name == 'None' or not base else f'{100 * (energy / base - 1):+.1f} %'
-        elif most <= least * (1 + 1e-12):
-            more = 'equal'
+            total = fair.totals[name]
+            more, note = '' if name == 'None' else change(percent), f'{spoken(total["moves_done"], "move")}, {spoken(total["boots"], "host start")}'
         else:
-            more = 'least' if energy <= least * (1 + 1e-12) else f'+{100 * (energy / least - 1):,.{0 if energy > 1.1 * least else 1}f} %'
-        found.append((name, energy, f'{energy:,.1f} kJ' if energy < 1e5 else f'{energy / 1000:,.1f} MJ', more, note))
-    return title, found, lost
+            used = [scene.cases[workload, number, name].used for number in fair.sets if (workload, number, name) in scene.cases] or [0]
+            more = '' if len(fair.rows) == 1 else 'equal' if all(other == 0 for *_, other in fair.rows) else 'least' if percent == 0 else change(percent)
+            note = (f'{min(used):,} to {max(used):,} hosts' if max(used) > min(used) else spoken(max(used), 'host')) + ' in use'
+        rows.append((name, kj, f'{kj:,.1f} kJ' if kj < 1e5 else f'{kj / 1000:,.1f} MJ', more, note))
+    if not sets and any(fair.have.values()):
+        warned.append(f'No {unit} was finished by all of them{" with the same VMs" if scene.day else ""}, so their energy cannot be compared.')
+        lost = [(name, f'{"compares on" if scene.day else "placed"} {len(found):,} of {spoken(fair.of, unit)}') for name, found in fair.have.items()]
+    elif 0 < sets < fair.of:
+        warned.append(f'Only {"days on which every VM ended the same way" if scene.day else "workloads that all of them placed"} are compared.')
+    if uneven := [f'{name} {pair["work_done_mean_absolute_difference_percent"]:,.1f} %' for name, pair in fair.pairs.items() if 'UNEQUAL_PROGRESS' in pair['cautions']]:
+        warned.append(f'The work done differs too: {", ".join(uneven)}.')
+    return title, rows, lost, warned
+
+
+def change(percent):
+    """A difference in percent, as short as its size allows."""
+    if percent is None:
+        return ''
+    if percent == 0:
+        return 'equal'
+    return f'{percent:+,.0f} %' if percent > 10 else f'{percent:+.1f} %' if abs(percent) >= .1 else f'{percent:+.2f} %'
 
 
 def checked(scene):
@@ -225,16 +236,22 @@ def headline(scene, key=None, short=False):
     if scene.day:
         replication, planner = key or (0, scene.day.names[-1])
         lit, day = scene.day.lit((replication, planner)), f'on day {replication + 1}' if scene.day.replications > 1 else 'on average'
-        against = next((row for row in scene.result['overall'] if row['algorithm'] == planner), None)
-        if against is None or against['saving_percent'] is None:
-            return f'{planner}: {lit:.1f} of {len(scene.day.hosts)} hosts are busy {day}', ('Every VM stays where it was placed first' if planner == 'None' else '')
-        saving, less = against['saving_percent'], against['work_done_difference_percent']
-        moves = next(row['moves'] for row in scene.result['algorithms'] if row['name'] == planner)
-        other = scene.day.lit((replication, scene.day.names[0]))
-        days = f'In {"these" if scene.day.replications > 1 else "this"} {spoken(scene.day.replications, "simulated day")} only. ' + ('Others can differ.' if short else 'Other VMs, hosts or days can give another answer.')
-        return (f'{planner} needs {abs(saving):.1f} % {"less" if saving >= 0 else "more"} energy than no moves' if abs(saving) >= .05 else f'{planner} needs as much energy as no moves',
-                days + '\n' + '   '.join((spoken(moves, 'move'), f'{abs(less):.2f} % {"less" if less < 0 else "more"} work done' if less is not None and abs(less) >= .005 else 'the same work done',
-                                           f'{lit:.1f} of {len(scene.day.hosts)} hosts busy' + (f' {day}, without moves {other:.1f}' if not short else ''))))
+        fair, busy = scene.fair(None), f'{lit:.1f} of {len(scene.day.hosts)} hosts'
+        saving, pair = fair.percent(planner), fair.pairs.get(planner)
+        if planner == 'None' or saving is None:
+            why = 'Every VM stays where it was placed first' if planner == 'None' else 'No day is left on which every planner finished the same VMs, so the energy cannot be compared' if fair.have[planner] else \
+                f'Not the same VMs finished as without moves{"" if fair.of == 1 else ", on any day"}, so the energy cannot be compared'
+            return f'{planner}: {busy} are busy {day}', why
+        total, signed, uneven = fair.totals[planner], pair['work_done_difference_percent'], pair['work_done_mean_absolute_difference_percent'] or 0
+        sets, other = len(fair.sets), scene.day.lit((replication, scene.day.names[0]))
+        days = f'In {"these" if sets > 1 else "this"} {spoken(sets, "simulated day")} only. ' if sets == fair.of else f'In {sets:,} of {spoken(fair.of, "simulated day")}: only there every VM ended the same way. '
+        days += 'Others can differ.' if short else 'Other VMs, hosts or days can give another answer.'
+        # The signs of several days can cancel each other out, so the size of the difference counts, as in the reports.
+        work = 'the same work done' if uneven < .005 else f'{uneven:.2f} % {"less" if signed < 0 else "more"} work done' if sets == 1 or abs(abs(signed) - uneven) < .005 else f'work done {uneven:.2f} % apart, day by day'
+        unequal = 'UNEQUAL_PROGRESS' in pair['cautions']
+        return ((f'{planner} needs {abs(saving):.1f} % {"less" if saving < 0 else "more"} energy than no moves' if abs(saving) >= .05 else f'{planner} needs as much energy as no moves') + (', but the work differs too' if unequal else ''),
+                days + (f'\nThe work done differs by {uneven:.2f} %{" a day" if sets > 1 else ""}, so part of the difference is not saved energy.' if unequal else '') + '\n' +
+                '   '.join((spoken(total['moves_done'], 'move'), *([] if unequal else [work]), f'{busy} busy' + (f' {day}, without moves {other:.1f}' if not short else ''))))
     if not scene.cases:
         return 'No algorithm found a place for every VM', 'Use more or larger hosts, a longer search or another algorithm.'
     key = key or scene.best()

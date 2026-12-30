@@ -180,14 +180,14 @@ class Shell(shared.Dashboard):
         title, facts = headline(scene, key, True)
         if key:
             self.say(*self.picture(scene, key), '')
-        heading, rows, lost = comparison(scene, key)
+        heading, rows, lost, warned = comparison(scene, key)
         self.say(Text(title, 'bold'), Text(facts, c['muted']), '')
         room = max(10, self.width - 65)
         self.say(Text(heading, c['muted']))
         for (name_, _, amount, more, note), size in zip(rows, lengths([row[1] for row in rows], room, 2)):
             chosen = bool(key) and name_ == key[-1]
             self.say(Text.assemble((f'{called(name_):<17}', 'bold' if chosen else ''), bar(size, room, c, chosen, thin=True), (f'{amount:>12}', c['warm'] if chosen else ''), f'{more:>8}', (f'   {note}' if self.width >= 90 else '', c['muted']), no_wrap=True, overflow='crop'))
-        self.say(*(Text(f'{name_:<17}no placement', c['muted']) for name_, _ in lost), '')
+        self.say(*(Text(f'{called(name_):<17}{why}', c['muted']) for name_, why in lost), *warned, '')
         first, *others = checked(scene)
         self.say(*([method(scene, key)] if key else []), Text.assemble(('✓ ', c['high']), first + '. ', (' '.join(others), c['muted'])), '',
                  Text.assemble(('See it move   ', c['muted']), 'lattora'), Text.assemble(('All numbers   ', c['muted']), f'lattora results show {short}'), Text.assemble(('Files         ', c['muted']), at_home(data['output_directory'])))

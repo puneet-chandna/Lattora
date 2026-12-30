@@ -95,15 +95,18 @@ class Details(Reading):
         told = [words.fact(*entry) for entry in summary['overview']]
         parts.append(facts([('Name', real(data)), ('Run', files['log'].rpartition('/')[0].rpartition('/')[2]), ('Started', str(data.get('started_at', '')).replace('T', ' ')[:19] + ' UTC'),
                             *([] if any(name == 'Took' for name, _ in told) else [('Took', lasted(runs.seconds(data)) or 'unknown')]), *told], c))
+        unplaced = any('found no feasible placement' in str(note) for note in summary['notes'])
         if summary['algorithms'] and not summary['error']:
             parts += [heading('Averages of all cases'), numbers(summary['algorithms'], c, data['profile'] == 'dynamic'), Text('Energy is simulated. ' + ('"Late" are the VMs that needed more than 1.1 times their time since they came. It is a range, because some VMs still ran at the end.' if data['profile'] == 'dynamic'
                                                          else '"Late" are the VMs that failed, or needed more than 1.1 times as long as alone.'), c['muted'])]
+            if unplaced:
+                parts.append(Text('Not every algorithm placed every set of VMs. These averages are over different VMs, so do not compare them.', c['text']))
         if summary['checks'] and not summary['error']:
             parts.append(heading('What was checked'))
             for title, text, passed in map(words.check, summary['checks']):
                 parts += [Text.assemble(('✓ ' if passed else '  ', c['high']), (clean(title), c['text'])), Padding(Text(clean(text), c['muted']), (0, 0, 0, 2))]
         if summary['notes'] and not summary['error']:
-            parts += [heading('What it means'), *(Text(clean(words.note(note)), c['text']) for note in summary['notes'])]
+            parts += [heading('What it means'), *(Text(clean(words.note(note, unplaced)), c['text']) for note in summary['notes'])]
         parts += [heading('Files'), facts([('Folder', at_home(data['output_directory'])), ('Log', at_home(files['log'])), *([('Tables', f'{at_home(files["run_directory"])}:\n' + '\n'.join(files['tables']))] if files['tables'] else [])], c),
                   heading('Again in a shell'), Text(clean(again.removesuffix(' --json') if again else why), c['text']), Text('')]
         self.query_one('#w-words').update(Group(*parts))

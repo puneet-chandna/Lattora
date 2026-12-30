@@ -398,6 +398,25 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press('left', 'down', 'm', 'x', 'full_stop')
             self.assertIsNone(self.app.return_code)
 
+    async def test_algorithms_that_placed_different_vms_are_not_compared(self):
+        folder = self.scenario_run({(0, 'FirstFit'): [0, 0], (0, 'BestFit'): None, (1, 'FirstFit'): None, (1, 'BestFit'): [2, 3]}, algorithms=['FirstFit', 'BestFit'], replications=2)
+        for size in ((120, 34), (60, 18)):
+            self.app = Workbench(folder.parent)
+            async with self.app.run_test(size=size) as pilot:
+                await self.until_page(pilot, Home)
+                self.app.open_run(folder)
+                page = await self.until_page(pilot, Run)
+                await self.until(pilot, lambda: page.scene)
+                side = words(page, '#w-side-text')
+                self.assertIn('cannot be compared', ' '.join(side.split()))
+                self.assertIn('BestFit: placed 1 of 2 workloads', side)
+                self.assertNotRegex(side + words(page), r'\d %|█|▄|least')
+                await pilot.press('right', 'down', 'left')
+                await pilot.press('e')
+                page = await self.until_page(pilot, Details)
+                await self.until(pilot, lambda: page.found)
+                self.assertIn('so do not compare them', words(page, '#w-words'))
+
     async def test_changed_files_show_no_number(self):
         folder, output = self.dynamic_run()
         cases = next(folder.glob('production/artifacts/*/raw/cases.csv'))
