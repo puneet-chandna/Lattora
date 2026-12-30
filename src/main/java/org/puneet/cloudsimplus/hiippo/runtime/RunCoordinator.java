@@ -74,9 +74,10 @@ public final class RunCoordinator {
                         } catch(Exception e) {
                             executor.close();
                             var trace=e instanceof NoFeasiblePlacement n?n.trace:e instanceof SimulationFailure s?s.trace:result==null?List.<Search.Trace>of():result.trace();
+                            var reason=CaseExecutor.reason(e);
                             try { output.caseFailed(work.key(),work.spec(),code(e),e.toString(),trace); }
-                            catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
-                            throw e;
+                            catch(Exception diagnostic) { reason.addSuppressed(diagnostic); }
+                            throw reason;
                         }
                     }
                 }

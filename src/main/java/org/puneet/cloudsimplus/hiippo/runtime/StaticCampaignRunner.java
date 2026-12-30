@@ -35,7 +35,7 @@ public final class StaticCampaignRunner {
                         code="OUTPUT_ERROR"; publish(output,spec,result);
                     } catch(Exception e) {
                         code=rejectedCode(e,code);
-                        try { output.failed(spec,code,e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+                        try { output.failed(spec,code,e.toString(),code,e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
                         throw e;
                     }
                 }
@@ -153,9 +153,10 @@ public final class StaticCampaignRunner {
                             executor.close();
                             if(!replayed) try { EvaluationSpool.replay(work.spool(),output::evaluation); }
                             catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
-                            String code=rejectedCode(e,"RUN_ERROR");
-                            try { output.failed(work.spec(),code,e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
-                            throw e;
+                            var reason=CaseExecutor.reason(e);
+                            try { output.failed(work.spec(),rejectedCode(e,"RUN_ERROR"),e.toString(),rejectedCode(reason,"RUN_ERROR"),reason.toString()); }
+                            catch(Exception diagnostic) { reason.addSuppressed(diagnostic); }
+                            throw reason;
                         }
                     }
                 }

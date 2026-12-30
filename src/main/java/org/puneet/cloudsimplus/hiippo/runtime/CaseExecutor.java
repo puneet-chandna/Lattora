@@ -58,9 +58,15 @@ final class CaseExecutor<T> implements AutoCloseable {
         catch(CancellationException e) {
             var failed=failure.get();
             if(failed!=null && failed.index()==index) return rethrow(failed.cause());
-            throw new InterruptedException("Case cancelled after case "+(failed==null?"window":failed.index())+" failed"+
+            var cancelled=new InterruptedException("Case cancelled after case "+(failed==null?"window":failed.index())+" failed"+
                 (failed==null?"":": "+failed.cause()));
+            if(failed!=null) cancelled.initCause(failed.cause());
+            throw cancelled;
         }
+    }
+    /** Why the run ends: for a case that was only cancelled, the failure of the other case. */
+    static Exception reason(Exception e) {
+        return e instanceof InterruptedException && e.getCause() instanceof Exception cause?cause:e;
     }
     private T rethrow(Throwable cause) throws Exception {
         if(cause instanceof Exception e) throw e;

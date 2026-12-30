@@ -20,7 +20,8 @@ public interface CampaignEvidence extends AutoCloseable {
     default void noPlacement(ScenarioSpec spec,int evaluations,long nanos) throws IOException {
         throw new IllegalStateException("This campaign does not record unplaced cases");
     }
-    void failed(ScenarioSpec spec,String code,String message) throws IOException;
+    /** Records the case with its own code and message, and ends the run with those of {@code reason}: another case, if this one was only cancelled. */
+    void failed(ScenarioSpec spec,String code,String message,String reasonCode,String reason) throws IOException;
     void fail(String code,String message) throws IOException;
     void complete() throws IOException;
     @Override void close() throws IOException;
