@@ -1,5 +1,6 @@
-"""The plain names of experiments. The real name of a preset stays visible beside it."""
+"""The plain names of experiments, and what each algorithm does. The real name of a preset stays visible beside its plain one."""
 from datetime import datetime, timezone
+from pathlib import Path
 
 import lattora_runs as runs
 
@@ -9,7 +10,7 @@ TITLES = {
     'known-answer-tradeoff': 'Power against the fullest host', 'known-answer-infeasible': 'VMs that cannot fit', 'known-answer-inventory': 'A list of single VMs',
     'day-hosts-off': 'A day: does moving VMs save energy?', 'day-planners': 'A day with every planner', 'day-hosts-idle': 'A day when empty hosts stay on',
     'slow-moves': 'Heavy VMs on a slow network', 'micro': '50 VMs on 10 hosts', 'tiny': '100 VMs on 20 hosts', 'small': '500 VMs on 100 hosts',
-    'medium': '2,000 VMs on 400 hosts', 'large': '10,000 VMs on 2,000 hosts', 'xlarge': '20,000 VMs on 4,000 hosts',
+    'medium': '2,000 VMs on 400 hosts', 'large': '10,000 VMs on 2,000 hosts', 'xlarge': '20,000 VMs on 4,000 hosts, untested',
     'smoke': 'Smoke: does everything work?', 'explore': 'Explore: 40 cases of the frozen protocol', 'research': 'Research: all 450 cases, with statistics'}
 GROUPS = (('Pack VMs onto hosts', 'scenario', ('heterogeneous-hosts', 'resource-pressure', 'provable-optimum', 'order-sensitive', 'known-answer-feasible',
                                                'known-answer-tight', 'known-answer-tradeoff', 'known-answer-inventory', 'known-answer-infeasible')),
@@ -20,6 +21,16 @@ FROZEN = {'smoke': 'One small workload with four algorithms. It shows that the e
           'explore': 'Two workloads, five times each, with four algorithms. No research claims.',
           'research': 'Three workloads, thirty times each, then the independent statistics that may claim a difference.'}
 FIRST = (('scenario', 'heterogeneous-hosts'), ('dynamic', 'day-hosts-off'), ('stress', 'tiny'))
+
+# What an algorithm does, in one line that needs no other knowledge. A search also says how many placements it tried.
+METHODS = {
+    'HO': 'a search', 'GA': 'a search', 'RandomSearch': 'random tries, the best one is kept', 'RandomRepair': 'random tries, the best one is kept',
+    'RuleStartHO': 'a search that starts from the simple rules', 'FirstFit': 'a rule, takes the first host with room',
+    'BestFit': 'a rule, takes the host with the least room left', 'Greedy': 'a rule, takes the host where the VM costs least',
+    'GreedyDecreasing': 'the rule Greedy, largest VMs first'}
+PLANNERS = {
+    'None': 'every VM stays where it was placed first', 'Drain': 'a rule, moves VMs away so that a host can switch off', 'HO': 'a search for better moves',
+    'GA': 'a search for better moves', 'RandomSearch': 'random moves, the best ones are kept', 'RuleStartHO': 'a search that starts from the plan of Drain'}
 
 
 def spoken(value, unit):
@@ -44,5 +55,36 @@ def ago(stamp):
 
 
 def titled(data):
-    name = runs.name_of(data) or data['profile']
-    return TITLES.get(name, name)
+    """The plain name of a run. A file of the user, or a preset with changes, keeps the name that it gives itself."""
+    name, arguments = runs.name_of(data) or data['profile'], data.get('arguments') or []
+    ready = data['profile'] in FROZEN or data['profile'] == 'stress' or ('--preset', name) in zip(arguments, arguments[1:]) and not data.get('changes')
+    return TITLES.get(name, name) if ready else name
+
+
+def shortened(text, width):
+    return text if len(text) <= width else text[:max(1, width - 1)].rstrip() + '…'
+
+
+def results_table(found, width):
+    """The runs for a person at a terminal: plain names first, and the short RUN that every command accepts."""
+    rows = [(ago(data.get('started_at')), titled(data), runs.name_of(data) or data['profile'],
+             data['state'] if data['state'] != 'complete' or data.get('validation') == 'PASS' else f'complete, check {data.get("validation") or "missing"}',
+             Path(data['output_directory']).name.rpartition('-')[2]) for data in found]
+    rows = [('WHEN', 'EXPERIMENT', 'NAME', 'STATE', 'RUN'), *rows]
+    wide = [max(len(row[column]) for row in rows) for column in range(5)]
+    over = sum(wide) + 8 - width
+    if over > 0:        # Names from files can be very long, so both columns give way; the short RUN never does.
+        wide[2] = max(min(wide[2], 23), wide[2] - over)
+        wide[1] = max(12, wide[1] - max(0, sum(wide) + 8 - width))
+    return ['  '.join(shortened(cell, size).ljust(size) for cell, size in zip(row, wide)).rstrip() for row in rows]
+
+
+def presets_table(found):
+    """The presets for a person at a terminal, in the groups of the app."""
+    known, lines = {row['name']: row for row in found}, []
+    for title, profile, names in GROUPS:
+        rows = [known[name] for name in names if name in known]
+        if rows:
+            lines += [*([''] if lines else []), f'{title}: lattora run --profile {profile} --preset NAME',
+                      *(f'  {row["name"]:<23}  {TITLES[row["name"]]:<37}  {spoken(row["cases"], "case"):>8}' for row in rows)]
+    return lines

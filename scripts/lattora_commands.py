@@ -24,6 +24,7 @@ import lattora_agent as skill
 import lattora_config
 import lattora_context as context
 from lattora_json import CODES, JSON_HELP, Answer, Failure, add_json, clip, command, failure, from_stdin, parsed, show, table
+from lattora_names import presets_table, results_table
 import lattora_placement
 import lattora_runs as runs
 import placement_comparison
@@ -260,12 +261,15 @@ def results(arguments, parse):
     parser.add_argument('--state', choices=runs.STATES)
     parser.add_argument('--name', help='name of the configuration or preset')
     options = parse(parser, arguments)
-    found = [row for row in map(runs.row, runs.every(options.output_dir))
+    found = [(row, data) for data in runs.every(options.output_dir) for row in [runs.row(data)]
              if all(getattr(options, key) in (None, row[key]) for key in ('profile', 'state', 'name'))]
-    shown = found[:options.limit]
+    shown = [row for row, _ in found[:options.limit]]
     searched = [str(folder) for folder in runs.folders(options.output_dir)]
-    text = '\n'.join([*table([('RUN', 'NAME', 'STATE', 'CHECK'), *((row['id'], row['name'] or '-', row['state'], row['validation'] or '-') for row in shown)]),
-                      f'{len(shown)} of {len(found)} runs in ' + ' and '.join(searched)])
+    if sys.stdout.isatty() and shown:
+        lines = results_table([data for _, data in found[:options.limit]], shutil.get_terminal_size().columns)
+    else:
+        lines = table([('RUN', 'NAME', 'STATE', 'CHECK'), *((row['id'], row['name'] or '-', row['state'], row['validation'] or '-') for row in shown)])
+    text = '\n'.join([*lines, f'{len(shown)} of {len(found)} runs in ' + ' and '.join(searched)])
     return Answer('results.list', {'results': shown, 'shown': len(shown), 'total': len(found), 'searched': searched}, text,
                   next=[command('results', 'show', shown[0]['directory'], '--json')] if shown else [])
 
@@ -571,7 +575,7 @@ def presets(arguments, parse):
     known = [(profile, name) for profile, module in (('stress', stress), *cloudsim.CONFIGURED.items()) for name in module.PRESETS]
     if options.name is None:
         found = [preset_row(profile, name) for profile, name in known if options.profile in (None, profile)]
-        text = '\n'.join(table([('PRESET', 'PROFILE', 'VMS', 'HOSTS', 'CASES', 'WHAT IT IS'), *(tuple(row.values()) for row in found)]))
+        text = '\n'.join(presets_table(found) if sys.stdout.isatty() else table([('PRESET', 'PROFILE', 'VMS', 'HOSTS', 'CASES', 'WHAT IT IS'), *(tuple(row.values()) for row in found)]))
         return Answer('presets', {'presets': found, 'total': len(found)}, text)
     profile = next((profile for profile, name in known if name == options.name and options.profile in (None, profile)), None)
     if profile is None:
