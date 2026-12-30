@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import subprocess
@@ -249,6 +250,38 @@ class BackgroundTest(unittest.TestCase):
                     folder, = self.output.iterdir()
                     code, found = self.ask('wait', folder)
                     self.assertEqual((143, 'CANCELLED'), (code, found['error']['code']))
+
+    def test_a_started_run_gets_the_configuration_of_stdin(self):
+        config = Path(self.dynamic[3])
+        data = config.read_bytes() + b' ' * 200000     # More than a pipe holds.
+        piped = lambda *more, data=data, **settings: subprocess.run([sys.executable, '-B', self.program, 'start', '--profile', 'dynamic', '--config', '-', *more, '--output-dir', self.output, '--json'],
+                                                                    input=data, capture_output=True, cwd=config.parent, env={**os.environ, **settings}, timeout=60)
+        found = json.loads(piped('--set', 'name=changed', '--set', 'max_wait_ms=7').stdout)
+        self.assertTrue(found['ok'], found)
+        folder = Path(found['data']['run']['directory'])
+        self.assertEqual((0, 'PASS'), (lambda code, waited: (code, waited['data']['run']['validation']))(*self.ask('wait', folder)))
+        self.assertEqual('changed', found['data']['run']['name'])
+        kept = json.loads((folder/'runner.json').read_text())
+        self.assertEqual(('stdin (changed)', None, ['name=changed', 'max_wait_ms=7'], 7), (kept['config'], kept.get('config_file'), kept['changes'], kept['resolved_config']['max_wait_ms']))
+        again = self.ask('results', 'show', folder)[1]['data']['repeat']
+        plan = self.ask(*shlex.split(again)[1:-1], '--dry-run')[1]['data']
+        self.assertEqual(kept['config_sha256'], json.loads((folder/'runner.json').read_text())['config_sha256'])
+        self.assertEqual(('changed', []), (plan['name'], plan.get('changes') or []))
+        for bad, code in ((b'', 'CONFIG_INVALID'), (b'{', 'CONFIG_INVALID')):
+            self.assertEqual(code, json.loads(piped(data=bad).stdout)['error']['code'])
+        self.assertEqual('FAILED', json.loads(piped(BROKEN='crash').stdout)['error']['code'], 'nobody reads the pipe')
+        self.assertEqual([folder], list(self.output.iterdir()))
+
+    def test_a_started_run_with_changes_repeats_them(self):
+        folder, found = self.start([*self.dynamic, '--set', 'max_wait_ms=7'])
+        self.assertEqual(0, self.ask('wait', folder)[0])
+        before = json.loads((folder/'runner.json').read_text())
+        code, again = self.ask(*shlex.split(self.ask('results', 'show', folder)[1]['data']['repeat'])[1:-1])
+        self.assertEqual((0, True), (code, again['ok']))
+        after = json.loads((Path(again['data']['run']['directory'])/'runner.json').read_text())
+        self.assertNotEqual(before['output_directory'], after['output_directory'])
+        for key in ('config_sha256', 'trace_sha256', 'resolved_config'):
+            self.assertEqual(before[key], after[key])
 
     def test_a_started_run_does_not_need_the_input_any_more(self):
         config = Path(self.dynamic[-1])

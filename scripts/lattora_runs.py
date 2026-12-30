@@ -189,7 +189,7 @@ def stress_name(preset, vms, hosts):
 
 def name_of(data):
     arguments = data.get('arguments') or []
-    preset = arguments[arguments.index('--preset') + 1] if '--preset' in arguments[:-1] else None
+    preset = arguments[arguments.index('--preset') + 1] if '--preset' in arguments[:-1] and not data.get('changes') else None
     if data['profile'] == 'stress':
         size = data.get('effective_config') or {}
         return stress_name(preset, size.get('vms'), size.get('hosts'))

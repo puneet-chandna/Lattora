@@ -1,0 +1,397 @@
+"""Configurations from options: the listed limits are those of the readers, --set changes what it says, and a new file is right or not there."""
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import unittest
+from unittest.mock import patch
+
+import cloudsim
+import dynamic_model as model
+import dynamic_runner as dynamic
+import lattora_config as config
+import scenario_runner as scenario
+import test_lattora_json
+import test_scenario_inventory
+
+BIG = scenario.INT_MAX
+HOST = {'count': 1, 'pes': 1, 'mips_per_pe': 8, 'ram_mib': 1, 'bw_mbps': 1, 'storage_mib': 1, 'idle_w': 1, 'max_w': 10000}
+SIZE = {key: HOST[key] for key in scenario.DEMANDS}
+HOST_OPTION = 'count=2,pes=4,mips_per_pe=1000,ram_mib=8192,bw_mbps=1000,storage_mib=10000,idle_w=100,max_w=200'
+VM_OPTION = 'pes=1,mips_per_pe=1000,ram_mib=1024,bw_mbps=100,storage_mib=1000,length_seconds=60'
+MOVES = ',migration_mib_per_s=128,boot_ms=0,boot_w=0'
+TRACE = ','.join(model.TRACE_FIELDS) + '\n0,0,40000,3,1000,1024,100,1000\n1,0,200000,1,1000,2048,100,1000\n2,0,200000,2,1000,4096,100,1000\n'
+
+
+def accepts(profile, document, all_checks=True):
+    try:
+        found = scenario.parse_request(config.document_bytes(document))
+        if profile == 'scenario':
+            scenario.resolve_config(found)
+        elif all_checks:
+            dynamic.check_traces(model.resolve(found), '.')
+        else:
+            model.resolve(found)
+        return True
+    except scenario.ConfigError:
+        return False
+
+
+class SchemaTest(test_lattora_json.Call):
+    def document(self, profile, path):
+        """A small document in which the key at `path` can take each of its values."""
+        if profile == 'dynamic':
+            document = {'config_version': 1, 'name': 'a', 'master_seed': 1, 'replications': 1, 'horizon_ms': 1, 'unused_hosts': 'off', 'arrival_rule': 'Greedy',
+                        'max_wait_ms': 0, 'replanners': ['None', 'Drain'], 'replan_every_ms': 1000, 'max_moves_per_round': 1, 'move_price_j_per_gib': 0,
+                        'hosts': [{**HOST, 'migration_mib_per_s': 1, 'boot_ms': 0, 'boot_w': 0}],
+                        'generate': {'vms': 1, 'gap_ms': [0], 'run_ms': [1], **{key: [value] for key, value in SIZE.items()}}}
+            if path.startswith('optimizer'):
+                document.update(replanners=['None', 'HO'], optimizer={'population': 2, 'iterations': 1})
+            if path.startswith('generate'):
+                document['hosts'][0].update({key: BIG for key in ('ram_mib', 'bw_mbps', 'storage_mib')})
+                document['hosts'][0].update({'pes': 1, 'mips_per_pe': model.MAX_HOST_MIPS} if 'mips' in path else {'pes': model.MAX_HOST_MIPS, 'mips_per_pe': 1})
+                document['generate']['mips_per_pe'] = [1]
+            return document
+        document = {'config_version': 1, 'name': 'a', 'master_seed': 1, 'replications': 1, 'algorithms': ['FirstFit'], 'hosts': [dict(HOST)],
+                    'vms': {'count': 1, **{key: [value] for key, value in SIZE.items()}}, 'workload': {'length_seconds': [1], 'utilization': 1.0, 'release_seconds': 0.0}}
+        if path.startswith('optimizer'):
+            document.update(algorithms=['HO'], optimizer={'population': 2, 'iterations': 1})
+        if path.startswith('vms'):
+            document['hosts'][0].update({key: BIG for key in SIZE}, pes=scenario.LIMITS['MAX_HOST_PES'])
+        if path.startswith('vms[]'):
+            document.update(vms=[{**SIZE, 'length_seconds': 1}], workload={'utilization': 1.0, 'release_seconds': 0.0})
+        if path.startswith('objective.weights'):
+            document['objective'] = {'kind': 'weighted', 'weights': {'power': 0.5, 'utilization': 0.5}}
+        return document
+
+    def tried(self, profile, key, value):
+        """Does the reader take this value of the key?"""
+        document = self.document(profile, key.path)
+        if key.path == 'hosts[].mips_per_pe' or (profile, key.path) == ('dynamic', 'hosts[].pes'):      # The VM fits on the other host.
+            document['hosts'].insert(0, {**document['hosts'][0], 'mips_per_pe': 1})
+        config.put(document, profile, key.path.replace('[]', '.0'), json.dumps([value] if key.type in ('list', config.DRAWN) and value is not None else value), '--set')
+        if key.path == 'hosts[].idle_w':
+            document['hosts'][0]['max_w'] = max(HOST['max_w'], value or 0) if profile == 'scenario' else HOST['max_w']
+        if key.path.startswith('objective.weights') and value is not None:
+            document['objective']['weights'].update({name: 1 - value for name in scenario.WEIGHT_KEYS if not key.path.endswith(name)})
+        if key.path == 'replanners' and value not in (None, 'None'):
+            document['replanners'].append('None')
+        for listed, searches in (('algorithms', scenario.SEARCH_ALGORITHMS), ('replanners', model.SEARCHES)):
+            if key.path == listed and value in searches:
+                document['optimizer'] = {'population': 2, 'iterations': 1}
+        if document.get('replanners') == ['None']:
+            document = {name: entry for name, entry in document.items() if name not in model.REPLAN_BOUNDS}
+        if key.path == 'algorithms' and value is None:
+            document['optimizer'] = {'population': 2, 'iterations': 1}
+        if key.path == 'horizon_ms':
+            document['replan_every_ms'] = 86400000
+        if value == 'idle' and profile == 'dynamic':
+            document['hosts'][0] = {name: entry for name, entry in document['hosts'][0].items() if name not in model.BOOT_BOUNDS}
+        if value == 'weighted':
+            document['objective']['weights'] = {'power': 0.5, 'utilization': 0.5}
+        return accepts(profile, document, key.path != 'generate.gap_ms')
+
+    def test_every_key_of_the_readers_is_listed(self):
+        for profile, places in (('scenario', {'': scenario.TOP_KEYS, 'hosts[]': scenario.HOST_KEYS, 'objective': scenario.OBJECTIVE_KEYS, 'objective.weights': scenario.WEIGHT_KEYS,
+                                              'optimizer': scenario.OPTIMIZER_KEYS, 'vms': ('count', *scenario.DEMANDS), 'vms[]': scenario.LISTED_KEYS, 'workload': scenario.WORKLOAD_KEYS}),
+                                ('dynamic', {'': model.TOP_KEYS, 'hosts[]': (*model.HOST_BOUNDS, *model.BOOT_BOUNDS), 'optimizer': scenario.OPTIMIZER_KEYS, 'trace': ('file',),
+                                             'generate': ('vms', *model.DRAWS)})):
+            for place, keys in places.items():
+                self.assertEqual(tuple(keys), config._below(profile, place), (profile, place))
+            self.assertEqual({f'{place}.{key}'.strip('.') for place, keys in places.items() for key in keys}, {key.path for key in config.KEYS[profile]})
+
+    def test_the_readers_accept_the_limits_and_refuse_what_is_beyond(self):
+        for profile, keys in config.KEYS.items():
+            for key in keys:
+                if key.low is None:
+                    continue
+                step = key.step or (1 if key.type != 'number' else .5)
+                for value, good in ((key.low, True), (key.high, True), (key.low - step, False), (key.high + step, False), *([(key.low + 1, False)] if key.step else [])):
+                    with self.subTest(profile=profile, key=key.path, value=value):
+                        self.assertEqual(good, self.tried(profile, key, value))
+
+    def test_the_words_the_patterns_and_the_needed_keys(self):
+        for profile, keys in config.KEYS.items():
+            for key in keys:
+                with self.subTest(profile=profile, key=key.path):
+                    if key.values:
+                        words = ('a' * 64, 'b') if isinstance(key.values, str) else key.values
+                        self.assertEqual([True] * len(words), [self.tried(profile, key, word) for word in words])
+                        self.assertFalse(self.tried(profile, key, 'a' * 65))
+                    if key.required in ('yes', 'no'):
+                        self.assertEqual(key.required == 'no', self.tried(profile, key, None))
+                    if key.default is not None and '[]' not in key.path:
+                        found = self.document(profile, key.path)
+                        found.update({'algorithms': None, 'optimizer': {'population': 2, 'iterations': 1}} if key.path == 'algorithms' else {})
+                        resolved = scenario.resolve_config(found) if profile == 'scenario' else model.resolve(found)
+                        default = list(key.default) if isinstance(key.default, tuple) else key.default
+                        self.assertEqual(default, {'kind': resolved[key.path]['kind']} if key.path == 'objective' else resolved[key.path])
+
+    def test_the_command_shows_every_key_and_a_valid_example(self):
+        for profile in config.CONFIGURED:
+            data, text = self.frame('config', 'schema', profile)[1]['data'], self.call('config', 'schema', profile)[1]
+            self.assertTrue(accepts(profile, data['example']))
+            self.assertEqual([key.path for key in config.KEYS[profile]], [row['path'] for row in data['keys']])
+            for row in data['keys']:
+                self.assertRegex(text, '(?m)^' + re.escape(row['path']) + ' ')
+            self.assertEqual(data['example'], json.loads(text[text.index('\n{'):]))
+
+
+class ChangeTest(unittest.TestCase):
+    def test_values(self):
+        for path, text, value in (('replications', '3', 3), ('name', 'web', 'web'), ('name', '7', '7'), ('name', '"web"', 'web'), ('name', 'null', None), ('hosts.0.count', '8', 8),
+                                  ('hosts[0].count', '8', 8), ('algorithms', '["GA", "HO"]', ['GA', 'HO']), ('unused_hosts', 'a=b', 'a=b'), ('objective.kind', 'power', 'power'),
+                                  ('objective.weights.power', '0.4', .4), ('vms.pes.1', '2', 2), ('vms.ram_mib', '{"min": 1, "max": 2}', {'min': 1, 'max': 2}),
+                                  ('hosts.1', '{"count": 1}', {'count': 1}), ('hosts.1.count', '4', 4), ('name', '', '')):
+            with self.subTest(path=path, text=text):
+                found = config.change(scenario.preset_config('known-answer-feasible'), 'scenario', [f'{path}={text}'])
+                for part in re.sub(r'\[(\d+)\]', r'.\1', path).split('.'):
+                    found = found[int(part) if isinstance(found, list) else part]
+                self.assertEqual((type(value), value), (type(found), found))
+        empty = {'name': 'a'}
+        config.change(empty, 'scenario', ['hosts.0.count=1', 'vms.0.pes=1', 'workload.length_seconds.min=5'])
+        self.assertEqual({'name': 'a', 'hosts': [{'count': 1}], 'vms': [{'pes': 1}], 'workload': {'length_seconds': {'min': 5}}}, empty)
+        self.assertEqual({'name': 'a', 'vms': {'pes': [1]}}, config.change({'name': 'a'}, 'scenario', ['vms.pes.0=1']))
+
+    def test_a_wrong_path_names_the_keys_that_exist_there(self):
+        for change, place, allowed in (('host.0.count=1', None, ', '.join(model.TOP_KEYS)), ('hosts.0.cuont=1', 'hosts[0]', ', '.join((*model.HOST_BOUNDS, *model.BOOT_BOUNDS))),
+                                       ('hosts.count=1', 'hosts', '0 to 1'), ('hosts.2.count=1', 'hosts', '0 to 1'), ('hosts.-1.count=1', 'hosts', '0 to 1'),
+                                       ('hosts.' + '9' * 5000 + '=1', 'hosts', '0 to 1'), ('hosts.0.count.x=1', 'hosts[0].count', None), ('replications.0=1', 'replications', None),
+                                       ('optimizer.x=1', 'optimizer', 'population, iterations'), ('generate.gap_ms.mean=1', 'generate.gap_ms', 'min, max'), ('trace.path=a', 'trace', 'file'),
+                                       ('hosts..count=1', 'hosts', '0 to 1'), ('.=1', None, ', '.join(model.TOP_KEYS))):
+            with self.subTest(change=change[:40]), self.assertRaises(config.WrongKey) as caught:
+                config.change(dynamic.preset_config('day-hosts-off'), 'dynamic', [change])
+            self.assertEqual((place, allowed), (caught.exception.field, caught.exception.allowed))
+
+    def test_broken_json_and_long_numbers_are_refused(self):
+        for text in ('[None, Drain]', '{"min": 1', '[' * 100000, '[1] 2'):
+            with self.subTest(text=text[:20]), self.assertRaisesRegex(scenario.ConfigError, '--set replanners: '):
+                config.change({}, 'dynamic', ['replanners=' + text])
+        found = scenario.parse_request(b'{"master_seed": 0.30000000000000000001}')
+        with self.assertRaisesRegex(scenario.ConfigError, 'digits'):
+            config.document_bytes(found)
+
+    def test_a_change_that_changes_nothing_keeps_the_hash(self):
+        for profile, name in (('scenario', 'known-answer-tight'), ('dynamic', 'day-planners')):
+            seed = config.CONFIGURED[profile].preset_config(name)['master_seed']
+            one, two = (cloudsim.parse_args(['--profile', profile, '--preset', name, *more]) for more in ([], ['--set', f'master_seed={seed}']))
+            self.assertEqual(*(getattr(options, profile + '_options').config_sha256 for options in (one, two)))
+
+
+class InputTest(test_lattora_json.Call):
+    """--set and --config - of `run`, up to its plan."""
+    def setUp(self):
+        self.folder = self.folder_for_files()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.folder)
+
+    def stdin(self, data, terminal=False):
+        stream = io.TextIOWrapper(io.BytesIO(data))
+        stream.isatty = lambda: terminal
+        return patch('sys.stdin', stream)
+
+    def plan(self, *arguments):
+        return self.frame('run', *arguments, '--dry-run')[1]
+
+    def test_changes_of_a_preset_and_a_file(self):
+        found = self.plan('--profile', 'dynamic', '--preset', 'day-planners', '--set', 'hosts.0.count=8', '--set', 'replications=2', '--set', 'name=eight')
+        self.assertEqual((8, 12, 'eight'), (found['data']['work']['hosts'], found['data']['work']['cases'], found['data']['name']))
+        self.assertEqual(('preset:day-planners (changed)', ['hosts.0.count=8', 'replications=2', 'name=eight']), (found['data']['source'], found['data']['changes']))
+        self.assertIn('--set hosts.0.count=8 --set replications=2', found['next'][0])
+        (self.folder/'data').mkdir()
+        (self.folder/'data/a.json').write_text(json.dumps(scenario.preset_config('known-answer-tight')))
+        before = (self.folder/'data/a.json').read_bytes()
+        found = self.plan('--profile', 'scenario', '--config', 'data/a.json', '--set=hosts.0.count=3')['data']
+        self.assertEqual((3, 'data/a.json (changed)', 'known-answer-tight'), (found['work']['hosts'], found['source'], found['name']))
+        self.assertEqual(before, (self.folder/'data/a.json').read_bytes())
+
+    def test_the_reader_checks_the_changed_document(self):
+        example = ['--profile', 'scenario', '--preset', 'known-answer-tight', '--set']
+        found = self.refused('CONFIG_INVALID', 'run', *example, 'hosts.0.count=0')
+        self.assertEqual('hosts[0].count', found['error']['field'])
+        found = self.refused('CONFIG_INVALID', 'run', *example, 'hosts.0.cuont=1')
+        self.assertEqual(('hosts[0]', ', '.join(scenario.HOST_KEYS)), (found['error']['field'], found['error']['allowed']))
+        self.refused('INFEASIBLE', 'run', *example, 'hosts.0.count=1')
+        code, output, errors = self.call('run', *example, 'hosts.0.cuont=1')
+        self.assertEqual((2, ''), (code, output))
+        self.assertIn('Keys there: count, pes', errors)
+
+    def test_other_profiles_and_wrong_options(self):
+        for arguments in (['--profile', 'stress', '--set', 'vms=3'], ['--profile', 'smoke', '--set', 'vms=3'], ['--profile', 'research', '--config', '-'],
+                          ['--profile', 'stress', '--config', '-'], ['--profile', 'scenario', '--set', 'a=1'], ['--check', '--set', 'a=1'],
+                          ['--profile', 'scenario', '--preset', 'known-answer-tight', '--set', 'name'], ['--profile', 'scenario', '--preset', 'known-answer-tight', '--set', '=1'],
+                          ['--profile', 'scenario', '--preset', 'known-answer-tight', '--config', '-'], ['--profile', 'scenario', '--config', '-', '--config', '-']):
+            with self.subTest(arguments=arguments), self.stdin(b'never read') as stream:
+                self.refused('USAGE', 'run', *arguments)
+                self.assertEqual(b'never read', stream.buffer.read())
+
+    def test_a_configuration_from_stdin(self):
+        data = scenario.request_bytes(scenario.preset_config('known-answer-tight'))
+        with self.stdin(data):
+            found = self.plan('--profile', 'scenario', '--config', '-')
+        self.assertEqual(('stdin', 'known-answer-tight', []), (found['data']['source'], found['data']['name'], found['next']))
+        with self.stdin(data):
+            self.assertEqual(3, self.plan('--profile', 'scenario', '--config=-', '--set', 'hosts.0.count=3')['data']['work']['hosts'])
+        for bad in (b'', b'\n', b'{"name": 1}', b'\xff', b'[' * 100000):
+            for more in ([], ['--set', 'name=a']):
+                with self.subTest(bad=bad[:9], more=more), self.stdin(bad):
+                    self.refused('CONFIG_INVALID', 'run', '--profile', 'dynamic', '--config', '-', *more)
+        big = scenario.request_bytes({**scenario.preset_config('known-answer-feasible'), 'algorithms': ['FirstFit'], 'optimizer': None, 'vms.count': 1})
+        with self.stdin(big):
+            self.refused('CONFIG_INVALID', 'run', '--profile', 'scenario', '--config', '-')
+
+    def test_a_terminal_and_a_closed_stdin_do_not_hang(self):
+        for change in (self.stdin(b'x', terminal=True), patch('sys.stdin', None)):
+            for command in ('run', 'start'):
+                with change:
+                    self.assertIn('pipe', self.refused('USAGE', command, '--profile', 'scenario', '--config', '-')['error']['message'])
+
+    def test_a_command_that_needs_stdin_says_so(self):
+        big = scenario.preset_config('known-answer-feasible')
+        big['vms']['count'], big['hosts'][0]['count'] = 10000, 10000
+        with self.stdin(scenario.request_bytes(big)), patch.object(cloudsim, 'execute', side_effect=AssertionError('started')):
+            self.assertTrue(self.refused('CONFIRMATION_NEEDED', 'run', '--profile', 'scenario', '--config', '-')['error']['fix'].endswith('--yes with the same configuration on stdin'))
+
+    def test_a_relative_trace(self):
+        (self.folder/'data').mkdir()
+        (self.folder/'data/vms.csv').write_text(TRACE)
+        (self.folder/'vms.csv').write_text(TRACE.rsplit('\n', 2)[0] + '\n')
+        document = {**dynamic.preset_config('day-hosts-off'), 'replications': 1, 'trace': {'file': 'vms.csv'}, 'generate': None}
+        (self.folder/'data/a.json').write_text(json.dumps(document))
+        self.assertEqual(3, self.plan('--profile', 'dynamic', '--config', 'data/a.json', '--set', 'horizon_ms=300000')['data']['work']['vms'], 'relative to the file')
+        with self.stdin(json.dumps(document).encode()):
+            self.assertEqual(2, self.plan('--profile', 'dynamic', '--config', '-')['data']['work']['vms'], 'relative to this folder')
+        self.assertEqual(3, self.plan('--profile', 'dynamic', '--preset', 'day-hosts-off', '--set', 'generate=null', '--set', 'replications=1', '--set', 'trace.file=data/vms.csv')['data']['work']['vms'])
+        self.refused('CONFIG_UNREADABLE', 'run', '--profile', 'dynamic', '--config', 'data/a.json', '--set', 'trace.file=none.csv')
+
+
+class NewTest(test_lattora_json.Call):
+    setUp = InputTest.setUp
+    stdin = InputTest.stdin
+    plan = InputTest.plan
+
+    def new(self, *arguments):
+        return self.frame('config', 'new', *arguments, '--output', 'a.json')[1]['data']
+
+    def test_a_scenario_of_own_hosts_and_vms(self):
+        made = self.new('scenario', '--name', 'web', '--host', HOST_OPTION, '--host', 'pes=8,' + HOST_OPTION.partition(',')[2].partition(',')[2], '--vm', 'count=5,label=42,' + VM_OPTION,
+                        '--vm', VM_OPTION, '--set', 'replications=2')
+        self.assertEqual((str(self.folder/'a.json'), 'scenario', 'web', 6, 3, 'yes'), tuple(made[key] for key in ('file', 'profile', 'name', 'vms', 'hosts', 'feasible')))
+        self.assertEqual({'master_seed', 'algorithms', 'optimizer', 'unused_hosts'}, made['not_given'].keys())
+        document = json.loads((self.folder/'a.json').read_text())
+        self.assertEqual((42, 1, 2), (int(document['vms'][0]['label']), document['hosts'][1]['count'], document['replications']))
+        planned = self.plan('--profile', 'scenario', '--config', 'a.json')['data']
+        self.assertEqual((6, 3), (planned['work']['vms'], planned['work']['hosts']))
+        self.assertEqual(made['config_sha256'], cloudsim.parse_args(['--profile', 'scenario', '--config', 'a.json']).scenario_options.config_sha256)
+
+    def test_a_preset_with_other_hosts_or_vms(self):
+        made = self.new('scenario', '--preset', 'resource-pressure', '--vm', VM_OPTION)
+        self.assertEqual((1, 10, 'resource-pressure', {}), (made['vms'], made['hosts'], made['name'], made['not_given']))
+        self.assertEqual((160, 2), tuple(self.new('dynamic', '--preset', 'day-hosts-off', '--replace', '--host', HOST_OPTION.replace('pes=4', 'pes=64').replace('mips_per_pe=1000', 'mips_per_pe=2500')
+                                                  .replace('8192', '262144').replace('storage_mib=10000', 'storage_mib=8000000') + MOVES)[key] for key in ('vms', 'hosts')))
+
+    def test_a_dynamic_experiment_and_the_path_of_its_trace(self):
+        for folder in ('data', 'out', 'elsewhere/deep'):
+            (self.folder/folder).mkdir(parents=True)
+        (self.folder/'link').symlink_to('elsewhere/deep')
+        (self.folder/'data/vms.csv').write_text(TRACE)
+        example = ['config', 'new', 'dynamic', '--host', HOST_OPTION + MOVES, '--trace', 'data/vms.csv', '--set', 'horizon_ms=220000', '--set', 'replan_every_ms=60000', '--output']
+        for output, path in (('out/a.json', '../data/vms.csv'), ('a.json', 'data/vms.csv'), ('link/a.json', '../../data/vms.csv'), ('data/a.json', 'vms.csv')):
+            made = self.frame(*example, output)[1]['data']
+            self.assertEqual((3, 2, 'off', 'not_checked'), (made['vms'], made['hosts'], made['not_given']['unused_hosts'], made['feasible']))
+            self.assertNotIn('horizon_ms', made['not_given'])
+            self.assertEqual(path, json.loads((self.folder/output).read_text())['trace']['file'])
+            self.assertEqual(3, self.plan('--profile', 'dynamic', '--config', output)['data']['work']['vms'])
+        text = self.call(*example, '-')[1]
+        with self.stdin(text.encode()):
+            self.assertEqual(3, self.plan('--profile', 'dynamic', '--config', '-')['data']['work']['vms'])
+        self.refused('CONFIG_INVALID', *example, 'b.json', '--set', 'horizon_ms=1', '--set', 'hosts.0.pes=2')
+        self.refused('USAGE', *example, 'data/vms.csv', '--replace')
+        self.assertEqual(TRACE, (self.folder/'data/vms.csv').read_text())
+        self.assertFalse((self.folder/'b.json').exists())
+
+    def test_what_is_wrong_writes_nothing(self):
+        scenario_, dynamic_ = ['config', 'new', 'scenario'], ['config', 'new', 'dynamic']
+        full = [*scenario_, '--host', HOST_OPTION, '--vm', VM_OPTION]
+        for code, arguments in (('USAGE', scenario_), ('USAGE', [*scenario_, '--host', HOST_OPTION]), ('USAGE', [*dynamic_, '--vm', VM_OPTION, '--preset', 'day-hosts-off']),
+                                ('USAGE', [*full, '--trace', 'a.csv']), ('USAGE', [*dynamic_, '--host', HOST_OPTION]), ('USAGE', [*scenario_, '--preset', 'day-hosts-off']),
+                                ('PRESET_UNKNOWN', [*scenario_, '--preset', 'none']), ('USAGE', [*full, '--vm', 'pes']), ('USAGE', [*full, '--vm', 'pes=1,pes=2']), ('USAGE', [*full, '--vm', '']),
+                                ('CONFIG_INVALID', [*full, '--vm', 'cores=1']), ('CONFIG_INVALID', [*full, '--vm', 'pes=1']), ('CONFIG_INVALID', [*full, '--set', 'vms.0.mips_per_pe=1001']),
+                                ('CONFIG_INVALID', [*full, '--name', 'Not Good']), ('INFEASIBLE', [*full, '--set', 'vms.0.count=50']),
+                                ('CONFIG_UNREADABLE', [*dynamic_, '--host', HOST_OPTION + MOVES, '--trace', 'none.csv'])):
+            with self.subTest(arguments=arguments):
+                self.refused(code, *arguments, '--output', 'a.json')
+                self.assertEqual([], os.listdir())
+        self.refused('FAILED', *full, '--output', 'none/a.json')
+        self.refused('USAGE', *full, '--output', '-')
+        self.assertEqual(2, self.call(*full, '--vm', 'cores=1', '--output', 'a.json')[0], 'the exit code is the same as text')
+
+    def test_replace(self):
+        full = ['config', 'new', 'scenario', '--host', HOST_OPTION, '--vm', VM_OPTION, '--output']
+        path = self.folder/'a.json'
+        path.write_text('mine')
+        path.chmod(0o640)
+        (self.folder/'link').symlink_to('a.json')
+        self.refused('FILE_EXISTS', *full, 'a.json')
+        with patch.object(config.os, 'replace', side_effect=OSError(28, 'full')):
+            self.refused('DISK_LOW', *full, 'a.json', '--replace')
+        self.assertEqual(('mine', ['a.json', 'link']), (path.read_text(), sorted(os.listdir())))
+        self.assertTrue(self.frame(*full, 'link', '--replace')[1]['ok'])
+        self.assertEqual((0o640, True), (path.stat().st_mode & 0o777, (self.folder/'link').is_symlink()))
+        self.assertEqual('my-experiment', json.loads(path.read_text())['name'])
+        self.refused('FILE_EXISTS', *full, '/dev/null', '--replace')
+
+    def test_a_pipe(self):
+        code, output, errors = self.call('config', 'new', 'scenario', '--host', HOST_OPTION, '--vm', VM_OPTION, '--output', '-')
+        self.assertEqual(0, code)
+        self.assertIn('unused_hosts="off"', errors)
+        with self.stdin(output.encode()):
+            self.assertEqual(1, self.plan('--profile', 'scenario', '--config', '-')['data']['work']['vms'])
+        self.assertEqual([], os.listdir())
+        self.assertIn('a.json', shlex.split(self.call('config', 'new', 'scenario', '--preset', 'known-answer-tight', '--output', 'a.json')[1].partition('Next: ')[2]))
+
+
+class InventoryTest(NewTest):
+    def setUp(self):
+        super().setUp()
+        for name, text in (('vms.csv', test_scenario_inventory.VMS), ('hosts.csv', test_scenario_inventory.HOSTS)):
+            (self.folder/name).write_text(text)
+        self.lists = ['inventory', '--vms', 'vms.csv', '--hosts', 'hosts.csv', '--output']
+
+    # Only the tests of this class.
+    test_a_scenario_of_own_hosts_and_vms = test_a_preset_with_other_hosts_or_vms = test_a_dynamic_experiment_and_the_path_of_its_trace = None
+    test_what_is_wrong_writes_nothing = test_replace = test_a_pipe = None
+
+    def test_the_answer_is_that_of_config_new(self):
+        made = self.frame(*self.lists, 'a.json', '--set', 'unused_hosts=idle')[1]
+        self.assertEqual(('config', 3, 2, 'yes'), (made['kind'], *(made['data'][key] for key in ('vms', 'hosts', 'feasible'))))
+        self.assertEqual({'master_seed', 'replications', 'algorithms', 'optimizer', 'unused_hosts'} - {'unused_hosts'}, made['data']['not_given'].keys())
+        self.assertEqual('idle', json.loads((self.folder/'a.json').read_text())['unused_hosts'])
+        self.refused('FILE_EXISTS', *self.lists, 'a.json')
+        self.assertTrue(self.frame(*self.lists, 'a.json', '--replace')[1]['ok'])
+        self.refused('USAGE', *self.lists, 'vms.csv', '--replace')
+        code, output, errors = self.call(*self.lists, '-')
+        self.assertEqual((0, '', 3), (code, errors, sum(entry.get('count', 1) for entry in json.loads(output)['vms'])))
+
+    def test_a_wrong_cell_names_its_place(self):
+        (self.folder/'vms.csv').write_text(test_scenario_inventory.VMS.replace(',3000,', ',2500,'))
+        found = self.refused('CONFIG_INVALID', *self.lists, 'a.json')['error']
+        self.assertEqual(('vms.csv row 2, mips_per_pe', 'a multiple of 8'), (found['field'], found['allowed'].partition(':')[0]))
+        self.assertEqual(1, self.call(*self.lists, 'a.json')[0], 'as before')
+        found = self.refused('CONFIG_INVALID', *self.lists, 'a.json', '--set', 'vms.0.mips_per_pe=2501')['error']
+        self.assertEqual('vms[0].mips_per_pe', found['field'], 'the file does not have this value')
+        self.assertTrue(self.frame(*self.lists, 'a.json', '--set', 'vms.0.mips_per_pe=2504')[1]['ok'])
+        (self.folder/'vms.csv').unlink()
+        self.refused('CONFIG_UNREADABLE', *self.lists, 'a.json', '--replace')
+
+    def test_vms_that_cannot_fit(self):
+        (self.folder/'vms.csv').write_text(test_scenario_inventory.VMS.replace('web,2', 'web,99'))
+        self.refused('INFEASIBLE', *self.lists, 'a.json')
+        self.assertEqual(0, self.call(*self.lists, 'a.json')[0], 'as before')
+        self.assertIn('multiple of 8', self.call('inventory', '--help')[1])
+
+
+if __name__ == '__main__':
+    unittest.main()

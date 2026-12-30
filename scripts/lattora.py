@@ -18,15 +18,14 @@ import lattora_install as install
 import lattora_json
 import placement_comparison
 import run_report
-import scenario_inventory
 
-COMMANDS = 'run start wait logs cancel results status explain presets validate compare report inventory agent doctor update rollback uninstall completion'
+COMMANDS = 'run start wait logs cancel results status explain presets config validate compare report inventory agent doctor update rollback uninstall completion'
 WITHOUT_SKILL = ('--version','-v','version','completion','update','rollback','uninstall','_install','_health','_skill','_start')
 PROFILES = 'smoke explore research stress scenario dynamic'
 
 
 def completion(shell):
-    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --json --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay --baseline --overwrite --timeout --lines --part'
+    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --json --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay --baseline --overwrite --timeout --lines --part --set --host --vm --trace --replace schema new'
     if shell == 'bash':
         return '_lattora() { COMPREPLY=( $(compgen -W "'+words+'" -- "${COMP_WORDS[COMP_CWORD]}") ); }\ncomplete -F _lattora lattora'
     if shell == 'zsh':
@@ -163,7 +162,6 @@ def _main(arguments, as_json):
         if arguments and arguments[0] == 'compare':
             return placement_comparison.main(arguments[1:],default_output=ctx.results if ctx.bundled else None)
         if arguments and arguments[0] == 'report': return run_report.main(arguments[1:])
-        if arguments and arguments[0] == 'inventory': return scenario_inventory.main(arguments[1:])
         if arguments and arguments[0] == 'validate': return cloudsim.main(['--validate',*arguments[1:]])
         if arguments and not arguments[0].startswith('-'): raise ValueError('Unknown command: '+arguments[0])
         return cloudsim.main(arguments)

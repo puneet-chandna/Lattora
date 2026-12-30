@@ -5,17 +5,23 @@ names the file, the row and the column. Row 1 is the header.
 """
 import argparse
 import csv
-import json
 from pathlib import Path
 import re
-import shlex
 
+from lattora_context import CodedError
 import scenario_runner as scenario
 
 OPTIONAL = {'vms': ('count', 'label'), 'hosts': ('count',)}
 REQUIRED = {'vms': (*scenario.DEMANDS, 'length_seconds'),
             'hosts': tuple(key for key in scenario.HOST_KEYS if key != 'count')}
 WHOLE_NUMBER = re.compile('[0-9]{1,18}')
+
+
+class CellError(CodedError):
+    """A wrong place in a CSV file, which is `field` in JSON."""
+    def __init__(self, place, problem):
+        super().__init__('CONFIG_INVALID', f'{place}: {problem}')
+        self.field = place
 
 
 def read_rows(path, kind):
@@ -29,32 +35,35 @@ def read_rows(path, kind):
                                    ('duplicate', sorted({name for name in header if header.count(name) > 1})),
                                    ('missing', [name for name in REQUIRED[kind] if name not in header])):
                 if names:
-                    raise ValueError(f'{path} row 1: {problem} column: {", ".join(names)}. Columns are {", ".join(known)}; '
+                    raise CellError(f'{path} row 1', f'{problem} column: {", ".join(names)}. Columns are {", ".join(known)}; '
                                      f'{" and ".join(OPTIONAL[kind])} may be left out')
             for cells in reader:
                 if not cells:
                     continue
                 where = f'{path} row {reader.line_num}'
                 if len(cells) != len(header):
-                    raise ValueError(f'{where}: {len(cells)} cells, but the header has {len(header)}')
+                    raise CellError(where, f'{len(cells)} cells, but the header has {len(header)}')
                 entry = {}
                 for name, cell in zip(header, map(str.strip, cells)):
                     if not cell:
                         if name in REQUIRED[kind]:
-                            raise ValueError(f'{where}, {name}: the value is missing')
+                            raise CellError(f'{where}, {name}', 'the value is missing')
                     elif name == 'label':
                         entry[name] = cell
                     elif WHOLE_NUMBER.fullmatch(cell):
                         entry[name] = int(cell)
                     else:
-                        raise ValueError(f'{where}, {name}: must be a whole number, not {cell!r}')
+                        raise CellError(f'{where}, {name}', f'must be a whole number, not {cell!r}')
                 rows.append((reader.line_num, {key: entry[key] for key in known if key in entry}))
+    except OSError as error:
+        error.error_code = 'CONFIG_UNREADABLE'
+        raise
     except UnicodeDecodeError as error:
-        raise ValueError(f'{path} must be UTF-8 text') from error
+        raise CodedError('CONFIG_INVALID', f'{path} must be UTF-8 text') from error
     except csv.Error as error:
-        raise ValueError(f'{path} row {reader.line_num}: {error}') from error
+        raise CellError(f'{path} row {reader.line_num}', error) from error
     if not rows:
-        raise ValueError(f'{path} has no rows below the header')
+        raise CodedError('CONFIG_INVALID', f'{path} has no rows below the header')
     return rows
 
 
@@ -72,39 +81,37 @@ def host_classes(rows):
     return classes
 
 
-def build(vms_path, hosts_path, name='inventory'):
-    """The checked configuration; a rejected value is reported by file, row and column."""
+def document(name, hosts, vms):
+    """A configuration of listed VMs, with the settings that nobody has chosen."""
+    return {'config_version': 1, 'name': name, 'master_seed': 123456, 'replications': 1,
+            'algorithms': list(scenario.DEFAULT_ALGORITHMS), 'optimizer': {'population': 10, 'iterations': 4},
+            'hosts': hosts, 'vms': vms, 'workload': {'utilization': 1.0, 'release_seconds': 0.0}}
+
+
+def build(vms_path, hosts_path, name='inventory', change=lambda config: config, changed=()):
+    """The checked configuration; a rejected value is reported by file, row and column, except in the lists that are `changed`."""
     vms, hosts = read_rows(vms_path, 'vms'), host_classes(read_rows(hosts_path, 'hosts'))
     if len(hosts) > scenario.LIMITS['MAX_HOST_CLASSES']:
-        raise ValueError(f'{hosts_path} has {len(hosts)} groups of equal hosts, but at most '
+        raise CodedError('CONFIG_INVALID', f'{hosts_path} has {len(hosts)} groups of equal hosts, but at most '
                          f'{scenario.LIMITS["MAX_HOST_CLASSES"]} are supported. Put equal hosts on consecutive rows')
-    config = {'config_version': 1, 'name': name, 'master_seed': 123456, 'replications': 1,
-              'algorithms': list(scenario.DEFAULT_ALGORITHMS), 'optimizer': {'population': 10, 'iterations': 4},
-              'hosts': [entry for _, entry in hosts], 'vms': [entry for _, entry in vms],
-              'workload': {'utilization': 1.0, 'release_seconds': 0.0}}
+    config = change(document(name, [entry for _, entry in hosts], [entry for _, entry in vms]))
     try:
         return config, scenario.resolve_config(config)
     except scenario.ConfigError as error:
         found = re.fullmatch(r'(vms|hosts)\[(\d+)\]\.(\w+) (.*)', str(error), re.DOTALL)
-        if not found:
+        if not found or found[1] in changed:
             raise
         kind, index, field, problem = found.groups()
         path, rows = (vms_path, vms) if kind == 'vms' else (hosts_path, hosts)
-        raise ValueError(f'{path} row {rows[int(index)][0]}, {field}: {problem}') from error
+        raise CellError(f'{path} row {rows[int(index)][0]}, {field}', problem) from error
 
 
-def main(argv=None):
+def parser():
     parser = argparse.ArgumentParser(prog='lattora inventory', description=__doc__, allow_abbrev=False,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     for kind in ('vms', 'hosts'):
         parser.add_argument('--'+kind, type=Path, required=True, metavar='CSV',
-                            help=f'columns: {", ".join(REQUIRED[kind])}; optional: {", ".join(OPTIONAL[kind])}')
-    parser.add_argument('--output', type=Path, required=True, help='new configuration file; an existing file is never replaced')
+                            help=f'columns: {", ".join(REQUIRED[kind])}; optional: {", ".join(OPTIONAL[kind])}'
+                                 + (f'. mips_per_pe must be a multiple of {scenario.EXACT_EVENT_DIVISOR}' if kind == 'vms' else ''))
     parser.add_argument('--name', default='inventory', help='scenario name (default: %(default)s)')
-    args = parser.parse_args(argv)
-    config, resolved = build(args.vms, args.hosts, args.name)
-    with args.output.open('x', encoding='utf-8') as stream:
-        stream.write(json.dumps(config, indent=2)+'\n')
-    print(f'Wrote {args.output}: {scenario.vm_count(resolved)} VMs, {sum(entry["count"] for entry in resolved["hosts"])} hosts.')
-    print('Next: ' + shlex.join(['lattora', 'run', '--profile', 'scenario', '--config', str(args.output), '--dry-run']))
-    return 0
+    return parser

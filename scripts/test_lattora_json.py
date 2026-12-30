@@ -63,7 +63,7 @@ class ErrorTest(Call):
         for code, arguments in (('USAGE', ['nonsense']), ('USAGE', []), ('USAGE', ['--version']), ('USAGE', ['run']), ('USAGE', ['run', '--profile', 'wrong']),
                                 ('USAGE', ['run', '--profile', 'smoke', '--vms', '3']), ('USAGE', ['run', '--check']), ('USAGE', ['results', '--limit', '0']),
                                 ('USAGE', ['explain']), ('USAGE', ['validate']), ('USAGE', ['compare']), ('USAGE', ['report', '--wrong']),
-                                ('USAGE', ['agent', 'wrong']), ('USAGE', ['results', '--json=true']), ('NOT_SUPPORTED', ['update']), ('NOT_SUPPORTED', ['uninstall']), ('NOT_SUPPORTED', ['inventory']),
+                                ('USAGE', ['agent', 'wrong']), ('USAGE', ['results', '--json=true']), ('NOT_SUPPORTED', ['update']), ('NOT_SUPPORTED', ['uninstall']), ('USAGE', ['inventory']), ('USAGE', ['config']), ('USAGE', ['config', 'schema', 'smoke']),
                                 ('PRESET_UNKNOWN', ['run', '--profile', 'dynamic', '--preset', 'day-host-off']), ('PRESET_UNKNOWN', ['presets', 'day-host-off']),
                                 ('RUN_NOT_FOUND', ['results', 'show', 'nope']), ('RUN_NOT_FOUND', ['compare', 'nope']), ('RUN_NOT_FOUND', ['report', 'nope']),
                                 ('RUN_NOT_FOUND', ['validate', 'nope']), ('RUN_NOT_FOUND', ['explain', 'NO_SUCH_CODE'])):
