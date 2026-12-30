@@ -351,6 +351,12 @@ class ScreenTests(unittest.TestCase):
                 if self.picture: self.assertIn('  Lattora 2.8.0 → 2.10.0 ' if turn < 3 else '  ✓ Lattora 2.10.0 is ready','\n'.join(after)); self.assertGreater(len(after),15)
                 else: self.assertEqual([f'shell {turn}','','  Lattora  2.8.0 → 2.10.0'],after[:3])
 
+    def test_ctrl_z_waits_for_the_end_of_a_picture(self):
+        process, got, slave = self.child('health_check'); termios.tcflow(slave,termios.TCOOFF); time.sleep(.3); process.send_signal(signal.SIGTSTP); time.sleep(.3)
+        self.assertEqual(0,os.waitpid(process.pid,os.WUNTRACED|os.WNOHANG)[0]); termios.tcflow(slave,termios.TCOON)
+        self.assertTrue(os.WIFSTOPPED(os.waitpid(process.pid,os.WUNTRACED)[1])); self.until(lambda: b''.join(got).endswith(b'\x1b[?2026l'))
+        process.send_signal(signal.SIGCONT); (self.folder/'go').touch(); self.assertEnd(process,0); self.back()
+
     def test_one_ctrl_c_ends_a_program_whose_terminal_stands_still(self):
         # While it works.
         process, _, slave = self.child('health_check'); termios.tcflow(slave,termios.TCOOFF); time.sleep(.3)

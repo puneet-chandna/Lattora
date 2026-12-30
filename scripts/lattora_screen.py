@@ -188,6 +188,7 @@ class Terminal(Steps):
             # A slow connection gets fewer frames, and each one shows the state of its own moment.
             took = time.monotonic()-began; wait = max(self.frame-took,2*took)
             if self.stop.wait(wait): return
+            self.may_stop()
 
     def painted(self, line, width):
         """(The line as it is written, its width in cells.) It never wraps."""
@@ -296,8 +297,12 @@ class Terminal(Steps):
 
     def __enter__(self):
         self.stream.flush()
-        signal.signal(signal.SIGCONT,lambda *_: None); signal.pthread_sigmask(signal.SIG_BLOCK,[signal.SIGCONT])
+        signal.signal(signal.SIGCONT,lambda *_: None); signal.pthread_sigmask(signal.SIG_BLOCK,[signal.SIGCONT,signal.SIGTSTP])
         self.thread.start(); return self
+
+    def may_stop(self):
+        """Ctrl+Z works between two pictures, so that the shell does not write into half of one."""
+        signal.pthread_sigmask(signal.SIG_UNBLOCK,[signal.SIGTSTP]); signal.pthread_sigmask(signal.SIG_BLOCK,[signal.SIGTSTP])
 
     def woken(self):
         """If the program was stopped since the last question. The system keeps the signal until then, so no frame can come before it."""
@@ -317,11 +322,13 @@ class Terminal(Steps):
             else: return False
         except KeyboardInterrupt: pass
         except (OSError,ValueError): return self.code != 1     # The terminal is gone, so an error is told in the usual way.
+        finally: signal.pthread_sigmask(signal.SIG_UNBLOCK,[signal.SIGCONT,signal.SIGTSTP])
         return True
 
     def pause(self, wait):
         try:
             if not self.hurry: time.sleep(wait)
+            self.may_stop()
         except KeyboardInterrupt: self.hurry = True     # Only the animation ends.
 
     def print(self, *line, lit=None):
