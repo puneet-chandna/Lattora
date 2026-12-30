@@ -51,14 +51,17 @@ class Computer(Page):
         elif app.job and app.job != 'check':
             text = Text('A job works now. It goes on while you are here.')
         text.stylize(c['muted'], 0, 0 if problem else len(text))
+        memory, needed = (result or {}).get('usable_memory_bytes'), max(3072, heap + 1024) * MIB
+        if memory and not problem:
+            room, most = max(8, min(92, self.size.width - 6) - 32), max(memory, needed)
+            for name, amount, tone in (('Free memory', memory, 'high'), ('A run needs', needed, 'line')):
+                text.append_text(Text.assemble((f'\n{name:<16}' if name[0] == 'A' else f'\n\n{name:<16}', c['muted']), (f'{"▆" * max(1, round(room * amount / most)):<{room}}', c[tone]), (f'  {amount // MIB:,} MiB', c['text'])))
         self.query_one('#w-title').update(Text(title, f'bold {c["error" if problem else "text"]}'))
         self.query_one('#w-text').update(text)
         table = Table.grid(padding=(0, 2))
         table.add_column(no_wrap=True)
         table.add_column(overflow='fold')
-        memory = (result or {}).get('usable_memory_bytes')
-        for name, value in (('Lattora', app.context.version + ('' if app.context.bundled else ', from its source')), ('Java', (result or {}).get('java')), ('Free memory', memory and f'{memory // MIB:,} MiB'),
-                            ('Results', app.output_parent), ('Settings', app.context.config if app.context.bundled else None), ('Update', 'lattora update, in a shell' if app.context.bundled else None)):
+        for name, value in (('Lattora', app.context.version + ('' if app.context.bundled else ', from its source')), ('Java', (result or {}).get('java')), ('Results', app.output_parent), ('Settings', app.context.config if app.context.bundled else None), ('Update', 'lattora update, in a shell' if app.context.bundled else None)):
             if value:
                 table.add_row(Text(name, c['muted']), Text(clean(at_home(value)), c['text']))
         self.query_one('#w-facts').update(table)

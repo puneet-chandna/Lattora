@@ -86,9 +86,9 @@ class Workbench(Jobs, App):
     #w-paper { height: 1fr; margin-bottom: 1; scrollbar-size-vertical: 1; scrollbar-background: $background; scrollbar-color: $panel; }
     .row { height: 1; } .label { width: 17; } .row Input, .row Option { width: 1fr; height: 1; padding: 0; background: $surface; } .row Option { background: $background; }
     .row Input:focus { background: $panel; } Input > .input--placeholder { color: $text-muted; } Input > .input--cursor { background: $foreground; color: $background; }
-    #w-form { height: auto; max-height: 14; } #w-fields { width: 41; height: auto; max-height: 14; scrollbar-size-vertical: 1; } #w-plan { width: 1fr; padding-left: 4; }
+    #w-form { height: auto; max-height: 14; } #w-fields { width: 41; height: auto; max-height: 14; scrollbar-size-vertical: 1; } #w-plan { width: 1fr; height: auto; padding-left: 4; }
     #w-computer { height: 1fr; margin-top: 1; } #w-computer .column { height: 1fr; } #w-facts-column { padding-left: 4; } #w-computer #w-facts { margin: 0; }
-    Settings #w-lattice { height: 1fr; margin: 1 0; } Settings.low #w-lattice { margin: 0; } Settings.low #w-form { height: 1fr; } Settings.low #w-caption { margin: 0 0 1 0; }
+    Settings #w-lattice { height: 1fr; margin: 1 0; } Settings.low #w-lattice { margin: 0; } Settings.low #w-form { max-height: 80%; } Settings.slim #w-fields { width: 36; } Settings.slim #w-plan { padding-left: 3; } Settings.low #w-caption { margin: 0 0 1 0; }
     Toast { background: $surface; color: $foreground; }
     '''
     BINDINGS = [Binding('ctrl+n,f2', 'new', show=False), Binding('f3', 'runs', show=False), Binding('f4,f5', 'computer', show=False), Binding('f1', 'help', show=False),

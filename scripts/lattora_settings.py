@@ -127,7 +127,8 @@ class Settings(Page):
         return next((name for name in self.names() if FIELDS[name][1] in said), self.names()[0])
 
     def redraw(self):
-        c, wrong = self.app.colours, self.wrong() if self.problem else None
+        c, wrong, wide = self.app.colours, self.wrong() if self.problem else None, self.size.width >= 70
+        self.query_one('#w-plan').display = wide
         for name in self.names():
             self.query_one(f'#label-{name}').update(Text(FIELDS[name][0], c['error' if name == wrong else 'muted']))
         if self.problem:
@@ -136,6 +137,8 @@ class Settings(Page):
                 said = said.replace(f'argument {FIELDS[name][1]}', FIELDS[name][0]).replace(FIELDS[name][1], FIELDS[name][0])
             self.query_one('#w-title').update(Text('One value does not work yet', f'bold {c["text"]}'))
             self.query_one('#w-text').update(Text(clean(said), c['muted']))
+            if not wide:
+                self.query_one('#w-caption').update(Text(clean(said), c['error']))
             return
         if not self.plan:
             return
