@@ -148,7 +148,8 @@ count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w
   `vms.csv row 2, ram_mib: value 99999 exceeds every host class ram_mib (16384)`. Row 1 is the
   header, so row numbers match a spreadsheet.
 * Equal hosts on neighbouring rows become one class. At most 16 classes are supported, so sort
-  the hosts first if there are more groups than that, or give them names.
+  the hosts first if there are more groups than that, or give them names. Hosts of the same model that differ a little are
+  other classes: give them the same numbers, the smallest value of each column.
 * With the column `name`, every row is one host with your own name for it, and equal hosts become one class in any order.
 * The result uses `HO`, `GA`, `FirstFit` and `BestFit`, one replication, N10/T4 and seed
   123456. Change them with `--set`, such as `--set replications=5`, or edit the file: it is an
@@ -188,7 +189,11 @@ Three values need an explanation:
 * **`length_seconds`**: how long a VM runs in the simulation. Use the same number for all, for example 600. It does not change the watts.
 
 The names in `now.csv` must be the names in the other two files, also in upper and lower case. You do not need to sort the rows:
-Lattora puts equal hosts into groups by itself. At most 16 groups are possible.
+Lattora puts equal hosts into groups by itself.
+
+**At most 16 groups of equal hosts are possible.** Hosts of the same model often differ a little, for example by a few MiB of memory, and
+are then in different groups. If you get a message about too many groups, give all hosts of the same model the same numbers: the smallest
+value of each column. So no host gets more than it has.
 
 **The names of your VMs and hosts are stored** in the configuration and in every run. If you want to share a run and nobody should see
 them, use other names in all three files from the start. You cannot change them in a finished run.
