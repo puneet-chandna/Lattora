@@ -201,7 +201,7 @@ def management(root, workspace):
     with tarfile.open(archive,'w:gz') as stream: stream.add(fixture,arcname='fixture')
     manifest = {'version':version}
     asset = {'name':'fixture.tar.gz','sha256':sha256(archive),'size':archive.stat().st_size}
-    def local_download(url, destination, record): shutil.copyfile(archive,destination)
+    def local_download(url, destination, record, progress): shutil.copyfile(archive,destination)
     with patch.object(manager,'discover_release',return_value=(manifest,asset)):
         with patch.object(manager,'download',side_effect=ValueError('interrupted fixture download')):
             require(lattora.main(['update']) == 1,'Interrupted update was accepted')

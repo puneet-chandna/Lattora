@@ -177,6 +177,30 @@ class InstallTests(unittest.TestCase):
                 install.update(env=self.env)
         self.assertEqual((self.base/'current').resolve().name,'2.1.0')
 
+    def test_an_update_reports_its_steps_and_removes_what_a_killed_one_left(self):
+        self.install('2.1.0'); told = []
+        class Told(install.Steps):
+            def begin(self, step): told.append(step)
+            def part(self, title, start=0, end=1): return lambda done, total: told.append(title) if done == total and told[-1] != title else None
+            def changed(self, version): told.append(version)
+        left = [self.base/'.download-x',self.base/'versions/.staging-x']
+        for path in left: path.mkdir(); (path/'part').write_text('x')
+        archive = Path(self.temp.name)/'new.tar.gz'
+        with tarfile.open(archive,'w:gz') as stream: stream.add(self.bundle('2.1.1'),arcname='bundle')
+        asset = {'name':'new.tar.gz','size':archive.stat().st_size,'sha256':lattora_context.sha256(archive)}
+        with patch.object(install,'discover_release',return_value=({'version':'2.1.1'},asset)), patch.object(install,'health_check',lambda root: None), \
+             patch.object(install,'RELEASE_URL',Path(self.temp.name).as_uri()+'/'), patch('builtins.print') as said:
+            (Path(self.temp.name)/'v2.1.1').mkdir(); archive.rename(Path(self.temp.name)/'v2.1.1/new.tar.gz')
+            install.update(check=True,env=self.env); self.assertTrue(all(path.exists() for path in left))
+            install.update(env=self.env,steps=Told())
+        said.assert_not_called()
+        self.assertEqual(told,['find','download','Downloading','unpack','Unpacking','check','Checking','install','Installing','switch','2.1.1'])
+        self.assertFalse(any(path.exists() for path in left))
+        told.clear(); install.rollback(env=self.env,health=lambda root:None,steps=Told())
+        self.assertEqual(told,['check','Checking','test','switch','2.1.0'])
+        told.clear(); install.install_staged(self.bundle('2.1.2'),env=self.env,health=lambda root:None,steps=Told())
+        self.assertEqual(told,['check','Checking','install','Installing','switch','2.1.2'])
+
     def test_path_block_executes_with_spaces_in_home(self):
         config = install.configure_path(self.env)
         result = subprocess.run(['/bin/bash','-c','source "$1"; printf "%s" "$PATH"','bash',str(config)],
