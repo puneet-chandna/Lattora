@@ -12,8 +12,10 @@ import cloudsim
 import dynamic_model as model
 import dynamic_runner as dynamic
 import lattora_config as config
+import lattora_runs as runs
 import scenario_runner as scenario
 import test_lattora_json
+import test_lattora_runs
 import test_scenario_inventory
 
 BIG = scenario.INT_MAX
@@ -391,6 +393,49 @@ class InventoryTest(NewTest):
         self.refused('INFEASIBLE', *self.lists, 'a.json')
         self.assertEqual(0, self.call(*self.lists, 'a.json')[0], 'as before')
         self.assertIn('multiple of 8', self.call('inventory', '--help')[1])
+
+
+class EstimateTest(test_lattora_json.Call, test_lattora_runs.RunFolder):
+    def estimate(self, *arguments):
+        with patch.object(runs, 'folders', side_effect=lambda place=None: [self.output]):
+            return self.frame('run', *arguments, '--output-dir', self.output, '--dry-run')[1]['data']['estimate']
+
+    def test_only_finished_runs_of_the_same_experiment_count(self):
+        data = json.loads((self.folder/'runner.json').read_text())
+        same = ['--profile', 'dynamic', '--config', data['request_file']]
+        times = {'started_at': '2026-01-01T00:00:00+00:00', 'finished_at': '2026-01-01T00:00:35+00:00', 'host': None}
+        del times['host']
+        self.save(**times)
+        self.assertEqual(35, self.estimate(*same)['seconds'])
+        self.assertIsNone(self.estimate(*same, '--set', 'max_wait_ms=1')['seconds'])
+        for change in ({'host': 'another-computer'}, {'status': 'failed', 'exit_code': 1}, {'build': 'VERIFIED'}, {'trace_sha256': 'x'}, {'exit_code': None, 'status': 'production'}):
+            with self.subTest(change=change):
+                self.save({**data, **times, **change})
+                found = self.estimate(*same)
+                self.assertIsNone(found['seconds'])
+                self.assertIn('no finished run', found['basis'])
+
+    def test_frozen_and_stress_runs(self):
+        times = {'started_at': '2026-01-01T00:00:00+00:00', 'finished_at': '2026-01-01T00:00:05+00:00', 'status': 'complete', 'exit_code': 0}
+        size = {'vms': 100, 'hosts': 20, 'population': 30, 'iterations': 40, 'replications': 5}
+        for name, more in (('smoke', {}), ('stress', {'effective_config': {**size, 'seed': 9}})):
+            folder = self.output/f'{name}-20260101T000000Z-aaaaaaaa'
+            folder.mkdir()
+            (folder/'runner.json').write_text(json.dumps({**times, 'profile': name, 'execution': {'workers': 1}, **more}))
+        self.assertEqual({'seconds': 5.0, 'basis': '1 finished run of the same experiment on this computer'}, self.estimate('--profile', 'smoke', '--workers', '1'))
+        self.assertIsNone(self.estimate('--profile', 'explore', '--workers', '1')['seconds'])
+        self.assertEqual(5, self.estimate('--profile', 'stress', '--preset', 'tiny', '--workers', '1')['seconds'])
+        self.assertIsNone(self.estimate('--profile', 'stress', '--preset', 'tiny', '--vms', '99', '--workers', '1')['seconds'])
+        with patch.object(cloudsim.shared, 'available_cpus', return_value=8):
+            self.assertIsNone(self.estimate('--profile', 'smoke', '--workers', '2')['seconds'], 'another number of workers')
+
+    def test_a_large_library_is_not_read_to_its_end(self):
+        for number in range(30):
+            (self.output/f'smoke-20260101T0000{number:02}Z-aaaaaaaa').mkdir()
+        opened, real = [], Path.open
+        with patch.object(runs, 'LOOK_RUNS', 10), patch.object(Path, 'open', autospec=True, side_effect=lambda path, *mode, **more: opened.append(path.name) or real(path, *mode, **more)):
+            self.assertIsNone(self.estimate('--profile', 'smoke')['seconds'])
+        self.assertEqual(10, opened.count('runner.json'))
 
 
 if __name__ == '__main__':

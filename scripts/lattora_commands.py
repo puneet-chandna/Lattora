@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import select
 import signal
+import statistics
 import subprocess
 import sys
 import time
@@ -97,6 +98,7 @@ def run(arguments):
         following = command('run', *again) if context.writable(options.output_dir) else context.ReadOnlyFolder(options.output_dir).command(['run', *again])
         if from_stdin(again):       # A command that needs something on stdin is not complete.
             following = None
+        plan['data']['estimate'] = estimate(options)
         return Answer('run.plan', plan['data'], '', plan['warnings'], [following] if following else [])
     allow('run', arguments, options, plan, reasons)
     data = execute(options)
@@ -175,6 +177,17 @@ def planned(options):
             'changes': [clip(change)[:200] for change in options.changes[:runs.SHOWN]], 'work': work, 'feasible': feasible, 'needs': needs,
             'needs_care': bool(reasons), 'needs_care_because': reasons, 'output_dir': str(options.output_dir)}
     return {'data': data, 'warnings': warnings}, reasons
+
+
+def estimate(options):
+    """How long finished runs of the same experiment took on this computer. Without one nobody knows it."""
+    details = getattr(options, f'{options.profile}_options', None)
+    execution = shared.execution_settings(1 if options.profile == 'dynamic' else options.workers, options.heap_mib)
+    found = runs.earlier({'profile': options.profile, 'execution': execution, 'config_sha256': getattr(details, 'config_sha256', None),
+                          'trace_sha256': getattr(details, 'trace_sha256', None), 'effective_config': details and vars(details)}, options.output_dir)
+    if not found:
+        return {'seconds': None, 'basis': 'no finished run of the same experiment on this computer was found'}
+    return {'seconds': round(statistics.median(found), 1), 'basis': f'{len(found)} finished run{"s" if len(found) > 1 else ""} of the same experiment on this computer'}
 
 
 def planned_work(options, preview):

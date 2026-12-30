@@ -35,6 +35,7 @@ WORKING = ('preparing', 'running', 'validating')
 PARTS = ('console', 'engine', 'validation', 'build')
 MAX_BYTES = 16 * 1024 ** 2
 SHOWN = 20
+LOOK_RUNS, LOOK_SECONDS, LIKE_RUNS = 500, 1, 5       # Limits of the search for runs like a plan.
 CAUTIONS = {'UNEQUAL_WORK': report_stats.REASONS['UNEQUAL_WORK'],
             'UNEQUAL_PROGRESS': report_stats.REASONS['UNEQUAL_PROGRESS'] + ' For one replication see work_done_difference_percent. In overall the '
                                 'signs can cancel out, so see work_done_mean_absolute_difference_percent.',
@@ -257,6 +258,34 @@ def repeat(data):
         elif argument != '--plain':
             kept.append(argument)
     return command('run', '--profile', data['profile'], *kept, '--json'), None
+
+
+def likeness(data):
+    """What two runs must have in common to need about the same time."""
+    size = data.get('effective_config') or {}
+    return (data['profile'], (data.get('execution') or {}).get('workers'), data.get('config_sha256'), data.get('trace_sha256'),
+            [size.get(field) for field in stress.FIELDS] if data['profile'] == 'stress' else None)
+
+
+def earlier(plan, output_dir):
+    """The seconds of the newest finished runs on this computer that are like this plan. It looks at a limited number of runs, for a
+    limited time, so that a large library costs nothing. A run that also had to build Lattora says nothing about the next one."""
+    found, end, digest = [], time.monotonic() + LOOK_SECONDS, plan['config_sha256']
+    places = dict.fromkeys((*folders(), *folders(output_dir)))
+    names = sorted((path for parent in places if parent.is_dir() for path in parent.glob(plan['profile'] + '-*')), key=lambda path: path.name, reverse=True)
+    for folder in names[:LOOK_RUNS]:
+        if len(found) == LIKE_RUNS or time.monotonic() > end:
+            break
+        try:
+            with (folder/'runner.json').open('rb') as file:
+                if digest and digest.encode() not in file.read(MAX_BYTES):       # Faster than to read all of it as JSON.
+                    continue
+        except OSError:
+            continue
+        data = read(folder)
+        if data and data['state'] == 'complete' and here(data) and data.get('build') != 'VERIFIED' and likeness(data) == likeness(plan) and (took := seconds(data)):
+            found.append(took)
+    return found
 
 
 def same_input(data, option, value):
