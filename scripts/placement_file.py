@@ -20,9 +20,9 @@ SHARED = {'pes': 'CPU cores (pes)', 'ram_mib': 'MiB of memory (ram_mib)', 'bw_mb
           'storage_mib': 'MiB of disk (storage_mib)'}
 
 
-def read(path):
+def read(path, links=True):
     """At most one byte more than allowed. Only a regular file: a pipe could wait forever and a device never ends."""
-    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | (0 if links else os.O_NOFOLLOW))
     with open(descriptor, 'rb') as file:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise OSError('not a regular file')

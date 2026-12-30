@@ -241,8 +241,16 @@ def _validate(directory):
     if 'placement' in resolved:
         files.add('config/placement.csv')
     require(isinstance(m['files'], dict) and set(m['files']) == files, 'Wrong required files')
+    kept = None
+    if 'placement' in resolved:
+        # Read once, so its hash and the check of the placement are about the same bytes.
+        try:
+            kept = placement_file.read(directory / 'config/placement.csv', links=False)
+        except OSError as error:
+            raise ValueError('config/placement.csv is not a regular file') from error
     for file in files:
-        require(m['files'][file] == digest(directory / file), f'Hash mismatch: {file}')
+        found = hashlib.sha256(kept).hexdigest() if file == 'config/placement.csv' else digest(directory / file)
+        require(m['files'][file] == found, f'Hash mismatch: {file}')
     # The run directory itself must contain exactly the recorded evidence; nothing unlisted.
     listed = files | {'run.json', 'progress.json'}
     require({str(found.relative_to(directory)) for found in directory.rglob('*') if found.is_file()} == listed,
@@ -306,9 +314,8 @@ def _validate(directory):
                     require(placement_reference.constructive_placement(algorithm, spec['inputs'], objective, unused_idle) == final,
                             f'{algorithm} placement differs from its declared rule')
                 if algorithm == GIVEN:
-                    # Read again from the file the run keeps, whose hash is checked above.
                     if given is None:
-                        given = placement_file.parse((directory / 'config/placement.csv').read_bytes(), resolved, spec['inputs'])
+                        given = placement_file.parse(kept, resolved, spec['inputs'])
                     require(final == given, 'Given placement differs from config/placement.csv')
                 for field, value in [] if not placed else [
                                      ('objective_score', metrics['objective']),

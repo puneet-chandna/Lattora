@@ -2,7 +2,10 @@
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -246,6 +249,13 @@ class ScenarioValidatorTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Given placement differs from config/placement.csv'): validator.validate(self.directory)
         self.example(now); copy.unlink(); self.rehash()
         with self.assertRaisesRegex(ValueError,'Wrong required files'): validator.validate(self.directory)
+        # Only the regular file itself counts: a pipe would block, and a link can lead out of the run.
+        self.example(now); outside=self.directory.parent/'outside.csv'; outside.write_bytes(copy.read_bytes())
+        for place in (lambda:os.mkfifo(copy),lambda:copy.symlink_to(outside)):
+            copy.unlink(); place()
+            done=subprocess.run([sys.executable,'-B',validator.__file__,str(self.directory)],capture_output=True,text=True,timeout=20)
+            self.assertEqual((1,'INVALID: config/placement.csv is not a regular file\n'),(done.returncode,done.stderr))
+        copy.unlink()
         self.build(); copy.write_bytes(b'vm_id,host_id\n'); self.rehash()
         with self.assertRaisesRegex(ValueError,'Wrong required files'): validator.validate(self.directory)
 
