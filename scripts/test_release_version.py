@@ -32,15 +32,23 @@ class ReleaseVersionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Invalid stable version'): release.set_version(root, '98.7', '2031-02-03')
             self.assertEqual(before, {file: (root/file).read_bytes() for file in before})
 
-    def test_release_page_says_what_lattora_is_and_has_complete_addresses(self):
-        page = release.release_page('- [Guide](A.md#b) and [web](https://example.org/).\n\n![Two servers](media/a.svg)\n'
-                                    '<source srcset="media/b.svg"><img src="https://example.org/c.png">\n', '1.2.3')
-        self.assertTrue(page.startswith('Lattora is a test bench for '))
-        files = f'https://github.com/{release.REPOSITORY}/'
-        self.assertEqual(page.partition('\n\n')[2],
-                         f'- [Guide]({files}blob/v1.2.3/A.md#b) and [web](https://example.org/).\n\n![Two servers]({files}raw/v1.2.3/media/a.svg)\n'
-                         f'<source srcset="{files}raw/v1.2.3/media/b.svg"><img src="https://example.org/c.png">\n')
-        self.assertIn(f'({files}blob/v1.2.3/README.md)', page.partition('\n\n')[0])
+    def test_release_page_says_what_lattora_is_and_completes_only_paths_of_the_repository(self):
+        introduction, _, page = release.release_page('{}', '1.2.3').partition('\n\n')
+        self.assertTrue(introduction.startswith('Lattora compares'))
+        blob, raw = (f'https://github.com/{release.REPOSITORY}/{kind}/v1.2.3/' for kind in ('blob', 'raw'))
+        self.assertIn(f'({blob}README.md)', introduction)
+        self.assertEqual(page, '{}')
+        for text, expected in (
+                ('[Guide](A.md#b), [`code`](docs/B.md)', f'[Guide]({blob}A.md#b), [`code`]({blob}docs/B.md)'),
+                ('![Two](media/a.svg) [![x](b.png)](C.md)', f'![Two]({raw}media/a.svg) [![x]({raw}b.png)]({blob}C.md)'),
+                ('<source srcset="a.svg, b.svg 2x,https://example.org/c.svg 3x">', f'<source srcset="{raw}a.svg, {raw}b.svg 2x,https://example.org/c.svg 3x">'),
+                ("<a href='A.md'><img src=\"media/a.svg\"></a>", f"<a href='{blob}A.md'><img src=\"{raw}media/a.svg\"></a>"),
+                ('[Later](A.md) `[a](b.md)` [then](B.md)', f'[Later]({blob}A.md) `[a](b.md)` [then]({blob}B.md)'),
+                ('One ` alone.\n\n[a](A.md) and `b`', f'One ` alone.\n\n[a]({blob}A.md) and `b`')):
+            with self.subTest(text=text): self.assertEqual(release.release_page(text, '1.2.3').partition('\n\n')[2], expected)
+        for text in ('[a](#b)', '[a](mailto:a@example.org)', '[a](https://example.org/)', '[a](/b)', '![a](HTTPS://example.org/a.png)', '<a href="#b">',
+                     '<img src="https://example.org/a.png">', '``[a](`b.md)``', 'x\n\n```sh\n[a](b.md) src="c"\n```\n', '- x\n\n  ~~~\n  [a](b.md)\n  ~~~\n'):
+            with self.subTest(text=text): self.assertEqual(release.release_page(text, '1.2.3').partition('\n\n')[2], text)
 
 
 if __name__ == '__main__': unittest.main()

@@ -6,7 +6,7 @@ Usage: python3 scripts/release_version.py set 2.3.0 [--date 2026-12-30]
        python3 scripts/release_version.py notes
 
 pom.xml decides the version. `set` also changes every place that repeats it. CHANGELOG.md is written by hand.
-A picture there, such as ![What it shows](media/placement-light.svg), also appears on the release page.
+A picture there, such as ![What it shows](media/office-light.svg), also appears on the release page.
 """
 import argparse
 from datetime import date
@@ -31,8 +31,12 @@ PLACES = [
 ]
 
 # People come to a release page from a link, so it first says what this is.
-INTRODUCTION = ('Lattora is a test bench for the rules that decide which server each virtual machine runs on. '
+INTRODUCTION = ('Lattora compares, in a simulation, the rules that decide which server each virtual machine runs on. '
                 '[See what it does](README.md).\n\n')
+# In this order: code, which stays as it is, then a picture, a link, and an address in HTML.
+ADDRESSES = re.compile(r'''(?P<code>^[ ]*(?P<fence>```+|~~~+).*?(?:^[ ]*(?P=fence)|\Z)|(?P<ticks>`+)(?!`)(?:(?!\n\n).)*?(?<!`)(?P=ticks)(?!`))'''
+                       r'''|(?P<start>(?P<picture>!\[[^\]]*)?\]\()(?P<path>[^)\s]+)'''
+                       r'''|(?P<name>\b(?:src|srcset|href)=)(?P<quote>["'])(?P<value>.*?)(?P=quote)''', re.DOTALL | re.MULTILINE)
 
 
 def matches(root, file, pattern, count):
@@ -66,10 +70,20 @@ def notes(root, version):
 
 def release_page(text, version):
     """Release notes with complete addresses: the release page is not in the repository, so it cannot follow short links."""
-    base = f'https://github.com/{REPOSITORY}'
-    # A page about a file is not a picture, so pictures need the file itself.
-    text = re.sub(r'(!\[[^\]]*\]\(|\b(?:src|srcset)=")(?!https?:)', rf'\g<1>{base}/raw/v{version}/', INTRODUCTION+text)
-    return re.sub(r'(?<=\]\()(?!https?:)', f'{base}/blob/v{version}/', text)
+    def full(path, kind):
+        # Only a path of the repository changes, not #heading, /path, mailto: or https:.
+        return path if re.match(r'[#/]|[A-Za-z][A-Za-z0-9+.-]*:', path) else f'https://github.com/{REPOSITORY}/{kind}/v{version}/{path}'
+
+    def complete(match):
+        if match['code']: return match[0]
+        # A page about a file (blob) is not a picture, so pictures need the file itself (raw).
+        if match['path']: return match['start']+full(match['path'], 'raw' if match['picture'] else 'blob')
+        kind = 'blob' if match['name'] == 'href=' else 'raw'
+        parts = re.split(r'(,\s*)', match['value']) if match['name'] == 'srcset=' else [match['value']]
+        value = ''.join(part if part.startswith(',') or not part else full(part, kind) for part in parts)
+        return match['name']+match['quote']+value+match['quote']
+
+    return ADDRESSES.sub(complete, INTRODUCTION+text)
 
 
 def check(root):
