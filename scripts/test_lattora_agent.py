@@ -390,7 +390,8 @@ class InstalledSkillTest(unittest.TestCase):
                     self.assertTrue(json.loads(found.stdout)['ok'])
                 self.assertEqual('', self.call(*arguments).stderr)
                 shutil.rmtree(self.skill.parent)
-                agent.state_file(lattora_context.ExecutionContext(self.home, True, self.env)).unlink()
+                state, = self.home.rglob('agent-skills.json')
+                state.unlink()
         self.assertEqual(agent.GUIDE.read_text(), self.call('agent').stdout)
 
     def test_the_agent_command(self):
