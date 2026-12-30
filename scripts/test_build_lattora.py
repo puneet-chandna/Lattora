@@ -38,6 +38,14 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('--no-modify-path',script)
         self.assertIn('Unsupported',script)
         self.assertNotIn('sudo',script)
+        # The picture is part of the script: every placeholder is filled, and Bash can read the whole.
+        self.assertIn('function hang(',script); self.assertNotRegex(script,'@[A-Z_]+@')
+        subprocess.run(['/bin/bash','-n'],input=script,text=True,check=True)
+        with tempfile.TemporaryDirectory() as temporary, patch.object(builder,'ROOT',Path(temporary)):
+            packaging=Path(temporary)/'packaging'; packaging.mkdir(); (packaging/'scene.awk').write_text('BEGIN {}\n')
+            (packaging/'install.sh.in').write_text('@VERSION@ @SCENE@ @ANOTHER@\n')
+            with patch.object(builder,'runtime_lock',return_value={'targets':['linux-x86_64']}), self.assertRaisesRegex(ValueError,'@ANOTHER@'):
+                builder.installer_script('2.1.0',assets)
 
     def test_python_native_notices_include_metadata_and_reject_missing_inventory(self):
         import io
@@ -174,9 +182,12 @@ class PackagingTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     def test_packages_are_built_when_a_part_of_the_installer_changes(self):
         workflow=(builder.ROOT/'.github/workflows/lattora-packages.yml').read_text()
-        source=(builder.ROOT/'scripts/lattora_install.py').read_text()
-        for name in ('lattora_install',*re.findall(r'(?m)^(?:import|from) (lattora_\w+)',source)):
-            self.assertEqual(workflow.count(f'scripts/{name}.py'),2,name)
+        names=['lattora_install']
+        for name in names:          # Also what an imported module imports, in a function too.
+            source=(builder.ROOT/f'scripts/{name}.py').read_text()
+            names+=[found for found in dict.fromkeys(re.findall(r'(?m)^ *(?:import|from) (lattora_\w+)',source)) if found not in names]
+        self.assertIn('lattora_scene',names)
+        for name in names: self.assertEqual(workflow.count(f'scripts/{name}.py'),2,name)
 
 
 class BootstrapArgumentsTests(unittest.TestCase):

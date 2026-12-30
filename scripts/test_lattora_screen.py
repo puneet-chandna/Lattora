@@ -225,6 +225,8 @@ class ScreenTests(unittest.TestCase):
         self.assertTrue(all(char.isprintable() for title in found for char in title)); self.assertNotIn('example.com',found[0])
         self.assertEqual(['Fixed: one thing works'],screen.titles('**Fixed**\n\n- one thing works. More text.\n'))
         self.assertEqual(['One thing'],screen.titles('- `one` thing. More.\n- two')); self.assertEqual([],screen.titles('')); self.assertEqual([],screen.titles('**New: **'))
+        self.assertEqual(['One thing'],screen.titles('- ![The hall](media/hall.gif)\n- one thing. More.')); self.assertEqual([],screen.titles('![A](b.gif)\n- ![C](d.gif)\n'))
+        self.assertEqual(['One thing'],screen.titles('- ![C](d.gif) one thing.'))
         self.notes = [(f'2.10.{number}',f'**New: number {number}**') for number in range(20,-1,-1)]
         _, _, rows = self.terminal('update','--check',version='2.10.20')
         self.assertEqual(8,sum('Number' in row for row in rows)); self.assertIn('    and 13 more',rows)

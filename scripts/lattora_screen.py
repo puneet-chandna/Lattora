@@ -96,10 +96,10 @@ def clean(markdown):
 
 def titles(notes):
     """The short titles in the notes of one release: its "New" headings, or else the start of its first point."""
-    lines = notes[:100_000].splitlines()
+    lines = re.sub(r'!\[[^]\n]*\]\([^)\n]*\)','',notes[:100_000]).splitlines()       # Without pictures.
     found = [clean(line[7:]) for line in lines if line.startswith('**New: ')]
     if not found:
-        found = [clean(line[2:]).split('. ')[0].rstrip('.') for line in lines if line.startswith('- ')][:1]
+        found = [clean(line[2:]).split('. ')[0].rstrip('.') for line in lines if line.startswith('- ') and line[2:].strip()][:1]
         if found and any(line.startswith('**Fixed') for line in lines): found = ['Fixed: '+found[0]]
     return [title[0].upper()+title[1:] for title in found if title]
 
