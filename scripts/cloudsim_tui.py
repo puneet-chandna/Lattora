@@ -506,7 +506,11 @@ class CloudSimApp(App):
         runtime.stop_owned_child(identity)
         self.child_identity = None
 
-    def action_tab(self, tab): self.query_one(TabbedContent).active = tab
+    def action_tab(self, tab):
+        tabs = self.query_one(TabbedContent)
+        # A pane that is hidden gives its focus to a neighbour in it, and Textual then goes back to that pane.
+        if tabs.active != tab: self.screen_stack[0].set_focus(None)
+        tabs.active = tab
     def action_setup(self): self.action_tab('setup')
     def action_edit(self):
         if self.busy: return
@@ -1008,7 +1012,7 @@ class CloudSimApp(App):
                 if reason: self.notify(reason,severity='warning');return
                 self.tool('validate', Path(selected['output_directory']))
             else:
-                self.action_tab('run'); self.show_result(selected, recorded=True)
+                self.action_tab('run'); self.show_result(selected, recorded=True); self.query_one('#edit',Button).focus()
         elif button == 'view-log':
             path = self.outcome_log
             self.push_screen(LogView(str(path or 'No retained log available'), log_tail(path)))

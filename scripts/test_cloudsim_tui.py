@@ -140,6 +140,17 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(app.screen, LogView)
             self.assertEqual(app.screen.text, 'ARCHIVED RUN LOG')
 
+    async def test_a_focused_pane_does_not_take_the_view_back(self):
+        app = CloudSimApp(output_parent=self.root/'results')
+        async with app.run_test(size=(120, 34)) as pilot:
+            await self.settled(app, pilot)
+            await pilot.press('f3')
+            app.query_one('#refresh-results').focus()
+            await pilot.pause()
+            await pilot.press('f2')
+            await pilot.pause(.2)
+            self.assertEqual(app.query_one(TabbedContent).active, 'run')
+
     async def test_invalid_main_stress_fields_focus_the_visible_input(self):
         app = CloudSimApp(output_parent=self.root/'results')
         async with app.run_test(size=(80,24)) as pilot:
