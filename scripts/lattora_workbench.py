@@ -24,6 +24,7 @@ from lattora_run_page import Run
 from lattora_run_text import plan
 import lattora_runs as runs
 from lattora_widgets import Ask, Drawn
+import lattora_splash as splash
 
 
 class Workbench(CloudSimApp):
@@ -72,7 +73,11 @@ class Workbench(CloudSimApp):
         chosen = self.preferences.get('theme')
         self.theme = chosen if chosen in COLOURS else 'cloudsim'
         self.motion = os.environ.get('LATTORA_MOTION', '').lower() not in ('off', '0', 'no') and self.animation_level != 'none'
-        self.running_profile, self.checked, self.saying, self.silence, self.came_from = None, None, None, None, None
+        self.running_profile, self.checked, self.saying, self.silence, self.came_from, self.not_ready = None, None, None, None, None, None
+
+    def get_driver_class(self):
+        driver = super().get_driver_class()
+        return splash.continued(driver) if splash.shown else driver
 
     def on_mount(self):
         self.push_screen(Home())

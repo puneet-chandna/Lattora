@@ -423,6 +423,11 @@ def _maintenance(options, dashboard, on_complete, invocation):
     return code
 
 
+def theme():
+    try: return str(lattora_context.load_json(lattora_context.get_context().config).get('theme'))
+    except (OSError, ValueError, AttributeError): return ''
+
+
 def main(argv=None) -> int:
     options = parse_args(list(argv if argv is not None else sys.argv[1:]))
     if options.action is None:
@@ -430,11 +435,18 @@ def main(argv=None) -> int:
             print('ERROR: terminal stdin/stdout required; select --profile smoke|explore|research|stress|scenario|dynamic, --check, --build, --test or --validate DIRECTORY.', file=sys.stderr)
             return 2
         if not cloudsim_runtime.ensure_ui(): return 2
-        try: from lattora_workbench import run
+        import lattora_splash as splash
+        splash.show(theme())
+        try:
+            from lattora_workbench import run
+            return run()
         except ImportError as error:
+            splash.hide()
             print('ERROR: interactive terminal application unavailable: '+shared.sanitize(error), file=sys.stderr)
             return 2
-        return run()
+        except BaseException:
+            splash.hide()
+            raise
     return execute(options)
 
 
