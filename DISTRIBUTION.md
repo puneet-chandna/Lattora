@@ -161,6 +161,8 @@ settings and the marked PATH block. Reinstalling is safe and idempotent. A damag
 same-version directory is preserved and rejected; restore it from a trusted
 archive before activating it, or activate another retained healthy version.
 
+### Requirements
+
 Linux packages require glibc and the existing readable `/proc` and
 cgroup-v2 memory view. macOS requires a native ARM64 terminal. Memory preflight,
 heap limits and scientific claims are unchanged. macOS memory checks exclude

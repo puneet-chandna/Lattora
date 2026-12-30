@@ -15,17 +15,15 @@ order of the list. The place inside the server is only for the picture. The best
 
 The movement is CSS inside the file. `banner-still-*.svg` is the same picture without it, for readers whose system asks for less motion.
 
-## Charts and terminal
+## Charts
 
-`python3 media/make_pictures.py FOLDER_WITH_JETBRAINS_MONO` draws these pictures from the files in `examples/`. All runs are from 2.9.0 on 30 December 2026.
+`python3 media/make_pictures.py FOLDER_WITH_JETBRAINS_MONO` draws these pictures from the files in `examples/`. Each has a narrow version
+for phones, such as `gaps-narrow-dark.svg`. All runs are from 2.9.0 on 30 December 2026.
 
 | Picture | Run | Data |
 | --- | --- | --- |
 | `gaps-*.svg` | preset `provable-optimum`, then `lattora compare latest` | `provable-optimum-cases.csv`, the file `cases.csv` of the comparison |
 | `office-*.svg` | `office.json` | `office-FirstFit.csv` and `office-HO.csv`, both from `lattora placement --output` |
-| `placement-*.svg` | `office.json` | `office-placement.txt`, the answer of `lattora placement latest` without its last lines (a hint with a long path) |
-
-The bold and grey text of the terminal picture is ours. The program prints plain text.
 
 ## Terminal app
 
@@ -33,7 +31,7 @@ The rest of this page is about `workbench.gif`, `smoke-results.png` and `stress-
 
 These are actual Lattora 2.1.0 preview screens, captured on Linux x86-64 on
 2026-10-05. No screen, measurement, progress counter or scientific verdict is a
-fixture. Version 2.1.0 remains unpublished.
+fixture.
 
 ### App and method
 

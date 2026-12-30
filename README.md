@@ -1,10 +1,12 @@
+<!-- In rules with two conditions, write prefers-color-scheme:dark without a space. GitHub's script for themes looks for the
+     space, and it would drop the other condition for readers who chose a theme. -->
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="media/banner-still-dark.svg">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme:dark)" srcset="media/banner-still-dark.svg">
     <source media="(prefers-reduced-motion: reduce)" srcset="media/banner-still-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="media/banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="media/banner-light.svg">
-    <img src="media/banner-light.svg" alt="Lattora. Blocks of different sizes fall into four servers and fill them. The six servers that stay empty switch off, and the name appears in their place." width="100%">
+    <img src="media/banner-light.svg" alt="Lattora. Blocks of different sizes are VMs. They pack into four servers, and six servers stay empty and switch off. The name appears in their place." width="100%">
   </picture>
 </p>
 
@@ -24,8 +26,11 @@
 An empty server still needs power, unless you switch it off. So it matters which server each virtual machine (VM) gets.
 Many rules can decide this, and it is hard to say which one is good.
 
-**Lattora is a test bench for these rules.** It gives every rule the same VMs and the same servers in a simulation, and
-shows how much power each result would need. A second, separate program then checks the numbers.
+**Lattora compares these rules in a simulation.** Every rule gets the same VMs and the same servers, and Lattora calculates
+how much power each result would need. A second, separate program then checks the numbers.
+
+It is for people who run servers, and for people who study placement. It only calculates: it does not connect to your
+servers and moves no real VM.
 
 <sub>The banner is a real run: 26 VMs on 10 servers. The best placement uses four servers, so six can switch off.
 [Its data](media/README.md#banner) is in this repository.</sub>
@@ -36,8 +41,15 @@ shows how much power each result would need. A second, separate program then che
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash
 ```
 
-The same line works on Linux and macOS. You need no Python, Java or Git. The download is 100 to 134 MB, and the installer
-checks it before it is used. Then open a new terminal.
+This works on Linux (x86-64 and ARM64, but not Alpine) and on Macs with Apple Silicon, not on Windows. See the
+[requirements](DISTRIBUTION.md#requirements). You need no Python, Java or Git. The download is 100 to 134 MB. The installer
+checks it and puts the app in your home folder.
+
+Then open a new terminal. If it does not find `lattora`, run this first:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
 
 <!-- SLOT install: 900 px wide, dark and light, at most 12 s. The real first install, from the curl line to the finished lattice.
      Files: media/install-dark.gif and media/install-light.gif. Nothing is shown here until they exist. -->
@@ -51,11 +63,14 @@ lattora run --profile scenario --preset provable-optimum
 lattora compare latest
 ```
 
-This places the VMs of ten small workloads with nine different methods. Each workload has 8 VMs and 4 servers. That is small enough to
-prove the best possible answer, so you see how far each method is away from it:
+This compares nine methods on ten small workloads. A workload is a set of VMs, here 8 VMs for 4 servers. That is small
+enough to prove the best possible answer. The column `Mean gap` in the terminal says how far each method is away from it.
+Here it is as a chart:
 
 <p align="center">
   <picture>
+    <source media="(max-width: 640px) and (prefers-color-scheme:dark)" srcset="media/gaps-narrow-dark.svg">
+    <source media="(max-width: 640px)" srcset="media/gaps-narrow-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="media/gaps-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="media/gaps-light.svg">
     <img src="media/gaps-light.svg" alt="Extra predicted power compared with the best possible placement, mean of ten workloads. Simple rules: FirstFit 23.4 %, Greedy 29.1 %, BestFit 29.8 %, GreedyDecreasing 33.6 %. Searches: RuleStartHO 1.1 %, GA 1.6 %, HO 2.0 %, RandomSearch 8.5 %, RandomRepair 11.2 %." width="100%">
@@ -65,6 +80,9 @@ prove the best possible answer, so you see how far each method is away from it:
 A simple rule places each VM once. A search tries many placements and keeps the best one: `HO` stands for Hippopotamus
 Optimization, `GA` for genetic algorithm. Here the searches came much closer. On other workloads a simple rule can be just as good, as it was in the banner.
 
+`lattora report latest` turns the run into a page with charts for your browser. All nine methods are built in. To test
+one of your own, you have to change the source code.
+
 ## A real question: old servers and new ones
 
 Say you have two old servers, four newer ones that need less power, and eight VMs. `FirstFit` takes the first server that has room, and in
@@ -72,6 +90,8 @@ this list the old ones come first:
 
 <p align="center">
   <picture>
+    <source media="(max-width: 640px) and (prefers-color-scheme:dark)" srcset="media/office-narrow-dark.svg">
+    <source media="(max-width: 640px)" srcset="media/office-narrow-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="media/office-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="media/office-light.svg">
     <img src="media/office-light.svg" alt="The same eight VMs on the same six servers. FirstFit uses the two old servers and needs 696 W. The best placement uses two newer servers and needs 339 W. The other four servers are off." width="100%">
@@ -85,15 +105,22 @@ everywhere. Run it yourself:
 curl -fsSL https://raw.githubusercontent.com/puneet-chandna/Lattora/main/media/examples/office.json |
   lattora run --profile scenario --config -
 lattora placement latest
+lattora compare latest
 ```
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="media/placement-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="media/placement-light.svg">
-    <img src="media/placement-light.svg" alt="Terminal: lattora placement latest. Predicted power 338.8 W. 2 of 6 hosts in use, 4 empty. Host 3 has db, web-4 and build. Host 4 has web-1, web-2, web-3, cache-1 and cache-2." width="100%">
-  </picture>
-</p>
+```text
+Predicted power 338.8 W, highest CPU use 100.0 %
+...
+2 of 6 hosts in use, 4 empty (switched off)
+...
+HOST  KIND     CORES  MEMORY       NETWORK     DISK            POWER W
+3     hosts.1  16/16  57344/65536  2000/10000  540000/2000000  190.0
+      db, web-4, build
+4     hosts.1  10/16  57344/65536  3500/10000  160000/2000000  148.8
+      web-1, web-2, web-3, cache-1, cache-2
+```
+
+`placement` shows the best answer of this run. (The program calls a server a *host*.) `compare` proves that no better one exists here.
 
 For your own servers, give their sizes to [`lattora config new`](EXPERIMENTS.md#experiments-without-a-json-file), or turn two CSV
 lists into an experiment with [`lattora inventory`](SCENARIOS.md#your-own-vms-and-hosts).
@@ -103,13 +130,15 @@ lists into an experiment with [`lattora inventory`](SCENARIOS.md#your-own-vms-an
 | You want to | Start with |
 | --- | --- |
 | [Compare rules on a fixed set of VMs](SCENARIOS.md) | `lattora run --profile scenario --preset provable-optimum` |
-| [Let VMs come, go and move during a day](EXPERIMENTS.md#dynamic-workloads) | `lattora run --profile dynamic --preset day-hosts-off` |
 | [See which VM goes on which server](SCENARIOS.md#which-vm-goes-on-which-host) | `lattora placement latest` |
-| [Get a report with charts, tables and data](EXPERIMENTS.md#turn-a-run-into-a-report) | `lattora report DIRECTORY` |
+| [Let VMs come, go and move during a day](EXPERIMENTS.md#dynamic-workloads) | `lattora run --profile dynamic --preset day-hosts-off` |
+| [Get a report with charts, tables and data](EXPERIMENTS.md#turn-a-run-into-a-report) | `lattora report latest` |
 | [Leave a long run in the background](EXPERIMENTS.md#long-runs-in-the-background) | `lattora start --profile stress --preset medium` |
 | [Let your AI agent do the work](EXPERIMENTS.md#use-an-ai-agent) | Ask it: "Use lattora: does moving VMs save energy?" |
 
-Everything works offline after the installation. `lattora` alone opens the terminal app, where you can plan a run, watch it and
+Experiments and reports work offline. Only the installation, updates and the download of the example above need the internet.
+
+`lattora` alone opens the terminal app, where you can plan a run, watch it and
 look at its results:
 
 <!-- SLOT app: 900 px wide, dark and light, at most 20 s. The redesigned terminal app: start a run, watch the servers fill, open the result.
@@ -123,15 +152,16 @@ look at its results:
 
 ## Why you can check every number
 
-- **Two programs, not one.** The simulation is written in Java. The checker is a separate Python program. It works out
-  the placements, power and energy again from the saved inputs. A run counts only if both agree.
-- **Searches are repeated.** A search uses random numbers from a saved seed. For small scenario and dynamic runs, the checker does each
-  search again and must reach the same answer. For larger ones it says what it did not repeat, and `--replay` repeats all. The other kinds
-  of runs get all checks except this one.
+- **Two programs, not one.** The simulation is written in Java. The checker is a separate Python program. It always
+  checks the saved placements and calculates their power and energy again. A run counts only if both agree.
+- **Searches are repeated, up to a limit.** A search uses random numbers from a saved seed. In small scenario and dynamic runs, the
+  checker does each search again and must reach the same answer. In larger ones it repeats a part or nothing, unless you add
+  `--replay`. Even then a search can stay undecided, because computers may round the last digit differently. Such a run
+  still passes, and the result says what was not repeated. In the other kinds of runs, searches are not repeated.
 - **"Best possible" is proven or not said.** Lattora names a distance to the best answer only where it can prove that answer.
   Otherwise it says `UNKNOWN`.
-- **No claim without enough evidence.** A report compares two methods only over at least 10 different workloads and with statistical tests.
-  If they do not agree, it says `NO_CLAIM`.
+- **No claim without enough evidence.** A report shows every comparison. But it calls one method better only with at least 10
+  independent workloads, a difference of at least 1 %, and if all its statistical checks pass. Otherwise it says `NO_CLAIM`.
 - **Nothing is thrown away.** Each run keeps its inputs, logs, raw results and check. You can check it again at any time with
   `lattora validate`.
 
@@ -143,7 +173,7 @@ model](docs/dynamic-model.md) list all assumptions.
 ## What we measured
 
 **Power.** Ten generated workloads with 10,000 VMs and 2,000 servers each. The search `HO` predicted 15.6 to 15.8 % less power than `FirstFit`
-in every one. `GA` predicted 74 to 75 % more, and `BestFit` the same. All ten are the same kind of workload, so this shows nothing about others.
+in every one. `GA` predicted 74 to 75 % more, and `BestFit` the same. The searches were short, with 930 tries each. All ten are the same kind of workload, so this shows nothing about others.
 
 **Moving VMs.** In the example day with 12 servers, moving VMs with the rule `Drain` used 1.9 to 3.9 % less energy. With short VMs and a slow network it
 used 3.2 to 6.1 % *more*. These are three generated days each, too few for a general claim.
@@ -191,10 +221,10 @@ These are times of the simulation on one computer that was also in use, so they 
 | `lattora run --profile dynamic --preset day-hosts-off` | Run a ready example with arriving and moving VMs |
 | `lattora run --profile dynamic --config FILE` | Run your own VM trace, or let Lattora draw one |
 | `lattora inventory --vms CSV --hosts CSV --output FILE` | Turn your own VM and host lists into a scenario document. `--placement CSV` adds where your VMs run now, to see if a better placement exists ([guide](SCENARIOS.md#compare-where-your-vms-run-now)) |
-| `lattora validate DIRECTORY` | Independently validate retained results; the searches of small scenario and dynamic runs are repeated too, those of larger dynamic runs in part (`--replay` repeats all of them) |
+| `lattora validate RUN` | Check saved results again with the separate program; it repeats searches up to a limit, and `--replay` removes the limit |
 | `lattora placement RUN` | Show which VM goes on which host in a finished scenario run ([guide](SCENARIOS.md#which-vm-goes-on-which-host)) |
-| `lattora compare DIRECTORY` | Compare a scenario run's algorithms with simple rules, random search and proven optimums |
-| `lattora report DIRECTORY` | Turn a finished scenario or dynamic run into tables, charts and a readable report ([guide](EXPERIMENTS.md#turn-a-run-into-a-report)) |
+| `lattora compare RUN` | Compare a scenario run's algorithms with simple rules, random search and proven optimums |
+| `lattora report RUN` | Turn a finished scenario or dynamic run into tables, charts and a readable report ([guide](EXPERIMENTS.md#turn-a-run-into-a-report)) |
 | `lattora start --profile PROFILE` | Run in the background, also after the terminal has closed ([guide](EXPERIMENTS.md#long-runs-in-the-background)) |
 | `lattora wait RUN` | Wait for the result of a run |
 | `lattora logs RUN` | Show the last lines of the log of a run |
@@ -212,8 +242,8 @@ These are times of the simulation on one computer that was also in use, so they 
 | `lattora completion bash` | Print completions (also `zsh` and `fish`) |
 | `lattora uninstall` | Remove the app while retaining results and settings |
 
-`RUN` is the folder of a run, its name or the last part of it. All except `cancel` also know `latest`. `DIRECTORY` is the folder, which
-every run prints at its end. `lattora run --help` shows all options of a run.
+`RUN` is the folder of a run, its name or the last part of it. All except `cancel` also know `latest`. Every run
+prints its folder at its end. `lattora run --help` shows all options of a run.
 
 A failed update leaves the installed version as it was. A window that is already open keeps its version. Updates and
 rollback never touch your results and settings. Lattora looks for a new version only when you ask.
@@ -249,8 +279,8 @@ The methods are `HO` (Hippopotamus Optimization), `GA` (genetic algorithm), `Fir
 
 <br>
 
-`F1` help · `F2` to `F5` change the tab · `Ctrl+R` start a run · `Ctrl+C` cancel · `Ctrl+Q` quit. The colour
-themes Harbor, Ember and Paper are in Setup. For a first try choose **Smoke**, read the plan and start.
+`F1` help · `F2` to `F5` change the tab · `Ctrl+R` start a run · `Ctrl+C` cancel, after a question · `Ctrl+Q` quit. The colour
+themes Harbor, Ember and Paper are at the top of the window. For a first try choose **Smoke**, read the plan and start.
 
 </details>
 
