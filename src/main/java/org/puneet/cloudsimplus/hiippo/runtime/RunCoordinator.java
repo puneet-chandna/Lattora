@@ -88,6 +88,7 @@ public final class RunCoordinator {
         }
     }
     private static String code(Exception e) {
+        if(e instanceof CampaignFailure failure) return failure.code();
         if(e instanceof NoFeasiblePlacement) return "ALGORITHM_NO_FEASIBLE_PLACEMENT";
         return e instanceof java.io.IOException?"OUTPUT_ERROR":"RUN_ERROR";
     }

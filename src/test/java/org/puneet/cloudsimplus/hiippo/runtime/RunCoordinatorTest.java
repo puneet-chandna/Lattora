@@ -4,6 +4,7 @@ import com.google.gson.*;
 import org.apache.commons.csv.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.puneet.cloudsimplus.hiippo.placement.*;
 import java.nio.file.*;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -47,6 +48,18 @@ class RunCoordinatorTest {
                 assertThrows(Exception.class,output::complete,variant);
                 assertEquals("FAILED",manifest(output.directory()).get("state").getAsString(),variant);
             }
+        }
+    }
+    @Test void aBrokenRuleFailsAFrozenRunWithItsOwnCode() throws Exception {
+        var broken=new Algorithms.Entry("FirstFit",false,"","","",task->Optional.of(new PlacementPlan(List.of())));
+        var config=new RunConfig(Profile.smoke,123456,"INFO",temp);
+        try(var output=RunOutput.create(config)) {
+            assertThrows(AlgorithmFailure.class,()->RunCoordinator.execute(config,output,(spec,key)->{
+                if(key.algorithm().equals("FirstFit")) Algorithms.run(broken,new PlacementAlgorithm.Task(spec.inputs(),Objective.power(),null,null,value->{}));
+                return RunCoordinator.evaluate(spec,key);
+            }));
+            assertEquals("ALGORITHM_INVALID_PLACEMENT",manifest(output.directory()).getAsJsonObject("error").get("code").getAsString());
+            assertEquals("ALGORITHM_INVALID_PLACEMENT",csv(output.directory().resolve("raw/main_results.csv")).getLast().get("error_code"));
         }
     }
     static List<CSVRecord> csv(Path path) throws Exception {
