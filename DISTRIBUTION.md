@@ -163,6 +163,9 @@ archive before activating it, or activate another retained healthy version.
 
 ### Requirements
 
+Lattora needs Linux with glibc on x86-64 or ARM64, or macOS on Apple Silicon, and at least 3 GiB of usable memory.
+A larger Java heap needs more. After the installation, `lattora doctor` checks your computer.
+
 Linux packages require glibc and the existing readable `/proc` and
 cgroup-v2 memory view. macOS requires a native ARM64 terminal. Memory preflight,
 heap limits and scientific claims are unchanged. macOS memory checks exclude

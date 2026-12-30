@@ -37,7 +37,7 @@ should these eight VMs go? Save this as `scenario.json`:
 - `pes` are cores, and `mips_per_pe` is the speed of one core. If you do not know it and your cores are similar, write the
   same number everywhere, such as 1000.
 - `idle_w` and `max_w` are the power of a server without work and at full load.
-- `length_seconds` says how long a VM works. It does not change the predicted power.
+- `length_seconds` says how long a VM works, from 1 to 1440. It does not change the predicted power.
 
 The program calls a server a *host*. Now run it and look at the best placement:
 
@@ -90,7 +90,7 @@ and a later change of your file cannot reach the run.
 A result is about the servers and VMs in your file, and about nothing else. The power is calculated from your numbers, not
 measured on a machine. With another list of VMs, another rule can come first. So try several lists before you choose a rule.
 
-In the exact terms of the project: configured campaigns are descriptive: they measure placements, the selected objective's
+In the exact terms of the project, configured campaigns are descriptive: they measure placements, the selected objective's
 predicted components and simulated observed outcomes on the configured instance. They do
 not change, extend or re-interpret the [frozen research profiles](EXPERIMENTS.md#frozen-profiles);
 they record their own protocol identity (`static_scenario_v3`, `scenario_schema_version=3`,

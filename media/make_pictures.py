@@ -82,7 +82,6 @@ def office(theme, narrow):
                 picture.add(f'<path d="M{x-2} {floor+1}h{bay+4}" stroke="{look["line"]}" stroke-width="4"/>')
                 picture.text(x+bay/2, floor+38, 'off', small, fill='muted', anchor='middle')
                 continue
-            used = sum(cores for _, cores in vms)
             watt = kind['idle_w']+(kind['max_w']-kind['idle_w'])*sum(
                 int(row['pes'])*int(row['mips_per_pe']) for row in rows if int(row['host_id']) == host)/(kind['pes']*kind['mips_per_pe'])
             total += watt
