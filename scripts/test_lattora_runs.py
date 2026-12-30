@@ -274,6 +274,12 @@ class ResultTest(RunFolder):
             changed.write_bytes(text)
         self.assertIsNone(runs.repeat(self.read())[1])
 
+    def test_a_stress_run_with_its_own_size_does_not_have_the_name_of_a_preset(self):
+        for arguments, name in ((['--preset', 'small', '--vms', '2000', '--hosts', '400'], '2000 VMs, 400 hosts'),
+                                (['--preset', 'small', '--vms', '500', '--hosts', '100'], 'small'), (['--preset', 'medium'], 'medium'), ([], None)):
+            self.assertEqual(name, runs.name_of({'profile': 'stress', 'arguments': arguments}))
+        self.assertEqual('own', runs.name_of({'profile': 'dynamic', 'arguments': ['--config', 'a.json'], 'resolved_config': {'name': 'own'}}))
+
     def test_an_input_that_cannot_be_read_does_not_hide_the_result(self):
         with patch.object(runs.shared, 'sha256', side_effect=PermissionError):
             again, why = runs.repeat(self.read())

@@ -184,7 +184,9 @@ def seconds(data):
 
 def name_of(data):
     arguments = data.get('arguments') or []
-    preset = arguments[arguments.index('--preset') + 1] if '--preset' in arguments[:-1] else None
+    preset, *size = (arguments[arguments.index(option) + 1] if option in arguments[:-1] else None for option in ('--preset', '--vms', '--hosts'))
+    if data['profile'] == 'stress' and all(size) and size != [str(number) for number in stress.PRESETS.get(preset, ())]:
+        return '{} VMs, {} hosts'.format(*size)     # The runner always records a preset, also if other sizes were chosen.
     return preset or (data.get('resolved_config') or {}).get('name')
 
 
@@ -426,6 +428,8 @@ def problem(data):
         text, more = reason or text, {'field': 'hosts'}
     if code == 'MEMORY_LOW':
         more = memory(text)
+    if code == 'ENGINE_FAILED' and re.search(r'OutOfMemoryError|failed with exit 3\b', text):       # Java ends with 3 only then.
+        more = {'fix': 'Java needed more memory than it may use. Use a larger --heap-mib, or a smaller run.'}
     return Failure(code, text.partition('; retained: ')[0], run=name, exit=data['exit_code'], **more)
 
 

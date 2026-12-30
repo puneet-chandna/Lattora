@@ -16,6 +16,8 @@ Frozen Research results are the same as in 2.1.0.
 
 - `lattora report` stopped with an error if a comparison had a clear result (`LOWER` or `HIGHER`). This was so since 2.5.0.
 - A run now uses its own copy of your configuration and list of VMs. Before, if you changed the file in the first seconds of a run, the run could use the new numbers and still say `PASS`. `validate`, `compare` and `report` refused such a run.
+- If Java runs out of memory, Lattora now tells you to use a larger `--heap-mib`.
+- A stress run with its own size is no longer listed with the name of a preset.
 - After a run was stopped on purpose, agents are now told to ask you before they start it again.
 
 ## 2.6.0 (2026-12-30)

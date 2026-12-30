@@ -201,6 +201,7 @@ class RunTest(Call, test_lattora_runs.RunFolder):
                 exit_code, found, _ = self.run_json(**changes)
                 self.assertEqual((name, code, self.folder.name), (found['error']['code'], exit_code, found['error']['run']))
                 self.assertIn('explain', found['next'][0])
+                self.assertEqual(code == 3, 'a larger --heap-mib' in found['error']['fix'], 'Java ends with 3 if its memory is full')
 
     def test_reading_commands(self):
         place = ['--output-dir', self.output]
