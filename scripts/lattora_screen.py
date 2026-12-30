@@ -3,11 +3,13 @@
 Steps is silent, Plain prints the lines that scripts and agents read, and Terminal draws. The drawing is done here and not
 with rich, so an update has no second way for the case that a library is damaged, and only changed lines are written.
 """
+import atexit
 from collections import deque
 from itertools import groupby
 import math
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -22,6 +24,8 @@ from research_runner import clip_cells, sanitize
 EXPECTED = (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError)
 FRAME = 1/16            # Seconds from one frame to the next.
 TITLES = 8              # Lines of "New since" at most.
+ROOM = (20, 3)          # Columns and lines that a live screen needs.
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP)
 
 # While it waits and when it is done.
 STEPS = {'find': ('Look for a new version', 'Found the new version'), 'download': ('Download', 'Downloaded'),
@@ -59,15 +63,26 @@ class Steps:
 
 
 class Plain(Steps):
-    def say(self, line): print(line, flush=True)
+    def say(self, line):
+        try: print(line, flush=True)
+        except OSError: os.dup2(os.open(os.devnull,os.O_WRONLY),sys.stdout.fileno())     # Nobody reads it any more; the work goes on.
     note = say
+
+
+def size(stream):
+    try: columns, lines = os.get_terminal_size(stream.fileno())
+    except (OSError,ValueError): columns = lines = 0
+    return columns or 80, lines or 24
+
+
+def fits(stream): return all(has >= needs for has, needs in zip(size(stream),ROOM))
 
 
 def show(kind, active, *, retry, new=None):
     """The steps of one command. `active` finds the active version, `retry` says how to try the command again,
     and `new` is the version that will be active, if that is known already."""
     stream = sys.stdout
-    if not stream.isatty() or os.environ.get('TERM','dumb') == 'dumb': return Plain()
+    if not stream or not stream.isatty() or os.environ.get('TERM','dumb') == 'dumb' or not fits(stream): return Plain()
     return Terminal(kind, active, retry, new, stream, os.environ)
 
 
@@ -101,7 +116,7 @@ def seconds(value): return f'{value:.0f} s' if value < 59.5 else f'{round(value)
 
 def reason(error):
     """(One short reason, what to do about it or None). The cause says more to people than its Python name."""
-    cause = error.__cause__ if isinstance(error.__cause__,OSError) else error if isinstance(error,OSError) else None
+    cause = error.__cause__ or error
     text = ' '.join(sanitize(error).split())
     if getattr(cause,'errno',None) in DISK_FULL or any(f'[Errno {number}]' in text for number in DISK_FULL):
         return 'The disk is full.', 'Make some space free, about 600 MB.'
@@ -109,9 +124,9 @@ def reason(error):
         if cause.code == 404: return 'This version does not exist.', 'See all versions: https://github.com/'+REPOSITORY+'/releases'
         if cause.code in (403,429): return 'GitHub allows only some requests per hour.', 'Wait some minutes.'
         return f'GitHub answered with error {cause.code}.', 'Wait some minutes.'
-    if isinstance(error,NetworkError) and cause:
+    if isinstance(error,NetworkError) and cause is not error:
         while isinstance(cause,urllib.error.URLError) and isinstance(cause.reason,OSError): cause = cause.reason
-        why = sanitize(cause.strerror or cause)
+        why = sanitize(getattr(cause,'strerror',None) or cause)
         return 'The connection to GitHub failed: '+why[:1].lower()+why[1:]+'.', 'Check your internet connection.'
     return text, None
 
@@ -126,10 +141,10 @@ class Step:
 
 class Terminal(Steps):
     def __init__(self, kind, active, retry, new, stream, env):
-        self.kind, self.active, self.retry, self.stream = kind, active, retry, stream
+        self.kind, self.active, self.retry, self.stream = kind, active, sanitize(retry), stream
         self.before = active(); self.new = new; self.notes = (); self.extra = []; self.next = []
         self.change = True; self.erased = False
-        self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.over = False
+        self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = self.leaving = self.lost = False
         encoding = (stream.encoding or 'ascii').lower()
         plain = 'utf' not in encoding or (env.get('LC_ALL') or env.get('LANG')) in ('C','POSIX') or env.get('TERM') == 'linux'
         self.signs = ASCII if plain else UNICODE
@@ -138,7 +153,7 @@ class Terminal(Steps):
         self.drawn = []; self.cells = []; self.hurry = False; self.lit = None
         self.speeds = deque(maxlen=10); self.speed = 0
         self.began = self.last = time.monotonic()
-        self.stop = threading.Event(); self.thread = threading.Thread(target=self.animate,daemon=True)
+        self.stop = threading.Event(); self.thread = threading.Thread(target=self.animate,daemon=True); self.drawing = threading.RLock()
 
     # What the installation reports. Only these run while the thread draws, so each sets few values.
     def begin(self, name):
@@ -157,23 +172,22 @@ class Terminal(Steps):
         self.before, self.new, self.notes, self.change = installed, available, notes, change
         if self.steps[0].name == 'find': self.steps[0].after = f'Found {available} for {PLATFORMS[target_platform()]}'
 
-    def changed(self, version): self.new = version
+    def changed(self, version):
+        self.new, self.done = version, True
+        self.now.ended, self.now = time.monotonic(), None
+
     def note(self, line): self.extra.append(sanitize(line))
-    def then(self, label, command): self.next.append((label,command))
+    def then(self, label, command): self.next.append((label,sanitize(command)))
 
     # Drawing. A line is a list of (text, colour, bold).
     def animate(self):
         while True:
             began = time.monotonic()
-            try: self.draw(began)
+            try:
+                with self.drawing: self.draw(began)
             except (OSError,ValueError): return     # The terminal is gone; the work goes on.
             # A slow connection gets fewer frames, and each one shows the state of its own moment.
             if self.stop.wait(max(FRAME,2*(time.monotonic()-began))): return
-
-    def size(self):
-        try: columns, lines = os.get_terminal_size(self.stream.fileno())
-        except (OSError,ValueError): columns = lines = 0
-        return columns or 80, lines or 24
 
     def painted(self, line, width):
         """(The line as it is written, its width in cells.) It never wraps."""
@@ -191,11 +205,13 @@ class Terminal(Steps):
         return ''.join(f'\x1b[{codes}m{text}\x1b[0m' if codes and text else text for codes, text in written), cut
 
     def write(self, text):
-        encoding = self.stream.encoding or 'ascii'
-        self.stream.write(text.encode(encoding,'replace').decode(encoding)); self.stream.flush()
+        # Not through the stream: its lock would stop the end of the program while the terminal stands still.
+        data = text.encode(self.stream.encoding or 'ascii','replace')
+        while data: data = data[os.write(self.stream.fileno(),data):]
 
     def draw(self, now):
-        columns, height = self.size(); width = max(10,columns-1)
+        columns, height = size(self.stream); width = columns-1
+        if not fits(self.stream): return        # It became too small. A frame would scroll.
         lines = self.lines(now,width)
         # A very low terminal has room for the step that works now, not for the whole list.
         if len(lines) >= height: lines = [self.step_line(self.now,now,width)] if self.now else []
@@ -213,7 +229,7 @@ class Terminal(Steps):
             self.drawn, self.cells = texts, [cells for _,cells in frame]
 
     def lines(self, now, width):
-        passed = min(.2,now-self.last); self.last = now
+        passed = max(0,min(.2,now-self.last)); self.last = now
         if self.erased: return []
         head = [('  Lattora',None,True)]
         if self.new and self.before and self.new != self.before:
@@ -236,7 +252,7 @@ class Terminal(Steps):
 
     def step_line(self, step, now, width):
         if step is self.failed: return [('  '+self.signs['failed']+' '+step.title,RED,True)]
-        passed = now-(step.ended or now); work = step.work      # Once: the other thread may change it.
+        passed = max(0,now-(step.ended or now)); work = step.work      # Once: the other thread may change it.
         if step.ended and passed >= .25:
             what = step.after+(f' {work[1]/1e6:.0f} MB' if step.name == 'download' and work else ''); took = step.ended-step.started
             return [('  ',None,False),(self.signs['done'],mix(LIGHT,GREEN,min(1,(passed-.25)/.3)),True),(' '+what,GREEN,False),
@@ -276,32 +292,62 @@ class Terminal(Steps):
             line.append((self.signs['full' if share >= .6 else 'half' if share >= .15 else 'track'],colour,False))
         return line+[('  '+text,MUTED,False) for text in numbers.values()]
 
-    # The end.
+    # Signals and the end.
     def __enter__(self):
-        self.thread.start(); return self
+        self.stream.flush()
+        self.before_signals = {number:signal.signal(number,self.signalled) for number in SIGNALS if signal.getsignal(number) != signal.SIG_IGN}
+        atexit.register(self.close)     # Whatever ends the program, also a Ctrl+C between two lines here.
+        try: self.thread.start(); return self
+        except BaseException: self.close(); raise
+
+    def signalled(self, number, frame):
+        if number == signal.SIGTSTP: self.sleep()
+        elif not self.leaving: raise KeyboardInterrupt if number == signal.SIGINT else SystemExit(128+number)
+        else:       # The work is done, so this only ends the animation, or a wait for a terminal that stands still.
+            self.hurry = True
+            if not self.lost and not self.writable(): self.lost = True; raise KeyboardInterrupt
+
+    def writable(self): return bool(select.select([],[self.stream.fileno()],[],.2)[1])
+
+    def show_cursor(self):
+        try:
+            if self.writable(): self.write('\x1b[0m\x1b[?25h')
+        except (OSError,ValueError): pass
+
+    def sleep(self):
+        """Ctrl+Z: the shell gets its cursor back. After `fg` the next frame is drawn below what the shell wrote."""
+        held = self.drawing.acquire(timeout=.5)
+        self.show_cursor()
+        signal.signal(signal.SIGTSTP,signal.SIG_DFL); os.kill(os.getpid(),signal.SIGTSTP)
+        signal.signal(signal.SIGTSTP,self.signalled); self.drawn, self.cells = [], []
+        if held: self.drawing.release()
+
+    def close(self):
+        self.stop.set()
+        if self.thread.ident: self.thread.join(.5)
+        self.show_cursor()
+        for number, handler in self.before_signals.items(): signal.signal(number,handler)
 
     def __exit__(self, kind, error, trace):
-        # Nothing is left to stop, so Ctrl+C only ends the animation.
-        before = signal.signal(signal.SIGINT,lambda *_: setattr(self,'hurry',True))
-        self.stop.set()
+        self.leaving = True; self.stop.set()
+        stopped = isinstance(error,(KeyboardInterrupt,SystemExit))
+        self.code = 0 if error is None else 130 if isinstance(error,KeyboardInterrupt) else error.code if stopped else 1
         try:
-            self.thread.join()
+            while self.thread.is_alive(): self.thread.join(.1)
             if error is None: self.finish()
-            elif isinstance(error,(*EXPECTED,KeyboardInterrupt)): self.fail(error)
+            elif stopped or isinstance(error,EXPECTED): self.fail(error,stopped)
             else: return False
-            return True
-        except (OSError,ValueError): return error is None       # The terminal is gone.
+        except (OSError,ValueError,KeyboardInterrupt): pass     # The terminal is gone or stands still.
         finally:
-            try: self.write('\x1b[0m\x1b[?25h')
-            except (OSError,ValueError): pass
-            signal.signal(signal.SIGINT,before)
+            self.close(); atexit.unregister(self.close)
+        return True
 
     def pause(self, wait):
         if not self.hurry: time.sleep(wait)
 
     def print(self, *line, lit=None):
         """A last line, which may be long. `lit` is the text that a light runs over."""
-        width = max(10,self.size()[0]-1); began = time.monotonic()
+        width = size(self.stream)[0]-1; began = time.monotonic()
         while lit and self.depth and not self.hurry and time.monotonic()-began < .3 and sum(len(text) for text,*_ in line) < width:
             self.lit = began+.05
             now = [part for text,colour,bold in line for part in (self.light(text,time.monotonic()) if text == lit else [(text,colour,bold)])]
@@ -318,6 +364,12 @@ class Terminal(Steps):
             self.lit = None
         self.erased = idle              # Then one line says it, without steps.
         self.draw(now+9); self.print()
+        # Another command can have changed it since the lock is free.
+        active = self.active()
+        if active != (self.before if idle else self.new):
+            self.print((f'  Lattora {active} is active now, because' if active else '  Lattora is not installed any more, because',None,False),
+                       (' another command changed it.',None,False))
+            self.print(); return
         text = lambda value, colour=None, bold=False: (value,colour,bold)
         done = [text('  '+self.signs['done']+' ',GREEN,True)]; name = text('Lattora ')
         newer = idle and version_tuple(self.new) > version_tuple(self.before)
@@ -330,14 +382,14 @@ class Terminal(Steps):
             verb = {'update':' is ready','rollback':' is active again','install':' is installed'}[self.kind]
             self.print(*done,name,text(self.new,ACCENT,True),text(verb+', in '+seconds(took)))
         for line in self.extra:
-            for part in wrap(line,self.size()[0]-5): self.print(text('    '+part,MUTED))
+            for part in wrap(line,size(self.stream)[0]-5): self.print(text('    '+part,MUTED))
         rows = []
         if self.kind in ('update','check') and self.before and self.new != self.before:
             found = news(self.notes,self.before,self.new)
             if found:
                 rows += [(),(text('  New since '+self.before if len(self.notes) > 1 else '  New in '+self.new,None,True),)]
                 column = max(len(version) for version,_ in found)+2; shown = found[:TITLES]
-                last = None; width = self.size()[0]-5-column
+                last = None; width = max(1,size(self.stream)[0]-5-column)
                 for version, title in shown:
                     short = clip_cells(title,width)
                     if short != title: short = clip_cells(title,width-len(self.signs['more'])).rstrip()+self.signs['more']
@@ -349,28 +401,31 @@ class Terminal(Steps):
         for row in rows: self.pause(min(.05,.4/len(rows))); self.print(*row)
         self.print()
 
-    def fail(self, error):
-        stopped = isinstance(error,KeyboardInterrupt); self.code = 130 if stopped else 1
+    def fail(self, error, stopped):
+        now = self.active(); width = min(size(self.stream)[0]-1,100)
+        # The signal can come after the switch, and then nothing failed.
+        if stopped and now == self.new and (self.done or now != self.before):
+            if self.now: self.now.ended = time.monotonic()
+            self.draw(time.monotonic()+9); self.print()
+            for part in wrap(f'Lattora {now} is active now. Only the skill for AI agents may still be old.',width-2): self.print(('  '+part,None,False))
+            self.print(); return
         why, advice = ('Stopped.',None) if stopped else reason(error)
         self.failed = self.now; self.over = True
         if self.now: self.now.title = STEPS[self.now.name][0]
         self.draw(time.monotonic()+9)
-        width = max(20,min(self.size()[0]-1,100))
         lines = wrap(why,width-4)
         if len(lines) > 4: lines = [*lines[:4],self.signs['more']]
         for index, line in enumerate(lines):
             self.print(('    ' if self.now or index else '  '+self.signs['failed']+' ',RED,True),(line,None,False))
         self.print()
-        # Only what is true now: Ctrl+C can come after the switch.
-        now = self.active()
         if self.kind == 'check': state = None
-        elif now is None: state = 'Lattora was not installed.'
-        elif now == self.before: state = f'Lattora {now} still works and was not changed.' if now != self.new else f'Lattora {now} was not changed.'
+        elif now is None: state = 'Lattora was not installed.' if self.kind == 'install' else None
+        elif now == self.before: state = f'Lattora {now} is still the active version and was not changed.'
         else: state = f'Lattora {now} is active now.'
         for line in ([state] if state else [])+([advice] if advice else []):
             for part in wrap(line,width-2): self.print(('  '+part,None,False))
-        # An error before the first step, or a version that does not exist, comes again.
-        if self.now and now == self.before and not (advice or '').startswith('See'): self.print(('  Try again with: ',MUTED,False),(self.retry,ACCENT,True))
+        # An error before the first step, a missing installation and a version that does not exist come again.
+        if self.now and now == self.before and (now or self.kind == 'install') and not (advice or '').startswith('See'): self.print(('  Try again with: ',MUTED,False),(self.retry,ACCENT,True))
         self.print()
 
 

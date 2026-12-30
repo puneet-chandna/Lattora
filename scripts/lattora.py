@@ -147,7 +147,8 @@ def _main(arguments, as_json):
             steps.say('Installed Lattora '+destination.name+' at '+str(destination))
             steps.say('Open a new terminal, or activate now: '+path)
             install.follow_version(say=steps.note)
-            if folder not in os.environ.get('PATH','').split(os.pathsep): steps.then('First open a new terminal, or run:',path)
+            if folder not in os.environ.get('PATH','').split(os.pathsep):
+                steps.then('First open a new terminal, or run:' if not options.no_modify_path and install.configure_path() else 'First run:',path)
             steps.then('Start with:','lattora')
         return steps.code
     if arguments and arguments[0] == '_health':
