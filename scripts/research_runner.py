@@ -20,6 +20,7 @@ import unicodedata
 import cloudsim_runtime
 import cloudsim_build
 import lattora_context
+from lattora_context import CodedError, error_code
 from datetime import datetime, timezone
 from contextlib import ExitStack
 
@@ -100,7 +101,7 @@ def require_memory(heap_mib, proc=None):
     available = usable_memory(proc)
     required = max(3072,heap_mib+1024)*MIB
     if available<required:
-        raise ValueError(f'Insufficient usable memory: {available//MIB} MiB available, {required//MIB} MiB required')
+        raise CodedError('MEMORY_LOW',f'Insufficient usable memory: {available//MIB} MiB available, {required//MIB} MiB required')
     return available
 
 
@@ -149,6 +150,7 @@ def read_progress(root, *, profile='research'):
         return {'stage':profile,'done':None,'total':total,'detail':'Progress snapshot unavailable; child/logs remain authoritative'}
 
 
+@error_code('VALIDATION_FAILED')
 def completed_run(root, artifact_hash, *, profile='research'):
     total = profile_total(profile)
     label = profile.capitalize()
@@ -383,6 +385,29 @@ class ProcessControl:
 def stamp(): return datetime.now(timezone.utc).isoformat()
 
 
+def failed(metadata,error):
+    """Record why a run failed, with the code of the error if it has one."""
+    metadata.update(status='failed',error=sanitize(error))
+    if getattr(error,'error_code',None): metadata['error_code'] = error.error_code
+
+
+def child_failure(parent, code, block, name='production'):
+    """The error the engine recorded; without a run directory, the last line it printed."""
+    reason, message = 'RUN_ERROR', 'unknown failure'
+    try:
+        lines = (block/'java.log').read_text(encoding='utf-8', errors='replace').split('\n')
+        message = next((line for line in reversed(lines) if line.strip()), message)[:1000]
+        paths = [path for path in parent.iterdir() if path.is_dir()]
+        if len(paths) == 1:
+            error = json.loads((paths[0]/'run.json').read_text()).get('error') or {}
+            reason = error.get('code') or 'RUN_ERROR'
+            message = error.get('message') or message
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return CodedError('INFEASIBLE' if reason == 'SCENARIO_INFEASIBLE' else 'ENGINE_FAILED',
+                      f'{name} child failed with exit {code}: {reason}: {message}; retained: {block}')
+
+
 def save_metadata(outer,metadata):
     temporary = outer/'runner.json.tmp'
     temporary.write_text(json.dumps(metadata,indent=2)+'\n')
@@ -433,8 +458,9 @@ def check_environment(control, heap_mib: int) -> tuple[Path, int]:
             log = Path(temporary)/'java'
             code = control.run([str(java), '-version'], log, 'preflight', timeout=20)
             if code or not re.search(r'version\s+"21(?:[.\s"+-]|$)', log.read_text(errors='replace')):
-                raise ValueError('Bundled Java 21 is unavailable; reinstall Lattora.')
+                raise CodedError('INSTALL_DAMAGED','Bundled Java 21 is unavailable; reinstall Lattora.')
         return java, require_memory(heap_mib)
+    @error_code('JAVA_MISSING')
     def verify(home):
         tools = {}
         with tempfile.TemporaryDirectory(prefix='cloudsim-preflight-') as temporary:
@@ -456,11 +482,11 @@ def check_environment(control, heap_mib: int) -> tuple[Path, int]:
     java = Path(control.env['JAVA_HOME'])/'bin/java' if control.env.get('JAVA_HOME') else Path('/missing-java')
     try: java = java.resolve(strict=True)
     except OSError as error:
-        raise ValueError(f'Java setup required: the selected Java is unavailable at {java}. '
+        raise CodedError('JAVA_MISSING',f'Java setup required: the selected Java is unavailable at {java}. '
                          'Open Setup to select or install a full JDK 21, then Check again.') from error
     javac = java.parent/'javac'
     if not javac.is_file():
-        raise ValueError(f'Java setup required: {java} has no matching javac. '
+        raise CodedError('JAVA_MISSING',f'Java setup required: {java} has no matching javac. '
                          'Use Setup in the app, or run ./lattora.sh --setup to install a local JDK 21. '
                          'Run ./lattora.sh --check to confirm setup; changing experiment settings cannot fix this.')
     verify(java.parent.parent)
@@ -541,7 +567,7 @@ def main(argv=None, *, profile='research', dashboard=None, on_complete=None, inv
         metadata.update(status='interrupted',error=f'Interrupted by signal {error.signum}')
     except (OSError,ValueError,KeyError,subprocess.SubprocessError) as error:
         code = getattr(error,'exit_code',0) or getattr(control,'last_exit_code',0) or 1
-        metadata.update(status='failed',error=sanitize(error))
+        failed(metadata,error)
     finally:
         outer = control.root if control.root!=ROOT else None
         console = getattr(dashboard,'console',None)
@@ -568,18 +594,18 @@ def prepare_artifact(args, metadata, control, outer, profile, *, root=None):
         if (provenance.get('Implementation-Version') != manifest['version']
                 or provenance.get('Git-Revision') != manifest['source_revision']
                 or provenance.get('Git-Dirty') != str(manifest['source_dirty']).lower()):
-            raise ValueError('Installed engine provenance does not match the distribution manifest.')
+            raise CodedError('INSTALL_DAMAGED','Installed engine provenance does not match the distribution manifest.')
         metadata.update(context.release_metadata())
         shutil.copyfile(source, retained)
         if sha256(retained) != manifest['files']['engine/app.jar']['sha256']:
-            raise ValueError('Retained engine integrity failed.')
+            raise CodedError('INSTALL_DAMAGED','Retained engine integrity failed.')
         control.render('build', {'detail':'Verified release engine; local build/tests NOT RUN. Experiment validation runs freshly.'}, force=True)
         return retained, source
     if args.skip_build:
         control.render('build', {'detail': 'SKIPPED: diagnostic build skip; verification NOT RUN.'}, force=True)
         with cloudsim_build.build_lock(root, control):
             jars = list((root/'target').glob('lattora-*.jar'))
-            if len(jars) != 1: raise ValueError('Expected exactly one packaged target JAR')
+            if len(jars) != 1: raise cloudsim_build.BuildFailure('Expected exactly one packaged target JAR')
             source = jars[0]
             shutil.copyfile(source, retained)
         metadata['build'] = 'SKIPPED_DIAGNOSTIC'
@@ -627,7 +653,7 @@ def run_profile(args,profile,total,java,metadata,control):
     require_memory(args.heap_mib); control.check()
     code = control.run(command,outer/f'{profile}.log',profile,cwd=outer,
                        progress_reader=lambda:read_progress(outer/profile,profile=profile))
-    if code: raise ValueError(f'{profile.capitalize()} child failed with exit {code}; see {outer/f"{profile}.log"}')
+    if code: raise CodedError('ENGINE_FAILED',f'{profile.capitalize()} child failed with exit {code}; see {outer/f"{profile}.log"}')
     run = completed_run(outer/profile,digest,profile=profile)
     if sha256(retained)!=digest: raise ValueError('Retained JAR changed after launch')
     artifact = json.loads((run/'run.json').read_text())
@@ -635,7 +661,7 @@ def run_profile(args,profile,total,java,metadata,control):
     save_metadata(outer,metadata)
     require_memory(512); control.check()
     code = control.run([sys.executable,'-B',str(ROOT/'scripts/statistics_validator.py'),str(run)],outer/'validation.log','validation',cwd=ROOT)
-    if code: raise ValueError(f'Independent validation failed with exit {code}; see {outer/"validation.log"}')
+    if code: raise CodedError('VALIDATION_FAILED',f'Independent validation failed with exit {code}; see {outer/"validation.log"}')
     completed_run(outer/profile,digest,profile=profile)
     if sha256(retained)!=digest: raise ValueError('Retained JAR changed during validation')
     diagnostic = bool(status) or artifact.get('git_dirty') is not False or artifact.get('git_revision')!=revision or args.skip_build

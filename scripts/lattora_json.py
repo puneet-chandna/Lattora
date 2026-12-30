@@ -5,14 +5,12 @@ and stop at an unknown first number of `schema_version`. The names of the error 
 """
 from collections import namedtuple
 from contextlib import redirect_stderr
-import errno
 import io
 import json
 import re
 import shlex
 import sys
 
-from cloudsim_build import BuildFailure
 import dynamic_model
 import lattora_context as context
 import research_runner as shared
@@ -32,7 +30,7 @@ CODES = {
     'FILE_EXISTS': Code(1, False, 'The output exists already and is not replaced.', 'Choose another output.'),
     'INFEASIBLE': Code(1, False, 'It is proven that these VMs do not fit on these hosts.', 'Use more or larger hosts, or fewer or smaller VMs.'),
     'MEMORY_LOW': Code(1, True, 'Not enough memory is free to start Java.', 'Close other programs, then run the same command again.'),
-    'DISK_LOW': Code(1, True, 'The disk is full.', 'Free some space, or use --output-dir on another disk.'),
+    'DISK_LOW': Code(1, True, 'Not enough disk space is free.', 'Free some space, or use --output-dir on another disk.'),
     'DATA_FOLDER_READ_ONLY': Code(1, False, 'The results folder cannot be written, for example in a sandbox.',
                                   'Add --output-dir ./lattora-results in a folder that can be written.'),
     'CONFIRMATION_NEEDED': Code(2, False, 'The run is big, so the user must agree first.', 'Ask the user, then add --yes.'),
@@ -53,14 +51,15 @@ CODES = {
     'INSTALL_DAMAGED': Code(1, False, 'Files of the installed app are missing or changed.', 'Install Lattora again.'),
     'FAILED': Code(1, False, 'The command could not do its work. The message says why.', 'Follow the message.'),
     'INTERNAL': Code(1, False, 'A bug in Lattora.', 'Report it at https://github.com/puneet-chandna/Lattora/issues.')}
-# An error text is all that a finished run records, so the same rules serve new and old runs. The first match counts.
+# New errors carry their code. These texts serve the runs of older versions, which recorded only the text. The first match counts.
 TEXTS = tuple((re.compile(pattern), code) for pattern, code in (
-    ('Insufficient usable memory', 'MEMORY_LOW'), ('SCENARIO_INFEASIBLE', 'INFEASIBLE'), ('No space left on device|Disk quota exceeded', 'DISK_LOW'),
-    ('[Ii]ndependent .*validation failed|did not report its replay status|did not validate|(Case|Result) .*changed', 'VALIDATION_FAILED'),
-    ('child failed with exit', 'ENGINE_FAILED'), ('Build/check failed|Build inputs|Maven|Java (verification|test)|packaged (target|JAR)|Packaged JAR', 'BUILD_FAILED'),
-    ('Distribution|manifest|reinstall Lattora|engine (provenance|integrity)', 'INSTALL_DAMAGED'),
-    ('Java setup required|JDK 21|must be version 21', 'JAVA_MISSING'),
-    ('exists. Choose another', 'FILE_EXISTS'), ('needs a scenario experiment|runs are descriptive only|[Rr]esearch runs', 'NOT_SUPPORTED'), ('Select exactly one supported|Select a run or campaign', 'RUN_NOT_FOUND'), ('is incomplete|not complete|did not complete', 'RUN_NOT_COMPLETE')))
+    ('^Insufficient usable memory', 'MEMORY_LOW'), ('No space left on device|Disk quota exceeded', 'DISK_LOW'),
+    ('child failed with exit .*SCENARIO_INFEASIBLE', 'INFEASIBLE'), ('child failed with exit', 'ENGINE_FAILED'),
+    ('^Independent .*validation failed|^Validation did not report its replay status', 'VALIDATION_FAILED'),
+    ('^(Build/check failed|Build inputs changed|Maven wrapper setup failed|Java verification|Invalid Java test report|Packaged JAR changed'
+     '|Source revision changed|Expected exactly one packaged)', 'BUILD_FAILED'),
+    ('^(Distribution |Cannot read manifest|Installed engine provenance|Retained engine integrity|Bundled Java)', 'INSTALL_DAMAGED'),
+    ('^Java setup required|select a full JDK 21', 'JAVA_MISSING')))
 FIELD = re.compile(r'(?:unknown field: |duplicate field: )?((?:' + '|'.join({*scenario.TOP_KEYS, *dynamic_model.TOP_KEYS}) + r')(?:\[\d+\])?(?:\.\w+)*)')
 
 
@@ -94,8 +93,11 @@ def code_of(text):
 
 
 def memory(text):
-    """Value, limit and fix of a memory error."""
-    free, needed = map(int, re.search(r'(\d+) MiB available, (\d+) MiB required', text).groups())
+    """Value, limit and fix of a memory error, if its text has them."""
+    found = re.search(r'(\d+) MiB available, (\d+) MiB required', text)
+    if not found:
+        return {}
+    free, needed = map(int, found.groups())
     fix = CODES['MEMORY_LOW'].fix + (' A smaller --heap-mib also helps.' if needed > 3072 else ' A smaller --heap-mib does not help.')
     return {'value': free, 'allowed': f'{needed} MiB or more', 'fix': fix}
 
@@ -115,15 +117,16 @@ def failure(error, arguments=()):
         return Failure('CONFIG_INVALID', text, field=field and field[1], allowed=allowed and clip(allowed[1]))
     if isinstance(error, FileExistsError):
         return Failure('FILE_EXISTS', text)
-    if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
+    if isinstance(error, OSError) and error.errno in context.DISK_FULL:
         return Failure('DISK_LOW', text)
     if isinstance(error, KeyboardInterrupt):
         return Failure('CANCELLED', 'Stopped by Ctrl+C.')
-    if isinstance(error, BuildFailure):
-        return Failure('BUILD_FAILED', text)
-    if not isinstance(error, (OSError, ValueError, KeyError)):
+    code = getattr(error, 'error_code', None)
+    if not code and not isinstance(error, (OSError, ValueError, KeyError)):
         return Failure('INTERNAL', f'{type(error).__name__}: {text}')
-    code = code_of(text)
+    if isinstance(error, KeyError):
+        text = f'A file has no entry {text}'
+    code = code or code_of(text)
     return Failure(code, text, **(memory(text) if code == 'MEMORY_LOW' else {}))
 
 
@@ -156,9 +159,18 @@ def show(answer, as_json):
     return answer.exit
 
 
-def show_failure(error, as_json):
+def show_failure(error, arguments, as_json):
+    """Show any exception. With JSON there is always one object, even if the error itself cannot be described."""
+    try:
+        error = failure(error, arguments)
+    except Exception as bug:
+        error = Failure('INTERNAL', f'{type(error).__name__}, and {type(bug).__name__} while it was described')
     if as_json:
-        print_json({'kind': 'error', 'ok': False, 'error': error.facts(), 'warnings': [], 'next': list(error.next)})
+        try:
+            print_json({'kind': 'error', 'ok': False, 'error': error.facts(), 'warnings': [], 'next': list(error.next)})
+        except (TypeError, ValueError):     # A value that JSON or the output cannot hold, such as a path that is not UTF-8.
+            error = Failure(error.code, error.message.encode('ascii', 'replace').decode(), fix=CODES[error.code].fix, exit=error.exit)
+            print_json({'kind': 'error', 'ok': False, 'error': error.facts(), 'warnings': [], 'next': []})
     print('Lattora: ' + error.message, file=sys.stderr)
     if not as_json:
         print(shared.sanitize(error.fix), file=sys.stderr)

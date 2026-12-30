@@ -1,4 +1,5 @@
 """Execution paths and integrity for source checkouts and immutable distributions."""
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import errno
 import hashlib
@@ -17,6 +18,23 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'puneet-chandna/Lattora'
 VERSION_PATTERN = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
 READ_ONLY = (errno.EROFS, errno.EACCES, errno.EPERM)
+DISK_FULL = (errno.ENOSPC, errno.EDQUOT)
+
+
+class CodedError(ValueError):
+    """An error with one of the codes of lattora_json, so that nobody has to guess it from the text."""
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.error_code = code
+
+
+@contextmanager
+def error_code(code):
+    """Give this code to every error of a block or function that has none. A full disk is always just that."""
+    try: yield
+    except (OSError, ValueError, KeyError) as error:
+        if not hasattr(error, 'error_code') and getattr(error, 'errno', None) not in DISK_FULL: error.error_code = code
+        raise
 
 
 def writable(path):
@@ -179,6 +197,7 @@ class ExecutionContext:
         if self.bundled: return load_json(self.root/'distribution.json')['version']
         return ET.parse(self.root/'pom.xml').findtext('{http://maven.apache.org/POM/4.0.0}version')
 
+    @error_code('INSTALL_DAMAGED')
     def manifest(self):
         """The manifest, after one check of the whole application in this process."""
         if self.root not in _verified:

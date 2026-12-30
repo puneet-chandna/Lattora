@@ -185,6 +185,8 @@ if os.environ.get('MODE')=='linger':
  (root/'descendant.pid').write_text(str(child.pid)); time.sleep(60)
 time.sleep(float(os.environ.get('JAVA_DELAY','0')))
 output=pathlib.Path(sys.argv[sys.argv.index('--output-dir')+1]); run=output/'stress-one'; run.mkdir(parents=True)
+if os.environ.get('MODE')=='engine_fail':
+ (run/'run.json').write_text(json.dumps({'state':'FAILED','error':{'code':'SCENARIO_REJECTED','message':'capacity exceeded on host 0'}})); sys.exit(1)
 jar=pathlib.Path(sys.argv[sys.argv.index('-jar')+1]); n=int(sys.argv[sys.argv.index('--population')+1]); t=int(sys.argv[sys.argv.index('--iterations')+1]); r=int(sys.argv[sys.argv.index('--replications')+1])
 config={k:str(sys.argv[sys.argv.index(flag)+1]) for k,flag in [('vm.count','--vms'),('host.count','--hosts'),('population','--population'),('iterations','--iterations'),('replications','--replications'),('master.seed','--seed')]}
 data=dict(experiment_kind='static_stress',stress_schema_version=1,profile='stress',experiment_phase=phase,state='COMPLETE',expected_cases=4*r,attempted_cases=4*r,successful_cases=4*r,failed_cases=0,unattempted_cases=0,expected_evaluations=r*(2*(n+3*n*t)+2),completed_evaluations=r*(2*(n+3*n*t)+2),error=None,git_revision='old-artifact',git_dirty=False,artifact_sha256=hashlib.sha256(jar.read_bytes()).hexdigest(),effective_config=config,current_case=None)
@@ -229,6 +231,13 @@ sys.exit(9 if os.environ.get('MODE')=='validator_fail' else 0)
         self.assertEqual(data['artifact_sha256'],shared.sha256(retained/'stress.jar'))
         self.assertNotEqual(data['calibration'][0]['run_directory'],data['run_directory'])
 
+    def test_a_failed_engine_records_its_reason_and_a_code(self):
+        root,env=self.fixture(); env['MODE']='engine_fail'
+        subprocess.run([str(root/'run-stress.sh'),'--skip-build','--plain','--vms','1','--hosts','1',
+                        '--output-dir',str(self.base/'failure')],env=env,capture_output=True,text=True,timeout=15)
+        data=json.loads((next((self.base/'failure').iterdir())/'runner.json').read_text())
+        self.assertIn('capacity exceeded on host 0',data['error']); self.assertEqual(data['error_code'],'ENGINE_FAILED')
+
     @unittest.skipUnless(Path(SPEC.origin).exists(), 'runner implementation pending')
     def test_pilot_validation_failure_stops_before_production(self):
         root,env=self.fixture(); env['MODE']='validator_fail'
@@ -238,6 +247,7 @@ sys.exit(9 if os.environ.get('MODE')=='validator_fail' else 0)
         self.assertEqual(len((root/'invocations.jsonl').read_text().splitlines()),1)
         data=json.loads((next((self.base/'failure').iterdir())/'runner.json').read_text())
         self.assertEqual(data['status'],'failed'); self.assertNotIn('VALIDATED',result.stdout)
+        self.assertEqual(data['error_code'],'VALIDATION_FAILED')
 
     @unittest.skipUnless(Path(SPEC.origin).exists(), 'runner implementation pending')
     def test_total_deadline_includes_validation_and_never_reports_validated(self):

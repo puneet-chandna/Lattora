@@ -32,6 +32,7 @@ def completion(shell):
     return '\n'.join('complete -c lattora -f -a '+word for word in words.split())
 
 
+@context.error_code('INSTALL_DAMAGED')
 def health(ctx):
     manifest = ctx.manifest()
     provenance = context.jar_provenance(ctx.root/'engine/app.jar')
@@ -154,11 +155,14 @@ def _main(arguments, as_json):
 
 def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
-    as_json = '--json' in arguments[:arguments.index('--') if '--' in arguments else None]
-    try: return _main(arguments,as_json)
+    options = arguments[:arguments.index('--') if '--' in arguments else None]
+    as_json = any(argument.split('=')[0] == '--json' for argument in options)
+    try:
+        if as_json and '--json' not in options: raise lattora_json.Failure('USAGE','--json has no value.',fix='Write only --json.')
+        return _main(arguments,as_json)
     except Exception as error:
         if as_json or isinstance(error,lattora_json.Failure):
-            return lattora_json.show_failure(lattora_json.failure(error,arguments),as_json)
+            return lattora_json.show_failure(error,arguments,as_json)
         if not isinstance(error,(OSError,ValueError,KeyError,tarfile.TarError,subprocess.SubprocessError)): raise
         print('Lattora: '+cloudsim.shared.sanitize(error),file=sys.stderr)
         if isinstance(error,context.ReadOnlyFolder):
@@ -166,7 +170,7 @@ def main(argv=None):
             print('Use: '+better if better else error.advice(),file=sys.stderr)
         return 1
     except KeyboardInterrupt as error:
-        if as_json: return lattora_json.show_failure(lattora_json.failure(error),True)
+        if as_json: return lattora_json.show_failure(error,arguments,True)
         print('Lattora: interrupted; the active installation and retained results are preserved.',file=sys.stderr); return 130
 
 

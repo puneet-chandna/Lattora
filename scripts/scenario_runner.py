@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 
+from lattora_context import CodedError, error_code
 import research_runner as shared
 from statistics_validator import JavaRandom, seed
 
@@ -1112,6 +1113,7 @@ def progress(parent, resolved, deadline):
                 'extra_lines': extra, **timing}
 
 
+@error_code('VALIDATION_FAILED')
 def completed_run(parent, digest, resolved):
     """Assert the single retained artifact records exactly the Python resolution; return its path."""
     paths = list(parent.iterdir())
@@ -1171,22 +1173,6 @@ def replay_status(log, prefix=VALID_PREFIX):
     if not first.startswith(prefix):
         raise ValueError(f'Validation did not report its replay status; see {log}')
     return first.removeprefix(prefix)
-
-
-def child_failure(parent, code, block):
-    """The error the engine recorded; without a run directory, the last line it printed."""
-    error_code, message = 'RUN_ERROR', 'unknown failure'
-    try:
-        lines = (block/'java.log').read_text(encoding='utf-8', errors='replace').split('\n')
-        message = next((line for line in reversed(lines) if line.strip()), message)[:1000]
-        paths = [path for path in parent.iterdir() if path.is_dir()]
-        if len(paths) == 1:
-            error = json.loads((paths[0]/'run.json').read_text()).get('error') or {}
-            error_code = error.get('code') or 'RUN_ERROR'
-            message = error.get('message') or message
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return ValueError(f'production child failed with exit {code}: {error_code}: {message}; retained: {block}')
 
 
 def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int:
@@ -1288,7 +1274,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         record.update(control.last_measurement)
         shared.save_metadata(outer, metadata)
         if code:
-            raise child_failure(parent, code, block)
+            raise shared.child_failure(parent, code, block)
         run = completed_run(parent, digest, resolved)
         record['run_directory'] = str(run)
         metadata['run_directory'] = str(run)
@@ -1302,7 +1288,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
                            block/'validation.log', 'production-validation', cwd=ROOT, timeout=None, deadline=deadline,
                            progress_reader=reader)
         if code:
-            raise ValueError(f'Independent production validation failed with exit {code}; see {block/"validation.log"}')
+            raise CodedError('VALIDATION_FAILED', f'Independent production validation failed with exit {code}; see {block/"validation.log"}')
         control.check(deadline)
         completed_run(parent, digest, resolved)
         if shared.sha256(retained) != digest:
@@ -1330,7 +1316,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         metadata.update(status='timeout', error=str(error))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         code = getattr(error, 'exit_code', 0) or (code if code not in (0, 1) else 1)
-        metadata.update(status='failed', error=shared.sanitize(error))
+        shared.failed(metadata, error)
     finally:
         if metadata['status'] in ('failed', 'timeout', 'interrupted'):
             try:

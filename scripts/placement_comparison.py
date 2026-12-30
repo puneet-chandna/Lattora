@@ -14,6 +14,7 @@ import sys
 import tempfile
 
 import lattora_context
+from lattora_context import CodedError, error_code
 import placement_reference
 import run_validation
 import scenario_runner
@@ -40,6 +41,7 @@ def _mean(values):
     return sum(values) / len(values) if values else None
 
 
+@error_code('VALIDATION_FAILED')
 def analyze(run, state_limit=placement_reference.DEFAULT_STATE_LIMIT):
     """References, cases, algorithm totals and paired outcomes of one validated run."""
     run = Path(run)
@@ -247,7 +249,8 @@ def parse_args(argv=None):
 def compare(args, default_output=None):
     """Check the run, compare it and write the files. Return (their folder, the comparison)."""
     targets = run_validation.validation_targets(args.directory)
-    require(len(targets) == 1 and targets[0][1] == 'scenario', 'Comparison needs a scenario experiment; use lattora run --profile scenario.')
+    if [kind for _, kind in targets] != ['scenario']:
+        raise CodedError('NOT_SUPPORTED', 'Comparison needs a scenario experiment; use lattora run --profile scenario.')
     run = targets[0][0].resolve()
     parent = (args.output_dir or default_output or scenario_runner.ROOT/'results').resolve()
     require(not parent.is_relative_to(args.directory.resolve()), 'Comparison output must be outside the selected experiment')

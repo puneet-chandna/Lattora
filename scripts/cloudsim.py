@@ -380,7 +380,7 @@ def _maintenance(options, dashboard, on_complete, invocation):
         code = 128+error.signum; metadata.update(status='interrupted', error=f'Interrupted by signal {error.signum}')
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         code = getattr(error, 'exit_code', 0) or getattr(control, 'last_exit_code', 0) or code or 1
-        metadata.update(status='failed', error=shared.sanitize(error))
+        shared.failed(metadata, error)
     finally:
         if metadata['status'] in ('failed', 'interrupted'):
             try: control.render(metadata['status'], {'detail': metadata['error']}, force=True)
