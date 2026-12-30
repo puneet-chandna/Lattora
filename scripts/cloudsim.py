@@ -134,7 +134,7 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
     parser.add_argument('--yes', action='store_true', help='with --json: start a big run (research, 10,000 or more VMs, or much disk) that the user agreed to')
     parser.add_argument('--heap-mib', type=shared.heap_value, default=1024)
     parser.add_argument('--output-dir', type=stress.output_path, help='parent for unique retained outputs')
-    parser.add_argument('--config', type=stress.output_path, help='scenario and dynamic: JSON configuration, or - for stdin; frozen profiles: properties file with master.seed and log.level')
+    parser.add_argument('--config', type=_config_path, help='scenario and dynamic: JSON configuration, or - for stdin; frozen profiles: properties file with master.seed and log.level')
     parser.add_argument('--set', action='append', type=lattora_config.setting, default=[], dest='changes', metavar='PATH=VALUE',
                         help='scenario and dynamic: change one value of --preset or --config, such as hosts.0.count=8; repeat for more; "lattora config schema PROFILE" lists the keys')
     parser.add_argument('--skip-build', action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled else 'diagnostic profile run using the existing JAR')
@@ -211,6 +211,11 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
         # Reads the configuration and its trace, and checks both before any output exists.
         options.dynamic_options = dynamic.parse_args(runner_args(options), given)
     return options
+
+
+def _config_path(value):
+    stress.output_path(value)
+    return lattora_config.path_or_pipe(value)
 
 
 def _wrong_preset(parser, name):

@@ -27,7 +27,8 @@ Code = namedtuple('Code', 'exit retry meaning fix')
 CODES = {
     'USAGE': Code(2, False, 'The command, an option or a combination of options is wrong.', 'Run the command with --help.'),
     'CONFIG_INVALID': Code(2, False, 'A key or a value in the configuration is wrong.',
-                           'Correct the value that the message names. "lattora config schema scenario" and "lattora config schema dynamic" show every key and its limits.'),
+                           'Correct the value that the message names. "lattora config schema scenario" and "lattora config schema dynamic" show every key and its limits. '
+                           '"--set KEY=null" removes a key that is not allowed here.'),
     'CONFIG_UNREADABLE': Code(1, False, 'The configuration or its list of VMs cannot be read.', 'Check the path.'),
     'PRESET_UNKNOWN': Code(2, False, 'There is no preset with this name.', 'Run "lattora presets" for all names.'),
     'FILE_EXISTS': Code(1, False, 'The output exists already and is not replaced.', 'Choose another output. For a configuration there is also --replace.'),

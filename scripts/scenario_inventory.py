@@ -81,6 +81,16 @@ def host_classes(rows):
     return classes
 
 
+def with_nearest(error):
+    """The text of an error of the reader. A speed that is no multiple of 8 gets the two nearest that are."""
+    found = re.search(r'mips_per_pe value (\d+) must be a multiple of (\d+)', str(error))
+    if not found:
+        return str(error)
+    value, step = map(int, found.groups())
+    lower = value // step * step
+    return f'{error}. Use {" or ".join(str(right) for right in (lower, lower + step) if 0 < right <= scenario.INT_MAX)}'
+
+
 def document(name, hosts, vms):
     """A configuration of listed VMs, with the settings that nobody has chosen."""
     return {'config_version': 1, 'name': name, 'master_seed': 123456, 'replications': 1,
@@ -98,9 +108,10 @@ def build(vms_path, hosts_path, name='inventory', change=lambda config: config, 
     try:
         return config, scenario.resolve_config(config)
     except scenario.ConfigError as error:
-        found = re.fullmatch(r'(vms|hosts)\[(\d+)\]\.(\w+) (.*)', str(error), re.DOTALL)
+        text = with_nearest(error)
+        found = re.fullmatch(r'(vms|hosts)\[(\d+)\]\.(\w+) (.*)', text, re.DOTALL)
         if not found or found[1] in changed:
-            raise
+            raise scenario.ConfigError(text) from error
         kind, index, field, problem = found.groups()
         path, rows = (vms_path, vms) if kind == 'vms' else (hosts_path, hosts)
         raise CellError(f'{path} row {rows[int(index)][0]}, {field}', problem) from error
@@ -113,5 +124,5 @@ def parser():
         parser.add_argument('--'+kind, type=Path, required=True, metavar='CSV',
                             help=f'columns: {", ".join(REQUIRED[kind])}; optional: {", ".join(OPTIONAL[kind])}'
                                  + (f'. mips_per_pe must be a multiple of {scenario.EXACT_EVENT_DIVISOR}' if kind == 'vms' else ''))
-    parser.add_argument('--name', default='inventory', help='scenario name (default: %(default)s)')
+    parser.add_argument('--name', help='scenario name (default: inventory)')
     return parser

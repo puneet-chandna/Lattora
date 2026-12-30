@@ -330,6 +330,7 @@ lattora config new scenario --name web --output - \
 - Repeat `--host` and `--vm` for each kind. Sizes are whole numbers, and `count` is 1 if you leave it out.
 - With `--output FILE` you get a file that you can keep and change. An existing file needs `--replace`.
 - Values that you do not give come from `--preset NAME`, or are defaults. The command names these defaults.
+- If keys are missing, the command names all of them at once.
 - `lattora config schema scenario` and `lattora config schema dynamic` list every key with its unit, limits and meaning.
 - `--config -` reads the configuration from stdin, for `run` and `start`. A relative trace path then starts at the current folder.
 
@@ -426,6 +427,8 @@ lattora results show latest --json
 - The plan of `run --dry-run --json` has `estimate`: the seconds of finished runs of the same experiment on this computer.
   Without such a run it is `null`.
 - `lattora compare RUN` also compares the planners of a dynamic run with the case without moves.
+- In a dynamic result, `most_hosts_in_use` is the most hosts that were in use at the same time, for each planner. A host is in use
+  while a VM is on it or moves to it.
 - Each result has `claims`: what may be said about it, and what not. An energy
   saving is given only where the text output gives one.
 - A run whose program was killed is shown as `lost`, once its Java process has ended too.

@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import sys
 import tempfile
 
@@ -27,7 +28,7 @@ Given = namedtuple('Given', 'source config_path data changes')      # `config_pa
 # `low` and `high` limit each number; with `step` it must also be a multiple of that. `values`: the possible words, or a pattern.
 # `required`: yes, no, or when.
 Key = namedtuple('Key', 'path type unit low high step values required default meaning', defaults=(None,) * 9)
-TEXT, WHOLE, DRAWN = 'text', 'whole number', 'list or range of whole numbers'
+TEXT, WHOLE, LISTED, DRAWN = 'text', 'whole number', 'list of whole numbers', 'list or range of whole numbers'
 DRAWN_KEYS = ('min', 'max')
 
 UNITS = {'pes': 'cores', 'mips_per_pe': 'MIPS', 'ram_mib': 'MiB', 'bw_mbps': 'Mbit/s', 'storage_mib': 'MiB', 'idle_w': 'W', 'max_w': 'W', 'boot_w': 'W',
@@ -77,7 +78,7 @@ def _scenario_keys():
         *(_whole('hosts[].' + key, *host[key], HOST[key]) for key in scenario.HOST_KEYS),
         Key('vms', 'object or list of objects', required='yes', meaning='an object draws VMs at random; a list has your own VMs'),
         _whole('vms.count', 1, limits['MAX_VMS'], 'number of drawn VMs', 'if vms is an object'),
-        *(_whole('vms.' + key, low, high, VM[key], 'if vms is an object', step, DRAWN) for key, low, high, step in sizes),
+        *(_whole('vms.' + key, low, high, VM[key], 'if vms is an object', step, LISTED if step else DRAWN) for key, low, high, step in sizes),
         _whole('vms[].count', 1, limits['MAX_VMS'], 'number of equal VMs', 'no', default=1),
         Key('vms[].label', TEXT, values=scenario.VM_LABEL, required='no', meaning='your own name for the VM'),
         *(_whole('vms[].' + key, low, high, VM[key], 'if vms is a list', step) for key, low, high, step in sizes),
@@ -89,10 +90,10 @@ def _scenario_keys():
 
 
 def _dynamic_keys():
-    moves = 'if replanners has more than None'
+    moves = 'if replanners has more than None, else an error'
     planning = {'replan_every_ms': ('ms', 'time between two plans'), 'max_moves_per_round': ('moves', 'most moves in one plan'),
                 'move_price_j_per_gib': ('J/GiB', 'what a planner counts as the price of a move'),
-                'migration_slowdown_percent': ('%', 'how much slower a VM works while it moves')}
+                'migration_slowdown_percent': ('%', 'how much slower a VM works while it moves; only allowed if replanners has more than None')}
     speed = {'pes': (1, model.MAX_HOST_MIPS), 'mips_per_pe': (1, model.MAX_HOST_MIPS)}      # Their product has this limit, and a VM must fit on a host.
     return [
         _whole('config_version', 1, 1, TOP['config_version']),
@@ -122,7 +123,7 @@ RULES = {
     'scenario': [
         f'All hosts together: at most {scenario.LIMITS["MAX_HOSTS"]} hosts and {scenario.LIMITS["MAX_HOST_PES"]} cores. All VMs together: at most {scenario.LIMITS["MAX_VMS"]}.',
         'No VM may need more of one thing than the largest host has.',
-        f'A list of whole numbers has 1 to {scenario.LIMITS["MAX_DECLARED_VALUES"]} values that never go down; a range is {{"min": A, "max": B}}. Each VM gets a random value of it.',
+        f'A list of whole numbers has 1 to {scenario.LIMITS["MAX_DECLARED_VALUES"]} values that never go down; a range is {{"min": A, "max": B}}. Each VM gets a random value of it. mips_per_pe of a VM needs a list, because not every number of a range is a multiple of {scenario.EXACT_EVENT_DIVISOR}.',
         f'VMs times hosts, and all evaluations of a run, are at most {scenario.INT_MAX}. A search needs population * (1 + 3 * iterations) evaluations.'],
     'dynamic': [
         f'All hosts together: at most {model.MAX_HOSTS}. pes times mips_per_pe of a host is at most {model.MAX_HOST_MIPS}.',
@@ -167,10 +168,18 @@ def _value(text, kind, option):
     return text if kind == TEXT and found is not None and not isinstance(found, str) else found
 
 
-def put(document, profile, path, text, option):
-    """Set one value of a document. Objects and lists that are missing on the way are added, and so is one new entry of a list."""
+def leaves(value, path=()):
+    """The path of every single value in a document."""
+    if isinstance(value, (dict, list)):
+        return [leaf for key, entry in (value.items() if isinstance(value, dict) else enumerate(value)) for leaf in leaves(entry, (*path, key))]
+    return [] if value is None else [path]
+
+
+def put(document, profile, path, text, option, chosen):
+    """Set one value of a document. Objects and lists that are missing on the way are added, and so is one new entry of a list.
+    `chosen` has the paths of all values that somebody gave."""
     parts = re.sub(r'\[(\d+)\]', r'.\1', path).split('.')        # The error messages write hosts[0].count.
-    here, pattern, place = document, '', ''
+    here, pattern, place, where = document, '', '', ()
     for part, following in zip(parts, [*parts[1:], None]):
         if isinstance(here, list):
             if not re.fullmatch('[0-9]{1,6}', part) or int(part) > len(here):
@@ -189,18 +198,27 @@ def put(document, profile, path, text, option):
             pattern, place = (f'{start}.{part}' if start else part for start in (pattern, place))
             here.setdefault(part, None)
         kind = next((key.type for key in KEYS[profile] if key.path == pattern), '')
+        where += (part,)
         if following is None:
             here[part] = _value(text, kind, option)
+            forget(chosen, where)
+            chosen.update(leaves(here[part], where))
         elif here[part] is None:
             here[part] = [] if 'list' in kind and (following.isdigit() or not _below(profile, pattern)) else {}
         here = here[part]
 
 
-def change(document, profile, changes):
+def forget(chosen, where):
+    """What is below this place gets another value."""
+    chosen.difference_update([path for path in chosen if path[:len(where)] == where])
+
+
+def change(document, profile, changes, chosen=None):
     """Apply every PATH=VALUE of --set in order. The reader has not checked the result yet."""
+    chosen = set() if chosen is None else chosen
     for text in changes:
         path, _, value = text.partition('=')
-        put(document, profile, path, value, '--set ' + path)
+        put(document, profile, path, value, '--set ' + path, chosen)
     return document
 
 
@@ -239,10 +257,16 @@ def read_stdin(refuse):
 
 # lattora config, lattora inventory
 
+def path_or_pipe(text):
+    """A path, or - for stdin or stdout. A file with this name is ./-"""
+    path = Path(text)
+    return path.absolute() if path == Path('-') and text != '-' else path
+
+
 def add_document_options(parser):
     parser.add_argument('--set', action='append', type=setting, default=[], dest='changes', metavar='PATH=VALUE',
                         help='change one value, such as hosts.0.count=8; the value is JSON or text; repeat for more')
-    parser.add_argument('--output', type=Path, required=True, metavar='FILE', help='new configuration file, or - for stdout')
+    parser.add_argument('--output', type=path_or_pipe, required=True, metavar='FILE', help='new configuration file, or - for stdout')
     parser.add_argument('--replace', action='store_true', help='replace the file if it exists')
     add_json(parser)
 
@@ -281,7 +305,7 @@ def sentence(key):
     elif key.low is None:
         allowed = key.type
     else:
-        allowed = ('list or range of ' if key.type == DRAWN else '') + (f'{key.low}' if key.low == key.high else f'{key.low} to {key.high}') + (
+        allowed = (key.type.removesuffix('whole numbers') if key.type in (LISTED, DRAWN) else '') + (f'{key.low}' if key.low == key.high else f'{key.low} to {key.high}') + (
             f' {key.unit}' if key.unit else '') + (f', multiple of {key.step}' if key.step else '')
     needed = {'yes': '', 'no': 'Optional.' if key.default is None else f'Default: {json.dumps(key.default)}.'}.get(key.required, f'Needed {key.required}.')
     return f'{allowed}. {key.meaning[0].upper()}{key.meaning[1:]}' + ('' if key.meaning.endswith('?') else '.') + (' ' + needed if needed else '')
@@ -299,16 +323,17 @@ def schema(profile):
                   next=[command('presets', '--profile', profile, '--json')])
 
 
-def _entries(document, profile, kind, texts, option):
+def _entries(document, profile, kind, texts, option, chosen):
     """Replace the hosts or VMs by those of the options. Every option is one entry."""
     document[kind] = []
+    forget(chosen, (kind,))
     for index, text in enumerate(texts):
         named = [part.partition('=') for part in text.split(',')]
         keys = [key.strip() for key, _, _ in named]
         if not all(equals and key for key, (_, equals, _) in zip(keys, named)) or len(set(keys)) < len(keys):
             raise Failure('USAGE', f'{option} {text}: write KEY=VALUE,KEY=VALUE with every key once.', fix=f'See "lattora config schema {profile}" for the keys.')
         for key, (_, _, value) in zip(keys, named):
-            put(document, profile, f'{kind}.{index}.{key}', value, option)
+            put(document, profile, f'{kind}.{index}.{key}', value, option, chosen)
         document[kind][index].setdefault('count', 1)
 
 
@@ -320,8 +345,8 @@ def _first(changes):
 def _defaults(profile):
     """What a new configuration has if nobody says something else."""
     if profile == 'scenario':
-        return {**scenario_inventory.document('my-experiment', [], []), 'unused_hosts': 'off'}
-    return {key: value for key, value in {**dynamic.preset_config('day-hosts-off'), 'name': 'my-experiment', 'replications': 1}.items() if key != 'generate'}
+        return {**scenario_inventory.document('my-experiment', None, None), 'unused_hosts': 'off'}
+    return {key: value for key, value in {**dynamic.preset_config('day-hosts-off'), 'name': 'my-experiment', 'replications': 1, 'hosts': None}.items() if key != 'generate'}
 
 
 def new(options):
@@ -332,24 +357,89 @@ def new(options):
         raise Failure('USAGE', f'{options.preset} is not a {profile} preset.', fix=f'Run "lattora presets --profile {profile}".')
     named = _first(options.changes)
     if not options.preset:
-        missing = [option for option, found in (('--host', options.host or 'hosts' in named), (own, options.vm or options.trace or {'vms', 'trace', 'generate'} & named)) if not found]
-        if missing:
-            raise Failure('USAGE', 'Give ' + ' and '.join(missing) + ', or start from a --preset.')
+        absent = [option for option, found in (('--host', options.host or 'hosts' in named), (own, options.vm or options.trace or {'vms', 'trace', 'generate'} & named)) if not found]
+        if absent:
+            raise Failure('USAGE', 'Give ' + ' and '.join(absent) + ', or start from a --preset.')
     document = CONFIGURED[profile].preset_config(options.preset) if options.preset else _defaults(profile)
+    chosen = set(leaves(document)) if options.preset else set()
     if options.host:
-        _entries(document, profile, 'hosts', options.host, '--host')
+        _entries(document, profile, 'hosts', options.host, '--host', chosen)
     if options.vm:
-        _entries(document, profile, 'vms', options.vm, '--vm')
+        _entries(document, profile, 'vms', options.vm, '--vm', chosen)
         document['workload'].pop('length_seconds', None)
     if options.trace:
         document.pop('generate', None)
         document.update(trace={'file': _trace_path(options)}, replications=1)
+        chosen.add(('trace', 'file'))
+        chosen.discard(('replications',))
     if options.name is not None:
         document['name'] = options.name
-    change(document, profile, options.changes)
-    chosen = [] if options.preset else [key for key in ('master_seed', 'replications', 'horizon_ms', 'unused_hosts', 'algorithms', 'optimizer', 'arrival_rule', 'max_wait_ms',
-                                                        'replanners', *model.REPLAN_BOUNDS) if key not in named]
-    return finish(profile, document, options, chosen, [options.trace] if options.trace else [])
+        chosen.add(('name',))
+    change(document, profile, options.changes, chosen)
+    if absent := missing(profile, document):
+        raise WrongKey('This is missing: ' + ', '.join(absent), absent[0], None)
+    return finish(profile, document, options, chosen)
+
+
+def numbers(indexes):
+    """0, 1, 2, 5 as 0-2,5"""
+    groups = []
+    for index in indexes:
+        if groups and groups[-1][1] == index - 1:
+            groups[-1][1] = index
+        else:
+            groups.append([index, index])
+    return ','.join(str(first) if first == last else f'{first}-{last}' for first, last in groups)
+
+
+def missing(profile, document):
+    """Every key that must be there and is not, all at once. The reader stops at the first one."""
+    vms, found = document.get('vms'), []
+    needed = {'yes', *(name for name, true in (('if vms is an object', isinstance(vms, dict)), ('if vms is a list', isinstance(vms, list)),
+                                             ('if unused_hosts is off', document.get('unused_hosts') == 'off'),
+                                             ('if there is a generate', document.get('generate') is not None)) if true)}
+    for key in KEYS[profile]:
+        parent, _, name = key.path.rpartition('.')
+        if key.required.removesuffix(', else an error') not in needed:
+            continue
+        here = document.get(parent.removesuffix('[]')) if parent else document
+        if parent.endswith('[]'):
+            absent = [index for index, entry in enumerate(here if isinstance(here, list) else []) if isinstance(entry, dict) and entry.get(name) is None]
+            if absent:
+                found.append(f'{parent[:-2]}[{numbers(absent)}].{name}')
+        elif isinstance(here, dict) and here.get(name) is None:
+            found.append(key.path)
+    return found
+
+
+def not_given(profile, document, resolved, chosen):
+    """The values that nobody gave, by their place: from the defaults here, or added by the reader."""
+    found, single = {}, {}
+    fixed = {key.path for key in KEYS[profile] if key.low is not None and key.low == key.high}
+    for key, value in document.items():
+        own = [path for path in leaves(value, (key,)) if '.'.join(map(str, path)) not in fixed]
+        unknown = [path for path in own if not any(path[:length] in chosen for length in range(1, len(path) + 1))]
+        if unknown and (len(unknown) == len(own) or isinstance(value, list) and not isinstance(value[0], dict)):
+            found[key] = resolved[key]
+        else:
+            for path in unknown:
+                single.setdefault((key, path[-1]) if isinstance(value, list) else path, []).append(path)
+    if isinstance(document.get('vms'), list) and ('vms',) not in chosen:
+        absent = [('vms', index, 'count') for index, entry in enumerate(document['vms']) if entry.get('count') is None]
+        if absent:
+            single['vms', 'count'] = sorted(single.get(('vms', 'count'), []) + absent)
+    for path, places in single.items():
+        if isinstance(document[path[0]], list):
+            found[f'{path[0]}[{numbers([where[1] for where in places])}].{path[1]}'] = resolved[path[0]][places[0][1]][path[1]]
+        else:
+            value = document
+            for part in path:
+                value = value[part]
+            found['.'.join(map(str, path))] = value
+    for key in KEYS[profile]:
+        if key.default is not None and document.get(key.path) is None and key.path in resolved:
+            found[key.path] = key.default if key.type == 'object' else resolved[key.path]
+    return found
 
 
 def _trace_path(options):
@@ -360,23 +450,28 @@ def _trace_path(options):
     return os.path.normpath(os.path.join(folder, options.trace.name))
 
 
-def finish(profile, document, options, chosen=(), inputs=(), check=True):
-    """Check a new configuration and write it. `chosen` are the keys whose value nobody gave."""
+def finish(profile, document, options, chosen, inputs=(), check=True, named=True):
+    """Check a new configuration and write it. `chosen` are the paths of the values that somebody gave, `named`: say which are not."""
     piped, data = options.output == Path('-'), document_bytes(document)
     if not options.output.parent.exists():
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(options.output))
     if piped and (options.json or options.replace):
         raise Failure('USAGE', '--output - writes the configuration itself, so it cannot be used with ' + ('--json.' if options.json else '--replace.'))
     if profile == 'scenario':
-        resolved = scenario.resolve_config(scenario.parse_request(data))
+        try:
+            resolved = scenario.resolve_config(scenario.parse_request(data))
+        except scenario.ConfigError as error:
+            raise scenario.ConfigError(scenario_inventory.with_nearest(error)) from error
         vms, possible = scenario.vm_count(resolved), feasible(scenario.feasibilities(resolved)) if check else None
     else:
-        resolved = model.resolve_request(data)
-        vms, possible = dynamic.check_traces(resolved, Path() if piped else options.output.parent)[0], 'not_checked'
-    chosen = {key: resolved[key] for key in chosen if key in resolved}
-    note = 'Not given, so these values were used: ' + ', '.join(f'{key}={json.dumps(value)}' for key, value in chosen.items()) if chosen else ''
+        resolved, folder = model.resolve_request(data), Path() if piped else options.output.parent
+        vms, possible = dynamic.check_traces(resolved, folder)[0], 'not_checked'
+        if 'trace' in resolved:
+            inputs = [folder/resolved['trace']['file']]
+    unknown = not_given(profile, document, resolved, chosen) if named or piped else {}
+    note = 'Not given, so these values were used: ' + ', '.join(f'{key}={json.dumps(value)}' for key, value in unknown.items()) if unknown else ''
     if piped:
-        print(data.decode(), end='', flush=True)
+        write_out(data)
         if note:
             print(note, file=sys.stderr)
         return None
@@ -386,7 +481,17 @@ def finish(profile, document, options, chosen=(), inputs=(), check=True):
             'Next: ' + shlex.join(['lattora', 'run', '--profile', profile, '--config', path, '--dry-run'])]
     path = str(options.output.absolute())
     return Answer('config', {'file': path, 'profile': profile, 'name': resolved['name'], 'vms': vms, 'hosts': hosts, 'config_sha256': hashlib.sha256(data).hexdigest(),
-                             'feasible': possible, 'not_given': chosen}, '\n'.join(text), next=[command('run', '--profile', profile, '--config', path, '--dry-run', '--json')])
+                             'feasible': possible, 'not_given': unknown}, '\n'.join(text), next=[command('run', '--profile', profile, '--config', path, '--dry-run', '--json')])
+
+
+def write_out(data):
+    """The configuration for a pipe. If nobody reads it, end like any other program that writes to a closed pipe, without a word."""
+    try:
+        print(data.decode(), end='', flush=True)
+    except BrokenPipeError:
+        with open(os.devnull, 'w') as nothing:
+            os.dup2(nothing.fileno(), sys.stdout.fileno())      # Python writes the rest at its end.
+        raise SystemExit(128 + signal.SIGPIPE) from None
 
 
 def feasible(entries):
@@ -400,8 +505,13 @@ def feasible(entries):
 def save(data, output, replace, inputs):
     """Write a new file, or put it in the place of the old one at once. The old file is never half written."""
     if not (replace and output.is_file()):
-        with output.open('xb') as file:
-            file.write(data)
+        file = output.open('xb')
+        try:
+            with file:
+                file.write(data)
+        except BaseException:
+            output.unlink(missing_ok=True)      # This command has made it, and half a file would only block the next try.
+            raise
         return
     if any(output.samefile(path) for path in inputs):
         raise Failure('USAGE', f'{output} is an input of this command, so it is not replaced.')
@@ -421,9 +531,8 @@ def inventory(arguments, parse):
     parser = scenario_inventory.parser()
     add_document_options(parser)
     options = parse(parser, arguments)
-    named = _first(options.changes)
     # Without --json it writes what it always wrote, also VMs that cannot fit. With it, that is an error as in `run --json`.
-    document, _ = scenario_inventory.build(options.vms, options.hosts, options.name, lambda found: change(found, 'scenario', options.changes), named)
-    chosen = [key for key in ('master_seed', 'replications', 'algorithms', 'optimizer', 'unused_hosts') if options.json and key not in named]
-    return finish('scenario', document, options, chosen,
-                  [options.vms, options.hosts], check=options.json)
+    chosen = {('vms',), ('hosts',), *([('name',)] if options.name else [])}       # A row of a list is one VM or host, so its count is no guess.
+    document, _ = scenario_inventory.build(options.vms, options.hosts, options.name or 'inventory', lambda found: change(found, 'scenario', options.changes, chosen),
+                                           _first(options.changes))
+    return finish('scenario', document, options, chosen, [options.vms, options.hosts], check=options.json, named=options.json)
