@@ -277,6 +277,8 @@ def preview(options: argparse.Namespace) -> dict:
     warnings = [value for value in (memory.get('warning'), memory.get('policy_note')) if value]
     if memory['usable_memory_bytes'] is None: warnings.append('Usable memory is unknown; launch requires independent verified headroom.')
     if options.skip_build: warnings.append('Diagnostic --skip-build: existing packaged JAR may differ from current source protocol values.')
+    if not lattora_context.writable(options.output_dir):
+        warnings.append(f'Results cannot be written to {options.output_dir} from here; choose another folder, such as --output-dir ./lattora-results.')
     payload = {'action': options.action, 'profile': options.profile, 'effective_config': effective,
             'planned_work': plan, 'execution': execution, 'memory_evidence': memory, 'warnings': warnings,
             'commands': {'launcher': launch, 'launcher_shell': shlex.join(launch), 'java': commands,
@@ -399,4 +401,6 @@ def main(argv=None) -> int:
     return execute(options)
 
 
-if __name__ == '__main__': sys.exit(main())
+if __name__ == '__main__':
+    try: sys.exit(main())
+    except lattora_context.ReadOnlyFolder as error: sys.exit('ERROR: '+shared.sanitize(error))

@@ -148,4 +148,15 @@ class InstalledTests(unittest.TestCase):
         with patch('lattora.health'),patch('cloudsim.shared.check_environment',return_value=(Path('/java'),4*1024**3)):
             code,output,_=self.call('doctor')
         self.assertEqual(code,0); self.assertIn('PASS: Java 21',output); self.assertIn('--output-dir ./lattora-results',output)
+        with patch('lattora.health'),patch('cloudsim.shared.tempfile.gettempdir',side_effect=FileNotFoundError):
+            code,output,_=self.call('doctor')
+        self.assertEqual(code,1); self.assertIn('set TMPDIR',output)
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_dry_run_warns_about_a_read_only_results_folder(self):
+        arguments=('run','--profile','scenario','--preset','resource-pressure','--dry-run')
+        self.assertNotIn('Results cannot be written',self.call(*arguments)[1])
+        self.home.chmod(0o555); self.addCleanup(self.home.chmod,0o755)
+        code,output,_=self.call(*arguments)
+        self.assertEqual(code,0); self.assertIn('Results cannot be written',' '.join(json.loads(output)['warnings']))
         self.assertNotIn('Retained logs',output)
