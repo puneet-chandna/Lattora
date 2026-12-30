@@ -25,6 +25,13 @@ for phones, such as `gaps-narrow-dark.svg`. All runs are from 2.9.0 on 30 Decemb
 | `gaps-*.svg` | preset `provable-optimum`, then `lattora compare latest` | `provable-optimum-cases.csv`, the file `cases.csv` of the comparison |
 | `office-*.svg` | `office.json` | `office-FirstFit.csv` and `office-HO.csv`, both from `lattora placement --output` |
 
+## Installation
+
+`install-dark.gif` and `install-light.gif` show the installer of 2.10.0 with a real package on Linux x86-64, recorded on 30 December 2026 in a
+terminal of 80 by 24 cells and an empty home folder. The package came from a server on the same computer at about 30 MB/s, so a normal connection needs
+longer. Some seconds of waiting are cut out, but the time at the end is the measured one. `install-still-*.png` are the last pictures, for readers whose
+system asks for less motion.
+
 ## Terminal app
 
 The rest of this page is about `workbench.gif`, `smoke-results.png` and `stress-paper.png`.

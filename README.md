@@ -51,8 +51,17 @@ Then open a new terminal. If it does not find `lattora`, run this first:
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-<!-- SLOT install: 900 px wide, dark and light, at most 12 s. The real first install, from the curl line to the finished lattice.
-     Files: media/install-dark.gif and media/install-light.gif. Nothing is shown here until they exist. -->
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme:dark)" srcset="media/install-still-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="media/install-still-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/install-dark.gif">
+    <source media="(prefers-color-scheme: light)" srcset="media/install-light.gif">
+    <img src="media/install-light.gif" alt="The first installation in a terminal. Blocks fall into a hall of servers while the download runs, light moves over the servers while it is checked, and at the end the blocks become the name Lattora." width="720">
+  </picture>
+  <br>
+  <sub>A real installation. Some waiting time is cut out. <a href="media/README.md#installation">How this was recorded</a>.</sub>
+</p>
 
 <a name="your-first-experiment"></a>
 
@@ -245,6 +254,9 @@ These are times of the simulation on one computer that was also in use, so they 
 
 `RUN` is the folder of a run, its name or the last part of it. All except `cancel` also know `latest`. Every run
 prints its folder at its end. `lattora run --help` shows all options of a run.
+
+`lattora update` shows a moving picture too, and at the end what is new and how to go back. `LATTORA_MOTION=off` shows a
+quiet list instead. In a script or a pipe it prints plain lines.
 
 A failed update leaves the installed version as it was. A window that is already open keeps its version. Updates and
 rollback never touch your results and settings. Lattora looks for a new version only when you ask.
