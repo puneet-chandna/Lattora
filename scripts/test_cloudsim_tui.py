@@ -62,7 +62,7 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
                 self.assertEqual(app.query_one(TabbedContent).active, 'setup')
                 self.assertTrue(app.query_one('#install-jdk', Button).display)
-                self.assertTrue(list((self.root/'results').glob('check-*/runner.json')))
+                self.assertFalse((self.root/'results').exists())
 
     async def test_stress_preset_updates_counts_and_retains_edit_on_navigation(self):
         app = CloudSimApp(output_parent=self.root/'results')

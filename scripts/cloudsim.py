@@ -347,9 +347,10 @@ def execute(options: argparse.Namespace, *, dashboard=None, on_complete=None, in
 def _maintenance(options, dashboard, on_complete, invocation):
     output_parent = options.output_dir
     if options.action == 'validate' and output_parent.is_relative_to(options.validate): output_parent = options.validate.parent
-    # A check has no results, so without a folder it only leaves out its log.
-    retained = lattora_context.writable(output_parent)
-    if not retained and options.action != 'check': raise lattora_context.ReadOnlyFolder(output_parent, evidence=options.validate)
+    # A check has no results, so it leaves a folder only where somebody asked for one.
+    possible = lattora_context.writable(output_parent)
+    retained = possible and (options.action != 'check' or any(arg.split('=',1)[0]=='--output-dir' for arg in options.arguments))
+    if not possible and options.action != 'check': raise lattora_context.ReadOnlyFolder(output_parent, evidence=options.validate)
     supplied = dashboard is not None
     dashboard = dashboard if supplied else shared.Dashboard(plain=options.plain, heap_mib=options.heap_mib, title=options.action.upper(), total=1)
     control = shared.ProcessControl(dashboard, ROOT)
@@ -385,7 +386,7 @@ def _maintenance(options, dashboard, on_complete, invocation):
             if options.action == 'check':
                 metadata['status'] = 'checked'; code = 0
                 progress = {'detail': f'PASS: Java 21; {available//shared.MIB} MiB usable memory. No experiment executed.'}
-                if not retained:
+                if not possible:
                     progress['extra_lines'] = [f'Results cannot be written to {output_parent} from here: '
                                                'add --output-dir ./lattora-results to a run in a folder that can be written.']
                 control.render('checked', progress, force=True)

@@ -696,7 +696,7 @@ class CloudSimApp(App):
         self.ready = False
         self.query_one('#start', Button).disabled = True
         self.query_one('#readiness', Static).update('Checking Java 21 and usable memory…')
-        self.run_job(['--check','--plain','--output-dir',str(self.output_parent)], readiness=True)
+        self.run_job(['--check','--plain'], readiness=True)
 
     @work(exclusive=True, group='execution', exit_on_error=False)
     async def run_job(self, arguments, readiness=False):
