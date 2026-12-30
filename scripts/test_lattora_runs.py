@@ -11,7 +11,6 @@ import unittest
 from unittest.mock import patch
 
 import dynamic_runner as dynamic
-import lattora_context
 import lattora_json
 import lattora_runs as runs
 import research_runner as shared

@@ -19,7 +19,6 @@ import lattora_runs as runs
 import placement_comparison
 import research_runner as shared
 import run_report
-import run_validation
 import scenario_runner as scenario
 import stress_runner as stress
 
@@ -95,7 +94,7 @@ def run(arguments):
         raise Failure('CONFIRMATION_NEEDED', 'This is a big run: ' + '; '.join(reasons) + '.',
                       fix='Ask the user first. After a yes, run: ' + command('run', *arguments, '--yes'))
     data = execute(options)
-    data = {**data, 'state': runs.ENDED[data['status']]}
+    data = {**data, 'state': runs.ENDED.get(data['status'], 'failed')}
     problem = runs.problem(data)
     if problem:
         raise Failure(problem.code, problem.message, fix=problem.fix, run=problem.run, exit=problem.exit,

@@ -4,7 +4,6 @@ The installed app writes the skill by itself. It never touches a file that it di
 behind a symbolic link, and `lattora agent remove` is remembered. The app works without the skill, so automatic work is silent
 about every problem of the file system.
 """
-import argparse
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -12,8 +11,6 @@ import json
 import os
 from pathlib import Path
 import uuid
-
-import lattora_context as context
 
 GUIDE = Path(__file__).with_name('agent_guide.md')
 SKILL = Path(__file__).with_name('agent_skill.md')

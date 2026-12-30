@@ -15,7 +15,6 @@ from unittest.mock import patch
 import cloudsim
 import lattora
 import lattora_commands as commands
-import lattora_context
 import lattora_json
 import lattora_runs as runs
 import scenario_runner as scenario
