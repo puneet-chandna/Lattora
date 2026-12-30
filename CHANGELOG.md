@@ -12,6 +12,12 @@ Frozen Research results are the same as in 2.1.0.
 - `lattora logs RUN` shows the last lines of its log. `lattora cancel RUN` stops it as Ctrl+C does.
 - If the program that leads a run was killed but its Java process still works, Lattora now says so and names the process.
 
+**Fixed**
+
+- `lattora report` stopped with an error if a comparison had a clear result (`LOWER` or `HIGHER`). This was so since 2.5.0.
+- A run now uses its own copy of your configuration and list of VMs. Before, if you changed the file in the first seconds of a run, the run could use the new numbers and still say `PASS`. `validate`, `compare` and `report` refused such a run.
+- After a run was stopped on purpose, agents are now told to ask you before they start it again.
+
 ## 2.6.0 (2026-12-30)
 
 **New: let your AI agent use Lattora**

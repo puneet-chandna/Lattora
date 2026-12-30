@@ -12,6 +12,7 @@ import report_html
 import report_markdown
 import report_static
 import report_svg
+import report_text
 import report_text_dynamic
 import report_text_static
 import scenario_runner
@@ -96,6 +97,17 @@ class DynamicTableTest(Folder):
             energy, slowdown = comparison(work)
             self.assertEqual((reason, work), (energy['reason'], round(energy['work_difference_percent'], 9)))
             self.assertEqual(('HIGHER', None), (slowdown['decision'], slowdown['work_difference_percent']))
+
+    def test_a_claim_is_written_as_a_sentence(self):
+        """Twelve workloads with 9 % less energy: the only kind of row that is not NO_CLAIM."""
+        pairs = [{'replication': number, 'replanner': 'Drain', 'same_outcome': True, 'work_difference_percent': 0.0} for number in range(12)]
+        by_key = {(number, name): {'energy_kj': energy + number % 3, 'slowdown_mean': 1.0 + number % 3 / 100 + (name == 'Drain') / 5}
+                  for number in range(12) for name, energy in (('Drain', 91.0), ('None', 100.0))}
+        table = report_dynamic.comparison_table(['Drain'], pairs, by_key, dict(enumerate(range(12))))
+        facts = report_text.decisions({'tables': {'comparisons': table}}, report_text_dynamic.MEASURES).value
+        energy, slowdown = (next(fact.text for fact in facts if word in fact.text) for word in ('LOWER', 'HIGHER'))
+        self.assertRegex(energy, r'^\*\*Drain against None, energy: LOWER\.\*\* -8\.\d+ % on average, interval .* from 12 workloads\. Mean difference in work done: 0\.00 %\.$')
+        self.assertTrue(slowdown.endswith('from 12 workloads.'), slowdown)
 
     def test_only_none_is_a_baseline(self):
         write_run(self.run_directory, config(), trace((0, 1000, 1, 10)))
