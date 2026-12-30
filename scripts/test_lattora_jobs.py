@@ -115,7 +115,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         worker = await asyncio.create_subprocess_exec(sys.executable, '-c', 'import subprocess, sys, time\n'
                                                       'leader = subprocess.Popen([sys.executable, "-c", sys.argv[1]], start_new_session=True, stdout=subprocess.DEVNULL)\n'
                                                       'print(leader.pid, flush=True); leader.wait(); print("ended", flush=True); time.sleep(60)', leader, stdout=asyncio.subprocess.PIPE)
-        number = int(await worker.stdout.readline())
+        number = int(await asyncio.wait_for(worker.stdout.readline(), 20))
         try:
             async with asyncio.timeout(10):
                 while not (self.root/'number').exists() or not (self.root/'number').read_text().endswith('\n'):
@@ -124,7 +124,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
             app.process = worker
             app.track_child({'pid': number})
             os.kill(number, signal.SIGTERM)
-            await worker.stdout.readline()
+            await asyncio.wait_for(worker.stdout.readline(), 20)
             self.assertTrue(process_alive(other))
             await app.stop_worker()
             await self.gone(other)
@@ -134,7 +134,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
                     end()
                 except ProcessLookupError:
                     pass
-            await worker.wait()
+            await asyncio.wait_for(worker.wait(), 20)
 
     def test_the_record_of_a_dead_worker_keeps_what_was_there(self):
         (self.root/'runner.json').write_text('{"profile": "smoke", "status": "build"}')
