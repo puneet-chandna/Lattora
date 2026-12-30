@@ -111,7 +111,9 @@ class ErrorTest(Call):
 
 class PlanTest(Call):
     def test_a_dry_run_shows_the_size_and_writes_nothing(self):
-        with patch.object(subprocess, 'Popen', side_effect=AssertionError('unexpected process')):
+        # macOS asks its own programs for the memory size.
+        with patch('cloudsim_runtime.mac_command', side_effect=ValueError('no probe')), \
+             patch.object(subprocess, 'Popen', side_effect=AssertionError('unexpected process')):
             for arguments in (['--profile', 'smoke'], ['--profile', 'stress', '--preset', 'micro'], ['--profile', 'scenario', '--preset', 'resource-pressure'],
                               ['--profile', 'dynamic', '--preset', 'day-planners']):
                 data = self.frame('run', *arguments, '--dry-run')[1]['data']
