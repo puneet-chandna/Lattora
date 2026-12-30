@@ -60,6 +60,9 @@ if sys.argv[1] == '_start':
         sys.exit('no memory for Python')
     if broken == 'late':
         time.sleep(1)
+    if broken == 'changed':
+        with open(sys.argv[sys.argv.index('--config') + 1], 'a') as config:
+            config.write(' ')
 sys.exit(lattora.main(sys.argv[1:]))
 '''
 
@@ -217,6 +220,8 @@ class BackgroundTest(unittest.TestCase):
                 status, found = self.ask('start', *self.dynamic, '--output-dir', self.output, BROKEN=broken)
                 self.assertEqual((1, code, None), (status, found['error']['code'], found['error']['run']))
                 self.assertIn(text, found['error']['message'])
+        status, found = self.ask('start', *self.dynamic, '--output-dir', self.output, BROKEN='changed')
+        self.assertEqual((2, 'CONFIG_INVALID', None), (status, found['error']['code'], found['error']['run']), 'nobody has checked this configuration')
         status, found = self.ask('start', *self.dynamic, '--output-dir', self.output, BROKEN='java')
         folder, = self.output.iterdir()
         self.assertEqual((1, 'JAVA_MISSING', folder.name), (status, found['error']['code'], found['error']['run']))
@@ -229,10 +234,12 @@ class BackgroundTest(unittest.TestCase):
                 with self.subTest(broken=broken, number=number):
                     self.output = self.base/f'{broken} {number}'
                     self.pid.unlink(missing_ok=True)
-                    process = self.begin('start', *self.dynamic, '--output-dir', self.output, BROKEN=broken, HANG='production')
+                    process = self.begin('start', *self.dynamic, '--output-dir', self.output, BROKEN=broken)
                     runner = int(self.until(lambda: self.pid.is_file() and self.pid.read_text()))
                     if broken == 'silent':
-                        child = self.at(self.until(lambda: self.output.is_dir() and next(self.output.glob('*/runner.json'), None)).parent, 'production')
+                        folder = self.until(lambda: self.output.is_dir() and next(self.output.glob('*/runner.lock'), None)).parent
+                        time.sleep(1)
+                        self.assertEqual('preflight', json.loads((folder/'runner.json').read_text())['status'], 'it does not work before the answer')
                     process.send_signal(number)
                     if number == signal.SIGTERM:
                         code, found = self.answer(process)
@@ -242,7 +249,6 @@ class BackgroundTest(unittest.TestCase):
                     folder, = self.output.iterdir()
                     code, found = self.ask('wait', folder)
                     self.assertEqual((143, 'CANCELLED'), (code, found['error']['code']))
-                    self.assertTrue(broken == 'late' or not self.lives(child))
 
     def test_a_started_run_does_not_need_the_input_any_more(self):
         config = Path(self.dynamic[-1])
@@ -339,6 +345,8 @@ class RefusedCancelTest(test_lattora_json.Call, test_lattora_runs.RunFolder):
                 found = self.refused('MEMORY_LOW', *arguments)
                 self.assertIn('work now: 1.', found['error']['fix'])
                 self.assertIn(f'wait {commands.command(self.folder).split()[-1]}', found['next'][0])
+            with patch.object(commands.runs, 'works', return_value=False):
+                self.assertNotIn('work now', self.refused('MEMORY_LOW', 'wait', failed)['error']['fix'], 'the end of a run without a runner is not in sight')
             with patch.object(shared, 'require_memory', side_effect=ValueError('Cannot verify memory')):
                 self.assertEqual([], self.refused('FAILED', 'start', '--profile', 'smoke', '--output-dir', self.output)['next'])
         self.assertIn('explain', self.refused('MEMORY_LOW', 'wait', failed)['next'][0])

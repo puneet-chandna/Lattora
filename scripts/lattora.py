@@ -151,7 +151,7 @@ def _main(arguments, as_json):
                 print('Lattora '+ctx.version+' ('+('installed' if ctx.bundled else 'source')+')')
                 print('Application: '+str(ctx.root)+'\nSettings: '+str(ctx.config)+'\nResults: '+str(ctx.results)+'\nCache: '+str(ctx.cache))
                 if ctx.bundled: health(ctx)
-        if arguments and arguments[0] == '_start': return commands.background(arguments[1:])
+        if arguments and arguments[0] == '_start': return commands.background(*arguments[1:])
         if arguments and (arguments[0] in commands.READERS or as_json and not wants_help):
             return commands.main(arguments[0],arguments[1:],as_json)
         if arguments and arguments[0] == 'doctor':

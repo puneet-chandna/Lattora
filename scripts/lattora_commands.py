@@ -128,7 +128,7 @@ def ended(data, *run):
 
 def working(output_dir):
     """The folders of the runs that work now, also outside of `output_dir`."""
-    return list(dict.fromkeys(data['output_directory'] for place in (None, output_dir) for data in runs.every(place) if data['state'] in runs.WORKING))
+    return list(dict.fromkeys(data['output_directory'] for place in (None, output_dir) for data in runs.every(place) if runs.works(data)))
 
 
 def wait_for_others(problem, others):
@@ -336,7 +336,8 @@ def explain(arguments, parse):
 class Started(Progress):
     """Says nothing but where the run is, as soon as the runner has its folder and holds its locks. Later output goes to console.log.
 
-    stdin is a pipe from `start`, which writes to it after its answer. If the pipe ends before that, nobody knows of this run, so it stops."""
+    stdin is a pipe from `start`, which writes to it after its answer. The run goes on only then. If the pipe ends before that, nobody
+    knows of this run, so it stops."""
     def __init__(self):
         super().__init__(True)
         self.starter = os.dup(0)
@@ -344,17 +345,16 @@ class Started(Progress):
             os.dup2(nothing.fileno(), 0)        # The processes of the run must not read from the pipe.
 
     def poll(self, control):
-        if self.starter is not None and select.select([self.starter], [], [], 0)[0]:
-            if not os.read(self.starter, 1):
-                control.on_signal(signal.SIGTERM, None)
-            os.close(self.starter)
-            self.starter = None
         if self.console and not self.named:
             self.named = True
             with suppress(BrokenPipeError):
                 os.write(1, json.dumps({'directory': str(Path(self.console.name).parent)}).encode() + b'\n')
             for number in (1, 2):
                 os.dup2(self.console.fileno(), number)
+            while not select.select([self.starter], [], [], .1)[0]:
+                control.check()
+            if not os.read(self.starter, 1):
+                control.on_signal(signal.SIGTERM, None)
 
     def say(self, text):
         pass
@@ -373,7 +373,7 @@ def start(arguments, _):
         shared.require_memory(options.heap_mib)
     except context.CodedError as error:
         raise wait_for_others(failure(error), others) from error
-    folder, known = launch([argument for argument in given if argument != '--yes'])
+    folder, known = launch(inputs(options), [argument for argument in given if argument != '--yes'])
     data = runs.read(folder)
     if data['state'] not in (*runs.WORKING, 'complete', 'unknown'):
         ended(data, data['output_directory'])
@@ -386,10 +386,16 @@ def start(arguments, _):
                   f'Started {row["id"]}. It goes on without this terminal.\nFolder: {row["directory"]}\nWait for it: {following.removesuffix(" --json")}', warnings, [following], shown=known)
 
 
-def launch(arguments):
+def inputs(options):
+    """What is in the files that an experiment reads. The runner reads them again, and must find what `start` has checked."""
+    details = getattr(options, f'{options.profile}_options', None)
+    return json.dumps([getattr(options, 'frozen', (None, None))[1], getattr(details, 'config_sha256', None), getattr(details, 'trace_sha256', None)])
+
+
+def launch(checked, arguments):
     """Start a runner in its own session, so that it outlives this command, its terminal and the agent. Return the folder of the run
     and a function that tells the runner that its run is known. If this command ends without that, the run stops: see `Started`."""
-    process = subprocess.Popen([sys.executable, '-B', str(PROGRAM), '_start', *arguments],
+    process = subprocess.Popen([sys.executable, '-B', str(PROGRAM), '_start', checked, *arguments],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
 
     def known():
@@ -410,12 +416,16 @@ def launch(arguments):
     raise Failure('FAILED', f'The runner ended with exit code {process.wait()} before the run had a folder: ' + ' '.join(said[-3:]))
 
 
-def background(arguments):
+def background(checked, *arguments):
     """The process that `launch` starts: run the experiment, and report an error on stdout if there is no folder yet."""
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     dashboard = Started()
     try:
-        data = execute(parsed(cloudsim.parse_args, arguments), dashboard)
+        options = parsed(cloudsim.parse_args, arguments)
+        if inputs(options) != checked:
+            raise Failure('CONFIG_INVALID', 'The configuration or its list of VMs was changed while the run started, so nothing has started.',
+                          fix='Start the experiment again when the files do not change any more.')
+        data = execute(options, dashboard)
         if not dashboard.named:
             ended({**data, 'state': runs.ENDED.get(data['status'], 'failed')}, data.get('output_directory'))
         return data['exit_code']
