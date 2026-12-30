@@ -208,16 +208,19 @@ class InstallerTests(unittest.TestCase):
         with tarfile.open(self.folder/'archive','w:gz') as stream: stream.add(root,arcname=name)
         self.asset = {'name':name+'.tar.gz','sha256':lattora_context.sha256(self.folder/'archive'),'size':(self.folder/'archive').stat().st_size}
 
-    def start(self, columns=80, lines=24, env=(), before=''):
+    def start(self, columns=80, lines=24, env=(), before='', piped=True):
         """(process, what the terminal got so far, the terminal). It is the terminal of the process, so the keys work too."""
         for name in ('waits','go','installed'): (self.folder/name).unlink(missing_ok=True)
-        (self.folder/'install.sh').write_text(builder.installer_script('2.10.0',{lattora_context.target_platform():self.asset}))
+        script = self.folder/'install.sh'; script.write_text(builder.installer_script('2.10.0',{lattora_context.target_platform():self.asset}))
         master, slave = pty.openpty(); fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',lines,columns,0,0)); got = []
         def ready():
-            os.setsid(); fcntl.ioctl(0,termios.TIOCSCTTY,0)
+            os.setsid(); fcntl.ioctl(1,termios.TIOCSCTTY,0)
             for number in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP): signal.signal(number,signal.SIG_DFL)
-        command = [BASH,'-c',before+'exec "$0" "$1"',BASH,str(self.folder/'install.sh')] if before else [BASH,str(self.folder/'install.sh')]
-        process = subprocess.Popen(command,stdin=slave,stdout=slave,stderr=slave,env={**self.env,**dict(env)},cwd=self.folder,preexec_fn=ready)
+        if piped:               # As in curl … | bash.
+            source, end = os.pipe(); os.write(end,script.read_bytes()); os.close(end)
+        else: source = os.open(script,os.O_RDONLY)
+        command = [BASH,'-c',before+'exec "$0"',BASH] if before else [BASH]
+        process = subprocess.Popen(command,stdin=source,stdout=slave,stderr=slave,env={**self.env,**dict(env)},cwd=self.folder,preexec_fn=ready); os.close(source)
         def read():
             try:
                 while data := os.read(master,65536): got.append(data)
@@ -316,6 +319,15 @@ class InstallerTests(unittest.TestCase):
     def test_a_full_disk_ends_the_installation_and_says_so(self):
         # No file may get a byte, not even the one that says which picture comes.
         process, got = self.start(before="trap '' XFSZ; ulimit -f 0; "); rows = self.assertEnd(process,got,(1,)); self.assertIn('  ✗ Download',rows)
+
+    def test_the_script_may_come_from_a_file(self):
+        process, got = self.start(piped=False); self.painted(got); self.go(); self.assertInstalled(self.assertEnd(process,got))
+
+    def test_half_a_script_does_nothing(self):
+        script = builder.installer_script('2.10.0',{lattora_context.target_platform():self.asset}); self.tool('mktemp',': > "$TEST/began"; exit 1')
+        for part in (.3,.6,.9,.999):
+            with self.subTest(part=part):
+                done = subprocess.run([BASH],input=script[:int(len(script)*part)],env=self.env,capture_output=True,text=True,timeout=20); self.assertNotEqual(0,done.returncode); self.assertFalse((self.folder/'began').exists())
 
     def test_the_picture_needs_utf_8_and_finds_it(self):
         """In the name of the language, which the computer may not have, or only in what `locale` says."""
