@@ -34,6 +34,7 @@ REPLANNERS = ('None', 'Drain', *SEARCHES)
 ARRIVAL_RULES = ('FirstFit', 'BestFit', 'Greedy')
 MAX_TIME_MS = 2678400000
 MAX_ROUNDS = 10000
+MAX_REPLICATIONS = 1000
 MAX_VMS = 100000
 MAX_HOSTS = 1000
 MAX_HOST_CLASSES = 16
@@ -187,7 +188,7 @@ def resolve(document):
         raise ConfigError('name must be a string matching ' + CONFIG_NAME)
     resolved['name'] = name
     resolved['master_seed'] = _number(given, 'master_seed', (LONG_MIN, LONG_MAX))
-    resolved['replications'] = _number(given, 'replications', (1, 1000))
+    resolved['replications'] = _number(given, 'replications', (1, MAX_REPLICATIONS))
     resolved['horizon_ms'] = _number(given, 'horizon_ms', (1, MAX_TIME_MS))
     resolved['unused_hosts'] = _choice(given, 'unused_hosts', ('off', 'idle'))
     resolved['arrival_rule'] = _choice(given, 'arrival_rule', ARRIVAL_RULES)

@@ -94,7 +94,8 @@ def effective(resolved, config_sha256):
             'config.sha256': config_sha256, 'master.seed': str(resolved['master_seed'])}
 
 
-def parse_args(argv=None):
+def parse_args(argv=None, given=None):
+    """`given` returns a lattora_config.Given, which replaces the bytes of --preset or --config."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--config', type=Path, help='JSON configuration file; a trace path in it is relative to its folder')
     parser.add_argument('--preset', choices=tuple(PRESETS), help='bundled configuration')
@@ -107,8 +108,12 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if (args.config is None) == (args.preset is None):
         parser.error('exactly one of --config or --preset is required')
+    args.changes = None
     try:
-        if args.preset is not None:
+        if given is not None:
+            args.source, args.config_path, args.request, args.changes = given()
+            args.resolved = model.resolve_request(args.request)
+        elif args.preset is not None:
             args.source, args.config_path = 'preset:' + args.preset, None
             args.request = scenario.request_bytes(preset_config(args.preset))
             args.resolved = model.resolve(preset_config(args.preset))
@@ -117,7 +122,7 @@ def parse_args(argv=None):
             args.source, args.config_path = str(args.config), args.config.absolute()
             args.request = scenario.read_request(args.config_path)
             args.resolved = model.resolve_request(args.request)
-        folder = None if args.config_path is None else args.config_path.parent
+        folder = Path() if args.config_path is None else args.config_path.parent      # A trace of --set or stdin is relative to the current folder.
         args.vms, args.trace = check_traces(args.resolved, folder)
     except (OSError, scenario.UnreadableConfig) as error:
         print(f'IO_ERROR: {error}', file=sys.stderr)
@@ -391,6 +396,8 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
                 'time_limit_scope': TIME_LIMIT_SCOPE, 'skip_build': args.skip_build,
                 # The engine runs dynamic cases one after another.
                 'execution': shared.execution_settings(1, args.heap_mib)}
+    if args.changes:
+        metadata['changes'] = args.changes
     if invocation is not None:
         metadata['invocation'] = deepcopy(invocation)
     supplied_dashboard = dashboard is not None
