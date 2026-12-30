@@ -13,7 +13,7 @@ import hashlib
 import io
 import json
 import math
-from decimal import Decimal
+from decimal import Context, Decimal, Inexact
 from pathlib import Path
 import re
 import shlex
@@ -369,12 +369,18 @@ def _number_value(literal):
     return Decimal(literal)
 
 
-def _parse(text):
+def parse_value(text):
+    """Any one JSON value, read as strictly as a whole document."""
     reader = _Reader(text)
     value = reader.value('')
     reader.skip()
     if reader.index != reader.length:
         raise ConfigError('invalid JSON: trailing content after the root object')
+    return value
+
+
+def _parse(text):
+    value = parse_value(text)
     if not isinstance(value, dict):
         raise ConfigError('invalid JSON: the root value must be an object')
     return value
@@ -417,7 +423,7 @@ def _integer(value, minimum, maximum):
 def _equals(value, expected):
     """Exact equality on the parsed number, so a float64-rounded literal cannot pose as the constant."""
     return (not isinstance(value, bool) and isinstance(value, (int, float))
-            and math.isfinite(value) and value == expected)
+            and (isinstance(value, int) or math.isfinite(value)) and value == expected)
 
 
 def _unknown(document, allowed, path):
@@ -443,6 +449,14 @@ def _algorithms(value):
             raise ConfigError(message)
         selected.add(entry)
     return [algorithm for algorithm in ALGORITHMS if algorithm in selected]
+
+
+def _exactly_one(first, second):
+    """Is the sum 1 without rounding? A sum that needs more digits than any two literals can have is not."""
+    try:
+        return Context(prec=2100, traps=[Inexact]).add(first, second) == 1
+    except Inexact:
+        return False
 
 
 def _weight(value):
@@ -484,7 +498,7 @@ def _objective(value):
         if key not in WEIGHT_KEYS:
             raise ConfigError('unknown field: objective.weights.' + key)
     power, utilization = _weight(raw_weights.get('power')), _weight(raw_weights.get('utilization'))
-    if power is None or utilization is None or power + utilization != Decimal(1):
+    if power is None or utilization is None or not _exactly_one(power, utilization):
         raise ConfigError('objective.weights must contain power and utilization numbers from 0.0 to 1.0 '
                           'whose sum is exactly 1.0')
     return {'kind': 'weighted', 'power': float(power), 'utilization': float(utilization)}
@@ -972,7 +986,8 @@ def output_path(value):
 STRESS_FLAGS = ('--vms', '--hosts', '--population', '--iterations', '--seed', '--replications')
 
 
-def parse_args(argv=None):
+def parse_args(argv=None, given=None):
+    """`given` returns a lattora_config.Given, which replaces the bytes of --preset or --config."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
         epilog='Requires full JDK 21, Linux/cgroup or macOS memory evidence and Python 3.11+. Deadline covers production and validation; excludes build/tests. Exactly one of --config or --preset is required.')
     parser.add_argument('--config', type=Path, help='existing JSON configuration file (strictly validated before any simulation)')
@@ -997,15 +1012,14 @@ def parse_args(argv=None):
         parser.error('--force-build and --skip-build are incompatible')
     if (args.config is None) == (args.preset is None):
         parser.error('exactly one of --config or --preset is required')
-    if args.preset is not None:
+    args.changes = None
+    if args.preset is not None and given is None:
         args.source = 'preset:' + args.preset
         args.request = request_json(PRESETS[args.preset])
         args.config_path, args.request_data = None, request_bytes(args.request)
     else:
-        args.source = str(args.config)
-        args.config_path = args.config
         try:
-            args.request_data = read_request(args.config)
+            args.source, args.config_path, args.request_data, args.changes = given() if given else (str(args.config), args.config, read_request(args.config), None)
             args.request = parse_request(args.request_data)
         except UnreadableConfig as error:
             print(f'IO_ERROR: {error}', file=sys.stderr)
@@ -1195,6 +1209,8 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
                 'validation': 'NOT_RUN', 'tests': 'NOT_RUN', 'memory_evidence': memory_preview(),
                 'time_limit_scope': 'production + validation; excludes build/tests', 'skip_build': args.skip_build}
     metadata['execution'] = shared.execution_settings(args.workers, args.heap_mib)
+    if args.changes:
+        metadata['changes'] = args.changes
     if invocation is not None:
         metadata['invocation'] = deepcopy(invocation)
     supplied_dashboard = dashboard is not None

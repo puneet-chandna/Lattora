@@ -19,6 +19,7 @@ import scenario_runner as scenario
 
 SCHEMA_VERSION = '1.0'
 ROOM = 1000
+JSON_HELP = 'one JSON object on stdout, messages on stderr (beta: fields may still change)'
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 Answer = namedtuple('Answer', 'kind data text warnings next exit shown', defaults=('', (), (), 0, None))       # `shown` is called after the answer was printed.
@@ -26,10 +27,11 @@ Code = namedtuple('Code', 'exit retry meaning fix')
 CODES = {
     'USAGE': Code(2, False, 'The command, an option or a combination of options is wrong.', 'Run the command with --help.'),
     'CONFIG_INVALID': Code(2, False, 'A key or a value in the configuration is wrong.',
-                           'Correct the value that the message names. "lattora presets NAME --json" shows a complete example.'),
+                           'Correct the value that the message names. "lattora config schema scenario" and "lattora config schema dynamic" show every key and its limits. '
+                           '"--set KEY=null" removes a key that is not allowed here.'),
     'CONFIG_UNREADABLE': Code(1, False, 'The configuration or its list of VMs cannot be read.', 'Check the path.'),
     'PRESET_UNKNOWN': Code(2, False, 'There is no preset with this name.', 'Run "lattora presets" for all names.'),
-    'FILE_EXISTS': Code(1, False, 'The output exists already and is not replaced.', 'Choose another output.'),
+    'FILE_EXISTS': Code(1, False, 'The output exists already and is not replaced.', 'Choose another output. For a configuration there is also --replace.'),
     'INFEASIBLE': Code(1, False, 'It is proven that these VMs do not fit on these hosts.', 'Use more or larger hosts, or fewer or smaller VMs.'),
     'MEMORY_LOW': Code(1, True, 'Not enough memory is free to start Java.', 'Close other programs, then start the experiment again.'),
     'DISK_LOW': Code(1, True, 'Not enough disk space is free.', 'Free some space, or use --output-dir on another disk.'),
@@ -93,6 +95,21 @@ def command(*arguments):
     return shlex.join([launcher, *map(str, arguments)])
 
 
+def add_json(parser):
+    parser.add_argument('--json', action='store_true', help=JSON_HELP)
+
+
+def table(rows):
+    rows = list(rows)
+    widths = [max(len(str(cell)) for cell in column) for column in zip(*rows)]
+    return ['  '.join(str(cell).ljust(width) for cell, width in zip(row, widths)).rstrip() for row in rows]
+
+
+def from_stdin(arguments):
+    """What to add to a command that reads its configuration from stdin, if somebody shall use it again."""
+    return ' with the same configuration on stdin' if '--config=-' in arguments or ('--config', '-') in zip(arguments, arguments[1:]) else ''
+
+
 def code_of(text):
     return next((code for pattern, code in TEXTS if pattern.search(text)), 'FAILED')
 
@@ -114,12 +131,13 @@ def failure(error, arguments=()):
         return error
     if isinstance(error, context.ReadOnlyFolder):
         better = error.command(arguments)
-        return Failure('DATA_FOLDER_READ_ONLY', text, fix='Run: ' + better if better else error.advice(), next=[better] if better else ())
+        return Failure('DATA_FOLDER_READ_ONLY', text, fix='Run: ' + better + from_stdin(arguments) if better else error.advice(),
+                       next=[better] if better and not from_stdin(arguments) else ())
     if isinstance(error, scenario.UnreadableConfig):
         return Failure('CONFIG_UNREADABLE', text)
-    if isinstance(error, scenario.ConfigError):
-        field, allowed = FIELD.match(text), re.search(' must be (.+)', text)
-        return Failure('CONFIG_INVALID', text, field=field and field[1], allowed=allowed and clip(allowed[1]))
+    if isinstance(error, scenario.ConfigError) or getattr(error, 'error_code', None) == 'CONFIG_INVALID':
+        field, allowed = FIELD.match(text), getattr(error, 'allowed', None) or (re.search(' must be (.+)', text) or [None, None])[1]
+        return Failure('CONFIG_INVALID', text, field=getattr(error, 'field', None) or field and field[1], allowed=allowed and clip(allowed))
     if isinstance(error, FileExistsError):
         return Failure('FILE_EXISTS', text)
     if isinstance(error, OSError) and error.errno in context.DISK_FULL:

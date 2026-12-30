@@ -19,6 +19,7 @@ import lattora_commands as commands
 import lattora_context as context
 import lattora_json
 import lattora_runs as runs
+import placement_comparison
 import scenario_runner as scenario
 import test_lattora_cli
 import test_lattora_runs
@@ -63,7 +64,7 @@ class ErrorTest(Call):
         for code, arguments in (('USAGE', ['nonsense']), ('USAGE', []), ('USAGE', ['--version']), ('USAGE', ['run']), ('USAGE', ['run', '--profile', 'wrong']),
                                 ('USAGE', ['run', '--profile', 'smoke', '--vms', '3']), ('USAGE', ['run', '--check']), ('USAGE', ['results', '--limit', '0']),
                                 ('USAGE', ['explain']), ('USAGE', ['validate']), ('USAGE', ['compare']), ('USAGE', ['report', '--wrong']),
-                                ('USAGE', ['agent', 'wrong']), ('USAGE', ['results', '--json=true']), ('NOT_SUPPORTED', ['update']), ('NOT_SUPPORTED', ['uninstall']), ('NOT_SUPPORTED', ['inventory']),
+                                ('USAGE', ['agent', 'wrong']), ('USAGE', ['results', '--json=true']), ('NOT_SUPPORTED', ['update']), ('NOT_SUPPORTED', ['uninstall']), ('USAGE', ['inventory']), ('USAGE', ['config']), ('USAGE', ['config', 'schema', 'smoke']),
                                 ('PRESET_UNKNOWN', ['run', '--profile', 'dynamic', '--preset', 'day-host-off']), ('PRESET_UNKNOWN', ['presets', 'day-host-off']),
                                 ('RUN_NOT_FOUND', ['results', 'show', 'nope']), ('RUN_NOT_FOUND', ['compare', 'nope']), ('RUN_NOT_FOUND', ['report', 'nope']),
                                 ('RUN_NOT_FOUND', ['validate', 'nope']), ('RUN_NOT_FOUND', ['explain', 'NO_SUCH_CODE'])):
@@ -247,13 +248,13 @@ class RunTest(Call, test_lattora_runs.RunFolder):
         shutil.copytree(self.folder, library/self.folder.name)
         ctx = Namespace(results=library, bundled=False)
 
-        def compared(options, output):
-            asked.append(options.directory)
+        def compared(data, arguments):
+            asked.append(Path(data['output_directory']))
             raise ValueError('stop')
         def validated(options, *, dashboard, on_complete):
             asked.append(options.validate)
             on_complete({'exit_code': 1, 'status': 'failed', 'error': 'stop'})
-        with patch.object(context, 'get_context', return_value=ctx), patch.object(commands.placement_comparison, 'compare', side_effect=compared), \
+        with patch.object(context, 'get_context', return_value=ctx), patch.object(commands, 'compare_planners', side_effect=compared), \
              patch.object(cloudsim, 'execute', side_effect=validated):
             for command in ('compare', 'validate'):
                 for name in ('latest', self.folder.name):
@@ -261,6 +262,18 @@ class RunTest(Call, test_lattora_runs.RunFolder):
                         with self.subTest(command=command, name=name, place=place):
                             self.refused('FAILED', command, name, *place)
                             self.assertEqual(expected/self.folder.name, asked.pop())
+
+    def test_compare_as_text_takes_the_same_names(self):
+        asked = []
+        with patch.object(context.ExecutionContext, 'results', self.output), patch.object(placement_comparison, 'compare', side_effect=lambda options, _: asked.append(options.directory) or (self.output, {})):
+            (self.output/'report.md').write_text('The comparison')
+            for name in ('latest', self.folder.name, self.folder.name.rpartition('-')[2]):
+                self.assertIn('Drain', self.call('compare', name)[1], name)
+            self.save(profile='scenario')
+            for name in ('latest', self.folder.name, self.folder.name.rpartition('-')[2]):
+                self.assertIn('The comparison', self.call('compare', name)[1], name)
+        self.assertEqual([self.folder] * 3, asked)
+        self.assertIn('dynamic run', self.call('compare', '--help')[1])
 
     def test_a_path_is_never_the_name_of_another_run(self):
         library = self.output.parent/'library'
@@ -280,7 +293,13 @@ class RunTest(Call, test_lattora_runs.RunFolder):
 
     def test_validate_report_and_compare(self):
         logs = ['--output-dir', self.output.parent/'logs']
-        self.refused('NOT_SUPPORTED', 'compare', self.folder)
+        compared, shown = self.frame('compare', self.folder)[1]['data'], self.frame('results', 'show', self.folder)[1]['data']
+        self.assertEqual([shown[key] for key in ('overall', 'comparisons', 'claims')], [compared[key] for key in ('overall', 'comparisons', 'claims')])
+        self.refused('USAGE', 'compare', self.folder, '--state-limit', '5')
+        code, text, _ = self.call('compare', self.folder)
+        self.assertEqual(0, code)
+        self.assertIn('Drain against None', text)
+        self.assertEqual(2, self.call('compare', self.folder, '--state-limit', '5')[0])
         made = self.frame('report', self.folder)[1]['data']
         self.assertTrue(all(Path(path).exists() for path in made['files'].values()))
         self.refused('FILE_EXISTS', 'report', self.folder)

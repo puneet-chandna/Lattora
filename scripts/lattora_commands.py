@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import select
 import signal
+import statistics
 import subprocess
 import sys
 import time
@@ -18,8 +19,9 @@ import time
 import cloudsim
 import dynamic_runner as dynamic
 import lattora_agent as skill
+import lattora_config
 import lattora_context as context
-from lattora_json import CODES, Answer, Failure, clip, command, failure, parsed, show
+from lattora_json import CODES, JSON_HELP, Answer, Failure, add_json, clip, command, failure, from_stdin, parsed, show, table
 import lattora_runs as runs
 import placement_comparison
 import research_runner as shared
@@ -30,9 +32,9 @@ import stress_runner as stress
 PROGRAM = Path(__file__).with_name('lattora.py')
 STILL_WORKS = 3       # The exit code of `wait` and `cancel` when the run has not ended yet.
 STOP_SECONDS = 15
+COMPARED = 40      # So many comparisons of a dynamic run fit into one answer.
 BIG_VMS = 10000
 BIG_DISK_MIB = 1024
-JSON_HELP = 'one JSON object on stdout, messages on stderr (beta: fields may still change)'
 PURPOSES = {
     'micro': '50 VMs on 10 hosts', 'tiny': '100 VMs on 20 hosts', 'small': '500 VMs on 100 hosts', 'medium': '2,000 VMs on 400 hosts',
     'large': '10,000 VMs on 2,000 hosts', 'xlarge': '20,000 VMs on 4,000 hosts, never verified',
@@ -95,6 +97,9 @@ def run(arguments):
     if options.dry_run:
         again = [argument for argument in arguments if argument not in ('--dry-run', '--yes')]
         following = command('run', *again) if context.writable(options.output_dir) else context.ReadOnlyFolder(options.output_dir).command(['run', *again])
+        if from_stdin(again):       # A command that needs something on stdin is not complete.
+            following = None
+        plan['data']['estimate'] = estimate(options)
         return Answer('run.plan', plan['data'], '', plan['warnings'], [following] if following else [])
     allow('run', arguments, options, plan, reasons)
     data = execute(options)
@@ -112,7 +117,7 @@ def allow(name, arguments, options, plan, reasons):
                       value=needs['disk_free_mib'], allowed=f'{needs["disk_mib"]} MiB or more')
     if reasons and not options.yes:
         raise Failure('CONFIRMATION_NEEDED', 'This is a big run: ' + '; '.join(reasons) + '.',
-                      fix='Ask the user first. After a yes, run: ' + command(name, *arguments, '--yes'))
+                      fix='Ask the user first. After a yes, run: ' + command(name, *arguments, '--yes') + from_stdin(arguments))
 
 
 def ended(data, *run):
@@ -147,10 +152,7 @@ def where(options):
 def planned(options):
     """({data, warnings} of a run that has not started, the reasons why it needs care). Proven impossible work is a Failure."""
     preview = cloudsim.preview(options)
-    kinds = [entry['kind'] for entry in preview.get('feasibility', ())]
-    if 'INFEASIBLE_PROVED' in kinds:
-        entry = preview['feasibility'][kinds.index('INFEASIBLE_PROVED')]
-        raise Failure('INFEASIBLE', 'No placement can exist: ' + entry['reason'], field='hosts')
+    feasible = lattora_config.feasible(preview.get('feasibility', ()))
     work = planned_work(options, preview)
     free = preview['memory_evidence']['usable_memory_bytes']
     folder = options.output_dir
@@ -171,11 +173,23 @@ def planned(options):
     if needs['disk_mib'] > min(BIG_DISK_MIB, needs['disk_free_mib'] / 2):
         reasons.append(f'it needs about {needs["disk_mib"]:,} MiB of disk, and {needs["disk_free_mib"]:,} MiB is free')
     name = (runs.stress_name(options.preset, options.vms, options.hosts) if options.profile == 'stress'
-            else options.preset or (preview.get('resolved_config') or {}).get('name'))
+            else not options.changes and options.preset or (preview.get('resolved_config') or {}).get('name'))
     data = {'profile': options.profile, 'name': name, 'source': preview['effective_config'].get('config') or 'options',
-            'work': work, 'feasible': 'not_checked' if not kinds else 'unknown' if 'UNPROVED' in kinds else 'yes', 'needs': needs,
+            'changes': [clip(change)[:200] for change in options.changes[:runs.SHOWN]], 'work': work, 'feasible': feasible, 'needs': needs,
             'needs_care': bool(reasons), 'needs_care_because': reasons, 'output_dir': str(options.output_dir)}
     return {'data': data, 'warnings': warnings}, reasons
+
+
+def estimate(options):
+    """How long finished runs of the same experiment took on this computer. Without one nobody knows it."""
+    details = getattr(options, f'{options.profile}_options', None)
+    execution = shared.execution_settings(1 if options.profile == 'dynamic' else options.workers, options.heap_mib)
+    found = runs.earlier({'profile': options.profile, 'execution': execution, 'config_sha256': getattr(details, 'config_sha256', None),
+                          'trace_sha256': getattr(details, 'trace_sha256', None), 'effective_config': details and vars(details),
+                          'invocation': {'effective_config': getattr(options, 'frozen', (None, None))[1]}}, options.output_dir)
+    if not found:
+        return {'seconds': None, 'basis': 'no finished run of the same experiment on this computer was found'}
+    return {'seconds': round(statistics.median(found), 1), 'basis': f'{len(found)} finished run{"s" if len(found) > 1 else ""} of the same experiment on this computer'}
 
 
 def planned_work(options, preview):
@@ -221,10 +235,6 @@ def reader(name, description, run=None):
     return parser
 
 
-def add_json(parser):
-    parser.add_argument('--json', action='store_true', help=JSON_HELP)
-
-
 NAMES = 'folder name, its last part, "latest" or a path'
 
 
@@ -252,11 +262,6 @@ def results(arguments, parse):
                       f'{len(shown)} of {len(found)} runs in ' + ' and '.join(searched)])
     return Answer('results.list', {'results': shown, 'shown': len(shown), 'total': len(found), 'searched': searched}, text,
                   next=[command('results', 'show', shown[0]['directory'], '--json')] if shown else [])
-
-
-def table(rows):
-    widths = [max(len(str(cell)) for cell in column) for column in zip(*rows)]
-    return ['  '.join(str(cell).ljust(width) for cell, width in zip(row, widths)).rstrip() for row in rows]
 
 
 def show_text(data, found):
@@ -337,11 +342,13 @@ def explain(arguments, parse):
 class Started(Progress):
     """Says nothing but where the run is, as soon as the runner has its folder and holds its locks. Later output goes to console.log.
 
-    stdin is a pipe from `start`, which writes to it after its answer. The run goes on only then. If the pipe ends before that, nobody
-    knows of this run, so it stops."""
-    def __init__(self):
+    stdin is a pipe from `start`, which first writes the configuration of `--config -` to it, and one byte after its answer. The run
+    goes on only then. If the pipe ends before that, nobody knows of this run, so it stops."""
+    def __init__(self, size=0):
         super().__init__(True)
-        self.starter = os.dup(0)
+        self.starter, self.stdin = os.dup(0), b''
+        while len(self.stdin) < size and (part := os.read(self.starter, size - len(self.stdin))):
+            self.stdin += part
         with open(os.devnull) as nothing:
             os.dup2(nothing.fileno(), 0)        # The processes of the run must not read from the pipe.
 
@@ -365,16 +372,16 @@ def start(arguments, _):
     given = [argument for argument in arguments if argument != '--json']
     if not any(argument.split('=')[0] == '--profile' for argument in given):
         raise Failure('USAGE', 'Select --profile smoke|explore|research|stress|scenario|dynamic; the options are those of lattora run --help.')
+    if '--dry-run' in given:        # Before anything waits for stdin.
+        raise Failure('USAGE', '--dry-run starts nothing, so it has no use here.', fix='Run: ' + command('run', *given, '--json') + from_stdin(given))
     options = parsed(cloudsim.parse_args, ['--json', *given])       # Only with --json it accepts --yes.
-    if options.dry_run:
-        raise Failure('USAGE', '--dry-run starts nothing, so it has no use here.', fix='Run: ' + command('run', *given, '--json'))
     allow('start', arguments, options, *planned(options))
     others = working(options.output_dir)
     try:
         shared.require_memory(options.heap_mib)
     except context.CodedError as error:
         raise wait_for_others(failure(error), others) from error
-    folder, known = launch(inputs(options), [argument for argument in given if argument != '--yes'])
+    folder, known = launch(inputs(options), [argument for argument in given if argument != '--yes'], options.stdin or b'')
     data = runs.read(folder)
     if data['state'] not in (*runs.WORKING, 'complete', 'unknown'):
         ended(data, data['output_directory'])
@@ -390,14 +397,18 @@ def start(arguments, _):
 def inputs(options):
     """What is in the files that an experiment reads. The runner reads them again, and must find what `start` has checked."""
     details = getattr(options, f'{options.profile}_options', None)
-    return json.dumps([getattr(options, 'frozen', (None, None))[1], getattr(details, 'config_sha256', None), getattr(details, 'trace_sha256', None)])
+    return json.dumps([getattr(options, 'frozen', (None, None))[1], getattr(details, 'config_sha256', None), getattr(details, 'trace_sha256', None), len(options.stdin or b'')])
 
 
-def launch(checked, arguments):
+def launch(checked, arguments, stdin=b''):
     """Start a runner in its own session, so that it outlives this command, its terminal and the agent. Return the folder of the run
-    and a function that tells the runner that its run is known. If this command ends without that, the run stops: see `Started`."""
+    and a function that tells the runner that its run is known. If this command ends without that, the run stops: see `Started`.
+    `stdin` is the configuration that this command has read, because the runner cannot read it again."""
     process = subprocess.Popen([sys.executable, '-B', str(PROGRAM), '_start', checked, *arguments],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    with suppress(BrokenPipeError):     # A runner that ends at once says why.
+        while stdin:
+            stdin = stdin[os.write(process.stdin.fileno(), stdin):]
 
     def known():
         with suppress(BrokenPipeError):     # The run may have ended already.
@@ -420,9 +431,9 @@ def launch(checked, arguments):
 def background(checked, *arguments):
     """The process that `launch` starts: run the experiment, and report an error on stdout if there is no folder yet."""
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
-    dashboard = Started()
+    dashboard = Started(json.loads(checked)[-1])
     try:
-        options = parsed(cloudsim.parse_args, arguments)
+        options = parsed(lambda given: cloudsim.parse_args(given, dashboard.stdin), arguments)
         if inputs(options) != checked:
             raise Failure('CONFIG_INVALID', 'The configuration or its list of VMs was changed while the run started, so nothing has started.',
                           fix='Start the experiment again when the files do not change any more.')
@@ -585,7 +596,8 @@ def validate(arguments):
 
 def compare(arguments):
     options = parsed(placement_comparison.parse_args, arguments)
-    options.directory = existing(options.directory, options.output_dir)
+    if answer := planners(options, arguments, True):
+        return answer
     ctx = context.get_context()
     output, result = placement_comparison.compare(options, ctx.results if ctx.bundled else None)
     # A run directory on its own has no record of the build.
@@ -602,6 +614,28 @@ def compare(arguments):
         'findings': placement_comparison.findings(result),
         'claims': {**claims, 'say': [*claims['say'], 'A gap is the distance to a proven optimum; null is unknown']},
         'directory': str(output)})
+
+
+def planners(options, arguments, as_json=False):
+    """Find the run that `compare` names. Its answer, if that is a finished dynamic run."""
+    try:
+        options.directory = existing(options.directory, options.output_dir)
+    except Failure as error:
+        if as_json or error.code != 'RUN_NOT_FOUND':
+            raise
+        return None     # The comparison checks the application first, and then says that this is no run.
+    data = runs.around(options.directory)
+    if data and data['profile'] == 'dynamic' and data['state'] == 'complete':
+        return compare_planners(data, arguments)
+
+
+def compare_planners(data, arguments):
+    """Every planner against `None`, from the numbers and by the rules of `results show`, but with more of the replications. It writes no files."""
+    if any(argument.split('=')[0] == '--state-limit' for argument in arguments):
+        raise Failure('USAGE', '--state-limit is only for scenario runs: a dynamic run has no proven optimum.')
+    found = runs.result(data, COMPARED)
+    return Answer('compare', {'run': data['output_directory'], 'validation': 'PASS', **{key: found[key] for key in (
+        'overall', 'comparisons', 'comparisons_total', 'cautions', 'claims')}, 'directory': None}, dynamic.table(data['results']).rstrip(), next=[command('report', data['output_directory'], '--json')])
 
 
 def report(arguments):
@@ -626,7 +660,7 @@ def doctor(arguments):
 
 # What an agent reads
 
-READERS = ('start', 'wait', 'logs', 'cancel', 'results', 'status', 'explain', 'presets', 'agent')      # These have one implementation for text and JSON.
+READERS = ('start', 'wait', 'logs', 'cancel', 'results', 'status', 'explain', 'presets', 'config', 'inventory', 'agent')      # These have one implementation for text and JSON.
 COMMANDS = (    # (command, what it does, does it have --json)
     ('lattora', 'Open the terminal workbench', False),
     ('lattora run --profile PROFILE', 'smoke | explore | research | stress | scenario | dynamic', True),
@@ -638,10 +672,11 @@ COMMANDS = (    # (command, what it does, does it have --json)
     ('lattora status [RUN]', 'Show what works now, and the last run that ended', True),
     ('lattora explain RUN|CODE', 'Say why a run failed, or what an error code means', True),
     ('lattora presets [NAME]', 'List the ready examples, or show the configuration of one', True),
+    ('lattora config schema|new', 'List every key of a configuration, or make one from options', True),
     ('lattora validate DIRECTORY', 'Independently validate retained evidence (--replay repeats every search of a large run)', True),
-    ('lattora compare DIRECTORY', 'Compare a scenario run with proven optimums', True),
+    ('lattora compare DIRECTORY', 'Compare a scenario run with proven optimums, or the planners of a dynamic run with no moves', True),
     ('lattora report DIRECTORY', 'Turn a finished scenario or dynamic run into tables, charts and a report', True),
-    ('lattora inventory', 'Turn your own VM and host CSV files into a scenario', False),
+    ('lattora inventory', 'Turn your own VM and host CSV files into a scenario', True),
     ('lattora agent', 'Guide for AI agents; "install" and "remove" change their skill file', True),
     ('lattora doctor', 'Check runtime, memory and installation', True),
     ('lattora update [VERSION]', 'Install a stable release (--check to inspect)', False),
@@ -698,11 +733,12 @@ def existing(path, output_dir=None):
 
 
 def main(name, arguments, as_json):
-    """Answer one command. The caller turns every error into text or JSON."""
+    """Answer one command. Without an answer it has written its result itself. The caller turns every error into text or JSON."""
     if name in READERS:
         parse = lambda parser, given: parsed(parser.parse_args, given) if as_json else parser.parse_args(given)
-        answer = {'start': start, 'wait': wait, 'logs': logs, 'cancel': cancel, 'results': results, 'status': status, 'explain': explain, 'presets': presets, 'agent': agent}[name](arguments, parse)
+        answer = {'start': start, 'wait': wait, 'logs': logs, 'cancel': cancel, 'results': results, 'status': status, 'explain': explain, 'presets': presets,
+                  'config': lattora_config.config, 'inventory': lattora_config.inventory, 'agent': agent}[name](arguments, parse)
     else:
         answer = {'run': run, 'validate': validate, 'compare': compare, 'report': report, 'doctor': doctor}[name](
             arguments if name == 'run' else [argument for argument in arguments if argument != '--json'])
-    return show(answer, as_json)
+    return show(answer, as_json) if answer else 0

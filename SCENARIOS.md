@@ -147,8 +147,12 @@ count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w
 * Equal hosts on neighbouring rows become one class. At most 16 classes are supported, so sort
   the hosts first if there are more groups than that.
 * The result uses `HO`, `GA`, `FirstFit` and `BestFit`, one replication, N10/T4 and seed
-  123456. It is an ordinary configuration: edit it to change them. An existing file is never
-  replaced.
+  123456. Change them with `--set`, such as `--set replications=5`, or edit the file: it is an
+  ordinary configuration. An existing file is only replaced with `--replace`.
+* `--output -` writes the configuration to stdout, for `lattora run --profile scenario --config -`.
+
+Without CSV files, [`lattora config new`](EXPERIMENTS.md#experiments-without-a-json-file) makes the
+same kind of configuration from options. `lattora config schema scenario` lists every key with its limits.
 
 The model is still static: every VM starts at once and runs at full speed for its
 `length_seconds`. MIPS and watts are the values you supply; Lattora does not measure your

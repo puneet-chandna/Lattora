@@ -17,6 +17,7 @@ import research_runner as shared
 import stress_runner as stress
 import scenario_runner as scenario
 import dynamic_runner as dynamic
+import lattora_config
 import statistics_validator
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +27,7 @@ FROZEN_SETTINGS = {'smoke': (10, 4, 1, 'Micro'),
 STRESS_FLAGS = ('preset', *stress.FIELDS, 'seed', 'time_limit')
 # Flags the scenario and dynamic profiles also accept: bundled configurations and the shared deadline.
 SCENARIO_SHARED_FLAGS = ('preset', 'time_limit')
-CONFIGURED = {'scenario': scenario, 'dynamic': dynamic}
+CONFIGURED = lattora_config.CONFIGURED
 SPACE = ' \t\f'
 
 
@@ -118,7 +119,8 @@ def read_frozen_config(path: Path | None) -> dict:
     return frozen_config(path)[1]
 
 
-def parse_args(argv: list[str]) -> argparse.Namespace:
+def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespace:
+    """`stdin`: what `--config -` reads, if the caller has read it already."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
         epilog=('No arguments opens Lattora. Python, Java and the terminal UI are bundled; experiments work offline.' if lattora_context.get_context().bundled else 'No arguments opens Lattora. Linux or macOS (Apple Silicon), Python 3.11+ and full JDK 21 are required to run. Help and dry-run require no JDK.'))
     actions = parser.add_mutually_exclusive_group()
@@ -132,7 +134,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument('--yes', action='store_true', help='with --json: start a big run (research, 10,000 or more VMs, or much disk) that the user agreed to')
     parser.add_argument('--heap-mib', type=shared.heap_value, default=1024)
     parser.add_argument('--output-dir', type=stress.output_path, help='parent for unique retained outputs')
-    parser.add_argument('--config', type=stress.output_path, help='scenario and dynamic: JSON configuration; frozen profiles: properties file with master.seed and log.level')
+    parser.add_argument('--config', type=_config_path, help='scenario and dynamic: JSON configuration, or - for stdin; frozen profiles: properties file with master.seed and log.level')
+    parser.add_argument('--set', action='append', type=lattora_config.setting, default=[], dest='changes', metavar='PATH=VALUE',
+                        help='scenario and dynamic: change one value of --preset or --config, such as hosts.0.count=8; repeat for more; "lattora config schema PROFILE" lists the keys')
     parser.add_argument('--skip-build', action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled else 'diagnostic profile run using the existing JAR')
     parser.add_argument('--force-build', action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled else 'force full build/tests instead of reusing a matching verified artifact')
     parser.add_argument('--workers', type=shared.worker_value, default='auto', help='independent case workers: auto or 1..32; bounded by CPU and shared heap')
@@ -143,7 +147,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument('--time-limit', type=stress.parse_duration)
     arguments = list(argv)
     flags = [arg.split('=', 1)[0] for arg in arguments if arg.startswith('--')]
-    if len(flags) != len(set(flags)): parser.error('duplicate options are not supported')
+    once = [flag for flag in flags if flag != '--set']
+    if len(once) != len(set(once)): parser.error('duplicate options are not supported')
     options = parser.parse_args(arguments)
     options.arguments = arguments
     options.action = 'profile' if options.profile else next((a for a in ('check', 'build', 'test', 'validate', 'setup') if getattr(options, a)), None)
@@ -152,9 +157,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     if options.json and options.action != 'profile': parser.error('--json requires --profile')
     if options.replay and options.action != 'validate': parser.error('--replay requires --validate')
     if options.action != 'profile':
-        incompatible = {'--config', '--skip-build', '--force-build', '--workers', '--dry-run', *('--'+field.replace('_', '-') for field in STRESS_FLAGS)}
+        incompatible = {'--config', '--set', '--skip-build', '--force-build', '--workers', '--dry-run', *('--'+field.replace('_', '-') for field in STRESS_FLAGS)}
         if options.action == 'validate': incompatible.add('--heap-mib')
         if set(flags) & incompatible: parser.error('profile settings require an applicable --profile action')
+    elif options.changes and options.profile not in CONFIGURED:
+        parser.error('--set requires --profile scenario or dynamic; '+('stress has its own options, such as --vms' if options.profile == 'stress' else 'the frozen profiles cannot be changed'))
+    elif options.config == Path('-') and options.profile in shared.FROZEN_PROFILES:
+        parser.error('--config - requires --profile scenario or dynamic')
     elif options.profile in CONFIGURED:
         if any('--'+field.replace('_', '-') in flags for field in STRESS_FLAGS
                if field not in SCENARIO_SHARED_FLAGS):
@@ -186,17 +195,27 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     default_output = context.results if context.bundled else ROOT/('results/stress' if options.profile == 'stress' else 'results')
     options.output_dir = (options.output_dir or default_output).resolve()
     if options.validate is not None: options.validate = options.validate.resolve()
+    options.stdin = given = None
+    if options.profile in CONFIGURED and options.config == Path('-'):
+        options.stdin = lattora_config.read_stdin(parser.error) if stdin is None else stdin
+    if options.changes or options.stdin is not None:
+        given = lambda: lattora_config.given(options.profile, options.config, options.preset, options.changes, options.stdin)
     if options.profile == 'stress':
         # The existing parser owns defaults, integer bounds, matrix and heap guards.
         options.stress_options = stress.parse_args(runner_args(options))
         for field in (*STRESS_FLAGS, 'heap_mib'): setattr(options, field, getattr(options.stress_options, field))
     if options.profile == 'scenario':
         # The scenario parser owns the document, resolution and validation before any output exists.
-        options.scenario_options = scenario.parse_args(runner_args(options))
+        options.scenario_options = scenario.parse_args(runner_args(options), given)
     if options.profile == 'dynamic':
         # Reads the configuration and its trace, and checks both before any output exists.
-        options.dynamic_options = dynamic.parse_args(runner_args(options))
+        options.dynamic_options = dynamic.parse_args(runner_args(options), given)
     return options
+
+
+def _config_path(value):
+    stress.output_path(value)
+    return lattora_config.path_or_pipe(value)
 
 
 def _wrong_preset(parser, name):
@@ -264,7 +283,7 @@ def preview(options: argparse.Namespace) -> dict:
         effective['config'] = arguments_.source
     elif options.profile == 'dynamic':
         plan = options.dynamic_options.planned_work
-        commands = [dynamic.java_command(java, options.dynamic_options.config_path or Path('<CONFIG>'), retained/'dynamic.jar',
+        commands = [dynamic.java_command(java, not options.changes and options.dynamic_options.config_path or Path('<CONFIG>'), retained/'dynamic.jar',
                                          retained/'production'/'artifacts', heap_mib=options.heap_mib)]
         effective['config'] = options.dynamic_options.source
     elif options.profile == 'stress':
@@ -282,7 +301,8 @@ def preview(options: argparse.Namespace) -> dict:
                 'sensitivity_cases': 90 if options.profile == 'research' else 0}
         commands = [shared.java_command(java, options.heap_mib, retained/(options.profile+'.jar'),
                                         retained, options.config, profile=options.profile,workers=execution['workers'])]
-    launch = [('lattora' if lattora_context.get_context(ROOT).bundled else str(ROOT/'lattora.sh')), '--profile', options.profile, *runner_args(options)]
+    launch = [('lattora' if lattora_context.get_context(ROOT).bundled else str(ROOT/'lattora.sh')), '--profile', options.profile, *runner_args(options),
+              *(argument for change in options.changes for argument in ('--set', change))]
     warnings = [value for value in (memory.get('warning'), memory.get('policy_note')) if value]
     if memory['usable_memory_bytes'] is None: warnings.append('Usable memory is unknown; launch requires independent verified headroom.')
     if options.skip_build: warnings.append('Diagnostic --skip-build: existing packaged JAR may differ from current source protocol values.')

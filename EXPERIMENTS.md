@@ -41,6 +41,10 @@ these are 100/20, 500/100 and 10000/2000 VMs/hosts, followed by the full Large
 campaign. It does not run the full intermediate presets. Calibrations run
 serially so their resource measurements remain comparable.
 
+[Measured sizes and times](docs/measured-limits.md) go up to 20,000 VMs in static and 100,000 VMs in
+dynamic runs. Start with a small search: in one test with 10,000 VMs, 10 iterations took `HO` 6 minutes and gave
+practically the same predicted power as a search of almost 8 hours.
+
 ## Configured static scenarios
 
 The `scenario` profile runs a static campaign over a versioned JSON document instead of
@@ -173,7 +177,17 @@ lattora run --profile dynamic --config my-folder/dynamic.json
 ```
 
 A wrong value or a VM that fits no host stops the command before anything runs, and the message names the row and field.
-At the end you see:
+One command writes the same file from options, with a trace path that is right for its folder. See
+[Experiments without a JSON file](#experiments-without-a-json-file):
+
+```sh
+lattora config new dynamic --name my-workload --trace my-folder/vms.csv --output my-folder/dynamic.json \
+  --host count=2,pes=4,mips_per_pe=1000,ram_mib=8192,bw_mbps=1000,storage_mib=10000,idle_w=100,max_w=200,migration_mib_per_s=128,boot_ms=0,boot_w=0 \
+  --set master_seed=1 --set horizon_ms=220000 --set arrival_rule=FirstFit --set max_wait_ms=60000 --set replan_every_ms=60000 \
+  --set max_moves_per_round=10 --set move_price_j_per_gib=0
+```
+
+At the end of the run you see:
 
 ```text
 Results
@@ -294,6 +308,38 @@ average, because VMs that still ran at the end had then got further under one of
 The report uses no language model. If you give `evidence.json` to one, its text is an interpretation and not evidence:
 compare each number and conclusion with the file.
 
+## Experiments without a JSON file
+
+`--set PATH=VALUE` changes one value of a preset or a file for this run. Repeat it for more changes. `hosts.0.count` is the
+number of hosts of the first kind, and `null` removes a key:
+
+```sh
+lattora run --profile dynamic --preset day-hosts-off --set hosts.0.count=12 --set replications=5
+```
+
+The changed configuration is checked like a file, and the run keeps it. So `lattora results show` still gives the command that
+repeats exactly this experiment. The file itself does not change. A wrong path stops the command and names the keys that exist.
+The value is JSON, or else text. Quote a list for your shell: `--set 'algorithms=["GA", "HO"]'`.
+
+`lattora config new` makes a configuration from your own servers and VMs. One pipe does the whole experiment:
+
+```sh
+lattora config new scenario --name web --output - \
+  --host count=2,pes=16,mips_per_pe=3000,ram_mib=65536,bw_mbps=10000,storage_mib=1000000,idle_w=100,max_w=250 \
+  --vm label=db,pes=4,mips_per_pe=3000,ram_mib=16384,bw_mbps=1000,storage_mib=200000,length_seconds=600 \
+  --vm label=web,count=8,pes=2,mips_per_pe=2000,ram_mib=4096,bw_mbps=500,storage_mib=20000,length_seconds=600 |
+  lattora run --profile scenario --config -
+```
+
+- Repeat `--host` and `--vm` for each kind. Sizes are whole numbers, and `count` is 1 if you leave it out.
+- With `--output FILE` you get a file that you can keep and change. An existing file needs `--replace`.
+- Values that you do not give come from `--preset NAME`, or are defaults. The command names these defaults.
+- If keys are missing, the command names all of them at once.
+- `lattora config schema scenario` and `lattora config schema dynamic` list every key with its unit, limits and meaning.
+- `--config -` reads the configuration from stdin, for `run` and `start`. A relative trace path then starts at the current folder.
+
+Lists of VMs and hosts in CSV files become a scenario with [`lattora inventory`](SCENARIOS.md#your-own-vms-and-hosts).
+
 ## Configuration and paths
 
 Use `--output-dir DIRECTORY` to choose a parent for unique retained runs, or
@@ -365,7 +411,7 @@ what you want, for example "Use lattora: does moving VMs save energy if empty
 hosts switch off?". The agent reads `lattora agent`, a short guide of the
 installed version.
 
-`run`, `start`, `wait`, `logs`, `cancel`, `results`, `status`, `explain`, `presets`,
+`run`, `start`, `wait`, `logs`, `cancel`, `results`, `status`, `explain`, `presets`, `config`, `inventory`,
 `validate`, `compare`, `report` and `doctor` accept `--json`. They print one JSON object on stdout and messages on
 stderr. The JSON format is **beta**: fields may still change. It is plain ASCII: a byte
 of a path that is not UTF-8 is an escape from `\udc80` to `\udcff`, which `os.fsencode`
@@ -382,6 +428,11 @@ lattora results show latest --json
 - With `--json`, a big run (Research, 10,000 or more VMs, or much disk) stops with
   `CONFIRMATION_NEEDED` until `--yes` is added. The agent must ask you first.
   Commands without `--json` start at once, as before.
+- The plan of `run --dry-run --json` has `estimate`: the seconds of finished runs of the same experiment on this computer.
+  Without such a run it is `null`.
+- `lattora compare RUN` also compares the planners of a dynamic run with the case without moves.
+- In a dynamic result, `most_hosts_in_use` is the most hosts that were in use at the same time, for each planner. A host is in use
+  while a VM is on it or moves to it.
 - Each result has `claims`: what may be said about it, and what not. An energy
   saving is given only where the text output gives one.
 - A run whose program was killed is shown as `lost`, once its Java process has ended too.

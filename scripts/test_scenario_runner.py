@@ -1075,5 +1075,21 @@ class DryRun(unittest.TestCase):
         self.assertEqual({block.get('name') for block in blocks}, set(runner.PRESETS)|{'my-scenario'})
 
 
+class ExactNumbersTest(unittest.TestCase):
+    """Java adds the weights as they are written, so Python must not round them."""
+    def test_weights_are_added_exactly(self):
+        for power, utilization, right in (('1e-30', '1', False), ('1', '1e-30', False), ('0.1', '0.9', True), ('1e-40', '0.' + '9' * 40, True), ('0', '1.000', True), ('1e-999999999', '1', False),
+                                          ('0.' + '3' * 1000, '0.' + '6' * 999 + '7', True), ('0.' + '3' * 1000, '0.' + '6' * 1000, False), ('0.5', '0.' + '5' + '0' * 900, True)):
+            text = json.dumps({**runner.preset_config('known-answer-tight'), 'objective': {'kind': 'weighted', 'weights': 'X'}}).replace('"X"', f'{{"power": {power}, "utilization": {utilization}}}')
+            with self.subTest(power=power[:20], utilization=utilization[:20]):
+                try:
+                    runner.resolve_config(runner.parse_request(text.encode()))
+                    found = True
+                except runner.ConfigError as error:
+                    self.assertIn('exactly 1.0', str(error))
+                    found = False
+                self.assertEqual(right, found)
+
+
 if __name__ == '__main__':
     unittest.main()

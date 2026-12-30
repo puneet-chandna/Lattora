@@ -6,11 +6,14 @@ copies of both in the folder of the run, so a later change of the user's files c
 run must then record exactly the bytes that were checked.
 """
 import argparse
+from collections import Counter
 from copy import deepcopy
 import csv
 from datetime import datetime, timezone
 import hashlib
+from itertools import groupby
 import json
+from operator import itemgetter
 from pathlib import Path
 import subprocess
 import sys
@@ -94,7 +97,8 @@ def effective(resolved, config_sha256):
             'config.sha256': config_sha256, 'master.seed': str(resolved['master_seed'])}
 
 
-def parse_args(argv=None):
+def parse_args(argv=None, given=None):
+    """`given` returns a lattora_config.Given, which replaces the bytes of --preset or --config."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--config', type=Path, help='JSON configuration file; a trace path in it is relative to its folder')
     parser.add_argument('--preset', choices=tuple(PRESETS), help='bundled configuration')
@@ -107,8 +111,12 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if (args.config is None) == (args.preset is None):
         parser.error('exactly one of --config or --preset is required')
+    args.changes = None
     try:
-        if args.preset is not None:
+        if given is not None:
+            args.source, args.config_path, args.request, args.changes = given()
+            args.resolved = model.resolve_request(args.request)
+        elif args.preset is not None:
             args.source, args.config_path = 'preset:' + args.preset, None
             args.request = scenario.request_bytes(preset_config(args.preset))
             args.resolved = model.resolve(preset_config(args.preset))
@@ -117,7 +125,7 @@ def parse_args(argv=None):
             args.source, args.config_path = str(args.config), args.config.absolute()
             args.request = scenario.read_request(args.config_path)
             args.resolved = model.resolve_request(args.request)
-        folder = None if args.config_path is None else args.config_path.parent
+        folder = Path() if args.config_path is None else args.config_path.parent      # A trace of --set or stdin is relative to the current folder.
         args.vms, args.trace = check_traces(args.resolved, folder)
     except (OSError, scenario.UnreadableConfig) as error:
         print(f'IO_ERROR: {error}', file=sys.stderr)
@@ -241,6 +249,45 @@ def vm_outcomes(path):
             case = found.setdefault((row['replication'], row['replanner']), hashlib.sha256())
             case.update(f'{row["vm_id"]} {row["status"]},'.encode())
     return {key: value.hexdigest() for key, value in found.items()}
+
+
+def most_hosts(run, horizon):
+    """{re-planner: the most hosts that were in use at the same time in any replication}. A host is in use while a VM is on it or moves to it.
+    Both files are read one case at a time."""
+    found, case_of = {}, itemgetter('replication', 'replanner')
+    with (run/'raw/vms.csv').open(newline='', encoding='utf-8') as vms, (run/'raw/moves.csv').open(newline='', encoding='utf-8') as moves:
+        moving = groupby(csv.DictReader(moves), case_of)
+        ahead = next(moving, None)
+        for case, rows in groupby(csv.DictReader(vms), case_of):
+            started, changes = {}, []
+            if ahead and ahead[0] == case:
+                for move in ahead[1]:
+                    if move['start_ms']:
+                        started.setdefault(move['vm_id'], []).append(move)
+                ahead = next(moving, None)
+
+            def use(host, since, until):
+                changes.extend(((int(since), host, 1), (int(until), host, -1)))
+            for row in rows:
+                if not row['placed_ms']:
+                    continue
+                host, since = row['first_host'], row['placed_ms']
+                for move in started.get(row['vm_id'], ()):      # In the order of time: a VM makes one move after another.
+                    if move['result'] == 'DONE':
+                        use(host, since, move['end_ms'])
+                        host, since = move['target'], move['start_ms']
+                    else:       # The move ended with the VM or with the run.
+                        use(move['target'], move['start_ms'], move['end_ms'])
+                use(host, since, row['end_ms'] or horizon)
+            held, used, most = Counter(), 0, 0
+            for _, now in groupby(sorted(changes), itemgetter(0)):      # What changes in the same millisecond counts only together.
+                for _, host, change in now:
+                    before = held[host]
+                    held[host] += change
+                    used += (held[host] > 0) - (before > 0)
+                most = max(most, used)
+            found[case[1]] = max(most, found.get(case[1], 0))
+    return found
 
 
 def share(energy, base):
@@ -391,6 +438,8 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
                 'time_limit_scope': TIME_LIMIT_SCOPE, 'skip_build': args.skip_build,
                 # The engine runs dynamic cases one after another.
                 'execution': shared.execution_settings(1, args.heap_mib)}
+    if args.changes:
+        metadata['changes'] = args.changes
     if invocation is not None:
         metadata['invocation'] = deepcopy(invocation)
     supplied_dashboard = dashboard is not None

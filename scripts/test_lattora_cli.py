@@ -31,6 +31,7 @@ class CliTests(unittest.TestCase):
             output = io.StringIO()
             with redirect_stdout(output): self.assertEqual(lattora.main(['completion',shell]),0)
             self.assertIn('update',output.getvalue()); self.assertIn('research',output.getvalue()); self.assertIn('inventory',output.getvalue()); self.assertIn('dynamic',output.getvalue())
+            for word in ('config','schema','new','--set','--host','--vm','--trace','--replace'): self.assertRegex(output.getvalue(),r'(?m)(^|[\s"(])'+word+r'([\s")]|$)')
 
     def test_launch_does_not_check_network(self):
         with patch('lattora.cloudsim.main',return_value=0), patch('lattora.install.discover_release',side_effect=AssertionError('unexpected network')):
