@@ -5,9 +5,13 @@ from pathlib import Path
 import subprocess
 import sys
 
+from rich.color import Color
+from rich.segment import Segment
+from rich.style import Style
 from textual import work
 from textual.app import App
 from textual.binding import Binding
+from textual.filter import LineFilter
 from textual.theme import Theme
 
 import cloudsim
@@ -22,7 +26,7 @@ from lattora_json import Failure, failure, parsed
 from lattora_names import TITLES, titled
 from lattora_page import Job, Page, Reading
 from lattora_pages import Home, New, Runs
-from lattora_palette import COLOURS, fit, mix
+from lattora_palette import COLOURS, mix, plain, shown
 import lattora_picture as picture
 from lattora_run_page import Run
 from lattora_run_text import plan, trouble
@@ -31,6 +35,23 @@ from lattora_settings import Settings
 import lattora_splash as splash
 from lattora_widgets import Ask, Drawn
 from run_validation import campaign_selection_error
+
+
+class Terminal(LineFilter):
+    """The last look at every line: a terminal with few colours or without UTF-8 gets what it can show."""
+    def __init__(self, app, depth, unicode):
+        super().__init__()
+        self.app, self.depth, self.unicode, self.styles = app, depth, unicode, {}
+
+    def style(self, style):
+        theme = self.app.theme
+        if (style, theme) not in self.styles:
+            seen = lambda colour: colour and Color.from_rgb(*Color.parse(shown(colour.get_truecolor().hex, self.depth, theme)).triplet)
+            self.styles[style, theme] = style + Style.from_color(seen(style.color), seen(style.bgcolor))
+        return self.styles[style, theme]
+
+    def apply(self, segments, background):
+        return [Segment(text if self.unicode else plain(text), self.style(style) if style and self.depth else style, control) for text, style, control in segments]
 
 
 class Workbench(Jobs, App):
@@ -83,15 +104,17 @@ class Workbench(Jobs, App):
                 self.unreadable = str(error)
         self.output_parent = Path(output_parent or self.context.results).resolve()
         self.places = {self.output_parent}          # Where the runs of this session are, too.
-        self.typed, self.palettes, self.few_colours = {}, {}, self.console.color_system in ('256', 'standard')
+        self.typed, self.palettes = {}, {}
         self.saying = self.silence = None
         for name, c in COLOURS.items():
-            c = {key: fit(value) for key, value in c.items()} if self.few_colours else c
             self.register_theme(Theme(name=name, primary=c['high'], secondary=c['muted'], accent=c['high'], foreground=c['text'], background=c['ground'],
                                       surface=c['raised'], panel=c['panel'], success=c['high'], warning=c['warm'], error=c['error'],
                                       dark=name != 'cloudsim-paper', variables={'text-muted': c['muted']}))
         chosen = self.preferences.get('theme')
         self.theme = chosen if chosen in COLOURS else 'cloudsim'
+        depth, self.unicode = 0 if self.no_color else {'256': 256, 'standard': 16}.get(self.console.color_system, 0), splash.unicode(sys.__stderr__)
+        if depth or not self.unicode:
+            self._filters.append(Terminal(self, depth, self.unicode))
         self.motion = os.environ.get('LATTORA_MOTION', '').lower() not in ('off', '0', 'no') and self.animation_level != 'none'
 
     def get_driver_class(self):
@@ -111,11 +134,7 @@ class Workbench(Jobs, App):
     def colours(self):
         if self.theme not in self.palettes:
             c = COLOURS.get(self.theme, COLOURS['cloudsim'])
-            c = {**c, 'faint': mix(c['ground'], c['warm'], .45)}
-            if self.few_colours:
-                light = self.theme == 'cloudsim-paper'
-                c = {name: fit(colour) for name, colour in c.items()} | dict(low='#87d7af' if light else '#5faf87', high='#005f5f' if light else '#87d7af', faint='#d7af87' if light else '#87875f')
-            self.palettes[self.theme] = c
+            self.palettes[self.theme] = {**c, 'faint': mix(c['ground'], c['warm'], .45)}
         return self.palettes[self.theme]
 
     def remember(self, **values):
@@ -132,6 +151,10 @@ class Workbench(Jobs, App):
         """From a thread: call this in the app, if it is still open."""
         if self.is_running:
             self.call_from_thread(function, *values, **more)
+
+    def notify(self, message, **more):
+        """A message can have words of a file or a program in it, so it is never read as markup."""
+        super().notify(clean(message), markup=False, **more)
 
     # Where the user is
 

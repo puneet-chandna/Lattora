@@ -9,7 +9,7 @@ from textual.binding import Binding
 
 from cloudsim_results import build_result_summary
 from lattora_jobs import at_home, clean
-from lattora_names import lasted, titled
+from lattora_names import DAMAGED, lasted, titled
 from lattora_page import Log, Reading
 import lattora_runs as runs
 from lattora_run_text import trouble
@@ -47,7 +47,7 @@ class Details(Reading):
     BINDINGS = [Binding('m', 'record', show=False), Binding('l', 'log', show=False), Binding('v', 'validate', show=False)]
 
     def __init__(self, data):
-        super().__init__(f'{clean(titled(data))} / Details')
+        super().__init__(f'{titled(data)} / Details')
         self.data, self.found, self.whole = data, None, False
 
     def opened(self):
@@ -56,7 +56,16 @@ class Details(Reading):
     @work(thread=True, exclusive=True)
     def collect(self):
         """Reading and comparing the files of a large run takes a moment."""
-        found = build_result_summary(self.data), runs.repeat(self.data), runs.files(self.data)
+        folder = self.data['output_directory']
+        try:
+            again = runs.repeat(self.data)
+        except DAMAGED:
+            again = None, 'A part of its record is missing or damaged.'
+        try:
+            files = runs.files(self.data)
+        except DAMAGED:
+            files = {'log': f'{folder}/console.log', 'run_directory': None, 'tables': []}
+        found = build_result_summary(self.data), again, files
         self.hand_over(self.show, found)
 
     def show(self, found):
@@ -79,7 +88,7 @@ class Details(Reading):
             parts += [Text(failed.title, f'bold {c["text" if failed.calm else "error"]}'), Text(clean(problem.message), c['text']), Text(clean(problem.fix), c['muted'])]
         elif summary['error']:
             parts += [Text('The files of this run were changed or are missing, so no number is shown', f'bold {c["error"]}'), Text(clean(summary['error']), c['text'])]
-        parts.append(facts([('Name', runs.name_of(data) or data['profile']), ('Run', files['log'].rpartition('/')[0].rpartition('/')[2]), ('Started', str(data.get('started_at', '')).replace('T', ' ')[:19] + ' UTC'),
+        parts.append(facts([('Name', titled({**data, 'arguments': None})), ('Run', files['log'].rpartition('/')[0].rpartition('/')[2]), ('Started', str(data.get('started_at', '')).replace('T', ' ')[:19] + ' UTC'),
                             ('Took', lasted(runs.seconds(data)) or 'unknown'), *summary['overview']], c))
         if summary['algorithms'] and not summary['error']:
             parts += [heading('Mean of all cases'), numbers(summary['algorithms'], c, data['profile'] == 'dynamic'), Text('Energy is simulated. "Late" are the VMs that failed or needed more than 1.1 times as long as alone (SLA violations).', c['muted'])]

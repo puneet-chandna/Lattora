@@ -1,6 +1,7 @@
 """The parts of the screens: pictures, lists, the line with the keys and a question."""
 import time
 
+from rich.cells import cell_len, set_cell_size
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
@@ -35,8 +36,7 @@ class Drawn(Widget):
         width, height = self.size
         if self.rows is None or self.drawn != self.size:
             self.drawn = self.size
-            seen = palette.fit if self.app.few_colours else str
-            self.rows = [Strip([Segment(text, Style(color=seen(colour), bgcolor=seen(back), bold=bold)) for text, colour, back, bold in row]) for row in self.paint(width, height)]
+            self.rows = [Strip([Segment(text, Style(color=colour, bgcolor=back, bold=bold)) for text, colour, back, bold in row]) for row in self.paint(width, height)]
         ground = Style(bgcolor=self.c['ground'])
         return self.rows[y].adjust_cell_length(width, ground) if y < len(self.rows) else Strip.blank(width, ground)
 
@@ -149,6 +149,8 @@ class Mark(Drawn):
     """The mark and the name."""
     def paint(self, width, height):
         c = self.c
+        if not self.app.unicode:
+            return [[], [('Lattora', c['text'], c['ground'], True)]]
         return [[(mark, c['high'], c['ground'], False), ('   ', c['text'], c['ground'], False), (word, c['text'], c['ground'], False)]
                 for mark, word in zip(palette.MARK, palette.name())]
 
@@ -233,15 +235,16 @@ class Choices(Drawn, can_focus=True):
                 continue
             back = c['raised'] if here and self.has_focus else c['ground']
             room = width - 2
-            value = value if len(title) + len(value) + 3 <= room else ''
-            note = note if len(title) + len(note) + len(value) + 5 <= room else ''
-            space = room - len(title) - len(note) - len(value) - (2 if note else 0) - 1
-            title = title if len(title) <= room else title[:room - 1] + '…'
-            found.append([('▌ ' if here and self.has_focus else '  ', c['high'], back, False), (title, c['text'] if here or not self.has_focus else c['text'], back, here and self.has_focus),
+            size = cell_len(title)          # Some letters are two cells wide.
+            value = value if size + len(value) + 3 <= room else ''
+            note = note if size + len(note) + len(value) + 5 <= room else ''
+            space = room - size - len(note) - len(value) - (2 if note else 0) - 1
+            title = title if size < room else set_cell_size(title, room - 2) + '…'
+            found.append([('▌ ' if here and self.has_focus else '  ', c['high'], back, False), (title, c['text'], back, here and self.has_focus),
                           ('  ' + note if note else '', c['muted'], back, False), (' ' * max(0, space), c['text'], back, False), (value + ' ', c['muted'], back, False)])
         for row, more in ((0, self.top > 0), (-1, self.top + height < len(self.items))):
             if more and found:
-                used = sum(len(part[0]) for part in found[row])
+                used = sum(cell_len(part[0]) for part in found[row])
                 found[row] = [*found[row], (' ' * (width - used - 1), c['text'], c['ground'], False), ('↑↓'[row], c['muted'], c['ground'], False)] if used < width else [*found[row][:-1], (found[row][-1][0][:-1] + '↑↓'[row], c['muted'], found[row][-1][2], False)]
         return found
 

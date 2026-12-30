@@ -35,7 +35,7 @@ class Page(Screen):
     def refresh_top(self):
         c = self.app.colours
         if where := self.query('.where'):
-            where.first(Static).update(Text.assemble(('▙ ', c['high']), ('Lattora', f'bold {c["text"]}'), (f'   {self.place}' if self.place else '', c['muted'])))
+            where.first(Static).update(Text.assemble(('▙ ', c['high']), ('Lattora', f'bold {c["text"]}'), (f'   {self.place}' if self.place else '', c['muted']), no_wrap=True, overflow='ellipsis'))
         if state := self.query('.state'):
             text, tone = self.app.state_line()
             state.first(Static).update(Text(text, c[tone]))

@@ -115,6 +115,8 @@ def trouble(problem, data=None, came=None):
         found.said = 'It used all the time that --time-limit allows.'
     elif code == 'CANCELLED':
         found.said = 'Somebody stopped it: in the app, with Ctrl+C or with "lattora cancel".'
+    elif code == 'VALIDATION_FAILED' and data and data.get('validation') == 'PASS':
+        found.title, found.help = 'The files of this run have changed', 'Do not use its numbers. Press a to run it again.'
     elif code == 'RUN_LOST':
         found.said = 'The computer went off, something ended the program that ran it, or the disk was full.' if 'The disk is full' not in problem.message else problem.message
         if 'still works' in problem.message:
@@ -143,7 +145,7 @@ def trouble_text(found, c, width):
         done = round(room * one / two)
         return text.append_text(Text.assemble((f'\n\n{first:<16}', c['muted']), ('█' * done, c['high']), ('█' * (room - done), c['panel']), (f'  {said}', c['text'])))
     held = min(room, round(room * two / one))
-    return text.append_text(Text.assemble((f'\n\n{first:<16}', c['muted']), ('█' * held, c['high']), ('█' * (room - held), c['error']), (f'  {said}\n\n', c['text']),
+    return text.append_text(Text.assemble((f'\n\n{first:<16}', c['muted']), ('█' * held, c['high']), ('▒' * (room - held), c['error']), (f'  {said}\n\n', c['text']),
                                           (f'{second:<16}', c['muted']), ('█' * held, c['line']), (' ' * (room - held), c['text']), (f'  {other}', c['text'])))
 
 

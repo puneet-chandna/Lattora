@@ -10,6 +10,7 @@ import time
 import unittest
 from unittest.mock import PropertyMock, patch
 
+from rich.cells import cell_len
 from textual.widgets import Input, Static
 
 import cloudsim
@@ -29,6 +30,7 @@ import test_dynamic_runner
 
 
 class Terminal(io.StringIO):
+    encoding = 'utf-8'
     def isatty(self): return True
 
 
@@ -38,6 +40,10 @@ def words(page, name='#w-text'):
     out = io.StringIO()
     Console(file=out, width=200, color_system=None).print(page.query_one(name, Static).content)
     return out.getvalue()
+
+
+def runs_words(app):
+    return '\n'.join(notification.message for notification in app._notifications)
 
 
 class ScreenTests(unittest.IsolatedAsyncioTestCase):
@@ -62,7 +68,7 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_first_picture_has_the_mark_where_the_home_screen_draws_it(self):
         for size in ((120, 34), (80, 24)):
             out = Terminal()
-            with patch.dict('os.environ', {'TERM': 'xterm-256color', 'COLORTERM': 'truecolor'}), patch('locale.getpreferredencoding', return_value='UTF-8'), \
+            with patch.dict('os.environ', {'TERM': 'xterm-256color', 'COLORTERM': 'truecolor', 'LANG': 'C.UTF-8', 'LC_ALL': ''}), \
                  patch('shutil.get_terminal_size', return_value=size), patch.object(splash, 'shown', False):
                 splash.show('cloudsim', out)
                 self.assertTrue(splash.shown)
@@ -267,6 +273,56 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
             self.app.job_ended('validate', {'action': 'validate', 'status': 'failed', 'exit_code': 1, 'validation': 'NOT_RUN', 'error': 'Independent replay validation failed'}, None)
             page = await self.until_page(pilot, Job)
             self.assertIn('does not agree', words(page, '#w-title'))
+
+    async def test_words_of_a_file_are_shown_and_never_obeyed(self):
+        names = ('\x1b[31mred\x1b[0m\x07', '[bold]x[/] [@click=app.exit]y[/]', '\u202eabc\u202c مرحبا', '日本語' * 40, 'a' * 400, 'two\nlines\r\t')
+        for number, name in enumerate(names):
+            folder = self.root/'results'/f'scenario-2026123{number}T100000Z-{number:08}'
+            folder.mkdir(parents=True)
+            (folder/'runner.json').write_text(json.dumps({'profile': 'scenario', 'status': 'failed', 'exit_code': 1, 'started_at': f'2026-12-3{number}', 'arguments': ['--config', name],
+                                                          'resolved_config': {'name': name}, 'error': name, 'error_code': 'ENGINE_FAILED'}))
+            (folder/'console.log').write_text(name)
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            await self.until_page(pilot, Home)
+            for folder in sorted((self.root/'results').iterdir()):
+                self.app.open_run(folder)
+                page = await self.until_page(pilot, Run)
+                await self.until(pilot, lambda: page.problem)
+                await pilot.press('e')
+                await self.until(pilot, lambda: getattr(self.app.screen, 'found', None))
+                for text in (page.place, words(self.app.screen, '#w-words')):
+                    self.assertNotRegex(text, '[\x00-\x09\x0b-\x1f\x7f\u202a-\u202e]')
+                await pilot.press('m', 'l')
+                self.app.notify((folder/'console.log').read_text())
+                self.app.go_home()
+            self.assertIn('[@click=app.exit]y[/]', runs_words(self.app))
+            await pilot.press('r')
+            page = await self.until_page(pilot, Runs)
+            await self.until(pilot, lambda: len(page.query_one('#w-list').items) == len(names))
+            for line in page.query_one('#w-list').paint(40, 20):
+                self.assertEqual(sum(cell_len(part[0]) for part in line), 40)
+            self.assertIsNone(self.app.return_code)
+
+    async def test_a_damaged_record_never_ends_the_app(self):
+        folder, output = self.dynamic_run()
+        path = folder/'runner.json'
+        whole = json.loads(path.read_text())
+        self.app = Workbench(output)
+        async with self.app.run_test(size=(120, 34)) as pilot:
+            await self.until_page(pilot, Home)
+            for change in ({'resolved_config': None}, {'resolved_config': 'x'}, {'resolved_config': {}}, {'results': None}, {'production': 7}, {'run_directory': None}, {'arguments': 'x'},
+                           {'started_at': 5}, {'execution': []}, {'status': 'failed', 'exit_code': 1, 'resolved_config': {'hosts': 3}}, {'status': 'production', 'exit_code': None, 'resolved_config': []}):
+                path.write_text(json.dumps({**whole, **change}))
+                self.app.open_run(folder)
+                page = await self.until_page(pilot, Run)
+                await self.until(pilot, lambda: page.problem or page.scene)
+                self.app.details(page.data)
+                page = await self.until_page(pilot, Details)
+                await self.until(pilot, lambda: page.found)
+                await pilot.press('r')
+                await self.until_page(pilot, Runs)
+                self.app.go_home()
+            self.assertIsNone(self.app.return_code)
 
     async def test_changed_files_show_no_number(self):
         folder, output = self.dynamic_run()

@@ -1,4 +1,6 @@
 """The picture of a placement, what a working run has written, and what the app says about a run."""
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,10 +9,11 @@ import unittest
 
 import cloudsim
 from lattora_cases import last_improvements
+import lattora_commands as commands
 from lattora_follow import Following, Table
 from lattora_json import CODES, Failure
 from lattora_names import GROUPS, TITLES, presets_table, results_table, titled
-from lattora_palette import COLOURS, fit
+from lattora_palette import COLOURS, SIXTEEN, STANDARD, fit, mix, plain, shown
 import lattora_picture as picture
 from lattora_run_text import method, shortage, trouble, trouble_text
 import stress_runner as stress
@@ -70,6 +73,58 @@ class PictureTests(unittest.TestCase):
     def test_an_old_terminal_gets_grey_and_not_red_for_a_dark_brown(self):
         red, green, blue = (int(fit('#2a1f1b')[at:at + 2], 16) for at in (1, 3, 5))
         self.assertTrue(red == green == blue)
+
+
+class PipeTests(unittest.TestCase):
+    """Programs read these lines, so a pipe gets what version 2.9.0 wrote, to the byte."""
+    def said(self, name, arguments, terminal=False):
+        out = io.StringIO()
+        out.isatty = lambda: terminal
+        with redirect_stdout(out):
+            self.assertEqual(commands.main(name, arguments, False), 0)
+        return out.getvalue()
+
+    def test_presets(self):
+        self.assertEqual(self.said('presets', ['--profile', 'dynamic']),
+                         'PRESET          PROFILE  VMS  HOSTS  CASES  WHAT IT IS\n'
+                         'day-hosts-off   dynamic  160  12     6      One day, 12 hosts, empty hosts switch off: does moving VMs save energy?\n'
+                         'day-planners    dynamic  160  12     18     The same day with every planner\n'
+                         'day-hosts-idle  dynamic  160  12     6      The same day, but empty hosts stay on\n'
+                         'slow-moves      dynamic  180  12     6      Short VMs with much memory and a slow network for moves\n')
+        self.assertIn('A day with every planner', self.said('presets', [], True))
+
+    def test_results(self):
+        with TemporaryDirectory() as folder:
+            parent = Path(folder).resolve()
+            for number, (name, status) in enumerate((('order-sensitive', 'complete'), ('mine', 'failed'))):
+                run = parent/f'scenario-2026123{number}T100000Z-abcdefg{number}'
+                run.mkdir()
+                (run/'runner.json').write_text(json.dumps({'profile': 'scenario', 'status': status, 'exit_code': number, 'validation': 'NOT_RUN' if number else 'PASS',
+                                                           'started_at': f'2026-12-3{number}T10:00:00+00:00', 'resolved_config': {'name': name}}))
+            self.assertEqual(self.said('results', ['--output-dir', folder]),
+                             'RUN                                 NAME             STATE     CHECK\n'
+                             'scenario-20261231T100000Z-abcdefg1  mine             failed    NOT_RUN\n'
+                             'scenario-20261230T100000Z-abcdefg0  order-sensitive  complete  PASS\n'
+                             f'2 of 2 runs in {parent}\n')
+            self.assertIn('WHEN', self.said('results', ['--output-dir', folder], True))
+
+
+class TerminalTests(unittest.TestCase):
+    def test_every_tone_keeps_its_meaning_with_few_colours(self):
+        for theme, c in COLOURS.items():
+            faint = mix(c['ground'], c['warm'], .45)
+            for depth in (16, 256):
+                seen = {name: shown(c[name], depth, theme) for name in ('ground', 'text', 'muted', 'low', 'high', 'warm', 'error')} | {'faint': shown(faint, depth, theme)}
+                self.assertEqual(len(set(seen.values())), len(seen), (theme, depth, seen))
+            blends = {shown(mix(c['low'], c['high'], step / 16), 16, theme) for step in range(17)}
+            self.assertEqual(blends, {STANDARD[SIXTEEN[theme]['low']], STANDARD[SIXTEEN[theme]['high']]})
+            self.assertGreaterEqual(len({shown(mix(c['low'], c['high'], step / 16), 256, theme) for step in range(17)}), 4)
+
+    def test_without_utf_8_every_sign_has_one_as_wide(self):
+        text = ''.join(sign for name in ('picture', 'widgets', 'palette', 'page', 'pages', 'run_page', 'run_text', 'settings', 'computer', 'details', 'workbench', 'names')
+                       for sign in (Path(__file__).with_name(f'lattora_{name}.py')).read_text(encoding='utf-8') if not sign.isascii())
+        self.assertEqual({sign for sign in set(text) if plain(sign) == '?'}, set())
+        self.assertEqual(plain('█▌ 日本 café'), '#| ?? caf?')
 
 
 class FollowingTests(unittest.TestCase):

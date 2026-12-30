@@ -11,6 +11,7 @@ from pathlib import Path
 
 from lattora_picture import Placement
 from lattora_placement import vm_names
+from lattora_names import DAMAGED, titled
 import lattora_runs as runs
 
 RESOURCES = {'memory': ('ramMiB', 1024, 'GiB'), 'cores': ('pes', 1, 'cores'), 'network': ('bwMbps', 1000, 'Gbit/s'), 'disk': ('storageMiB', 1024, 'GiB')}
@@ -83,23 +84,21 @@ class Scene:
     """A finished run with its placements. `cases` is in the order of the run."""
     def __init__(self, data):
         self.data, self.folder = data, Path(data['output_directory'])
-        self.profile, self.name = data['profile'], runs.name_of(data) or data['profile']
+        self.profile, self.name = data['profile'], titled(data)
         self.cases, self.result, self.problem, self.energy, self.improved = {}, None, None, {}, {}
         self.day = None
-        if data['state'] in runs.WORKING:
-            return
-        self.problem = runs.problem(data)
-        if self.problem:
-            return
         try:
-            self.result = runs.result(data)
+            self.problem = None if data['state'] in runs.WORKING else runs.problem(data)
+            if data['state'] == 'complete':
+                self.result = runs.result(data)
+                if self.profile == 'dynamic':
+                    self.day = Day(data)
+                else:
+                    self.read_cases()
         except runs.Failure as failure:
             self.problem = failure
-            return
-        if self.profile == 'dynamic':
-            self.day = Day(data)
-        else:
-            self.read_cases()
+        except DAMAGED as error:
+            self.problem = runs.Failure('VALIDATION_FAILED', f'A part of its record is missing or damaged ({type(error).__name__}: {error})', run=self.folder.name)
 
     def read_cases(self):
         run, config = Path(self.data['run_directory']), self.data.get('resolved_config')

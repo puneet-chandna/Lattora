@@ -12,7 +12,6 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
 import cloudsim
-from lattora_jobs import clean
 from lattora_cases import Scene, waiting
 import lattora_commands as commands
 from lattora_json import Failure, parsed
@@ -56,7 +55,7 @@ class Home(Page):
         for data in self.found[:20]:
             if data['state'] in runs.WORKING and (now := runs.read(Path(data['output_directory']))) and now['state'] != data['state']:
                 if now['state'] not in runs.WORKING:
-                    self.app.say(f'{clean(titled(now))}: {"finished" if now["state"] == "complete" else self.outcome(now)}', 'high' if now['state'] == 'complete' else 'warm')
+                    self.app.say(f'{titled(now)}: {"finished" if now["state"] == "complete" else self.outcome(now)}', 'high' if now['state'] == 'complete' else 'warm')
                 self.load()
                 return
 
@@ -68,7 +67,7 @@ class Home(Page):
     @work(thread=True, exclusive=True)
     def load(self):
         found = self.app.every_run()
-        rows = [(clean(titled(data)), '', self.outcome(data), data['output_directory']) for data in found[:8]]
+        rows = [(titled(data), '', self.outcome(data), data['output_directory']) for data in found[:8]]
         scene = small = None
         for data in found[:20]:
             if data['state'] == 'complete' and data['profile'] in ('scenario', 'stress'):
@@ -261,7 +260,7 @@ class Runs(Pick):
     def load(self):
         found = self.app.every_run()
         self.data = {data['output_directory']: data for data in found}
-        self.hand_over(self.fill, [(clean(titled(data)), '', Home.outcome(data), data['output_directory']) for data in found])
+        self.hand_over(self.fill, [(titled(data), '', Home.outcome(data), data['output_directory']) for data in found])
 
     def fill(self, rows):
         self.query_one('#w-list').fill(rows or [('No runs yet. Press n to start one.', '', '', None)])

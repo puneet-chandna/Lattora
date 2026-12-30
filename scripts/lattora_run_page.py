@@ -1,5 +1,6 @@
 """One run on the screen: while it works, and then its result on the same picture."""
 from argparse import Namespace
+from contextlib import suppress
 from pathlib import Path
 import textwrap
 import time
@@ -14,7 +15,7 @@ from textual.widgets import Static
 from lattora_cases import Scene, waiting
 from lattora_follow import Following
 from lattora_jobs import clean
-from lattora_names import lasted, spoken, titled
+from lattora_names import DAMAGED, lasted, spoken, titled
 from lattora_page import Log, Page
 from lattora_picture import Placement
 import lattora_placement
@@ -60,7 +61,8 @@ class Run(Page):
                 data = self.data
                 self.following = Following(data['output_directory'], data['profile'])
                 if not self.plan and (data.get('resolved_config') or data['profile'] not in ('scenario', 'dynamic')):
-                    self.plan = plan(Namespace(**{**(data.get('effective_config') or {}), 'profile': data['profile']}), data.get('resolved_config'))
+                    with suppress(*DAMAGED):
+                        self.plan = plan(Namespace(**{**(data.get('effective_config') or {}), 'profile': data['profile']}), data.get('resolved_config'))
             self.show_empty(self.data)
             self.query_one(Keys).set(('ctrl+c', 'stop the run', 'app.cancel'), ('l', 'log', 'log'), ('esc', 'back, it goes on', 'back'), ('t', 'theme', 'app.next_theme'))
             c = self.app.colours
@@ -191,7 +193,7 @@ class Run(Page):
             self.came = now.done, now.total
         found = trouble(self.problem, data, self.came)
         if self.problem.code.startswith('CONFIG') and '--config' in self.arguments:
-            found.said += f' ({clean(self.arguments[self.arguments.index("--config") + 1])})'
+            found.said += f' ({runs.shared.sanitize(self.arguments[self.arguments.index("--config") + 1])})'
         self.query_one('#w-side').display = False
         self.show_empty(data)
         self.query_one('#w-title').update(Text(found.title, f'bold {c["text" if found.calm else "error"]}'))
@@ -206,7 +208,8 @@ class Run(Page):
         if not self.hosts and data and data['profile'] == 'stress' and 'hosts' in (data.get('effective_config') or {}):
             self.hosts = Placement([1] * data['effective_config']['hosts'], [], None)
         elif config and not self.hosts:
-            self.hosts = waiting(config)
+            with suppress(*DAMAGED):
+                self.hosts = waiting(config)
         lattice.display = bool(self.hosts)
         self.query_one('#w-body').styles.margin = 1, 0
         if self.hosts and lattice.placement is not self.hosts:

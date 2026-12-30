@@ -4,6 +4,8 @@ from pathlib import Path
 
 import lattora_runs as runs
 
+DAMAGED = (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError)      # What a record can raise that somebody has changed or cut off.
+
 TITLES = {
     'heterogeneous-hosts': 'Pack 48 VMs onto unequal hosts', 'resource-pressure': 'Pack 36 VMs that only just fit', 'provable-optimum': 'Nine algorithms, ten small puzzles',
     'order-sensitive': 'When the order of the VMs decides', 'known-answer-feasible': 'Two VMs that fit', 'known-answer-tight': 'Two VMs that fill every host',
@@ -57,9 +59,12 @@ def ago(stamp):
 
 def titled(data):
     """The plain name of a run. A file of the user, or a preset with changes, keeps the name that it gives itself."""
-    name, arguments = runs.name_of(data) or data['profile'], data.get('arguments') or []
+    try:
+        name, arguments = str(runs.name_of(data) or data['profile']), data.get('arguments') or []
+    except DAMAGED:
+        return 'A damaged record'
     ready = data['profile'] in FROZEN or data['profile'] == 'stress' or ('--preset', name) in zip(arguments, arguments[1:]) and not data.get('changes')
-    return TITLES.get(name, name) if ready else name
+    return TITLES.get(name, name) if ready else runs.shared.sanitize(name)
 
 
 def shortened(text, width):
@@ -68,7 +73,7 @@ def shortened(text, width):
 
 def results_table(found, width):
     """The runs for a person at a terminal: plain names first, and the short RUN that every command accepts."""
-    rows = [(ago(data.get('started_at')), titled(data), runs.name_of(data) or data['profile'],
+    rows = [(ago(data.get('started_at')), titled(data), runs.shared.sanitize(runs.name_of(data) or data['profile']),
              data['state'] if data['state'] != 'complete' or data.get('validation') == 'PASS' else f'complete, check {data.get("validation") or "missing"}',
              Path(data['output_directory']).name.rpartition('-')[2]) for data in found]
     rows = [('WHEN', 'EXPERIMENT', 'NAME', 'STATE', 'RUN'), *rows]

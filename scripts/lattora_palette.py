@@ -35,6 +35,40 @@ def fit(colour):
     return '#%02x%02x%02x' % min(choices, key=lambda choice: sum((one - other) ** 2 for one, other in zip(parts(*choice), wanted)))
 
 
+# With 16 colours nothing is near enough, so each tone is chosen by hand: its number in the terminal. A blend gets the number of the tone that it is nearest to.
+SIXTEEN = {'cloudsim': dict(ground=0, off=0, raised=8, panel=8, line=8, text=15, muted=7, dim=8, low=6, high=14, bright=15, warm=11, faint=3, error=9),
+           'cloudsim-ember': dict(ground=0, off=0, raised=8, panel=8, line=8, text=15, muted=7, dim=8, low=2, high=10, bright=15, warm=11, faint=3, error=9),
+           'cloudsim-paper': dict(ground=15, off=7, raised=7, panel=7, line=7, text=0, muted=8, dim=8, low=14, high=6, bright=0, warm=3, faint=11, error=1)}
+STANDARD = ('#000000', '#aa0000', '#00aa00', '#aa5500', '#0000aa', '#aa00aa', '#00aaaa', '#aaaaaa', '#555555', '#ff5555', '#55ff55', '#ffff55', '#5555ff', '#ff55ff', '#55ffff', '#ffffff')
+# The same with 256 colours where the nearest colour does not keep tones apart: the VMs from low to high, and the faint bars.
+VMS = {'cloudsim': ('#5f8787', '#5faf87', '#5fafaf', '#87d7af'), 'cloudsim-ember': ('#5f875f', '#87af87', '#87af5f', '#afd7af'), 'cloudsim-paper': ('#87d7af', '#87af87', '#5f8787', '#005f5f')}
+FAINT = {'cloudsim': '#87875f', 'cloudsim-ember': '#87875f', 'cloudsim-paper': '#d7af87'}
+
+
+@lru_cache(65536)
+def shown(colour, depth, theme):
+    """The colour that a terminal with 16 or 256 colours shows instead."""
+    c, numbers = COLOURS[theme], SIXTEEN[theme]
+    tones, share = {**c, 'faint': mix(c['ground'], c['warm'], .45)}, next((step / 16 for step in range(17) if mix(c['low'], c['high'], step / 16) == colour), None)
+    if depth == 256:
+        return VMS[theme][round(3 * share)] if share is not None else FAINT[theme] if colour == tones['faint'] else fit(colour)
+    if share is not None:
+        return STANDARD[numbers['high' if share >= .5 else 'low']]
+    given = [int(colour[at:at + 2], 16) for at in (1, 3, 5)]
+    away = lambda name: sum((value - int(tones[name][at:at + 2], 16)) ** 2 for value, at in zip(given, (1, 3, 5)))
+    exact = next((name for name in numbers if tones[name] == colour), None)         # A blend never gets the colour of a text.
+    return STANDARD[numbers[exact or min(numbers.keys() - {'text', 'muted', 'dim'}, key=lambda name: (away(name), name))]]
+
+
+# What a terminal without UTF-8 gets. Every sign is as wide as the one that it stands for.
+PLAIN = {**dict.fromkeys(map(ord, '█▆▇▊▉▛▜▙▟'), '#'), **dict.fromkeys(map(ord, '▄▁▂▃▖▗'), '_'), **dict.fromkeys(map(ord, '▀▔▘▝'), '"'), **dict.fromkeys(map(ord, '▌▐▍▎▏▕▋'), '|'), **dict.fromkeys(map(ord, '▚▞▅░▒▓'), ':'),
+         **dict(zip(map(ord, '━─╸╺│┃✓√·…–‹›←→↑↓×'), '=--=||++-~-<><>^vx'))}
+
+
+def plain(text):
+    return text if text.isascii() else ''.join(sign if sign.isascii() else PLAIN.get(ord(sign), '?') for sign in text)
+
+
 NAMES = {'cloudsim': 'Harbor', 'cloudsim-ember': 'Ember', 'cloudsim-paper': 'Paper'}
 MARK = ('█ █ █▄', '█ █▄▄▄', '█▄▄▄▄▄')
 LETTERS = {'L': ('█   ', '█   ', '█▄▄▄'), 'a': ('    ', '▄▀▀█', '▀▄▄█'), 't': ('█  ', '█▀▀', '▀▄▄'), 'o': ('    ', '▄▀▀▄', '▀▄▄▀'), 'r': ('   ', '█▄▀', '█  ')}
