@@ -288,6 +288,8 @@ def result(data):
         return {**found, 'claims': claims(data)}
     if data.get('damaged'):
         raise Failure('VALIDATION_FAILED', 'runner.json has a number that is not finite.', run=run['id'])
+    if not Path(data.get('run_directory') or run['directory']).resolve().is_relative_to(Path(run['directory']).resolve()):
+        raise Failure('RUN_MOVED', f'This run was made in {Path(data["run_directory"])} and then moved or copied.', run=run['id'])
     summary = build_result_summary(data)
     if summary['error'] or not summary['algorithms']:
         raise Failure('VALIDATION_FAILED', summary['error'] or 'The run has no checked result.', run=run['id'])

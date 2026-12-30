@@ -127,7 +127,7 @@ def write(ctx, found, path, content, follow):
 
 
 def install(ctx, *, asked, active=lambda: True):
-    """Write the skill of this version. Return [(agent, path, added | updated | current | kept | deleted, why it is kept)].
+    """Write the skill of this version. Return [(agent, path, added | updated | current | kept | deleted | failed, why it is kept or failed)].
 
     Not `asked`: only if the user did not remove it, a file that the user deleted stays deleted, and links are not followed.
     `active` says if this is still the active version. The answer counts until the state is free again: an installer changes
@@ -153,8 +153,13 @@ def install(ctx, *, asked, active=lambda: True):
             elif now == 'ours':
                 now = 'current' if path.read_bytes() == content else 'updated'
             if now in ('added', 'updated'):
-                why = write(ctx, found, path, content, follow)
-                now = 'kept' if why else now
+                try:
+                    why = write(ctx, found, path, content, follow)
+                    now = 'kept' if why else now
+                except OSError as error:        # The other agent can still get its file.
+                    linked = link(path)
+                    now, why = 'failed', f'The skill file could not be written: {path}: ' + (
+                        f'{linked} is a link to a folder that does not exist.' if linked and not linked.exists() else f'{error.strerror}.')
             elif now == 'current' and (asked or found['files'].get(name) != [digest(content)]):
                 found['files'][name] = [digest(content)]
                 save(ctx, found)

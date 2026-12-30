@@ -229,6 +229,17 @@ class SkillTest(unittest.TestCase):
         agent.remove(self.ctx, remember=True)
         self.assertFalse(self.claude.exists())
 
+    def test_one_folder_that_fails_does_not_stop_the_other_agent(self):
+        (self.home/'.claude/skills').symlink_to(self.home/'gone')
+        failed, added = agent.install(self.ctx, asked=True)
+        self.assertEqual(('failed', 'added'), (failed[2], added[2]))
+        self.assertIn('.claude/skills is a link to a folder that does not exist', failed[3])
+        self.assertTrue(self.codex.exists())
+        self.assertEqual([], agent.refresh(self.ctx), 'automatic work stays silent')
+        (self.home/'gone').mkdir()
+        agent.refresh(self.ctx)
+        self.assertTrue(self.claude.exists())
+
     def test_two_agents_that_share_one_linked_folder(self):
         shared = self.home/'dotfiles'
         shared.mkdir()
@@ -337,9 +348,9 @@ class InstalledSkillTest(unittest.TestCase):
     def activate(self, *arguments, **options):
         return install.install_staged(self.bundle(*arguments, **options), env=self.env, health=lambda root: None, modify_path=False)
 
-    def call(self, *arguments):
+    def call(self, *arguments, code=0):
         found = subprocess.run([str(self.home/'.local/bin/lattora'), *arguments], env=self.env, cwd=self.folder, capture_output=True, text=True, timeout=60)
-        self.assertEqual(0, found.returncode, found.stderr)
+        self.assertEqual(code, found.returncode, found.stderr)
         return found
 
     def test_versions_that_come_and_go(self):
@@ -401,6 +412,9 @@ class InstalledSkillTest(unittest.TestCase):
         self.assertIn(str(self.skill), self.call('agent', 'remove').stdout)
         self.assertEqual('', self.call('results').stderr)
         self.assertFalse(self.skill.exists())
+        self.skill.parents[1].rmdir()
+        self.skill.parents[1].symlink_to('gone')
+        self.assertEqual('FAILED', json.loads(self.call('agent', 'install', '--json', code=1).stdout)['error']['code'])
 
 
 if __name__ == '__main__':

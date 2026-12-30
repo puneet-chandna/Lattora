@@ -50,7 +50,9 @@ CODES = {
     'ENGINE_FAILED': Code(1, False, 'The Java engine stopped with an error.', 'Read the log lines of "lattora explain RUN".'),
     'BUILD_FAILED': Code(1, False, 'The build or its tests failed. Only a source checkout builds.', 'Read the build log.'),
     'JAVA_MISSING': Code(1, False, 'No usable Java 21 was found. Only a source checkout needs one.', 'Run "./lattora.sh --setup", or set JAVA_HOME to a JDK 21.'),
-    'INSTALL_DAMAGED': Code(1, False, 'Files of the installed app are missing or changed.', 'Install Lattora again.'),
+    'RUN_MOVED': Code(1, False, 'The run was moved or copied, so the paths that it recorded no longer fit. This does not mean that it is damaged.',
+                      'Use the original folder, or put the run back there.'),
+    'INSTALL_DAMAGED': Code(1, False, 'Files of the installed app are missing or changed.', 'Run "lattora uninstall", then install Lattora again. Results and settings stay.'),
     'FAILED': Code(1, False, 'The command could not do its work. The message says why.', 'Follow the message.'),
     'INTERNAL': Code(1, False, 'A bug in Lattora.', 'Report it at https://github.com/puneet-chandna/Lattora/issues.')}
 # New errors carry their code. These texts serve the runs of older versions, which recorded only the text. The first match counts.

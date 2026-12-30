@@ -285,6 +285,18 @@ class RunTest(Call, test_lattora_runs.RunFolder):
         for command in (['report', self.folder], ['compare', self.folder], ['validate', self.folder, *logs]):
             self.refused('RUN_NOT_COMPLETE', *command)
 
+    def test_a_moved_run_is_not_called_damaged_and_a_link_to_a_run_works(self):
+        logs = ['--output-dir', self.output.parent/'logs']
+        link = self.output.parent/'link'
+        link.symlink_to(self.folder)
+        self.assertTrue(self.frame('report', link)[1]['ok'])
+        self.assertTrue(self.frame('validate', link, *logs)[1]['ok'])
+        moved = self.output.parent/'archive'/self.folder.name
+        shutil.copytree(self.folder, moved)
+        for command in (['validate', moved, *logs], ['report', moved], ['results', 'show', moved]):
+            with self.subTest(command=command):
+                self.refused('RUN_MOVED', *command)
+
     def test_a_run_that_cannot_make_its_folder_says_why(self):
         (self.output/'file').write_text('')
         with patch('cloudsim_runtime.mac_command', side_effect=ValueError('no probe')):

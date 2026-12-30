@@ -436,6 +436,8 @@ def agent(arguments, parse):
             if not done:
                 raise Failure('FAILED', 'Neither Claude Code nor Codex has a folder on this computer, so no skill was written.',
                               fix='Start the agent once, then run this command again.')
+            if all(row['result'] == 'failed' for row in done):
+                raise Failure('FAILED', ' '.join(row['reason'] for row in done), fix='Correct the folder, or run the command outside the sandbox.')
     except OSError as error:
         raise Failure('FAILED', f'The skill cannot be changed from here: {error}', fix='Run the command outside the sandbox.') from error
     lines = [row['reason'] or f'{row["result"].capitalize()}: {row["path"]}' for row in done]
@@ -447,7 +449,7 @@ def agent(arguments, parse):
 def existing(path, output_dir=None):
     """The given folder, or the run with this name: first in the --output-dir of the command, which can also be a new place for its files."""
     if path.is_dir():
-        return path
+        return path.resolve()
     try:
         return Path(runs.find(str(path), output_dir)['output_directory'])
     except Failure as error:

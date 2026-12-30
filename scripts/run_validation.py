@@ -44,7 +44,8 @@ def _inside(root, value):
     path = Path(value)
     if not path.is_absolute(): path = root/path
     resolved = path.resolve()
-    require(resolved.is_relative_to(root), f'Evidence path outside selected directory: {path}; moved campaigns with stale paths must be restored')
+    if not resolved.is_relative_to(root):
+        raise CodedError('RUN_MOVED', f'Evidence path outside selected directory: {path}; moved campaigns with stale paths must be restored')
     require(resolved.exists(), f'Missing evidence: {path}')
     return resolved
 

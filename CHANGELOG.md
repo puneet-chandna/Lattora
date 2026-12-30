@@ -12,6 +12,7 @@ Frozen Research results are the same as in 2.1.0.
 - `--json` gives one JSON object for `run`, `validate`, `compare`, `report` and `doctor`. Errors have a fixed code and say how to fix the problem. The format is beta, so fields may still change. With `--json`, a big run asks for `--yes` first.
 - New commands: `lattora results` lists your runs and shows their numbers, `status` shows what works now, `explain` says why a run failed, and `presets` lists the ready examples.
 - A run whose program was killed is now shown as `lost` instead of running forever.
+- Closing the terminal now stops a run cleanly, like Ctrl+C. Runs started with `nohup` go on.
 
 ## 2.5.1 (2026-12-30)
 
