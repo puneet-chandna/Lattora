@@ -11,14 +11,14 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
-from cloudsim_tui import clean
 from lattora_cases import Scene, waiting
 from lattora_follow import Following
+from lattora_jobs import clean
 from lattora_names import lasted, spoken, titled
-from lattora_pages import Page, Reading
+from lattora_page import Log, Page
 from lattora_picture import Placement
 import lattora_placement
-from lattora_run_text import headline, method, trouble, trouble_text
+from lattora_run_text import headline, method, plan, trouble, trouble_text
 import lattora_runs as runs
 from lattora_widgets import bar, Curve, Keys, Lattice, Progress
 
@@ -33,7 +33,7 @@ class Run(Page):
 
     def __init__(self, data=None, title='', hosts=None, plan=()):
         super().__init__()
-        self.plan, self.calm = plan, 0
+        self.plan, self.calm, self.stopping = plan, 0, False
         self.data, self.place, self.hosts = data, title, hosts
         self.problem, self.came, self.arguments = None, None, ()       # `arguments`: what to start again if the run never got a folder.
         self.scene, self.key, self.resource, self.following, self.drawn, self.shown = None, None, 0, None, None, None
@@ -53,13 +53,15 @@ class Run(Page):
         yield Progress(id='w-progress')
         yield Keys([])
 
-    def on_mount(self):
+    def opened(self):
         self.query_one('#w-curve').display = False
         if self.live:
-            if self.data:
-                self.following = Following(self.data['output_directory'], self.data['profile'])
-            if self.hosts:
-                self.query_one(Lattice).show(self.hosts)
+            if self.data:           # It was started elsewhere, or before the app was opened.
+                data = self.data
+                self.following = Following(data['output_directory'], data['profile'])
+                if not self.plan and (data.get('resolved_config') or data['profile'] not in ('scenario', 'dynamic')):
+                    self.plan = plan(Namespace(**{**(data.get('effective_config') or {}), 'profile': data['profile']}), data.get('resolved_config'))
+            self.show_empty(self.data)
             self.query_one(Keys).set(('ctrl+c', 'stop the run', 'app.cancel'), ('l', 'log', 'log'), ('esc', 'back, it goes on', 'back'), ('t', 'theme', 'app.next_theme'))
             c = self.app.colours
             self.show_plan(c)
@@ -69,9 +71,17 @@ class Run(Page):
             self.query_one('#w-progress').display = False
             self.draw_trouble(self.app.colours) if self.problem else self.read(self.data)
 
-    def on_resize(self, event):
-        super().on_resize(event)
-        self.call_after_refresh(self.redraw)        # The new widths are known then.
+    def begin(self, data):
+        """The run that this page has waited for has its folder."""
+        self.data, self.following = data, Following(data['output_directory'], data['profile'])
+        if self.stopping:
+            self.app.stop_run(data)
+
+    def stop(self):
+        """Without a folder there is nothing to stop yet, so the stop waits for it."""
+        self.stopping = True
+        if self.data and self.live:
+            self.app.stop_run(self.data)
 
     def redraw(self):
         if self.live:
@@ -90,8 +100,6 @@ class Run(Page):
     def follow(self):
         if not self.live:
             return
-        if self.following is None and self.app.active_directory and self.app.running_profile:
-            self.following = Following(self.app.active_directory, self.app.running_profile)
         now = self.following
         if now:
             now.look()
@@ -114,7 +122,7 @@ class Run(Page):
                 title = f'{active.get("replanner", "The planner")} runs through the day' if active else 'Running through the day'
             elif name.startswith('calibration'):
                 title = f'A small trial first, with {name.partition("-")[2]} VMs'
-        self.query_one('#w-title').update(Text(title or 'Starting the engine', f'bold {c["text"]}'))
+        self.query_one('#w-title').update(Text('Stopping the run' if self.stopping else title or 'Starting the engine', f'bold {c["text"]}'))
         facts = [lasted(elapsed) if elapsed >= 10 else f'{elapsed:.0f} s']
         if working and now.total:
             facts.insert(0, f'{now.done:,} of {now.total:,} cases')
@@ -170,7 +178,7 @@ class Run(Page):
     def fail(self, problem):
         """A run that ended before it had a folder."""
         self.live, self.problem = False, problem
-        if self.is_mounted:         # Else on_mount shows it.
+        if self.complete:       # Else on_mount shows it.
             self.query_one('#w-progress').display = False
             self.draw_trouble(self.app.colours)
 
@@ -190,7 +198,7 @@ class Run(Page):
         self.query_one('#w-text').update(trouble_text(found, c, min(92, self.size.width - 6)) + Text.assemble(('\n\nWhat helps\n', c['muted']), (found.help, c['text'])))
         self.query_one('#w-caption').display = False
         self.query_one(Keys).set(*[('a', 'run again', 'again')] if data or self.arguments else (), *[('l', 'log', 'log'), ('e', 'details', 'evidence')] if data else (),
-                                 ('n', 'new run', 'app.new'), ('f5', 'setup', "app.forms('setup')"), ('esc', 'back', 'back'))
+                                 ('n', 'new run', 'app.new'), ('f5', 'this computer', 'app.computer'), ('esc', 'back', 'back'))
 
     def show_empty(self, data):
         """The hosts of a run without a result are empty."""
@@ -207,11 +215,9 @@ class Run(Page):
     @work(thread=True, exclusive=True)
     def read(self, data):
         scene = Scene(data)
-        self.app.call_from_thread(self.show, scene)
+        self.hand_over(self.show, scene)
 
     def show(self, scene):
-        if not self.is_mounted:
-            return
         self.scene, self.place = scene, titled(scene.data)
         self.refresh_top()
         lattice = self.query_one(Lattice)
@@ -367,13 +373,11 @@ class Run(Page):
     def action_log(self):
         folder = self.following.folder if self.following else self.data and Path(self.data['output_directory'])
         if folder:
-            data = runs.read(folder)
-            part, path, lines, _ = runs.log(data, limit=400) if data else ('', None, [], 0)
-            self.app.push_screen(Reading(f'The {part} log' if path else 'There is no log yet', clean('\n'.join(lines)), end=True))
+            self.app.push_screen(Log('Log', lambda: (runs.log(data)[1] if (data := runs.read(folder)) else None) or folder/'console.log', live=self.live))
 
     def action_evidence(self):
         if self.data and not self.live:
-            self.app.evidence(self.data)
+            self.app.details(self.data)
 
     def action_validate(self):
         if not self.live:
@@ -392,7 +396,7 @@ class Run(Page):
         try:
             lattora_placement.answer(Namespace(run=str(self.scene.folder), output_dir=None, algorithm=self.key[2], replication=self.key[1], output=target, replace=False))
         except (runs.Failure, OSError, ValueError) as error:
-            self.app.notify(str(error), severity='error')
+            self.app.notify(clean(error), severity='error')
         else:
             self.app.say(f'Written: {target}')
 

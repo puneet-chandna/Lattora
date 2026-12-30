@@ -35,6 +35,7 @@ def fit(colour):
     return '#%02x%02x%02x' % min(choices, key=lambda choice: sum((one - other) ** 2 for one, other in zip(parts(*choice), wanted)))
 
 
+NAMES = {'cloudsim': 'Harbor', 'cloudsim-ember': 'Ember', 'cloudsim-paper': 'Paper'}
 MARK = ('█ █ █▄', '█ █▄▄▄', '█▄▄▄▄▄')
 LETTERS = {'L': ('█   ', '█   ', '█▄▄▄'), 'a': ('    ', '▄▀▀█', '▀▄▄█'), 't': ('█  ', '█▀▀', '▀▄▄'), 'o': ('    ', '▄▀▀▄', '▀▄▄▀'), 'r': ('   ', '█▄▀', '█  ')}
 

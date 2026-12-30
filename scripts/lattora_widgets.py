@@ -246,6 +246,31 @@ class Choices(Drawn, can_focus=True):
         return found
 
 
+class Option(Drawn, can_focus=True):
+    """One of a few values. The arrow keys, the space bar and a click change it."""
+    class Changed(Message):
+        pass
+
+    BINDINGS = [Binding('left', 'turn(-1)', show=False), Binding('right,space', 'turn(1)', show=False)]
+
+    def __init__(self, values, at=0, **more):
+        super().__init__(**more)
+        self.values, self.at = values, at
+
+    def action_turn(self, by):
+        self.at = (self.at + by) % len(self.values)
+        self.refresh()
+        self.post_message(self.Changed())
+
+    def on_click(self): self.action_turn(1)
+    def on_focus(self): self.refresh()
+    def on_blur(self): self.refresh()
+
+    def paint(self, width, height):
+        c, text = self.c, self.values[self.at]
+        return [[(f'‹ {text} ›' if self.has_focus else f'  {text}', c['text'], c['raised' if self.has_focus else 'ground'], False)]]
+
+
 class Keys(Drawn):
     """What the keys do now. Each one can also be clicked."""
     def __init__(self, keys=(), **more):

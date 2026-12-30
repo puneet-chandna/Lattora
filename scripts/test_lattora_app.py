@@ -1,0 +1,365 @@
+"""The screens of the app: what the keys do, what starts, and what stays when something fails."""
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import PropertyMock, patch
+
+from textual.widgets import Input, Static
+
+import cloudsim
+from lattora_computer import Computer
+from lattora_details import Details
+from lattora_jobs import Jobs
+from lattora_json import Failure
+from lattora_page import Job, Log, Reading
+from lattora_pages import Home, New, Runs
+from lattora_palette import MARK
+from lattora_run_page import Run
+from lattora_settings import Settings
+import lattora_splash as splash
+from lattora_widgets import Ask, Choices, Lattice, Mark
+from lattora_workbench import Workbench
+import test_dynamic_runner
+
+
+class Terminal(io.StringIO):
+    def isatty(self): return True
+
+
+def words(page, name='#w-text'):
+    """What a part of a page says, as plain text."""
+    from rich.console import Console
+    out = io.StringIO()
+    Console(file=out, width=200, color_system=None).print(page.query_one(name, Static).content)
+    return out.getvalue()
+
+
+class ScreenTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.folder = TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = Path(self.folder.name).resolve()
+        for change in (patch.dict(os.environ, {'HOME': str(self.root)}), patch.object(Jobs, 'check')):
+            change.start()
+            self.addCleanup(change.stop)
+        self.app = Workbench(self.root/'results')
+
+    async def until(self, pilot, ready):
+        """Waits for what a thread of the app brings. The time is only a limit."""
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            if ready():
+                return
+            await pilot.pause(.01)
+        self.fail('This never came.')
+
+    async def test_the_first_picture_has_the_mark_where_the_home_screen_draws_it(self):
+        for size in ((120, 34), (80, 24)):
+            out = Terminal()
+            with patch.dict('os.environ', {'TERM': 'xterm-256color', 'COLORTERM': 'truecolor'}), patch('locale.getpreferredencoding', return_value='UTF-8'), \
+                 patch('shutil.get_terminal_size', return_value=size), patch.object(splash, 'shown', False):
+                splash.show('cloudsim', out)
+                self.assertTrue(splash.shown)
+                splash.hide(out)
+            y, x = map(int, re.search(r'\x1b\[(\d+);(\d+)H[^█]*' + MARK[0], out.getvalue()).groups())
+            self.assertTrue(out.getvalue().endswith(splash.LEAVE))
+            app = Workbench(self.root/'results')
+            async with app.run_test(size=size) as pilot:
+                await self.until(pilot, lambda: app.screen.query(Mark) and app.screen.query_one(Mark).region.width)
+                self.assertEqual(app.screen.query_one(Mark).region.offset, (x - 1, y - 1))
+
+    async def until_page(self, pilot, kind):
+        await self.until(pilot, lambda: isinstance(self.app.screen, kind) and self.app.screen.is_mounted)
+        return self.app.screen
+
+    async def test_every_page_is_one_key_away_and_escape_goes_back(self):
+        async with self.app.run_test(size=(120, 34)) as pilot:
+            home = await self.until_page(pilot, Home)
+            await self.until(pilot, lambda: home.query_one(Lattice).placement)
+            self.assertEqual(len(home.query_one(Lattice).placement.capacity), 18)
+            for key, kind in (('n', New), ('r', Runs), ('f5', Computer), ('f4', Computer), ('f3', Runs), ('f2', New), ('question_mark', Reading)):
+                await pilot.press(key)
+                await self.until_page(pilot, kind)
+            await pilot.press('escape', 'escape')
+            self.assertIs(self.app.screen, home)
+            await pilot.press('escape')
+            self.assertIs(self.app.screen, home)
+            await pilot.press('q')
+        self.assertEqual(self.app.return_code, 0)
+
+    async def test_a_page_that_somebody_leaves_at_once_does_no_harm(self):
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            home = await self.until_page(pilot, Home)
+            for page in (Computer, New, Runs, lambda: Settings('stress', 'small'), lambda: Settings('smoke')) * 2:
+                self.app.open_page(page())
+                self.app.go_home()
+            await self.until(pilot, lambda: self.app.screen is home)
+
+    async def test_a_preset_starts_with_the_arguments_of_the_command_line(self):
+        with patch('lattora_workbench.prepare', return_value=(None, [])) as prepare, patch('lattora_workbench.launch', side_effect=Failure('DISK_LOW', 'full')) as launch:
+            async with self.app.run_test(size=(80, 24)) as pilot:
+                await self.until_page(pilot, Home)
+                await pilot.press('enter')
+                page = await self.until_page(pilot, Run)
+                await self.until(pilot, lambda: page.problem)
+                self.assertEqual(page.problem.code, 'DISK_LOW')
+                self.assertIn('The disk is full', words(page, '#w-title'))
+        options, arguments = launch.call_args.args
+        self.assertEqual((options.profile, options.preset), ('scenario', 'heterogeneous-hosts'))
+        self.assertEqual(cloudsim.parse_args(arguments).output_dir, self.root/'results')
+        prepare.assert_called_once()
+
+    async def test_a_big_run_asks_first_and_a_no_starts_nothing(self):
+        with patch('lattora_workbench.prepare', return_value=(None, ['It has 10,000 VMs.'])), patch('lattora_workbench.launch', side_effect=Failure('DISK_LOW', 'full')) as launch:
+            async with self.app.run_test(size=(80, 24)) as pilot:
+                home = await self.until_page(pilot, Home)
+                self.app.start_preset('stress', 'large')
+                ask = await self.until_page(pilot, Ask)
+                self.assertIn('It has 10,000 VMs.', ask.words[1])
+                await pilot.press('enter')          # The safe answer has the focus.
+                await self.until(pilot, lambda: self.app.screen is home)
+                launch.assert_not_called()
+                self.app.start_preset('stress', 'large')
+                await self.until_page(pilot, Ask)
+                await pilot.press('right', 'enter')
+                await self.until(pilot, lambda: launch.called)
+
+    async def test_a_file_with_a_mistake_gets_a_page_and_no_run(self):
+        path = self.root/'mine.json'
+        path.write_text('{ not json')
+        with patch('lattora_workbench.launch') as launch:
+            async with self.app.run_test(size=(100, 30)) as pilot:
+                self.app.start_arguments([*self.app.preset_arguments('scenario', ''), '--config', str(path)], 'mine')
+                page = await self.until_page(pilot, Run)
+                self.assertEqual(page.problem.code, 'CONFIG_INVALID')
+                self.assertIn('mine.json', words(page))
+        launch.assert_not_called()
+
+    async def test_the_settings_of_a_stress_run(self):
+        with patch.object(Workbench, 'start_arguments') as start:
+            async with self.app.run_test(size=(80, 24)) as pilot:
+                await self.until_page(pilot, Home)
+                self.app.adjust('stress', 'small')
+                page = await self.until_page(pilot, Settings)
+                await self.until(pilot, lambda: page.plan)
+                self.assertIn('37,554 are tried', words(page))
+                page.query_one('#field-population', Input).value = 'many'
+                await pilot.press('enter')
+                self.assertIn('Population', words(page))
+                self.assertEqual(page.focused.id, 'field-population')
+                start.assert_not_called()
+                page.query_one('#field-population', Input).value = '10'
+                await pilot.press('down')
+                self.assertEqual(page.focused.id, 'field-iterations')
+                await self.until(pilot, lambda: page.plan and '13,354 are tried' in words(page))
+                await pilot.press('escape')
+                self.app.adjust('stress', 'small')
+                page = await self.until_page(pilot, Settings)
+                self.assertEqual(page.query_one('#field-population', Input).value, '10')         # What was typed stays.
+                page.query_one('#field-vms', Input).value = '600'
+                await pilot.press('enter')
+        arguments, title = start.call_args.args
+        options = cloudsim.parse_args(arguments)
+        self.assertEqual((options.vms, options.hosts, options.population, options.heap_mib, title), (600, 100, 10, 1024, '600 VMs on 100 hosts'))
+
+    async def test_a_frozen_profile_shows_its_protocol_and_changes_only_the_seed(self):
+        file = self.root/'seed.properties'
+        async with self.app.run_test(size=(120, 34)) as pilot:
+            await self.until_page(pilot, Home)
+            self.app.adjust('research', '')
+            page = await self.until_page(pilot, Settings)
+            await self.until(pilot, lambda: page.plan)
+            self.assertFalse(page.query('#field-population'))
+            self.assertIn('450', words(page))
+            file.write_text('population=2')
+            page.query_one('#field-config', Input).value = str(file)
+            await self.until(pilot, lambda: page.problem)
+            self.assertEqual(page.wrong(), 'config')
+            file.write_text('master.seed=77')
+            page.changed()
+            await self.until(pilot, lambda: page.plan and '77' in words(page))
+
+    async def test_an_installed_app_has_no_builds_and_a_checkout_has_them(self):
+        for bundled in (True, False):
+            with patch('lattora_context.ExecutionContext.bundled', new_callable=PropertyMock, return_value=bundled), patch('lattora_context.ExecutionContext.version', new_callable=PropertyMock, return_value='2.1.0'):
+                self.app = Workbench()
+                if bundled:
+                    self.assertEqual(self.app.output_parent, (self.root/('Library/Application Support/lattora/results' if sys.platform == 'darwin' else '.local/share/lattora/results')).resolve())
+                async with self.app.run_test(size=(80, 24)) as pilot:
+                    await self.until_page(pilot, Home)
+                    await pilot.press('f5')
+                    page = await self.until_page(pilot, Computer)
+                    offered = {row[3] for row in page.query_one(Choices).items}
+                    self.assertEqual({'build', 'test', 'setup', 'java'} & offered, set() if bundled else {'build', 'test', 'setup', 'java'})
+                    self.app.adjust('smoke', '')
+                    page = await self.until_page(pilot, Settings)
+                    self.assertEqual(bool(page.query('#field-build')), not bundled)
+                    if not bundled:
+                        page.query_one('#field-build').focus()
+                        await pilot.press('right')
+                        self.assertIn('--force-build', page.arguments())
+                        await pilot.press('space')
+                        self.assertIn('--skip-build', page.arguments())
+                        self.assertNotIn('--force-build', page.arguments())
+
+    async def test_a_computer_that_is_not_ready_says_why_and_what_helps(self):
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            home = await self.until_page(pilot, Home)
+            self.app.checked = {'action': 'check', 'status': 'failed', 'exit_code': 1, 'error': 'Insufficient usable memory: 900 MiB available, 3072 MiB required'}
+            self.app.job_ended('check', self.app.checked, None)
+            self.assertIn('press F5', str(home.query('.state').first(Static).content))
+            await pilot.press('f5')
+            page = await self.until_page(pilot, Computer)
+            self.assertIn('Not enough free memory', words(page, '#w-title'))
+            self.assertIn('900 MiB', words(page))
+            self.assertIn('then check again', words(page).lower())
+
+    async def test_the_memory_for_java_is_saved_only_if_it_is_a_number(self):
+        with patch('lattora_context.ExecutionContext.bundled', new_callable=PropertyMock, return_value=True), patch('lattora_context.ExecutionContext.version', new_callable=PropertyMock, return_value='2.1.0'):
+            self.app = Workbench()
+            async with self.app.run_test(size=(80, 24)) as pilot:
+                await self.until_page(pilot, Home)
+                await pilot.press('f5')
+                page = await self.until_page(pilot, Computer)
+                for value in ('lots', '100', '2048'):
+                    page.heap(value)
+                await pilot.press('t')
+            self.assertEqual(json.loads(self.app.context.config.read_text()), {'heap_mib': 2048, 'theme': 'cloudsim-ember'})
+            self.assertIn('2048', self.app.preset_arguments('stress', 'small'))
+
+    def dynamic_run(self):
+        fixture = test_dynamic_runner.DynamicRunnerTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        return fixture.run_with('complete', '--config', str(fixture.write()))[2], fixture.output
+
+    async def test_a_finished_run_from_the_list_to_its_details_and_its_validation(self):
+        folder, output = self.dynamic_run()
+        self.app = Workbench(output)
+        async with self.app.run_test(size=(120, 34)) as pilot:
+            await self.until_page(pilot, Home)
+            await pilot.press('r')
+            page = await self.until_page(pilot, Runs)
+            await self.until(pilot, lambda: page.query_one('#w-list').value == str(folder))
+            await pilot.press('enter')
+            page = await self.until_page(pilot, Run)
+            await self.until(pilot, lambda: page.scene)
+            await pilot.press('e')
+            page = await self.until_page(pilot, Details)
+            await self.until(pilot, lambda: page.found)
+            text = words(page, '#w-words')
+            for part in ('Drain', 'None', 'What was checked', str(folder.name), 'lattora run --profile dynamic' if self.app.context.bundled else 'run --profile dynamic'):
+                self.assertIn(part, text)
+            await pilot.press('m')
+            self.assertIn('"validation": "PASS"', words(page, '#w-words'))
+            with patch.object(self.app, 'start_job') as start:
+                await pilot.press('v')
+            self.assertEqual(start.call_args.args[1][:2], ['--validate', str(folder)])
+            self.app.job_ended('validate', {'action': 'validate', 'status': 'complete', 'exit_code': 0, 'validation': 'PASS'}, None)
+            self.assertEqual(self.app.state_line()[0], 'The second program came to the same result')
+            self.assertIs(self.app.screen, page)
+            self.app.job_ended('validate', {'action': 'validate', 'status': 'failed', 'exit_code': 1, 'validation': 'NOT_RUN', 'error': 'Independent replay validation failed'}, None)
+            page = await self.until_page(pilot, Job)
+            self.assertIn('does not agree', words(page, '#w-title'))
+
+    async def test_changed_files_show_no_number(self):
+        folder, output = self.dynamic_run()
+        cases = next(folder.glob('production/artifacts/*/raw/cases.csv'))
+        cases.write_text(cases.read_text().replace('Drain', 'Draim'))
+        self.app = Workbench(output)
+        async with self.app.run_test(size=(120, 34)) as pilot:
+            await self.until_page(pilot, Home)
+            self.app.open_run(folder)
+            page = await self.until_page(pilot, Run)
+            await self.until(pilot, lambda: page.problem)
+            self.assertEqual(page.problem.code, 'VALIDATION_FAILED')
+            await pilot.press('e')
+            page = await self.until_page(pilot, Details)
+            await self.until(pilot, lambda: page.found)
+            self.assertIn('were changed or are missing', words(page, '#w-words'))
+            self.assertNotIn('Mean of all cases', words(page, '#w-words'))
+
+    async def test_only_a_finished_experiment_can_be_checked_again(self):
+        async with self.app.run_test() as pilot:
+            await self.until_page(pilot, Home)
+            with patch.object(self.app, 'start_job') as start:
+                for data in (None, {'profile': 'stress', 'status': 'failed', 'exit_code': 1, 'output_directory': '/x'}):
+                    self.app.validate(data)
+                    self.assertEqual(self.app.state_line()[1], 'warm')
+                self.app.job = 'build'
+                self.app.validate({'profile': 'stress', 'status': 'complete', 'exit_code': 0, 'validation': 'PASS', 'output_directory': '/x'})
+                self.app.job = None
+            start.assert_not_called()
+
+    async def test_a_job_has_a_page_with_its_log_and_its_end(self):
+        log = self.root/'setup.log'
+        log.write_text('Downloading\n')
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            await self.until_page(pilot, Home)
+            with patch.object(self.app, 'start_job'):
+                self.app.start('test')
+                page = await self.until_page(pilot, Job)
+            self.app.job, self.app.log_path = 'test', log
+            page.look()
+            self.assertIn('Downloading', words(page, '#w-words'))
+            await pilot.press('q')
+            self.assertIn('Stop this job', (await self.until_page(pilot, Ask)).words[0])
+            await pilot.press('escape')
+            self.app.job = None
+            self.app.job_ended('test', {'action': 'test', 'status': 'failed', 'exit_code': 1, 'error': 'Build/check failed: 1 test'}, None)
+            self.assertFalse(page.live)
+            self.assertIn('Build/check failed', words(page))
+
+    async def test_a_run_that_works_goes_on_when_somebody_leaves(self):
+        folder, output = self.dynamic_run()
+        path = folder/'runner.json'
+        ended = json.loads(path.read_text())
+        self.app = Workbench(output)
+        working = {**ended, 'state': 'running', 'status': 'production', 'exit_code': None, 'output_directory': str(folder), 'finished_at': None}
+        with patch.object(self.app, 'stop_run') as stop, patch('lattora_runs.read', return_value=working):
+            async with self.app.run_test(size=(120, 34)) as pilot:
+                await self.until_page(pilot, Home)
+                self.app.open_run(folder)
+                page = await self.until_page(pilot, Run)
+                self.assertTrue(page.live)
+                self.assertTrue(page.plan)
+                await pilot.press('ctrl+c')
+                await self.until_page(pilot, Ask)
+                await pilot.press('enter')
+                stop.assert_not_called()
+                await pilot.press('ctrl+c')
+                await self.until_page(pilot, Ask)
+                await pilot.press('right', 'enter')
+                await self.until(pilot, lambda: stop.called)
+                await pilot.press('q')
+                self.assertIn('goes on without this window', (await self.until_page(pilot, Ask)).words[1])
+                await pilot.press('right', 'enter')
+                await self.until(pilot, lambda: self.app.return_code is not None)
+            self.assertEqual(stop.call_count, 1)
+
+    async def test_a_log_follows_its_end_until_somebody_reads_it(self):
+        path = self.root/'console.log'
+        path.write_text('\n'.join(map(str, range(200))))
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            await self.until_page(pilot, Home)
+            self.app.push_screen(Log('Log', path, live=True))
+            page = await self.until_page(pilot, Log)
+            await self.until(pilot, lambda: page.paper.scroll_offset.y and page.paper.scroll_offset.y == page.paper.max_scroll_y)
+            await pilot.press('pageup')
+            place = page.paper.scroll_offset.y
+            path.write_text('\n'.join(map(str, range(300))))
+            page.look()
+            await self.until(pilot, lambda: page.paper.max_scroll_y > 250)
+            self.assertEqual(page.paper.scroll_offset.y, place)
+            await pilot.press('end')
+            await self.until(pilot, lambda: page.paper.scroll_offset.y == page.paper.max_scroll_y)
+
+
+if __name__ == '__main__':
+    unittest.main()

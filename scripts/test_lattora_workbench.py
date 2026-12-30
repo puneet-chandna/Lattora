@@ -1,30 +1,18 @@
-"""The picture of a placement, what a working run has written, and the screens of the workbench."""
-import asyncio
-import io
+"""The picture of a placement, what a working run has written, and what the app says about a run."""
 import json
 from pathlib import Path
-import re
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
-
-from textual.widgets import TabbedContent
 
 import cloudsim
-from cloudsim_tui import CloudSimApp
 from lattora_cases import last_improvements
 from lattora_follow import Following, Table
 from lattora_json import CODES, Failure
 from lattora_names import GROUPS, TITLES, presets_table, results_table, titled
-from lattora_pages import Home, New, Reading
-from lattora_palette import COLOURS, MARK, fit
+from lattora_palette import COLOURS, fit
 import lattora_picture as picture
-from lattora_run_page import Run
 from lattora_run_text import method, shortage, trouble, trouble_text
-import lattora_splash as splash
-from lattora_widgets import Lattice, Mark
-from lattora_workbench import Workbench
 import stress_runner as stress
 
 C = {**COLOURS['cloudsim'], 'faint': '#000000'}
@@ -123,13 +111,20 @@ class FollowingTests(unittest.TestCase):
 
 class TextTests(unittest.TestCase):
     def test_a_search_that_still_improved_at_its_end_is_called_too_short(self):
-        def scene(last, gain=0): return SimpleNamespace(day=None, improved={('s', 0, 'GA'): (last, gain)} if last else {}, tries_of=lambda key: 1 if key[2] == 'FirstFit' else 130)
+        def scene(last, gain=0, order=()): return SimpleNamespace(day=None, improved={('s', 0, 'GA'): (last, gain)} if last else {}, tries_of=lambda key: 1 if key[2] == 'FirstFit' else 130, ranking=lambda workload: order)
         self.assertIn('130 tries. The second half still saved 5.0 %: too short to show what GA can do.', method(scene(123, .05), ('s', 0, 'GA')))
         self.assertTrue(method(scene(77), ('s', 0, 'GA')).endswith('Nothing better after try 77.'))
         self.assertTrue(method(scene(123, .0001), ('s', 0, 'GA')).endswith('The second half saved less than 0.1 %.'))
         self.assertEqual(method(scene(None), ('s', 0, 'GA')), 'GA: a search, 130 tries.')
         self.assertEqual(method(scene(None), ('s', 0, 'FirstFit')), 'FirstFit: a rule, takes the first host with room.')
         self.assertEqual(method(scene(None), ('s', 0, 'Mine')), 'Mine: an algorithm, 130 tries.')
+
+    def test_a_search_that_lost_to_a_simple_rule_is_never_excused(self):
+        def said(gain, order): return method(SimpleNamespace(day=None, improved={('s', 0, 'GA'): (9, gain)}, tries_of=lambda key: 130, ranking=lambda workload: order), ('s', 0, 'GA'))
+        for gain in (.3, 0):
+            self.assertTrue(said(gain, ['HO', 'FirstFit', 'GA', 'BestFit']).endswith(' FirstFit did better with one try.'))
+            self.assertNotIn('did better', said(gain, ['HO', 'GA', 'FirstFit']))
+            self.assertNotIn('did better', said(gain, ['HO', 'GA']))
 
     def test_a_late_step_that_saves_almost_nothing_does_not_make_a_search_too_short(self):
         with TemporaryDirectory() as folder:
@@ -186,96 +181,6 @@ class NameTests(unittest.TestCase):
         self.assertIn('heterogeneous-hosts', lines[2])
         lines = presets_table([{'name': name, 'cases': 4} for _, profile, names in GROUPS if profile for name in names])
         self.assertLessEqual(max(map(len, lines)), 80)
-
-
-class Terminal(io.StringIO):
-    def isatty(self): return True
-
-
-class ScreenTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        self.folder = TemporaryDirectory()
-        self.addCleanup(self.folder.cleanup)
-        for name in ('check_readiness', 'save_settings'):
-            if hasattr(CloudSimApp, name):
-                patcher = patch.object(CloudSimApp, name)
-                patcher.start()
-                self.addCleanup(patcher.stop)
-
-    async def until(self, pilot, ready):
-        """Waits for what a thread of the app brings. The time is only a limit."""
-        for _ in range(1000):
-            if ready():
-                return
-            await asyncio.sleep(.01)
-            await pilot.pause()
-        self.fail('This never came.')
-
-    async def test_the_first_picture_has_the_mark_where_the_home_screen_draws_it(self):
-        for size in ((120, 34), (80, 24)):
-            out = Terminal()
-            with patch.dict('os.environ', {'TERM': 'xterm-256color', 'COLORTERM': 'truecolor'}), patch('locale.getpreferredencoding', return_value='UTF-8'), \
-                 patch('shutil.get_terminal_size', return_value=size), patch.object(splash, 'shown', False):
-                splash.show('cloudsim', out)
-                self.assertTrue(splash.shown)
-                splash.hide(out)
-            y, x = map(int, re.search(r'\x1b\[(\d+);(\d+)H[^█]*' + MARK[0], out.getvalue()).groups())
-            self.assertTrue(out.getvalue().endswith(splash.LEAVE))
-            app = Workbench(Path(self.folder.name))
-            async with app.run_test(size=size) as pilot:
-                await self.until(pilot, lambda: app.screen.query(Mark) and app.screen.query_one(Mark).region.width)
-                self.assertEqual(app.screen.query_one(Mark).region.offset, (x - 1, y - 1))
-
-    async def test_a_file_with_a_mistake_gets_a_page_and_no_run(self):
-        path = Path(self.folder.name)/'mine.json'
-        path.write_text('{ not json')
-        app = Workbench(Path(self.folder.name))
-        with patch.object(CloudSimApp, 'begin') as begin:
-            async with app.run_test(size=(100, 30)) as pilot:
-                app.start_arguments([*app.preset_arguments('scenario', ''), '--config', str(path)], 'mine')
-                await self.until(pilot, lambda: isinstance(app.screen, Run) and app.screen.is_mounted and app.screen.problem)
-                self.assertEqual(app.screen.problem.code, 'CONFIG_INVALID')
-                self.assertIn('mine.json', str(app.screen.query_one('#w-text').render()))
-        begin.assert_not_called()
-
-    async def test_a_run_that_could_not_start_shows_why_on_its_page(self):
-        app = Workbench(Path(self.folder.name))
-        async with app.run_test(size=(100, 30)) as pilot:
-            app.checked, app.ready, app.not_ready = True, False, 'Insufficient usable memory: 900 MiB available, 2048 MiB required'
-            with patch.object(app, 'check_readiness'):
-                app.start_preset('scenario', 'heterogeneous-hosts')
-                await self.until(pilot, lambda: isinstance(app.screen, Run) and app.screen.is_mounted and app.screen.problem)
-            self.assertEqual(app.screen.problem.code, 'MEMORY_LOW')
-            self.assertFalse(app.screen.live)
-
-    async def test_home_choice_help_and_back(self):
-        app = Workbench(Path(self.folder.name))
-        async with app.run_test(size=(120, 34)) as pilot:
-            await self.until(pilot, lambda: isinstance(app.screen, Home) and app.screen.query(Lattice) and app.screen.query_one(Lattice).placement)
-            self.assertEqual(len(app.screen.query_one(Lattice).placement.capacity), 18)
-            await pilot.press('n')
-            self.assertIsInstance(app.screen, New)
-            await pilot.press('question_mark')
-            self.assertIsInstance(app.screen, Reading)
-            await pilot.press('escape', 'escape')
-            self.assertIsInstance(app.screen, Home)
-            await pilot.press('f5')
-            self.assertEqual(app.query_one(TabbedContent).active, 'setup')
-            await pilot.press('escape')
-            self.assertIsInstance(app.screen, Home)
-
-    async def test_a_preset_starts_the_worker_with_the_arguments_of_the_command_line(self):
-        app = Workbench(Path(self.folder.name))
-        with patch.object(CloudSimApp, 'begin') as begin:
-            async with app.run_test(size=(80, 24)) as pilot:
-                await self.until(pilot, lambda: isinstance(app.screen, Home) and app.screen.query('#w-start'))
-                app.checked = app.ready = True
-                await pilot.press('enter')
-                await self.until(pilot, lambda: begin.called)
-                arguments = begin.call_args.args[1] if len(begin.call_args.args) > 1 else begin.call_args.args[0]
-        self.assertIn('--preset', arguments)
-        self.assertEqual(arguments[arguments.index('--preset') + 1], 'heterogeneous-hosts')
-        self.assertEqual(app.parsed(arguments).profile, 'scenario')
 
 
 if __name__ == '__main__':

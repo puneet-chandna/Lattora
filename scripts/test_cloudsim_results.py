@@ -273,5 +273,12 @@ class ResultSummaryTests(unittest.TestCase):
         rows[0]['decision']='CLAIM';self.write_csv('analysis/pairwise_primary.csv',rows);self.write_manifest()
         self.assertTrue(self.summary()['error'])
 
+    def test_release_verification_is_distinct_from_local_tests(self):
+        summary = self.summary({'status': 'complete', 'exit_code': 0, 'validation': 'PASS', 'profile': 'smoke', 'tests': 'NOT_RUN',
+                                                    'build': 'RELEASE_VERIFIED', 'release_verification': {'java': 'PASS', 'python': 'PASS'}})
+        check = next(check for check in summary['checks'] if check['label'] == 'Release verification')
+        self.assertEqual(check['status'], 'RECORDED_PASS')
+        self.assertIn('NOT_RUN', check['detail'])
+
 
 if __name__=='__main__': unittest.main()

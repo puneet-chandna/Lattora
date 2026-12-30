@@ -8,7 +8,7 @@ from rich.text import Text
 
 from lattora_cases import waiting
 from lattora_json import CODES
-from lattora_names import METHODS, PLANNERS, lasted, spoken
+from lattora_names import METHODS, PLANNERS, RULES, lasted, spoken
 import lattora_runs as runs
 
 LATE = .01      # A search whose second half still saved so much was stopped, not finished.
@@ -40,13 +40,14 @@ def method(scene, key):
     tries, text = scene.tries_of(key), METHODS.get(name, 'an algorithm')
     if not tries or tries == 1:
         return f'{name}: {text}.'
-    text = f'{name}: {text}, {tries:,} tries.'
-    if key not in scene.improved:
-        return text
-    last, gain = scene.improved[key]
+    text, order = f'{name}: {text}, {tries:,} tries.', scene.ranking(key[0])
+    last, gain = scene.improved.get(key, (None, 0))
     if gain >= LATE:
-        return text + f' The second half still saved {100 * gain:.1f} %: too short to show what {name} can do.'
-    return text + (f' Nothing better after try {last:,}.' if last <= tries / 2 or not gain else f' The second half saved {"only " + format(100 * gain, ".1f") if gain >= .001 else "less than 0.1"} %.')
+        text += f' The second half still saved {100 * gain:.1f} %: too short to show what {name} can do.'
+    elif last:
+        text += (f' Nothing better after try {last:,}.' if last <= tries / 2 or not gain else f' The second half saved {"only " + format(100 * gain, ".1f") if gain >= .001 else "less than 0.1"} %.')
+    rule = next((other for other in order if other in RULES), name)
+    return text + (f' {rule} did better with one try.' if name in order and order.index(rule) < order.index(name) else '')      # So that nothing is excused.
 
 
 # A run that failed

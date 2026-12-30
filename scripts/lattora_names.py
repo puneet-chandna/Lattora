@@ -28,6 +28,7 @@ METHODS = {
     'RuleStartHO': 'a search that starts from the simple rules', 'FirstFit': 'a rule, takes the first host with room',
     'BestFit': 'a rule, takes the host with the least room left', 'Greedy': 'a rule, takes the host where the VM costs least',
     'GreedyDecreasing': 'the rule Greedy, largest VMs first'}
+RULES = ('FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing')       # They place all VMs once and try nothing else.
 PLANNERS = {
     'None': 'every VM stays where it was placed first', 'Drain': 'a rule, moves VMs away so that a host can switch off', 'HO': 'a search for better moves',
     'GA': 'a search for better moves', 'RandomSearch': 'random moves, the best ones are kept', 'RuleStartHO': 'a search that starts from the plan of Drain'}

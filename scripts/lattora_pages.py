@@ -1,4 +1,4 @@
-"""The home screen, the choice of an experiment, the list of runs and longer texts."""
+"""The home screen, the choice of an experiment and the list of runs."""
 from pathlib import Path
 import time
 
@@ -8,52 +8,20 @@ from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import Screen
+from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
 import cloudsim
+from lattora_jobs import clean
 from lattora_cases import Scene, waiting
 import lattora_commands as commands
+from lattora_json import Failure, parsed
 from lattora_names import ago, FIRST, FROZEN, GROUPS, lasted, spoken, TITLES, titled
+from lattora_page import Page
 import lattora_picture as picture
 import lattora_runs as runs
 from lattora_run_text import headline, trouble, trouble_text
 from lattora_widgets import Choices, Keys, Lattice, Mark
-
-
-class Page(Screen):
-    """What all screens have in common: a line with the place, and a line with the keys."""
-    BINDINGS = [Binding('escape,backspace', 'back', show=False), Binding('n', 'app.new', show=False), Binding('t', 'app.next_theme', show=False),
-                Binding('question_mark', 'app.help', show=False), Binding('q', 'app.quit_requested', show=False), Binding('r', 'app.runs', show=False)]
-    place = ''
-
-    def top(self):
-        with Horizontal(classes='top'):
-            yield Static('', classes='where')
-            yield Static('', classes='state')
-
-    def on_mount(self):
-        self.refresh_top()
-
-    def refresh_top(self):
-        c = self.app.colours
-        if where := self.query('.where'):
-            where.first(Static).update(Text.assemble(('▙ ', c['high']), ('Lattora', f'bold {c["text"]}'), (f'   {self.place}' if self.place else '', c['muted'])))
-        if state := self.query('.state'):
-            text, tone = self.app.state_line()
-            state.first(Static).update(Text(text, c[tone]))
-
-    def on_click(self, event):
-        if event.widget and 'where' in event.widget.classes:
-            self.app.go_home()
-
-    def action_back(self):
-        self.app.go_back()
-
-    def on_resize(self, event):
-        self.set_class(event.size.width < 100, 'slim')
-        self.set_class(event.size.height < 28, 'low')
 
 
 class Home(Page):
@@ -73,14 +41,24 @@ class Home(Page):
             with Vertical(classes='column', id='w-recent-column'):
                 yield Static('Recent', classes='heading')
                 yield Choices(id='w-recent')
-        yield Keys([('enter', 'start', 'enter'), ('n', 'all experiments', 'app.new'), ('r', 'runs', 'app.runs'), ('t', 'theme', 'app.next_theme'), ('?', 'help', 'app.help'), ('q', 'quit', 'app.quit_requested')])
+        yield Keys([('enter', 'start', 'enter'), ('n', 'all experiments', 'app.new'), ('r', 'runs', 'app.runs'), ('t', 'theme', 'app.next_theme'), ('?', 'help', 'app.help'), ('q', 'quit', 'app.leave')])
 
-    def on_mount(self):
+    def opened(self):
         self.scene, self.turn = None, 0
         self.query_one('#w-start').fill([(TITLES[name], '', '', (profile, name)) for profile, name in FIRST] + [('Your own VMs and hosts', '', '', ('own', '')), ('Everything else', '', '', ('all', ''))])
         self.query_one('#w-start').focus()
-        self.cycle = self.set_interval(6, self.next_case, pause=True)
+        self.cycle, self.found = self.set_interval(6, self.next_case, pause=True), []
+        self.set_interval(1, self.look)
         self.load()
+
+    def look(self):
+        """A run that ends while nobody watches it gets its result in the list."""
+        for data in self.found[:20]:
+            if data['state'] in runs.WORKING and (now := runs.read(Path(data['output_directory']))) and now['state'] != data['state']:
+                if now['state'] not in runs.WORKING:
+                    self.app.say(f'{clean(titled(now))}: {"finished" if now["state"] == "complete" else self.outcome(now)}', 'high' if now['state'] == 'complete' else 'warm')
+                self.load()
+                return
 
     def on_screen_resume(self):
         self.refresh_top()
@@ -89,8 +67,8 @@ class Home(Page):
 
     @work(thread=True, exclusive=True)
     def load(self):
-        found = runs.every(self.app.output_parent)
-        rows = [(titled(data), '', self.outcome(data), data['output_directory']) for data in found[:8] for row in [runs.row(data)]]
+        found = self.app.every_run()
+        rows = [(clean(titled(data)), '', self.outcome(data), data['output_directory']) for data in found[:8]]
         scene = small = None
         for data in found[:20]:
             if data['state'] == 'complete' and data['profile'] in ('scenario', 'stress'):
@@ -99,15 +77,14 @@ class Home(Page):
                     scene = seen
                     break
                 small = small or seen.cases and seen       # A puzzle with four hosts says little as a picture.
-        self.app.call_from_thread(self.fill, rows, scene or small or None)
+        self.hand_over(self.fill, found, rows, scene or small or None)
 
     @staticmethod
     def outcome(data):
         return ago(data.get('started_at')) if data['state'] == 'complete' else {'failed': 'failed', 'cancelled': 'stopped', 'time_limit': 'out of time', 'lost': 'lost', 'unknown': '?'}.get(data['state'], 'working')
 
-    def fill(self, rows, scene):
-        if not self.is_mounted:
-            return
+    def fill(self, found, rows, scene):
+        self.found = found
         self.query_one('#w-recent').fill(rows or [('Your runs will be listed here.', '', '', None)])
         if scene is None:
             config = cloudsim.scenario.resolve_config(cloudsim.scenario.preset_config(FIRST[0][1]))
@@ -121,6 +98,10 @@ class Home(Page):
             self.show_case()
             if self.app.motion and len(self.order) > 1:
                 self.cycle.resume()
+
+    def redraw(self):
+        if self.scene:
+            self.show_case()
 
     def next_case(self):
         """The same VMs as another algorithm of this run placed them. After one round the picture rests."""
@@ -162,28 +143,6 @@ class Home(Page):
     def action_back(self): pass
 
 
-class Reading(Page):
-    """A longer text: the keys, or a log."""
-    BINDINGS = [Binding('up', 'move(-1)', show=False), Binding('down', 'move(1)', show=False), Binding('pageup', 'move(-15)', show=False), Binding('pagedown', 'move(15)', show=False)]
-
-    def __init__(self, title, text, end=False):
-        super().__init__()
-        self.place, self.text, self.end = title, text, end
-
-    def compose(self):
-        yield from self.top()
-        with VerticalScroll(id='w-paper', can_focus=False):
-            yield Static(self.text, markup=False)
-        yield Keys([('↑↓', 'scroll', 'move(1)'), ('esc', 'back', 'back')])
-
-    def on_mount(self):
-        if self.end:
-            self.call_after_refresh(self.query_one('#w-paper').scroll_end, animate=False)
-
-    def action_move(self, by):
-        self.query_one('#w-paper').scroll_relative(y=by, animate=False)
-
-
 class Pick(Page):
     """A list on the left; what it stands for on the right."""
     def compose(self) -> ComposeResult:
@@ -197,11 +156,15 @@ class Pick(Page):
                 yield Static('', id='w-facts')
         yield Keys([])
 
-    def on_mount(self):
+    def opened(self):
         self.query_one('#w-list').focus()
 
     def on_choices_moved(self, event):
         self.preview(event.value)
+
+    def redraw(self):
+        if self.query('#w-list') and self.query_one('#w-list').value is not None:
+            self.preview(self.query_one('#w-list').value)
 
 
 class New(Pick):
@@ -209,13 +172,13 @@ class New(Pick):
     BINDINGS = [Binding('e', 'adjust', show=False)]
     place = 'New run'
 
-    def on_mount(self):
+    def opened(self):
         rows = []
         for title, profile, names in GROUPS:
             rows += ([('', '', '', None)] if rows else []) + [(title, '', '', None)] + [(TITLES[name], '', '', (profile or name, name if profile else '')) for name in names]
         rows += [('', '', '', None), ('Your own', '', '', None), ('A configuration file', '', '', ('own', ''))]
         self.query_one('#w-list').fill(rows)
-        self.query_one(Keys).set(('enter', 'start', 'choose'), ('e', 'change settings', 'adjust'), ('esc', 'back', 'back'), ('t', 'theme', 'app.next_theme'), ('?', 'help', 'app.help'))
+        self.query_one(Keys).set(('enter', 'start', 'choose'), ('e', 'settings', 'adjust'), ('esc', 'back', 'back'), ('t', 'theme', 'app.next_theme'), ('?', 'help', 'app.help'))
         self.preview(self.query_one('#w-list').value)
 
     def action_choose(self): self.query_one('#w-list').action_choose()
@@ -278,10 +241,10 @@ class New(Pick):
         if value[0] == 'own':
             return
         try:
-            seconds = commands.estimate(self.app.parsed(self.app.preset_arguments(*value)))['seconds']
-        except (ValueError, OSError, KeyError, TypeError):
+            seconds = commands.estimate(parsed(cloudsim.parse_args, self.app.preset_arguments(*value)))['seconds']
+        except (Failure, ValueError, OSError, KeyError, TypeError):
             return
-        self.app.call_from_thread(lambda: self.is_mounted and self.query_one('#w-list').value == value and self.write_facts(f'{lasted(seconds)} the last time here' if seconds else 'not measured here yet'))
+        self.hand_over(lambda: self.query_one('#w-list').value == value and self.write_facts(f'{lasted(seconds)} the last time here' if seconds else 'not measured here yet'))
 
 
 class Runs(Pick):
@@ -289,22 +252,21 @@ class Runs(Pick):
     BINDINGS = [Binding('v', 'validate', show=False)]
     place = 'Runs'
 
-    def on_mount(self):
+    def opened(self):
         self.data = {}
         self.query_one(Keys).set(('enter', 'open', 'choose'), ('v', 'check again', 'validate'), ('n', 'new run', 'app.new'), ('esc', 'back', 'back'))
         self.load()
 
     @work(thread=True, exclusive=True, group='list')
     def load(self):
-        found = runs.every(self.app.output_parent)
+        found = self.app.every_run()
         self.data = {data['output_directory']: data for data in found}
-        self.app.call_from_thread(self.fill, [(titled(data), '', Home.outcome(data), data['output_directory']) for data in found])
+        self.hand_over(self.fill, [(clean(titled(data)), '', Home.outcome(data), data['output_directory']) for data in found])
 
     def fill(self, rows):
-        if self.is_mounted:
-            self.query_one('#w-list').fill(rows or [('No runs yet. Press n to start one.', '', '', None)])
-            if rows:
-                self.preview(self.query_one('#w-list').value)
+        self.query_one('#w-list').fill(rows or [('No runs yet. Press n to start one.', '', '', None)])
+        if rows:
+            self.preview(self.query_one('#w-list').value)
 
     def action_choose(self): self.query_one('#w-list').action_choose()
     def on_choices_chosen(self, event): self.app.open_run(event.value)
@@ -318,10 +280,10 @@ class Runs(Pick):
         time.sleep(.06)        # Holding a key down passes many runs; only the one where it stops is read.
         scene = Scene(data) if self.query_one('#w-list').value == data['output_directory'] else None
         if scene:
-            self.app.call_from_thread(self.draw, scene)
+            self.hand_over(self.draw, scene)
 
     def draw(self, scene):
-        if not self.is_mounted or self.query_one('#w-list').value != scene.data['output_directory']:
+        if self.query_one('#w-list').value != scene.data['output_directory']:
             return
         c, lattice = self.app.colours, self.query_one(Lattice)
         title, facts = headline(scene)

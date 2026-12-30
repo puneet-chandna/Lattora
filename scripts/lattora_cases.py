@@ -129,6 +129,11 @@ class Scene:
         means = {row['name']: row['energy_kj_mean'] for row in self.result['algorithms'] if row['workload'] == first[0] and row['energy_kj_mean'] is not None}
         return min((key for key in self.cases if key[:2] == first and key[2] in means), key=lambda key: means[key[2]], default=next(iter(self.cases)))
 
+    def ranking(self, workload):
+        """The algorithms of this workload that found a placement, from the least mean energy to the most."""
+        rows = [row for row in self.result['algorithms'] if row['workload'] == workload and row['energy_kj_mean'] is not None]
+        return [row['name'] for row in sorted(rows, key=lambda row: row['energy_kj_mean'])]
+
     def tries_of(self, key):
         value = self.energy.get(key, {}).get('evaluations')
         return int(value) if value else None
