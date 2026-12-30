@@ -209,4 +209,4 @@ function hang(n, share, seen, now,   k, x, y, z) {
   x = middle+round(right*(x-y)); y = ground+round(z); k = (.35+.65*share)*seen
   fill("cube" "top", x, y, letter("floor", k)); fill("cube" "side", x, y, letter("floor", k*.45)); fill("cube" "front", x, y, letter("floor", k*.7))
 }
-END { print drawn+1, now > clock }
+END { print drawn+1, now, window > clock }

@@ -29,13 +29,15 @@ def ground(env):
 
 
 def hand_over(env):
-    """The installer draws until now. It puts everything in its place, and says how many rows it has drawn and what its clock shows."""
+    """The installer draws until now. It puts everything in its place, and says how many rows it has drawn, what its clock shows, and for which window."""
     if not (given := HANDED.fullmatch(env.get('LATTORA_SCENE',''))): return None
     folder = Path(given[5]); end = time.monotonic()+2
     try:
         (folder/'phase').write_text('end\n')
         while time.monotonic() < end:
-            if len(told := (folder/'clock').read_text().split() if (folder/'clock').exists() else []) == 2: return [*map(int,given.groups()[:4]),int(told[0])], float(told[1])
+            if len(told := (folder/'clock').read_text().split() if (folder/'clock').exists() else []) >= 2:
+                lines, _, columns = told[2].partition('x') if len(told) > 2 else (given[2],'',given[1])
+                return [int(columns),int(lines),int(given[3]),int(given[4]),int(told[0])], float(told[1])
             time.sleep(.005)
     except (OSError,ValueError): pass
     return None
@@ -66,8 +68,9 @@ class Motion(Terminal):
         self.texts = []; self.share = 0.; self.handed = None
         if kind == 'install':
             self.handed, clock = handed; self.began = time.monotonic()-clock
-            if [*size(stream)] == self.handed[:2]: self.rows = [None]*self.handed[4]
+            self.rows = [None]*self.handed[4]
         self.fit()
+        if kind == 'install': self.shape = *self.handed[:2],         # In another window the first frame clears the picture of the installer.
 
     # The picture for this size of the terminal.
     def fit(self):
