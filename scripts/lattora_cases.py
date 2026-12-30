@@ -151,14 +151,19 @@ def read_places(path):
 
 
 def last_improvements(path):
-    """The number of the try that gave the final placement, for each case."""
-    best, found = {}, {}
+    """For each case: the number of the try that gave the final placement, and the share by which the last fifth of the tries made it better."""
+    better, tries = {}, {}
     with path.open(encoding='utf-8', newline='') as file:
         for row in csv.DictReader(file):
             value = row.get('best_objective_score') or row.get('best_power_w') or row.get('best_fitness_w')
             key = row['scenario'], int(row['replication']), row['algorithm']
-            if value and (key not in best or float(value) < best[key]):
-                best[key], found[key] = float(value), int(row['evaluation'])
+            tries[key] = int(row['evaluation'])
+            if value and (key not in better or float(value) < better[key][-1][1]):
+                better.setdefault(key, []).append((tries[key], float(value)))
+    found = {}
+    for key, steps in better.items():
+        before = [value for number, value in steps if number <= .8 * tries[key]] or [steps[0][1]]
+        found[key] = steps[-1][0], 1 - steps[-1][1] / before[-1] if before[-1] else 0
     return found
 
 

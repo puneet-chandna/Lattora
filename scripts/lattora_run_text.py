@@ -11,7 +11,7 @@ from lattora_json import CODES
 from lattora_names import METHODS, PLANNERS, lasted, spoken
 import lattora_runs as runs
 
-LATE = .8       # A search that still improved in the last fifth of its tries was stopped, not finished.
+LATE = .01      # A search whose last fifth of tries still saved so much was stopped, not finished.
 
 
 def plan(options, resolved):
@@ -40,10 +40,11 @@ def method(scene, key):
     tries, text = scene.tries_of(key), METHODS.get(name, 'an algorithm')
     if not tries or tries == 1:
         return f'{name}: {text}.'
-    last, text = scene.improved.get(key), f'{name}: {text}, {tries:,} tries.'
-    if last is None:
+    text = f'{name}: {text}, {tries:,} tries.'
+    if key not in scene.improved:
         return text
-    return text + (f' It still got better at try {last:,}: too short to show what {name} can do.' if last > LATE * tries else f' Nothing better after try {last:,}.')
+    last, gain = scene.improved[key]
+    return text + (f' It still got better at try {last:,}: too short to show what {name} can do.' if gain >= LATE else f' Nothing better after try {last:,}.')
 
 
 # A run that failed

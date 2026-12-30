@@ -13,6 +13,7 @@ from textual.widgets import TabbedContent
 
 import cloudsim
 from cloudsim_tui import CloudSimApp
+from lattora_cases import last_improvements
 from lattora_follow import Following, Table
 from lattora_json import CODES, Failure
 from lattora_names import GROUPS, TITLES, presets_table, results_table, titled
@@ -122,12 +123,22 @@ class FollowingTests(unittest.TestCase):
 
 class TextTests(unittest.TestCase):
     def test_a_search_that_still_improved_at_its_end_is_called_too_short(self):
-        def scene(last): return SimpleNamespace(day=None, improved={('s', 0, 'GA'): last}, tries_of=lambda key: 1 if key[2] == 'FirstFit' else 130)
-        self.assertIn('130 tries. It still got better at try 123: too short to show what GA can do', method(scene(123), ('s', 0, 'GA')))
+        def scene(last, gain=0): return SimpleNamespace(day=None, improved={('s', 0, 'GA'): (last, gain)} if last else {}, tries_of=lambda key: 1 if key[2] == 'FirstFit' else 130)
+        self.assertIn('130 tries. It still got better at try 123: too short to show what GA can do', method(scene(123, .05), ('s', 0, 'GA')))
         self.assertTrue(method(scene(77), ('s', 0, 'GA')).endswith('Nothing better after try 77.'))
         self.assertEqual(method(scene(None), ('s', 0, 'GA')), 'GA: a search, 130 tries.')
         self.assertEqual(method(scene(None), ('s', 0, 'FirstFit')), 'FirstFit: a rule, takes the first host with room.')
         self.assertEqual(method(scene(None), ('s', 0, 'Mine')), 'Mine: an algorithm, 130 tries.')
+
+    def test_a_late_step_that_saves_almost_nothing_does_not_make_a_search_too_short(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder)/'evaluations.csv'
+            path.write_text('scenario,replication,algorithm,evaluation,best_fitness_w\n' + ''.join(
+                f's,0,{name},{number},{value}\n' for name, last in (('HO', 99.9), ('GA', 80)) for number, value in ((1, 200), (50, 100), (95, last), (100, last))))
+            found = last_improvements(path)
+        self.assertEqual([found['s', 0, name][0] for name in ('HO', 'GA')], [95, 95])
+        self.assertAlmostEqual(found['s', 0, 'HO'][1], .001)
+        self.assertAlmostEqual(found['s', 0, 'GA'][1], .2)
 
     def test_every_error_has_a_title_and_something_that_helps(self):
         for code in CODES:

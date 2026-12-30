@@ -200,6 +200,7 @@ class Run(Page):
         elif config and not self.hosts:
             self.hosts = waiting(config)
         lattice.display = bool(self.hosts)
+        self.query_one('#w-body').styles.margin = 1, 0
         if self.hosts and lattice.placement is not self.hosts:
             lattice.show(self.hosts, 'still')
 
