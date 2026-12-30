@@ -8,6 +8,7 @@ keeps the engine's key order, value types and canonical text.
 """
 import argparse
 from copy import deepcopy
+import csv
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -24,6 +25,7 @@ import time
 
 import algorithm_table
 from lattora_context import CodedError, error_code
+import placement_file
 import research_runner as shared
 from statistics_validator import JavaRandom, seed
 
@@ -65,7 +67,7 @@ VALID_PREFIX = 'VALID static_scenario scenario_schema_version=3; '
 NAME_PATTERN = re.compile(CONFIG_NAME)
 NUMBER_PATTERN = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?')
 # Engine field order; every JSON path and rejection message follows it.
-TOP_KEYS = ('config_version', 'name', 'master_seed', 'replications', 'algorithms', 'objective', 'unused_hosts', 'optimizer', 'hosts',
+TOP_KEYS = ('config_version', 'name', 'master_seed', 'replications', 'algorithms', 'placement', 'objective', 'unused_hosts', 'optimizer', 'hosts',
             'vms', 'workload')
 HOST_KEYS = ('count', 'pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib', 'idle_w', 'max_w')
 OPTIMIZER_KEYS = ('population', 'iterations')
@@ -670,6 +672,20 @@ def _workload(value):
     return {'length_seconds': seconds, **_constants(declared)}
 
 
+def _placement(value, algorithms):
+    """The path of the placement file as written, or None without Given. The file is not read here."""
+    if algorithm_table.GIVEN not in algorithms:
+        if value is not None:
+            raise ConfigError('placement is unused: algorithms has no Given')
+        return None
+    if value is None:
+        raise ConfigError('placement is required when algorithms has Given')
+    file = _unknown(value, ('file',), 'placement').get('file') if isinstance(value, dict) else None
+    if not isinstance(file, str) or not file or re.search('[\0\ud800-\udfff]', file):
+        raise ConfigError('placement.file must be the name of a file')
+    return file
+
+
 def _resolve(document):
     if not isinstance(document, dict):
         raise ConfigError('invalid JSON: the root value must be an object')
@@ -717,8 +733,12 @@ def _resolve(document):
     budget = 0 if optimizer is None else optimizer['population'] + 3 * optimizer['population'] * optimizer['iterations']
     if replications * (search * budget + len(algorithms) - search) > INT_MAX:
         raise ConfigError(f'total expected evaluations must not exceed {INT_MAX}')
+    placement = _placement(document.get('placement'), algorithms)
+    if placement is not None and not isinstance(vms, list) and replications != 1:
+        raise ConfigError('placement needs the same VMs in every replication: list your own VMs or set replications to 1')
     resolved = {'config_version': CONFIG_VERSION, 'name': name, 'master_seed': master_seed,
                 'replications': replications, 'algorithms': algorithms,
+                **({} if placement is None else {'placement': {'file': placement}}),
                 'objective': {'kind': objective['kind'], 'version': OBJECTIVE_VERSION,
                               'weights': {'power': objective['power'], 'utilization': objective['utilization']},
                               'normalization': {'power': POWER_NORMALIZATION,
@@ -742,6 +762,22 @@ def validate_config(config):
 def resolve_config(config):
     """The resolved document: the engine's key order, value types and canonical values."""
     return _resolve(config)
+
+
+def read_placement(resolved, folder):
+    """The bytes of the checked placement file, whose path is relative to `folder`; None without Given."""
+    if 'placement' not in resolved:
+        return None
+    file = resolved['placement']['file']
+    try:
+        data = placement_file.read(Path(folder)/file)
+    except OSError as error:
+        raise UnreadableConfig(f'placement.file is missing or unreadable: {file}') from error
+    try:
+        placement_file.parse(data, resolved, generated_spec(resolved, 0)['inputs'])
+    except ValueError as error:
+        raise ConfigError(str(error)) from error
+    return data
 
 
 def _vm_values(resolved, scenario_seed, workload_seed):
@@ -975,6 +1011,36 @@ def output_path(value):
 STRESS_FLAGS = ('--vms', '--hosts', '--population', '--iterations', '--seed', '--replications')
 
 
+def unreadable(error):
+    print(f'IO_ERROR: {error}', file=sys.stderr)
+    raise SystemExit(1) from error
+
+
+def write_request(outer, name, request, file=None, content=None):
+    """Write the checked configuration, and the checked `content` of the `file` it names, into the folder of the run; return the path of the configuration.
+
+    The path of the file stays as the configuration has it. So the copy of the configuration lies deep enough in `input` that
+    every `..` stays in there. A file with an absolute path cannot be moved: the engine reads that file, and its hash is checked.
+    """
+    path = None if content is None else Path(file)
+    if path is None or path.is_absolute():
+        copy = outer/name
+    else:
+        level = outer.name.rpartition('-')[2]       # Random, so the file has another name.
+        folder = outer.joinpath(shared.INPUT, *[level] * path.parts.count('..'))
+        folder.mkdir(parents=True)
+        place = folder
+        for part in path.parts[:-1]:
+            place /= part
+            place.mkdir(exist_ok=True)
+        (place/path.name).write_bytes(content)
+        copy = folder/name
+        while copy.exists():     # The file has this name.
+            copy = copy.with_name('_' + copy.name)
+    copy.write_bytes(request)
+    return copy
+
+
 def parse_args(argv=None, given=None):
     """`given` returns a lattora_config.Given, which replaces the bytes of --preset or --config."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
@@ -1011,15 +1077,19 @@ def parse_args(argv=None, given=None):
             args.source, args.config_path, args.request_data, args.changes = given() if given else (str(args.config), args.config, read_request(args.config), None)
             args.request = parse_request(args.request_data)
         except UnreadableConfig as error:
-            print(f'IO_ERROR: {error}', file=sys.stderr)
-            raise SystemExit(1) from error
+            unreadable(error)
         except ConfigError as error:
             parser.error(str(error))
     try:
         args.resolved = resolve_config(args.request)
+        # A file that --set names is relative to the current folder.
+        args.placement = read_placement(args.resolved, Path() if args.config_path is None else args.config_path.parent)
+    except UnreadableConfig as error:
+        unreadable(error)
     except ConfigError as error:
         parser.error(str(error))
     args.config_sha256 = hashlib.sha256(args.request_data).hexdigest()
+    args.placement_sha256 = args.placement and hashlib.sha256(args.placement).hexdigest()
     args.expected_cases = planned_work(args.resolved)['expected_cases']
     return args
 
@@ -1126,7 +1196,7 @@ def progress(parent, resolved, deadline):
 
 
 @error_code('VALIDATION_FAILED')
-def completed_run(parent, digest, resolved, config_sha256):
+def completed_run(parent, digest, resolved, config_sha256, placement_sha256=None):
     """Assert the single retained artifact records exactly this request and its Python resolution; return its path."""
     paths = list(parent.iterdir())
     if len(paths) != 1 or not paths[0].is_dir() or paths[0].is_symlink():
@@ -1166,6 +1236,8 @@ def completed_run(parent, digest, resolved, config_sha256):
         raise ValueError('Requested configuration does not match its recorded digest')
     if json.loads((run/'config'/'resolved.json').read_text()) != data.get('resolved_config'):
         raise ValueError('Recorded resolved.json differs from the recorded resolution')
+    if 'placement' in resolved and shared.sha256(run/'config'/'placement.csv') != placement_sha256:
+        raise ValueError('The run used another placement than the one that was checked. Do not change the file while a run starts.')
     return run
 
 
@@ -1186,6 +1258,13 @@ def replay_status(log, prefix=VALID_PREFIX):
     return first.removeprefix(prefix)
 
 
+def your_placement(run, resolved):
+    if 'placement' not in resolved:
+        return []
+    with (run/'raw/cases.csv').open(encoding='utf-8', newline='') as file:
+        return [placement_file.compared(run, csv.DictReader(file), resolved['objective']['kind'])['text']]
+
+
 def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocation=None) -> int:
     """`options`: what parse_args made of the arguments, if the caller has checked them already."""
     arguments = list(argv if argv is not None else sys.argv[1:])
@@ -1198,6 +1277,8 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
                 'validation': 'NOT_RUN', 'tests': 'NOT_RUN', 'memory_evidence': memory_preview(),
                 'time_limit_scope': 'production + validation; excludes build/tests', 'skip_build': args.skip_build}
     metadata['execution'] = shared.execution_settings(args.workers, args.heap_mib)
+    if args.placement is not None:
+        metadata['placement_sha256'] = args.placement_sha256
     if args.changes:
         metadata['changes'] = args.changes
     if invocation is not None:
@@ -1238,9 +1319,8 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         control.own(outer, metadata)
         console = (outer/'console.log').open('a')
         dashboard.console = console
-        # The engine gets a copy, so a later change of the user's file cannot reach the run.
-        request = outer/'scenario-request.json'
-        request.write_bytes(args.request_data)
+        # The engine gets copies, so a later change of the user's files cannot reach the run.
+        request = write_request(outer, 'scenario-request.json', args.request_data, args.placement and resolved['placement']['file'], args.placement)
         metadata.update(output_directory=str(outer), request_file=str(request))
         if args.config_path is not None:
             metadata['config_file'] = str(args.config_path.resolve())
@@ -1288,7 +1368,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         shared.save_metadata(outer, metadata)
         if code:
             raise shared.child_failure(parent, code, block)
-        run = completed_run(parent, digest, resolved, config_sha256)
+        run = completed_run(parent, digest, resolved, config_sha256, args.placement_sha256)
         record['run_directory'] = str(run)
         metadata['run_directory'] = str(run)
         if shared.sha256(retained) != digest:
@@ -1303,7 +1383,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         if code:
             raise CodedError('VALIDATION_FAILED', f'Independent production validation failed with exit {code}; see {block/"validation.log"}')
         control.check(deadline)
-        completed_run(parent, digest, resolved, config_sha256)
+        completed_run(parent, digest, resolved, config_sha256, args.placement_sha256)
         if shared.sha256(retained) != digest:
             raise CodedError('VALIDATION_FAILED', 'Retained JAR changed during validation')
         record['validation'] = 'PASS'
@@ -1319,7 +1399,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         unplaced = f'{artifact["no_placement_cases"]} found no placement; ' if artifact['no_placement_cases'] else ''
         control.render('complete', {'done': args.expected_cases,
                                     'detail': f'VALIDATED: {args.expected_cases} configured static scenario cases; '
-                                              f'{unplaced}retained: {outer}', 'extra_lines': [record['replay']]}, force=True)
+                                              f'{unplaced}retained: {outer}', 'extra_lines': [*your_placement(run, resolved), record['replay']]}, force=True)
         code = 0
     except shared.Interrupted as error:
         code = 128 + error.signum

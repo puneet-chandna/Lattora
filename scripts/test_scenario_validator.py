@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import placement_comparison
+import placement_file
 import placement_reference
 import scenario_runner as runner
 import scenario_validator as validator
@@ -41,7 +42,7 @@ class ScenarioValidatorTest(unittest.TestCase):
                             if path.is_file() and path.name not in ('run.json','progress.json')}
         (self.directory/'run.json').write_text(json.dumps(manifest)+'\n')
 
-    def build(self,preset='known-answer-tight',searched=(0,1),replayed=None):
+    def build(self,preset='known-answer-tight',searched=(0,1),replayed=None,given=None):
         """A complete single-replication campaign derived only from the configuration model.
 
         Every search is given the same feasible placement for all of its candidates, unless
@@ -58,6 +59,7 @@ class ScenarioValidatorTest(unittest.TestCase):
         (self.directory/'config/resolved.json').write_text(json.dumps(resolved)+'\n')
         effective=runner.effective(resolved,digest)
         (self.directory/'effective.properties').write_text(''.join(f'{key}={effective[key]}\n' for key in sorted(effective)))
+        if given is not None: (self.directory/'config/placement.csv').write_bytes(given)
         for name in ('raw','scenarios','analysis'):
             (self.directory/name).mkdir(exist_ok=True)
 
@@ -74,7 +76,7 @@ class ScenarioValidatorTest(unittest.TestCase):
                       optimizer['population'] if search else '', optimizer['iterations'] if search else '']
             evaluated=None
             if search and replayed: placements,evaluated=replayed(algorithm,resolved,spec)
-            else: placements=(list(searched) if search else
+            else: placements=(list(searched) if search else placement_file.parse(given,resolved,spec['inputs']) if algorithm=='Given' else
                               placement_reference.constructive_placement(algorithm,spec['inputs'],objective,runner.unused_idle(resolved)))
             if placements is None:
                 unplaced+=1
@@ -213,6 +215,61 @@ class ScenarioValidatorTest(unittest.TestCase):
         with self.assertRaises(ValueError): validator.validate(self.directory)
         listed(); report=placement_comparison.report(placement_comparison.analyze(self.directory),'scenario-fixture')
         self.assertIn('every replication is the same workload',report); self.assertIn('(3 VMs, 2 hosts)',report)
+
+    # The example of SCENARIOS.md: a host with a VM needs 150 W, and each of its 40,000 MIPS 200/40,000 W more.
+    EXAMPLE={'config_version':1,'name':'mine','master_seed':1,'replications':1,'algorithms':['FirstFit','Given'],'placement':{'file':'now.csv'},
+             'hosts':[{'count':4,'pes':16,'mips_per_pe':2500,'ram_mib':65536,'bw_mbps':10000,'storage_mib':2000000,'idle_w':150,'max_w':350}],
+             'vms':[{'count':count,'label':label,'pes':pes,'mips_per_pe':2400,'ram_mib':ram,'bw_mbps':500,'storage_mib':50000,'length_seconds':600}
+                    for label,count,pes,ram in (('db',1,8,32768),('web',4,2,4096),('batch',2,4,8192))],
+             'workload':{'utilization':1.0,'release_seconds':0.0}}
+
+    def example(self,hosts,**changes):
+        names='db','web-1','web-2','web-3','web-4','batch-1','batch-2'
+        self.build({**self.EXAMPLE,**changes},given=('vm,host_id\n'+''.join(f'{name},{host}\n' for name,host in zip(names,hosts))).encode())
+
+    def test_the_placement_of_the_user_is_checked_against_the_file_that_the_run_keeps(self):
+        now=(0,1,1,2,2,3,3)
+        self.example(now); validator.validate(self.directory)
+        with (self.directory/'raw/cases.csv').open(newline='') as stream: power={row['algorithm']:float(row['predicted_power_w']) for row in csv.DictReader(stream)}
+        self.assertEqual(power,{'FirstFit':588.0,'Given':888.0})
+        copy=self.directory/'config/placement.csv'
+        copy.write_bytes(copy.read_bytes().replace(b'db,0',b'db,1'))
+        with self.assertRaisesRegex(ValueError,'Hash mismatch: config/placement.csv'): validator.validate(self.directory)
+        self.rehash()
+        with self.assertRaisesRegex(ValueError,'Given placement differs from config/placement.csv'): validator.validate(self.directory)
+        # Two equal hosts change places: every number stays, so only the file shows it.
+        self.example(now)
+        def swap(rows):
+            for row in rows[1:]:
+                if row[5]=='Given' and row[-1] in '12': row[-1]=str(3-int(row[-1]))
+        self.mutate_csv('raw/placements.csv',swap)
+        with self.assertRaisesRegex(ValueError,'Given placement differs from config/placement.csv'): validator.validate(self.directory)
+        self.example(now); copy.unlink(); self.rehash()
+        with self.assertRaisesRegex(ValueError,'Wrong required files'): validator.validate(self.directory)
+        self.build(); copy.write_bytes(b'vm_id,host_id\n'); self.rehash()
+        with self.assertRaisesRegex(ValueError,'Wrong required files'): validator.validate(self.directory)
+
+    def test_the_answer_about_the_placement_of_the_user(self):
+        four='Your placement (Given) uses 4 hosts and 888.0 W. '
+        for name,hosts,changes,limit,proven,text in (
+                ('proven',(0,1,1,2,2,3,3),{},20000,True,four+'The best possible one uses 2 hosts and 588.0 W, which is 33.8 % less power. This is proven.'),
+                ('no proof',(0,1,1,2,2,3,3),{},1,False,four+'The best one that was found, by FirstFit, uses 2 hosts and 588.0 W, which is 33.8 % less power. It is not proven that this is the best possible one.'),
+                # All seven VMs need 24 cores, so two hosts are the fewest. Other hosts and other VMs together, the same power.
+                ('best',(3,3,3,3,3,1,1),{},20000,True,'Your placement (Given) uses 2 hosts and 588.0 W. It is the best possible one. This is proven.'),
+                ('best, no proof',(3,3,3,3,3,1,1),{},1,False,'Your placement (Given) uses 2 hosts and 588.0 W. No algorithm of this run found a better one, but that is no proof that none exists.'),
+                ('alone',(0,1,1,2,2,3,3),{'algorithms':['Given']},1,False,four+'This run has no other algorithm to compare it with.'),
+                # 8 of 16 cores at 2400 of 2500 MIPS are 48 % of a host. FirstFit fills host 0 to 96 %.
+                ('highest load',(0,1,1,2,2,3,3),{'objective':{'kind':'utilization'}},1,False,
+                 'Your placement (Given) uses 4 hosts and 888.0 W (objective utilization: 0.48). No algorithm of this run found a better one, but that is no proof that none exists.')):
+            self.example(hosts,**changes)
+            result=placement_comparison.analyze(self.directory,limit); own=result['your_placement']
+            with self.subTest(name):
+                self.assertEqual((proven,text),(own['proven'],own['text']))
+                report=placement_comparison.report(result,'scenario-fixture')
+                self.assertIn('- '+text,report); self.assertIn('nobody knows its effort and time',report)
+                self.assertRegex(report,r'\| Given \| 1/1 .*\| - \|\n')
+        (self.directory/'config/placement.csv').unlink(); self.build(); result=placement_comparison.analyze(self.directory)
+        self.assertIsNone(result['your_placement']); self.assertNotIn('Given',placement_comparison.report(result,'scenario-fixture'))
 
     def test_misreported_missing_placements_are_rejected(self):
         def set_first_fit(column,value):

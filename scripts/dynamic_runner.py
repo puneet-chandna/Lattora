@@ -138,31 +138,6 @@ def parse_args(argv=None, given=None):
     return args
 
 
-def write_request(args, outer):
-    """Copy the checked configuration and its trace into the folder of the run; return the path of the configuration.
-
-    The path of the trace stays as the configuration has it. So the copy of the configuration lies deep enough in `input` that
-    every `..` stays in there. A trace with an absolute path cannot be moved: the engine reads that file, and its hash is checked.
-    """
-    trace = args.trace and Path(args.resolved['trace']['file'])
-    if trace is None or trace.is_absolute():
-        request = outer/'dynamic-request.json'
-    else:
-        level = outer.name.rpartition('-')[2]       # Random, so the trace has another name.
-        folder = outer.joinpath(shared.INPUT, *[level] * trace.parts.count('..'))
-        folder.mkdir(parents=True)
-        place = folder
-        for part in trace.parts[:-1]:
-            place /= part
-            place.mkdir(exist_ok=True)
-        (place/trace.name).write_bytes(args.trace)
-        request = folder/'dynamic-request.json'
-        while request.exists():     # The trace has this name.
-            request = request.with_name('_' + request.name)
-    request.write_bytes(args.request)
-    return request
-
-
 def java_command(java, config_path, jar, output, *, heap_mib=scenario.DEFAULT_HEAP_MIB):
     return scenario.java_command(java, config_path, jar, output, heap_mib=heap_mib, profile=PHASE)
 
@@ -457,7 +432,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         control.own(outer, metadata)
         console = (outer/'console.log').open('a')
         dashboard.console = console
-        request = write_request(args, outer)
+        request = scenario.write_request(outer, 'dynamic-request.json', args.request, args.trace and args.resolved['trace']['file'], args.trace)
         metadata.update(output_directory=str(outer), request_file=str(request))
         if args.config_path is not None:
             metadata['config_file'] = str(args.config_path)

@@ -6,7 +6,7 @@ effective map, per-replication generation, feasibility classes, the case matrix
 and its seeds, the final placements with the host-relative power/energy model,
 the selected objective and its declared normalization, scalar trace order and
 the eligible-best chains, the rule-started members, the constructive baselines' exact placements (or lack
-of one), the summary means and every counter are re-derived from the request bytes and the configuration model. Predicted objective
+of one), the placement of Given against the stored file, the summary means and every counter are re-derived from the request bytes and the configuration model. Predicted objective
 components are checked separately from post-simulation observed outcomes.
 Scalar traces alone establish budgets/order/eligible-best consistency; coherently changed
 discarded-candidate scalars pass those checks. search_replay therefore repeats every search
@@ -24,6 +24,8 @@ import re
 import sys
 from pathlib import Path
 
+from algorithm_table import GIVEN
+import placement_file
 import placement_reference
 import scenario_runner
 import search_replay
@@ -236,6 +238,8 @@ def _validate(directory):
     files = {'config/requested.json', 'config/resolved.json', 'effective.properties', 'raw/cases.csv',
              'raw/placements.csv', 'raw/evaluations.csv', 'analysis/summary.csv'} | {f'scenarios/replication-{r}.json'
                                                                                     for r in range(replications)}
+    if 'placement' in resolved:
+        files.add('config/placement.csv')
     require(isinstance(m['files'], dict) and set(m['files']) == files, 'Wrong required files')
     for file in files:
         require(m['files'][file] == digest(directory / file), f'Hash mismatch: {file}')
@@ -245,6 +249,7 @@ def _validate(directory):
             'Unlisted evidence files in the run directory')
     summaries = {algorithm: [0] + [0.0] * 9 for algorithm in algorithms}
     recorded_placed = 0
+    given = None        # The placement file is the same in every replication, and so are its VMs.
     case_rows = rows(directory / 'raw/cases.csv', CASE)
     placement_rows = rows(directory / 'raw/placements.csv', PLACE)
     trace_rows = rows(directory / 'raw/evaluations.csv', TRACE)
@@ -300,6 +305,11 @@ def _validate(directory):
                 if algorithm in placement_reference.CONSTRUCTIVE:
                     require(placement_reference.constructive_placement(algorithm, spec['inputs'], objective, unused_idle) == final,
                             f'{algorithm} placement differs from its declared rule')
+                if algorithm == GIVEN:
+                    # Read again from the file the run keeps, whose hash is checked above.
+                    if given is None:
+                        given = placement_file.parse((directory / 'config/placement.csv').read_bytes(), resolved, spec['inputs'])
+                    require(final == given, 'Given placement differs from config/placement.csv')
                 for field, value in [] if not placed else [
                                      ('objective_score', metrics['objective']),
                                      ('predicted_power_w', metrics['power']),

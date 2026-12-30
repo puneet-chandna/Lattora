@@ -2,7 +2,7 @@
 
 Written by hand and never made from the engine's table (Algorithms.java): the checker compares its own texts with those a run
 records. A new algorithm needs an entry in both tables and an independent check: a rule in placement_reference, a search in
-search_replay.SEARCHES.
+search_replay.SEARCHES. Given has its own check: the reader in placement_file.
 """
 from collections import namedtuple
 
@@ -21,7 +21,10 @@ ALL = (
     Algorithm('RandomSearch', True, 'independent random candidates, best kept', _UNIFORM, _CHEAPEST),
     Algorithm('RandomRepair', True, 'independent random candidates, best kept', _UNIFORM, 'uniform random feasible host'),
     Algorithm('RuleStartHO', True, 'population search (Hippopotamus Optimization), no repeated placement requests',
-              'FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes', _CHEAPEST))
+              'FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes', _CHEAPEST),
+    Algorithm('Given', False, 'made outside Lattora and read from a file; its effort and time are unknown', 'none', 'none'))
+# The placement of the user. It is no rule: nobody can build it again from the VMs and hosts.
+GIVEN = 'Given'
 NAMES = tuple(entry.name for entry in ALL)
 SEARCHES = tuple(entry.name for entry in ALL if entry.searches)
-RULES = tuple(entry.name for entry in ALL if not entry.searches)
+RULES = tuple(entry.name for entry in ALL if not entry.searches and entry.name != GIVEN)

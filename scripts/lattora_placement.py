@@ -16,6 +16,7 @@ import textwrap
 from lattora_config import numbers, save
 from lattora_json import Answer, Failure, command, failure, table
 import lattora_runs as runs
+from placement_file import vm_names
 import run_report
 import scenario_runner as scenario
 
@@ -153,19 +154,6 @@ def nothing_placed(data, placed, algorithm, replication):
 
 
 # Hosts and VMs
-
-def vm_names(resolved, count):
-    """A name for each VM id. An entry with `label` web and `count` 3 gives web-1, web-2 and web-3; without a label it is vm-ID.
-    A name that is there twice also gets the id. No label can have a parenthesis, so every name is unique."""
-    entries = resolved['vms'] if scenario.is_listed(resolved) else [{'count': count}]
-    names = []
-    for entry in entries:
-        label = entry.get('label')
-        for number in range(1, entry['count'] + 1):
-            names.append(f'vm-{len(names)}' if label is None else label if entry['count'] == 1 else f'{label}-{number}')
-    often = Counter(names)
-    return [name if often[name] == 1 else f'{name} (id {index})' for index, name in enumerate(names)]
-
 
 def used_hosts(inputs, place, names, classes):
     """The hosts with a VM in the order of their ids, with what their VMs reserve."""
