@@ -13,7 +13,8 @@ only used here to measure.
 
 ## Static runs (`stress`)
 
-Methods: `HO`, `GA`, `FirstFit` and `BestFit`. The engine came from version 2.2.0, and it used two workers if there was more than one replication.
+Methods: `HO`, `GA`, `FirstFit` and `BestFit`. The engine came from version 2.2.0, and it used two workers. So with one
+replication `HO` and `GA` ran at the same time.
 
 | VMs / hosts | Population, iterations, replications | Engine | Memory | Files | Check |
 | --- | --- | ---: | ---: | ---: | ---: |

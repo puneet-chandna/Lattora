@@ -44,9 +44,9 @@ END
 lattora config new dynamic --trace vms.csv --host count=3,pes=16,mips_per_pe=2500,ram_mib=65536,bw_mbps=9000,storage_mib=500000,idle_w=100,max_w=250,migration_mib_per_s=1000,boot_ms=120000,boot_w=150 --set horizon_ms=86400000 --output - | lattora run --profile dynamic --config - --json
 ```
 
-`--set KEY=null` removes a key that is not allowed, such as `hosts.0.boot_ms` and `hosts.0.boot_w` with `unused_hosts=idle`, or `replan_every_ms` with `replanners=["None"]`.
+`--set KEY=null` removes a key that is not allowed, such as `hosts.0.boot_ms` and `hosts.0.boot_w` with `unused_hosts=idle`, or `replan_every_ms`, `max_moves_per_round` and `move_price_j_per_gib` with `replanners=["None"]`.
 
-`most_hosts_in_use` in a dynamic result: the most hosts in use at once. If empty hosts switch off, more hosts often change nothing.
+`most_hosts_in_use` in a dynamic result: the most hosts in use at once. Compare the energy of two runs only if `rejected` and `unfinished` are equal.
 
 In a scenario, `mips_per_pe` of a VM is a multiple of 8 and `length_seconds` at most 1440 (24 minutes). Longer: `dynamic`.
 
@@ -76,12 +76,12 @@ Commands that write need a folder that you may write: add `--output-dir ./lattor
 
 ## Ask the user
 
-A list of VMs almost never has everything. Do not guess in silence:
+Do not guess in silence:
 
 - CPU speed in MIPS per core. If unknown, use one value everywhere and say so.
 - Idle and maximum power of each kind of host. It decides the energy.
 - Do the VMs come and go (`dynamic`), or is it one fixed set (`scenario`)? How long do they run?
-- Do empty hosts switch off (`unused_hosts`)? This can turn a saving into nothing.
+- Do empty hosts switch off (`unused_hosts`)?
 
 Sizes are in MiB, not GB, and bandwidth in Mbit/s.
 

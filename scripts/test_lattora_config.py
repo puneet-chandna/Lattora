@@ -568,6 +568,10 @@ class EstimateTest(test_lattora_json.Call, test_lattora_runs.RunFolder):
             self.assertIsNone(self.estimate('--profile', 'smoke')['seconds'])
         self.assertEqual(10, opened.count('runner.json'))
 
+    def test_a_folder_that_cannot_be_listed_does_not_stop_the_plan(self):
+        with patch.object(os, 'scandir', side_effect=PermissionError(13, 'Permission denied')):
+            self.assertEqual([], runs.earlier({'profile': 'smoke', 'config_sha256': None}, self.output))
+
     def test_the_time_limit_covers_a_slow_listing(self):
         listed, real = [], os.scandir
 

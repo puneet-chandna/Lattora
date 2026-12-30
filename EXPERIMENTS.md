@@ -42,8 +42,8 @@ campaign. It does not run the full intermediate presets. Calibrations run
 serially so their resource measurements remain comparable.
 
 [Measured sizes and times](docs/measured-limits.md) go up to 20,000 VMs in static and 100,000 VMs in
-dynamic runs. Start with a small search: with 10,000 VMs, 10 iterations took `HO` 6 minutes and gave
-practically the same placement as a search of almost 8 hours.
+dynamic runs. Start with a small search: in one test with 10,000 VMs, 10 iterations took `HO` 6 minutes and gave
+practically the same predicted power as a search of almost 8 hours.
 
 ## Configured static scenarios
 

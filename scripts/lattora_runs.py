@@ -276,12 +276,15 @@ def earlier(plan, output_dir):
     places = dict.fromkeys((*folders(), *folders(output_dir)))
     names = []
     for parent in filter(os.path.isdir, places):
-        with os.scandir(parent) as entries:
-            for entry in entries:
-                if time.monotonic() > end:
-                    return found
-                if entry.name.startswith(plan['profile'] + '-'):
-                    names.append(entry.path)
+        try:
+            with os.scandir(parent) as entries:
+                for entry in entries:
+                    if time.monotonic() > end:
+                        return found
+                    if entry.name.startswith(plan['profile'] + '-'):
+                        names.append(entry.path)
+        except OSError:     # Somebody else's folder. The estimate is not worth a failed plan.
+            continue
     for folder in map(Path, sorted(names, key=os.path.basename, reverse=True)[:LOOK_RUNS]):
         if len(found) == LIKE_RUNS or time.monotonic() > end:
             break
