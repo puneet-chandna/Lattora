@@ -346,7 +346,7 @@ class ScreenTests(unittest.TestCase):
                 self.until(lambda: b'Lattora' in b''.join(got).partition(b'shell %d' % turn)[2])        # The whole list again.
             (self.folder/'go').touch(); self.assertEnd(process,0); self.until(lambda: b'Go back' in b''.join(got)); self.back()
             written = b''.join(got).decode(); self.assertCursor(re.sub(r'shell \d\r\r?\n','',written)); rows = shown(written,80,24)
-            for turn in range(4): 
+            for turn in range(4):
                 place = rows.index(f'shell {turn}'); after = rows[place:rows.index(f'shell {turn+1}') if turn < 3 else None]
                 if self.picture: self.assertIn('  Lattora 2.8.0 → 2.10.0 ' if turn < 3 else '  ✓ Lattora 2.10.0 is ready','\n'.join(after)); self.assertGreater(len(after),15)
                 else: self.assertEqual([f'shell {turn}','','  Lattora  2.8.0 → 2.10.0'],after[:3])
