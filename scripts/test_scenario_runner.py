@@ -757,7 +757,7 @@ class RetainedArtifacts(unittest.TestCase):
     def fixture(self, preset='known-answer-tight', complete=True):
         resolved = runner.resolve_config(runner.preset_config(preset))
         request = json.dumps(runner.preset_config(preset), indent=2).encode('utf-8') + b'\n'
-        recorded = hashlib.sha256(request).hexdigest()
+        recorded = self.recorded = hashlib.sha256(request).hexdigest()
         plan = runner.planned_work(resolved)
         expected = plan['expected_cases'] if complete else 1
         manifest = {'experiment_kind': 'static_scenario', 'scenario_schema_version': 3, 'protocol': runner.PROTOCOL,
@@ -787,7 +787,7 @@ class RetainedArtifacts(unittest.TestCase):
 
     def test_accepts_a_consistent_artifact(self):
         parent, run, resolved = self.fixture()
-        self.assertEqual(runner.completed_run(parent, self.digest, resolved), run)
+        self.assertEqual(runner.completed_run(parent, self.digest, resolved, self.recorded), run)
 
     def test_rejects_tampered_artifacts(self):
         for label, tamper in [
@@ -812,25 +812,32 @@ class RetainedArtifacts(unittest.TestCase):
                 parent, run, resolved = self.fixture()
                 tamper(parent, run, resolved)
                 with self.assertRaises(ValueError):
-                    runner.completed_run(parent, self.digest, resolved)
+                    runner.completed_run(parent, self.digest, resolved, self.recorded)
 
     def test_rejects_failed_runs_wrong_digest_and_ambiguous_parents(self):
         parent, run, resolved = self.fixture('known-answer-infeasible', complete=False)
         with self.assertRaises(ValueError):
-            runner.completed_run(parent, self.digest, resolved)
+            runner.completed_run(parent, self.digest, resolved, self.recorded)
         parent, run, resolved = self.fixture()
         with self.assertRaises(ValueError):
-            runner.completed_run(parent, 'd' * 64, resolved)
+            runner.completed_run(parent, 'd' * 64, resolved, self.recorded)
         (parent/'scenario-extra').mkdir()
         with self.assertRaises(ValueError):
-            runner.completed_run(parent, self.digest, resolved)
+            runner.completed_run(parent, self.digest, resolved, self.recorded)
         self.assertEqual(runner.feasibilities(resolved)[0]['kind'], 'CONSTRUCTIBLE')
 
     def test_rejects_a_directory_that_is_not_a_run(self):
         parent = self.base/'empty'
         parent.mkdir()
         with self.assertRaises(ValueError):
-            runner.completed_run(parent, self.digest, runner.resolve_config(runner.preset_config('known-answer-tight')))
+            runner.completed_run(parent, self.digest, runner.resolve_config(runner.preset_config('known-answer-tight')), 'a' * 64)
+
+    def test_rejects_a_good_run_of_another_configuration(self):
+        """The engine records what it read, so the run agrees with itself."""
+        parent, _, resolved = self.fixture()
+        with self.assertRaisesRegex(ValueError, 'another configuration') as caught:
+            runner.completed_run(parent, self.digest, resolved, 'a' * 64)
+        self.assertEqual('VALIDATION_FAILED', caught.exception.error_code)
 
 
 class ArgumentParsing(unittest.TestCase):

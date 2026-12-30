@@ -102,13 +102,22 @@ class StateTest(RunFolder):
         self.unfinished()
         holder, child = self.hold()
         self.assertEqual('running', self.read()['state'])
+        self.assertTrue(runs.works(self.read()))
+        self.assertEqual('RUN_NOT_COMPLETE', runs.problem(self.read()).code)
         holder.kill()
         holder.wait()
         self.assertEqual('running', self.read()['state'], 'the child still works')
-        self.assertEqual('RUN_NOT_COMPLETE', runs.problem(self.read()).code)
+        seen = self.read()
+        self.assertFalse(runs.works(seen))
+        problem = runs.problem(seen)
+        self.assertEqual('RUN_LOST', problem.code)
+        self.assertIn(f'process {child} ', problem.message)
+        self.assertIn(f'kill {child}', problem.fix)
         self.end(child)
         self.until(lambda: self.read()['state'] == 'lost')
-        self.assertEqual('RUN_LOST', runs.problem(self.read()).code)
+        self.assertFalse(runs.works(seen), 'what was seen stays true when the process ends a moment later')
+        self.assertEqual('RUN_LOST', runs.problem(seen).code)
+        self.assertNotIn(str(child), runs.problem(self.read()).message + runs.problem(self.read()).fix)
 
     def test_a_normal_end_and_a_cancel_free_the_lock_at_once(self):
         for seconds, stop in ((1, lambda holder: None), (60, lambda holder: holder.send_signal(signal.SIGTERM))):
@@ -246,10 +255,15 @@ class ResultTest(RunFolder):
 
     def test_the_command_that_repeats_a_run_needs_the_same_input(self):
         own = self.output.parent/'my input'
-        shutil.copytree(Path(self.read()['request_file']).parent, own)
-        path = own/'dynamic.json'
-        self.save(request_file=str(path))
-        self.assertIn(shlex.quote(str(path)), runs.repeat(self.read())[0])
+        copy = Path(self.read()['request_file'])
+        shutil.copytree(copy.parent, own)
+        path = own/copy.name
+        self.save(config_file=str(path))
+        self.assertIn(shlex.quote(str(path)), runs.repeat(self.read())[0], 'first the file of the user')
+        path.write_text('{}')
+        self.assertIn(shlex.quote(str(copy)), runs.repeat(self.read())[0], 'then the copy in the run')
+        shutil.copy(copy, path)
+        self.save(config_file=None, request_file=str(path))     # An older version kept no copy.
         for changed in (own/'traces/vms.csv', path):
             text = changed.read_bytes()
             for other in (text + b' ', None):
@@ -259,6 +273,12 @@ class ResultTest(RunFolder):
                 self.assertIn(self.read()['run_directory'], why, 'where the copy is')
             changed.write_bytes(text)
         self.assertIsNone(runs.repeat(self.read())[1])
+
+    def test_a_stress_run_with_its_own_size_does_not_have_the_name_of_a_preset(self):
+        for preset, size, name in (('small', {'vms': 2000, 'hosts': 400}, '2000 VMs, 400 hosts'), ('small', {'vms': 500, 'hosts': 100}, 'small'),
+                                   (None, {'vms': 500, 'hosts': 100}, '500 VMs, 100 hosts'), ('gone', {'vms': 5, 'hosts': 2}, '5 VMs, 2 hosts'), ('medium', None, 'medium')):
+            self.assertEqual(name, runs.name_of({'profile': 'stress', 'arguments': ['--preset', preset] if preset else [], 'effective_config': size}))
+        self.assertEqual('own', runs.name_of({'profile': 'dynamic', 'arguments': ['--config', 'a.json'], 'resolved_config': {'name': 'own'}}))
 
     def test_an_input_that_cannot_be_read_does_not_hide_the_result(self):
         with patch.object(runs.shared, 'sha256', side_effect=PermissionError):
@@ -286,6 +306,9 @@ class ResultTest(RunFolder):
             again, why = runs.repeat(data)
             self.assertEqual((same, not same), (bool(again), bool(why)), text)
         self.assertIn('master.seed=77', why)
+        copy = self.output/'request.properties'
+        copy.write_text('master.seed=77')
+        self.assertIn(str(copy), runs.repeat({**data, 'request_file': str(copy)})[0])
 
     def test_a_number_that_is_not_finite_is_damage(self):
         self.save(heap_mib=float('nan'))
@@ -361,15 +384,31 @@ class StaticResultTest(unittest.TestCase):
 class LogTest(RunFolder):
     def test_the_data_in_a_progress_line_is_left_out(self):
         (self.folder/'console.log').write_text("[production] {'done': 1, 'detail': 'it\\'s case 1', 'extra_lines': ['x']}\n[odd] {'broken\n[none] {'done': 1}\n")
-        self.assertEqual(["[production] it's case 1", "[odd] {'broken", "[none] {'done': 1}"], runs.log(self.read(), 'FAILED')[1])
+        self.assertEqual(["[production] it's case 1", "[odd] {'broken", "[none] {'done': 1}"], runs.log(self.read(), 'FAILED')[2])
 
     def test_repeated_progress_is_one_line_and_the_list_is_short(self):
         (self.folder/'console.log').write_text('start\n' + ''.join(f'done {number}/900\n' for number in range(900)) + '\x1b[31mend\n')
-        name, lines = runs.log(self.read(), 'FAILED')
-        self.assertEqual((str(self.folder/'console.log'), ['start', 'done 899/900']), (name, lines[:2]))
+        part, name, lines, total = runs.log(self.read(), 'FAILED')
+        self.assertEqual(('console', str(self.folder/'console.log'), ['start', 'done 899/900'], 3), (part, name, lines[:2], total))
         self.assertNotIn('\x1b', ''.join(lines))
         (self.folder/'console.log').write_text(''.join(f'{chr(97 + number % 26) * (number + 1)}\n' for number in range(90)))
-        self.assertEqual(runs.SHOWN, len(runs.log(self.read(), 'FAILED')[1]))
+        shown, total = runs.log(self.read(), 'FAILED')[2:]
+        self.assertEqual((runs.SHOWN, 90), (len(shown), total))
+
+    def test_a_working_run_shows_the_step_that_works_now(self):
+        """The log of an earlier step says nothing about this one."""
+        for number, (name, text) in enumerate((('calibration-50/java.log', 'pilot'), ('production/java.log', ''), ('console.log', 'now'))):
+            path = self.folder/name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+            os.utime(path, (number, number))
+        data = {**self.read(), 'state': 'running', 'status': 'production'}
+        self.assertEqual(('console', ['now']), runs.log(data)[::2])
+        self.assertEqual(('engine', ['pilot']), runs.log(data, part='engine')[::2])
+        self.assertEqual(('build', None, [], 0), runs.log(data, part='build'))
+        self.assertEqual(('engine', ['pilot']), runs.log({**data, 'state': 'failed'}, 'ENGINE_FAILED')[::2], 'for a run that failed it is the last text of the engine')
+        (self.folder/'production/java.log').write_text('case 1')
+        self.assertEqual(('engine', ['case 1']), runs.log(data)[::2])
 
 
 if __name__ == '__main__':

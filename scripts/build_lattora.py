@@ -2,6 +2,7 @@
 """Assemble checksum-pinned standalone bundles from a fully verified source build."""
 import argparse
 from datetime import datetime, timezone
+import http.client
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 
@@ -75,6 +77,14 @@ def cached_runtime(cache, target, kind, record):
     if archive.exists():
         if sha256(archive) != record['sha256']: raise ValueError('Cached runtime checksum mismatch: '+str(archive))
         return archive
+    for wait in (10,30,60,None):
+        try: return download(archive,record)
+        except (OSError,http.client.HTTPException) as error:  # A busy server answers with 429 or 5xx, or cuts the connection.
+            if wait is None or 400 <= getattr(error,'code',500) < 429: raise
+            print(f'{record["url"]}: {error}; trying again in {wait} s',flush=True); time.sleep(wait)
+
+
+def download(archive, record):
     temporary = archive.with_suffix('.download')
     try:
         with urllib.request.urlopen(record['url'],timeout=60) as response, temporary.open('wb') as output:
@@ -83,6 +93,8 @@ def cached_runtime(cache, target, kind, record):
                 received += len(chunk)
                 if received > 512*1024**2: raise ValueError('Runtime download too large')
                 output.write(chunk)
+            expected = int(response.headers.get('Content-Length') or received)
+            if received < expected: raise http.client.IncompleteRead(b'',expected-received)      # read() with a size does not say so.
         if sha256(temporary) != record['sha256']: raise ValueError('Runtime download checksum mismatch')
         temporary.replace(archive)
         return archive

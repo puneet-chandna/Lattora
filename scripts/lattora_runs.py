@@ -6,6 +6,7 @@ calculation.
 """
 from argparse import Namespace
 import ast
+from collections import deque
 import csv
 from datetime import datetime, timezone
 import fcntl
@@ -14,6 +15,8 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
+import signal
 import time
 
 import cloudsim
@@ -29,6 +32,7 @@ import stress_runner as stress
 ENDED = {'complete': 'complete', 'failed': 'failed', 'timeout': 'time_limit', 'interrupted': 'cancelled'}
 STATES = (*ENDED.values(), 'preparing', 'running', 'validating', 'lost', 'unknown')
 WORKING = ('preparing', 'running', 'validating')
+PARTS = ('console', 'engine', 'validation', 'build')
 MAX_BYTES = 16 * 1024 ** 2
 SHOWN = 20
 CAUTIONS = {'UNEQUAL_WORK': report_stats.REASONS['UNEQUAL_WORK'],
@@ -63,10 +67,10 @@ def metadata(folder):
     return {**data, 'output_directory': str(folder), 'damaged': bool(damaged)}
 
 
-def locked(folder):
-    """Does a runner or its Java process hold the lock? None if there is no lock to look at."""
+def locked(folder, name='run.lock'):
+    """Does a runner or its Java process hold the lock? None if there is no lock to look at. Only the runner itself holds `runner.lock`."""
     try:
-        with (folder/'run.lock').open('rb') as file:
+        with (folder/name).open('rb') as file:
             fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
         return False
     except BlockingIOError:
@@ -76,17 +80,18 @@ def locked(folder):
 
 
 def read(folder):
-    """The metadata of one run with its `state`, or None."""
+    """The metadata of one run with its `state`, or None. `abandoned`: the runner was killed, but the process that it started still works.
+    Everything is decided here, from one look at the locks, so that all parts of an answer agree."""
     data = metadata(folder)
     if data is None:
         return None
     if data.get('exit_code') is None:
-        held = locked(folder)
+        # In this order: a runner that ends normally frees run.lock first, so it never looks abandoned.
+        dead, held = here(data) and locked(folder, 'runner.lock') is False, locked(folder)
         if not held:
             data = metadata(folder) or data     # The runner may have finished between the two looks.
         if data.get('exit_code') is None:
-            known = held is not None and data.get('host', platform.node()) == platform.node()
-            return {**data, 'state': working_state(data) if held else 'lost' if known else 'unknown'}
+            return {**data, 'state': working_state(data) if held else 'lost' if held is not None and here(data) else 'unknown', 'abandoned': dead and held}
     return {**data, 'state': ENDED.get(data.get('status'), 'failed')}
 
 
@@ -100,6 +105,38 @@ def every(output_dir=None):
     """All runs, newest first."""
     found = (read(path) for parent in folders(output_dir) if parent.is_dir() for path in parent.iterdir() if path.is_dir() and not path.is_symlink())
     return sorted((data for data in found if data), key=lambda data: str(data.get('started_at')), reverse=True)
+
+
+def here(data):
+    """Was the run made on this computer? Its locks and process IDs say nothing on another one."""
+    return data.get('host', platform.node()) == platform.node()
+
+
+def works(data):
+    """Can the run still give a result?"""
+    return data['state'] in WORKING and not data.get('abandoned')
+
+
+def child(data):
+    """The process that the runner of an abandoned run started, or None if that is not sure. It leads its own process group, and the
+    system gives its number to no other process while that group exists."""
+    try:
+        pid = int((Path(data['output_directory'])/'run.lock').read_text())
+        os.killpg(pid, 0)
+        return pid
+    except (OSError, ValueError):
+        return None
+
+
+def follow(data, limit):
+    """Look at a run until it ends, its runner is dead or `limit` seconds are over."""
+    folder, end = Path(data['output_directory']), time.monotonic() + limit
+    while works(data) and (left := end - time.monotonic()) > 0:
+        time.sleep(min(left, .5))
+        data = read(folder)
+        if data is None:
+            raise Failure('RUN_NOT_FOUND', f'The folder {folder} is gone.')
+    return data
 
 
 def around(path):
@@ -145,9 +182,17 @@ def seconds(data):
         return None
 
 
+def stress_name(preset, vms, hosts):
+    """A stress run always has a preset, also if it has another size."""
+    return preset if not vms or stress.PRESETS.get(preset) == (vms, hosts) else f'{vms} VMs, {hosts} hosts'
+
+
 def name_of(data):
     arguments = data.get('arguments') or []
     preset = arguments[arguments.index('--preset') + 1] if '--preset' in arguments[:-1] else None
+    if data['profile'] == 'stress':
+        size = data.get('effective_config') or {}
+        return stress_name(preset, size.get('vms'), size.get('hosts'))
     return preset or (data.get('resolved_config') or {}).get('name')
 
 
@@ -218,12 +263,13 @@ def same_input(data, option, value):
     """([option, value] that gives the recorded input, None) or (None, why there is none)."""
     if data['profile'] in shared.FROZEN_PROFILES:
         recorded = (data.get('invocation') or {}).get('effective_config') or {}
-        try:
-            found = cloudsim.read_frozen_config(Path(value))
-        except (OSError, ValueError):
-            found = {}
-        if found and all(recorded.get(key) == found[key] for key in found):
-            return [option, value], None
+        for path in filter(None, (value, data.get('request_file'))):
+            try:
+                found = cloudsim.read_frozen_config(Path(path))
+            except (OSError, ValueError):
+                continue
+            if all(recorded.get(key) == found[key] for key in found):
+                return [option, path], None
         return None, f'{value} is gone or has changed. The run used ' + ' and '.join(f'{key}={recorded.get(key)}' for key in ('master.seed', 'log.level')) + '.'
 
     def same(path, digest):
@@ -235,8 +281,9 @@ def same_input(data, option, value):
     if option == '--preset' and value in presets.PRESETS and scenario.request_digest(presets.preset_config(value)) == data.get('config_sha256'):
         return [option, value], None
     trace, run = ((data.get('resolved_config') or {}).get('trace') or {}).get('file'), data.get('run_directory')
-    # The copy in the run cannot be used with a trace, because its trace is in another folder.
-    for path in (Path(data.get('request_file') or value), *([Path(run)/'config/requested.json'] if run and not trace else [])):
+    # First the user's own file. In older versions that is `request_file`, now it is the copy that the engine got.
+    # What the engine keeps cannot be used with a trace, because its trace is in another folder.
+    for path in map(Path, filter(None, (data.get('config_file'), data.get('request_file') or value, run and not trace and Path(run)/'config/requested.json'))):
         if same(path, data.get('config_sha256')) and (not trace or same(path.parent/trace, data.get('trace_sha256'))):
             return ['--config', str(path)], None
     return None, 'The configuration or its list of VMs is gone or has changed.' + (f' The run kept what it used in {run}/config and {run}/traces.' if run and trace else '')
@@ -357,16 +404,28 @@ def problem(data):
     name = folder and Path(folder).name
     if state == 'complete':
         return None
+    if data.get('abandoned'):
+        pid = child(data)
+        return Failure('RUN_LOST', f'The runner died during "{data.get("status")}", but {f"process {pid}" if pid else "a process"} that it started '
+                       'still works. This run can never give a result.', run=name,
+                       fix='Wait until that process has ended' + (f', or end it: if "ps -ww -o command= -p {pid}" names this run, use "kill {pid}"' if pid else '')
+                       + '. ' + CODES['RUN_LOST'].fix)
     if state in WORKING or state == 'unknown':
         return Failure('RUN_NOT_COMPLETE', 'The run still works.' if state in WORKING else
                        'The run has no end. An older version or another computer made it, so this computer cannot tell if it still works.',
-                       fix=None if state in WORKING else 'Look on the computer that made it, or run the same command again.', run=name)
+                       fix=None if state in WORKING else 'Look on the computer that made it, or start the experiment again with the command of "lattora results show RUN".',
+                       run=name)
     if state == 'lost':
-        return Failure('RUN_LOST', f'The runner died during "{data.get("status")}".', run=name)
+        full = shutil.disk_usage(folder).free < shared.MIB
+        return Failure('RUN_LOST', f'The runner ended during "{data.get("status")}" and could not record why. '
+                       + ('The disk is full now, so that is probably the reason.' if full else 'It was killed, or the disk was full.'), run=name,
+                       fix='Free some space first. ' + CODES['RUN_LOST'].fix if full else None)
     if state == 'time_limit':
         return Failure('TIME_LIMIT', text, run=name)
     if state == 'cancelled':
-        return Failure('CANCELLED', text, run=name, exit=data['exit_code'])
+        number = data['exit_code'] - 128
+        return Failure('CANCELLED', 'The run was stopped by ' + ('"lattora cancel" or Ctrl+C.' if number == signal.SIGINT else f'the signal {signal.Signals(number).name}.'),
+                       run=name, exit=data['exit_code'])
     code, more = data.get('error_code'), {}
     if code not in CODES:       # An older version records no code, and a newer one may have others.
         code = code_of(text)
@@ -375,6 +434,9 @@ def problem(data):
         text, more = reason or text, {'field': 'hosts'}
     if code == 'MEMORY_LOW':
         more = memory(text)
+    if code == 'ENGINE_FAILED' and re.search(r'OutOfMemoryError|failed with exit 3\b', text):       # Java ends with 3 only then.
+        single = (data.get('execution') or {}).get('workers', 1) == 1       # More workers share the memory, and more memory gives more workers.
+        more = {'fix': f'Java needed more memory than it may use. Use a larger --heap-mib{"" if single else " together with --workers 1"}, or a smaller run.'}
     return Failure(code, text.partition('; retained: ')[0], run=name, exit=data['exit_code'], **more)
 
 
@@ -387,25 +449,39 @@ def short(line):
         return line
 
 
-def log(data, code, limit=SHOWN):
-    """(file, its last useful lines) of the step that failed. Repeated progress lines count once."""
+def logs(data, part):
+    """The logs of one part of a run, oldest first: a stress run has one for each calibration, too."""
+    names = {'console': ['console.log'], 'engine': ['java.log', data['profile'] + '.log'], 'validation': ['validation.log'],
+             'build': ['python-tests.log', 'build.log', 'maven-version.log']}[part]
     folder = Path(data['output_directory'])
-    names = {'VALIDATION_FAILED': ['validation.log'], 'BUILD_FAILED': ['python-tests.log', 'build.log', 'maven-version.log'],
-             'ENGINE_FAILED': ['java.log', data['profile'] + '.log'], 'INFEASIBLE': ['java.log']}.get(code, [])
-    found = [path for name in names for path in folder.rglob(name) if path.stat().st_size]
-    path = max(found, key=lambda path: path.stat().st_mtime, default=folder/'console.log')
-    if not path.is_file():
-        return None, []
-    with path.open('rb') as file:
-        file.seek(max(0, path.stat().st_size - 64 * 1024))
-        lines = file.read().decode('utf-8', errors='replace').splitlines()
-    useful, last = [], None
-    for line in lines:
-        shape = re.sub(r'\d+', '', line)
-        if line.strip():
+    found = [path for name in names for path in folder.rglob(name) if path.is_file() and not path.is_relative_to(folder/shared.INPUT)]
+    return sorted(found, key=lambda path: path.stat().st_mtime)
+
+
+def last_lines(path, limit):
+    """(the last useful lines, how many there are). Repeated progress lines count once."""
+    useful, last, total = deque(maxlen=limit), None, 0
+    with path.open(encoding='utf-8', errors='replace') as file:
+        for line in filter(str.strip, file):
+            shape = re.sub(r'\d+', '', line)
             if shape == last:
                 useful.pop()
-            useful.append(shared.sanitize(short(line))[:300])
+            else:
+                total += 1
+            useful.append(line)
             last = shape
-    return str(path), useful[-limit:]
+    return [shared.sanitize(short(line.rstrip()))[:300] for line in useful], total
 
+
+def log(data, code=None, limit=SHOWN, part=None):
+    """(part, file, its last useful lines, how many there are): the given part, or that of the step that failed or works now."""
+    has_text = lambda path: path.stat().st_size > 0
+    if part:
+        path = next(filter(has_text, reversed(logs(data, part))), None)
+        return (part, str(path), *last_lines(path, limit)) if path else (part, None, [], 0)
+    part = {'VALIDATION_FAILED': 'validation', 'BUILD_FAILED': 'build', 'ENGINE_FAILED': 'engine', 'INFEASIBLE': 'engine'}.get(code) or (
+        'build' if data['state'] in WORKING and data.get('status') == 'build' else {'running': 'engine', 'validating': 'validation'}.get(data['state'], 'console'))
+    found = logs(data, part)
+    if data['state'] in WORKING:        # Text of an earlier step says nothing about this one.
+        found = found[-1:]
+    return log(data, limit=limit, part=part if any(map(has_text, found)) else 'console')

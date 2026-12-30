@@ -9,7 +9,7 @@
   <strong>Reproducible VM placement experiments, in your terminal.</strong>
 </p>
 <p align="center">
-  2.6.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
+  2.7.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
@@ -120,6 +120,10 @@ Use `lattora run --help` for all experiment options.
 | `lattora validate DIRECTORY` | Independently validate retained results; the searches of small scenario and dynamic runs are repeated too, those of larger dynamic runs in part (`--replay` repeats all of them) |
 | `lattora compare DIRECTORY` | Compare a scenario run's algorithms with simple rules, random search and proven optimums |
 | `lattora report DIRECTORY` | Turn a finished scenario or dynamic run into tables, charts and a readable report ([guide](EXPERIMENTS.md#turn-a-run-into-a-report)) |
+| `lattora start --profile PROFILE` | Run in the background, also after the terminal has closed ([guide](EXPERIMENTS.md#long-runs-in-the-background)) |
+| `lattora wait RUN` | Wait for the result of a run |
+| `lattora logs RUN` | Show the last lines of the log of a run |
+| `lattora cancel RUN` | Stop a run |
 | `lattora results` | List your runs; `lattora results show RUN` shows one |
 | `lattora status` | Show what works now, and the last run that ended |
 | `lattora explain RUN` | Say why a run failed, or what may be said about it |

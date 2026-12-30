@@ -21,9 +21,10 @@ lattora validate "/path/to/retained/scenario-<uuid>" --plain
 lattora compare "/path/to/retained/scenario-<uuid>"
 ```
 
-`--preset NAME` writes the named bundled configuration and runs it through the same
-path as `--config`, so the retained `config/requested.json` is always the exact request
-document the engine resolves.
+`--preset NAME` writes the named bundled configuration and `--config FILE` a copy of the
+checked file to `scenario-request.json` in the folder of the run. The engine reads only that, so
+the retained `config/requested.json` is always the exact request document the engine resolves,
+and a later change of your file cannot reach the run.
 
 ## Configuration document
 

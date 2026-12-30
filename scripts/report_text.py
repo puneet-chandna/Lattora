@@ -22,13 +22,13 @@ def comparison_fact(table, key, measure, who):
     row = table.index[key]
     cells = {name: table.at(key, name) for name in ('mean_percent', 'low_percent', 'high_percent', 'pairs', 'decision', 'workloads')}
     against = f'{who} against {row["baseline"]}, {measure.lower()}'
-    if row['decision'] != 'NO_CLAIM':
-        return say(f'**{against}: {{decision}}.** {{mean_percent}} % on average, interval {{low_percent}} % to {{high_percent}} %, '
-                   'from {pairs} workloads.' + work, **cells)
     work = ''
     if row.get('work_difference_percent') is not None and row['mean_percent'] is not None:
         cells['work'] = table.at(key, 'work_difference_percent')
         work = ' Mean difference in work done: {work} %.'
+    if row['decision'] != 'NO_CLAIM':
+        return say(f'**{against}: {{decision}}.** {{mean_percent}} % on average, interval {{low_percent}} % to {{high_percent}} %, '
+                   'from {pairs} workloads.' + work, **cells)
     observed = ' Observed mean difference: {mean_percent} % over {pairs} of {workloads} workloads.' if row['mean_percent'] is not None else ''
     if not observed:
         cells = {'decision': cells['decision']}

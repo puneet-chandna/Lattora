@@ -98,8 +98,8 @@ class DynamicRunnerTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
         return errors.getvalue()
 
-    def run_with(self, mode, *arguments, dashboard=None):
-        """main() with the stand-in engine; returns exit code, printed text and the saved metadata."""
+    def run_with(self, mode, *arguments, dashboard=None, late=lambda: None):
+        """main() with the stand-in engine; returns exit code, printed text and the saved metadata. `late` is called just before the engine starts."""
         java = self.base/'java'
         java.write_text(f'#!/bin/sh\nexec "{sys.executable}" -B "{self.base}/engine.py" "$@"\n')
         java.chmod(0o755)
@@ -110,6 +110,7 @@ class DynamicRunnerTest(unittest.TestCase):
         def artifact(args, metadata, control, outer, profile, root):
             jar = outer/f'{profile}.jar'
             jar.write_bytes(b'engine')
+            late()
             return jar, jar
         with patch.object(shared, 'check_environment', return_value=(java, 4*1024**3)), patch.object(shared, 'require_memory'), \
              patch.object(shared, 'capture_provenance', side_effect=provenance), \
@@ -321,6 +322,41 @@ class DynamicRunnerTest(unittest.TestCase):
         self.assertEqual(code, 0, metadata.get('error'))
         self.assertEqual(json.loads((campaign/'dynamic-request.json').read_text()), small)
         self.assertIsNone(metadata['trace_sha256'])
+
+    def test_a_change_after_the_check_does_not_reach_the_run(self):
+        import run_validation
+        original = self.write()
+        rows = (original.parent/'traces/vms.csv').read_bytes()
+        folder = self.base/'mine/deep'
+        for number, name in enumerate(('vms.csv', 'lists/./vms.csv', '../lists/vms.csv', 'lists/../../vms.csv', '../../vms.csv', 'dynamic-request.json', 'run.json')):
+            for change in (lambda path: path.write_bytes(b'other'), Path.unlink):
+                with self.subTest(trace=name):
+                    self.output = self.base/f'output {number} {change is Path.unlink}'
+                    (folder/'lists').mkdir(parents=True, exist_ok=True)
+                    (self.base/'mine/lists').mkdir(exist_ok=True)
+                    path, list_of_vms = folder/'my.json', folder/name
+                    path.write_text(json.dumps(config(moves={}, trace={'file': name})))
+                    list_of_vms.write_bytes(rows)
+                    text = path.read_bytes()
+                    code, _, campaign, metadata = self.run_with('complete', '--config', str(path), late=lambda: (change(path), change(list_of_vms)))
+                    self.assertEqual((0, str(path)), (code, metadata['config_file']), metadata.get('error'))
+                    run, = run_validation.validation_targets(campaign)
+                    self.assertEqual((text, rows), ((run[0]/'config/requested.json').read_bytes(), (run[0]/'traces/replication-0.csv').read_bytes()))
+                    self.assertTrue(all(file.is_relative_to(campaign) for file in self.output.rglob('*') if file != campaign))
+                    again = runner.parse_args(['--config', metadata['request_file']])
+                    self.assertEqual((metadata['config_sha256'], metadata['trace_sha256']), (again.config_sha256, again.trace_sha256))
+
+    def test_a_changed_trace_with_an_absolute_path_is_refused(self):
+        """The engine can only read that file itself."""
+        path = self.write()
+        trace_path = path.parent/'traces/vms.csv'
+        path.write_text(json.dumps(config(moves={}, trace={'file': str(trace_path)})))
+        code, _, _, metadata = self.run_with('complete', '--config', str(path))
+        self.assertEqual(0, code, metadata.get('error'))
+        self.output = self.base/'changed'
+        text = trace_path.read_bytes()
+        code, _, _, metadata = self.run_with('complete', '--config', str(path), late=lambda: trace_path.write_bytes(text.replace(b'40000', b'30000')))
+        self.assertEqual((1, 'VALIDATION_FAILED'), (code, metadata['error_code']))
 
     def test_failures_never_look_like_success(self):
         path = self.write()

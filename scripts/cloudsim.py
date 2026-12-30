@@ -92,11 +92,14 @@ def _properties(text):
     return result
 
 
-def read_frozen_config(path: Path | None) -> dict:
+def frozen_config(path: Path | None) -> tuple[bytes | None, dict]:
+    """The bytes of a properties file and the seed and log level in it, from one read. Without a file: None and the defaults."""
+    data = None
     properties = {}
     if path is not None:
         if not path.is_file(): raise FileNotFoundError(f'Config must be an existing UTF-8 properties file: {path}')
-        try: properties = _properties(path.read_text(encoding='utf-8'))
+        data = path.read_bytes()
+        try: properties = _properties(data.decode('utf-8'))
         except UnicodeError as error: raise ValueError('Config must contain valid UTF-8') from error
     unknown = properties.keys() - {'master.seed', 'log.level'}
     if unknown: raise ValueError('Unknown property: ' + sorted(unknown)[0])
@@ -108,7 +111,11 @@ def read_frozen_config(path: Path | None) -> dict:
     if not -(1 << 63) <= seed < (1 << 63): raise ValueError('master.seed must be a signed 64-bit integer')
     level = properties.get('log.level', 'INFO')
     if level not in ('INFO', 'DEBUG'): raise ValueError('log.level must be INFO or DEBUG')
-    return {'master.seed': str(seed), 'log.level': level}
+    return data, {'master.seed': str(seed), 'log.level': level}
+
+
+def read_frozen_config(path: Path | None) -> dict:
+    return frozen_config(path)[1]
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -167,7 +174,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             parser.error('stress settings require --profile stress; frozen search settings are read-only')
         if options.config:
             options.config = options.config.resolve()
-        try: read_frozen_config(options.config)
+        try: options.frozen = frozen_config(options.config)
         except (OSError, ValueError) as error: parser.error(str(error))
     elif options.config is not None: parser.error('--config is incompatible with --profile stress')
     elif options.preset is not None and options.preset not in stress.PRESETS:
@@ -221,10 +228,7 @@ def runner_args(options: argparse.Namespace) -> list[str]:
 
 def _effective(options):
     if options.profile == 'scenario':
-        arguments_ = options.scenario_options
-        digest = (shared.sha256(arguments_.config_path) if arguments_.config_path is not None
-                  else scenario.request_digest(arguments_.request))
-        result = scenario.effective(arguments_.resolved, digest)
+        result = scenario.effective(options.scenario_options.resolved, options.scenario_options.config_sha256)
     elif options.profile == 'dynamic':
         result = dynamic.effective(options.dynamic_options.resolved, options.dynamic_options.config_sha256)
     elif options.profile == 'stress':
@@ -232,7 +236,7 @@ def _effective(options):
     elif options.profile:
         result = _properties(lattora_context.get_context(ROOT).protocol.read_text(encoding='utf-8'))
         population, iterations, replications, scenarios = FROZEN_SETTINGS[options.profile]
-        result.update(read_frozen_config(options.config), profile=options.profile,
+        result.update(options.frozen[1], profile=options.profile,
                       population=str(population), iterations=str(iterations), replications=str(replications),
                       scenarios=scenarios, **{'evaluation.budget': str(population+3*population*iterations),
                                              'expected.cases': str(shared.profile_total(options.profile))})
@@ -258,8 +262,6 @@ def preview(options: argparse.Namespace) -> dict:
                                           retained/'production'/'artifacts', execution['workers'],
                                           heap_mib=options.heap_mib)]
         effective['config'] = arguments_.source
-        effective['config.sha256'] = (shared.sha256(arguments_.config_path) if arguments_.config_path is not None
-                                       else scenario.request_digest(arguments_.request))
     elif options.profile == 'dynamic':
         plan = options.dynamic_options.planned_work
         commands = [dynamic.java_command(java, options.dynamic_options.config_path or Path('<CONFIG>'), retained/'dynamic.jar',
@@ -310,7 +312,9 @@ def execute(options: argparse.Namespace, *, dashboard=None, on_complete=None, in
         if not lattora_context.writable(options.output_dir): raise lattora_context.ReadOnlyFolder(options.output_dir)
         runner = stress if options.profile == 'stress' else CONFIGURED.get(options.profile, shared)
         keywords = {'dashboard': dashboard, 'on_complete': on_complete, 'invocation': original}
-        if runner is shared: keywords['profile'] = options.profile
+        # What was checked is handed over, so that no input is read a second time.
+        if runner is shared: keywords.update(profile=options.profile, frozen=options.frozen)
+        elif runner is not stress: keywords['options'] = getattr(options, options.profile+'_options')
         return runner.main(runner_args(options), **keywords)
     return _maintenance(options, dashboard, on_complete, original)
 

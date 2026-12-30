@@ -380,13 +380,20 @@ def _parse(text):
     return value
 
 
-def load_config(path):
-    """Read bytes, decode UTF-8 and strictly parse a request document without resolving it."""
-    path = Path(path)
+def read_request(path):
+    """The bytes of a request document. A runner reads them once, so that what it checks, hashes and hands to the engine is the same."""
     try:
-        data = path.read_bytes()
+        return Path(path).read_bytes()
     except OSError as error:
         raise UnreadableConfig(f'config file is missing or unreadable: {path}') from error
+
+
+def load_config(path):
+    return parse_request(read_request(path))
+
+
+def parse_request(data):
+    """Decode UTF-8 and strictly parse a request document without resolving it."""
     try:
         text = data.decode('utf-8')
     except UnicodeDecodeError as error:
@@ -993,12 +1000,13 @@ def parse_args(argv=None):
     if args.preset is not None:
         args.source = 'preset:' + args.preset
         args.request = request_json(PRESETS[args.preset])
-        args.config_path = None
+        args.config_path, args.request_data = None, request_bytes(args.request)
     else:
         args.source = str(args.config)
         args.config_path = args.config
         try:
-            args.request = load_config(args.config)
+            args.request_data = read_request(args.config)
+            args.request = parse_request(args.request_data)
         except UnreadableConfig as error:
             print(f'IO_ERROR: {error}', file=sys.stderr)
             raise SystemExit(1) from error
@@ -1008,6 +1016,7 @@ def parse_args(argv=None):
         args.resolved = resolve_config(args.request)
     except ConfigError as error:
         parser.error(str(error))
+    args.config_sha256 = hashlib.sha256(args.request_data).hexdigest()
     args.expected_cases = planned_work(args.resolved)['expected_cases']
     return args
 
@@ -1114,8 +1123,8 @@ def progress(parent, resolved, deadline):
 
 
 @error_code('VALIDATION_FAILED')
-def completed_run(parent, digest, resolved):
-    """Assert the single retained artifact records exactly the Python resolution; return its path."""
+def completed_run(parent, digest, resolved, config_sha256):
+    """Assert the single retained artifact records exactly this request and its Python resolution; return its path."""
     paths = list(parent.iterdir())
     if len(paths) != 1 or not paths[0].is_dir() or paths[0].is_symlink():
         raise ValueError('Expected exactly one new scenario artifact')
@@ -1142,16 +1151,15 @@ def completed_run(parent, digest, resolved):
             raise ValueError('Incorrect scenario completion counters')
     if data.get('objective') != resolved.get('objective'):
         raise ValueError('Recorded objective differs from the resolved configuration')
-    recorded = data.get('config_sha256')
-    if not isinstance(recorded, str) or len(recorded) != 64:
-        raise ValueError('Scenario artifact does not record a configuration digest')
-    if data.get('effective_config') != effective(resolved, recorded):
+    if data.get('config_sha256') != config_sha256:
+        raise ValueError('The run used another configuration than the one that was checked')
+    if data.get('effective_config') != effective(resolved, config_sha256):
         raise ValueError('Recorded effective configuration differs from the resolved configuration')
     if data.get('feasibility') != feasibilities(resolved):
         raise ValueError('Recorded feasibility differs from the derived classification')
     if data.get('resolved_config') != resolve_config(load_config(run/'config'/'requested.json')):
         raise ValueError('Recorded resolved configuration differs from the requested configuration')
-    if hashlib.sha256((run/'config'/'requested.json').read_bytes()).hexdigest() != recorded:
+    if hashlib.sha256((run/'config'/'requested.json').read_bytes()).hexdigest() != config_sha256:
         raise ValueError('Requested configuration does not match its recorded digest')
     if json.loads((run/'config'/'resolved.json').read_text()) != data.get('resolved_config'):
         raise ValueError('Recorded resolved.json differs from the recorded resolution')
@@ -1175,13 +1183,11 @@ def replay_status(log, prefix=VALID_PREFIX):
     return first.removeprefix(prefix)
 
 
-def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int:
+def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocation=None) -> int:
+    """`options`: what parse_args made of the arguments, if the caller has checked them already."""
     arguments = list(argv if argv is not None else sys.argv[1:])
-    args = parse_args(arguments)
-    resolved = args.resolved
-    request_written = args.config_path is None
-    config_sha256 = (hashlib.sha256(request_bytes(args.request)).hexdigest() if request_written
-                     else shared.sha256(args.config_path))
+    args = options or parse_args(arguments)
+    resolved, config_sha256 = args.resolved, args.config_sha256
     metadata = {'started_at': shared.stamp(), 'status': 'preflight', 'exit_code': None, 'profile': PHASE,
                 'arguments': arguments, 'config': args.source, 'config_sha256': config_sha256,
                 'resolved_config': resolved, 'effective_config': effective(resolved, config_sha256),
@@ -1227,10 +1233,12 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         control.own(outer, metadata)
         console = (outer/'console.log').open('a')
         dashboard.console = console
-        request = outer/'scenario-request.json' if request_written else args.config_path.resolve()
-        if request_written:
-            request.write_bytes(request_bytes(args.request))
+        # The engine gets a copy, so a later change of the user's file cannot reach the run.
+        request = outer/'scenario-request.json'
+        request.write_bytes(args.request_data)
         metadata.update(output_directory=str(outer), request_file=str(request))
+        if args.config_path is not None:
+            metadata['config_file'] = str(args.config_path.resolve())
         shared.save_metadata(outer, metadata)
         if supplied_dashboard:
             rendered = io.StringIO()
@@ -1275,7 +1283,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         shared.save_metadata(outer, metadata)
         if code:
             raise shared.child_failure(parent, code, block)
-        run = completed_run(parent, digest, resolved)
+        run = completed_run(parent, digest, resolved, config_sha256)
         record['run_directory'] = str(run)
         metadata['run_directory'] = str(run)
         if shared.sha256(retained) != digest:
@@ -1290,7 +1298,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         if code:
             raise CodedError('VALIDATION_FAILED', f'Independent production validation failed with exit {code}; see {block/"validation.log"}')
         control.check(deadline)
-        completed_run(parent, digest, resolved)
+        completed_run(parent, digest, resolved, config_sha256)
         if shared.sha256(retained) != digest:
             raise CodedError('VALIDATION_FAILED', 'Retained JAR changed during validation')
         record['validation'] = 'PASS'

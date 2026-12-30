@@ -44,6 +44,8 @@ possible number of rounds, times `N + 3 * N * T` must not exceed 2147483647. `N 
 if the run has no round.
 
 **`trace`:** `{"file": "vms.csv"}`, relative to the configuration file's folder. The name must not be empty. Absolute paths and `..` are allowed.
+`lattora run` checks the configuration and the trace and gives the engine copies of both, in `input/` of the run folder. A trace with an
+absolute path cannot be moved, because the request stays byte for byte the same: the engine reads that file, and the run fails if it is not the one that was checked.
 A file that cannot be read is an I/O error (exit code 1), not a configuration error (exit code 2).
 
 **`generate`:** `vms` 1..100000, and `gap_ms`, `run_ms`, `pes`, `mips_per_pe`, `ram_mib`, `bw_mbps`, `storage_mib`.

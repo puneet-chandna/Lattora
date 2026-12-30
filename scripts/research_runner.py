@@ -26,6 +26,8 @@ from contextlib import ExitStack
 
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024**2
+CANCEL = 'cancel-requested'
+INPUT = 'input'       # The folder in a run with the user's trace and the configuration that names it.
 FROZEN_PROFILES = {'smoke':4, 'explore':40, 'research':450}
 
 
@@ -151,7 +153,8 @@ def read_progress(root, *, profile='research'):
 
 
 @error_code('VALIDATION_FAILED')
-def completed_run(root, artifact_hash, *, profile='research'):
+def completed_run(root, artifact_hash, *, profile='research', settings=None):
+    """The path of the one finished run. `settings`: the seed and log level that were checked; older versions did not record them."""
     total = profile_total(profile)
     label = profile.capitalize()
     paths = list(root.iterdir())
@@ -167,6 +170,8 @@ def completed_run(root, artifact_hash, *, profile='research'):
         raise ValueError(f'{label} run contains failed or unattempted cases')
     if data.get('artifact_sha256')!=artifact_hash:
         raise ValueError(f'{label} artifact SHA-256 differs from retained JAR')
+    if settings and any((data.get('effective_config') or {}).get(key)!=value for key,value in settings.items()):
+        raise ValueError(f'{label} run used another seed or log level than those that were checked')
     return path
 
 
@@ -267,25 +272,34 @@ class ProcessControl:
         self.signum = None
         self.handlers = {}
         self.warning = None
-        self.lock = None
+        self.lock = self.alive = self.request = None
 
     def own(self,outer,metadata):
-        """Work in this folder and hold its lock until the end. The system frees the lock when the runner and its child have both ended,
-        so others can see that a run was killed. This only works on the same computer, so its name is recorded."""
+        """Work in this folder and hold its locks until the end. The system frees `runner.lock` when the runner has ended, and `run.lock`
+        when its child has ended too, so others can see that a run was killed. This only works on the same computer, so its name is recorded."""
         self.root = outer
+        self.request = outer/CANCEL
         metadata['host'] = platform.node()
         try:
+            self.alive = (outer/'runner.lock').open('ab')
+            fcntl.flock(self.alive,fcntl.LOCK_EX|fcntl.LOCK_NB)
             self.lock = (outer/'run.lock').open('ab')
             fcntl.flock(self.lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except OSError:  # Not every file system has locks. Without the file the run counts as made by an older version.
-            self.release(); (outer/'run.lock').unlink(missing_ok=True)
+        except OSError:  # Not every file system has locks. Without the files the run counts as made by an older version.
+            self.release()
+            for name in ('run.lock','runner.lock'): (outer/name).unlink(missing_ok=True)
 
     def release(self):
-        if self.lock:
-            try: fcntl.flock(self.lock,fcntl.LOCK_UN)  # Also for a process that still has the file open.
+        for lock in filter(None,(self.lock,self.alive)):  # In this order, so that a normal end never looks like a dead runner.
+            try: fcntl.flock(lock,fcntl.LOCK_UN)  # Also for a process that still has the file open.
             except OSError: pass
-            self.lock.close()
-        self.lock = None
+            lock.close()
+        self.lock = self.alive = None
+
+    def note(self,pid):
+        """Name the child in run.lock, for the help with a run whose runner was killed."""
+        try: os.ftruncate(self.lock.fileno(),0); os.write(self.lock.fileno(),b'%d\n' % pid)
+        except OSError: pass
 
     def present(self,method,*args,**kwargs):
         try:
@@ -309,6 +323,8 @@ class ProcessControl:
     def on_signal(self,number,frame): self.signum = number
 
     def check(self,deadline=None):
+        # `lattora cancel` asks with a file, and the run then ends as with Ctrl+C.
+        if self.signum is None and self.request and os.path.exists(self.request): self.signum = signal.SIGINT
         if self.signum is not None: raise Interrupted(self.signum)
         if deadline is not None and time.monotonic()>=deadline:
             raise DeadlineExceeded('Shared experiment deadline exceeded')
@@ -361,6 +377,7 @@ class ProcessControl:
             observed = 0
             peak = None
             try:
+                if files_kept: self.note(child.pid)
                 while True:
                     self.present('poll',self)
                     self.check(deadline)
@@ -519,7 +536,8 @@ def finish(control, metadata, code, outer=None, console=None, on_complete=None):
     return code
 
 
-def main(argv=None, *, profile='research', dashboard=None, on_complete=None, invocation=None) -> int:
+def main(argv=None, *, profile='research', frozen=None, dashboard=None, on_complete=None, invocation=None) -> int:
+    """`frozen`: what cloudsim.frozen_config found in the --config file. Without it only Java checks that file."""
     total = profile_total(profile)
     parser = argparse.ArgumentParser(description=__doc__,epilog='Requires a full JDK 21 (select with JAVA_HOME), Linux or macOS memory evidence, and Python 3.11+. Retained outputs are never deleted. Monitoring consumes some runtime resources.')
     parser.add_argument('--output-dir',type=Path,default=ROOT/'results',help='parent for a unique retained runner directory (default: project results)')
@@ -552,9 +570,12 @@ def main(argv=None, *, profile='research', dashboard=None, on_complete=None, inv
         console = (outer/'console.log').open('a'); dashboard.console = console
         metadata['output_directory'] = str(outer)
         save_metadata(outer,metadata)
-        if args.config:
-            args.config = args.config.resolve(strict=True)
-            if not args.config.is_file(): raise ValueError('Config must be an existing file')
+        request,metadata['settings'] = frozen or (args.config and args.config.read_bytes(),None)
+        metadata['config'] = str(args.config.resolve()) if args.config else None
+        if args.config:     # Java gets a copy, so a later change of the user's file cannot reach the run.
+            args.config = outer/'request.properties'
+            args.config.write_bytes(request)
+            metadata['request_file'] = str(args.config)
         java,available = check_environment(control,args.heap_mib)
         if args.check:
             control.render('preflight',{'detail':f'PASS: JDK 21; {available//MIB} MiB usable memory. No build/research/validation executed.'},force=True)
@@ -644,7 +665,7 @@ def run_profile(args,profile,total,java,metadata,control):
     metadata['status'] = 'provenance'; save_metadata(outer,metadata)
     capture_provenance(control, metadata, outer)
     status = metadata['source_status']; revision = metadata['source_revision']
-    metadata.update(java=str(java), config=str(args.config) if args.config else None, output_directory=str(outer))
+    metadata.update(java=str(java), output_directory=str(outer))
     save_metadata(outer,metadata)
     retained, artifact_source = prepare_artifact(args, metadata, control, outer, profile)
     save_metadata(outer,metadata)
@@ -656,7 +677,7 @@ def run_profile(args,profile,total,java,metadata,control):
     code = control.run(command,outer/f'{profile}.log',profile,cwd=outer,
                        progress_reader=lambda:read_progress(outer/profile,profile=profile))
     if code: raise CodedError('ENGINE_FAILED',f'{profile.capitalize()} child failed with exit {code}; see {outer/f"{profile}.log"}')
-    run = completed_run(outer/profile,digest,profile=profile)
+    run = completed_run(outer/profile,digest,profile=profile,settings=metadata['settings'])
     if sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed after launch')
     artifact = json.loads((run/'run.json').read_text())
     metadata.update(status='validation',run_directory=str(run),artifact_revision=artifact.get('git_revision'),artifact_dirty=artifact.get('git_dirty'))
@@ -664,7 +685,7 @@ def run_profile(args,profile,total,java,metadata,control):
     require_memory(512); control.check()
     code = control.run([sys.executable,'-B',str(ROOT/'scripts/statistics_validator.py'),str(run)],outer/'validation.log','validation',cwd=ROOT)
     if code: raise CodedError('VALIDATION_FAILED',f'Independent validation failed with exit {code}; see {outer/"validation.log"}')
-    completed_run(outer/profile,digest,profile=profile)
+    completed_run(outer/profile,digest,profile=profile,settings=metadata['settings'])
     if sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed during validation')
     diagnostic = bool(status) or artifact.get('git_dirty') is not False or artifact.get('git_revision')!=revision or args.skip_build
     detail = f'VALIDATED: {total}/{total}; '

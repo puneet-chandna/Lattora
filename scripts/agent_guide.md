@@ -15,7 +15,7 @@ RUN is a folder name, its last part, `latest` or a path. Prefer the path from `r
 
 ## Profiles
 
-| Profile | Use it for |
+| Profile | Use |
 | --- | --- |
 | `scenario` | One fixed set of VMs and hosts. Your own data goes here. |
 | `dynamic` | VMs that arrive, finish and move. Does moving VMs save energy? |
@@ -29,23 +29,27 @@ In a scenario, `mips_per_pe` must be a multiple of 8 and `length_seconds` at mos
 
 ## Other commands
 
-- `lattora results --json`: the newest ten runs; `total` counts all, and `--limit 1000` shows more. `lattora results show RUN --json`: numbers, files and `repeat`, the command for the same experiment. It is `null` if the input has changed.
-- `lattora status --json`: what works now, and the last run that ended. Use it if you lost track of a run.
+- `lattora results --json`: the newest ten runs; `total` counts all, and `--limit 1000` shows more. `lattora results show RUN --json`: numbers, files and `repeat`, the command for the same experiment (`null`: its input is gone).
+- `lattora status --json`: what works now, and the last run that ended.
 - `lattora explain RUN --json`: why a run failed, with log lines. `lattora explain CODE`: what an error code means.
+- `lattora logs RUN --json`: the last log lines. `--lines 100` shows more.
 - `lattora validate RUN --json`: checks a finished run again.
 - `lattora doctor --json`: checks the installation, Java and free memory.
 - `lattora agent --json`: all commands, algorithms and error codes.
 
 ## Long and big runs
 
-- Most presets take seconds; big runs can take much longer. Start a long run with the background tool of your agent, then look with `lattora status --json`. `--time-limit 30m` stops a scenario, dynamic or stress run after that time.
-- A line at the start of stderr names the run.
-- Start one run at a time: each needs about 3 GiB of free memory. `MEMORY_LOW` means the user must close programs.
+- Most presets take seconds. `--time-limit 30m` stops a scenario, dynamic or stress run after that time.
+- In a sandbox, use `run --json` in the background tool of your agent, because the sandbox can end a started run. A line at the start of stderr names the run.
+- Outside a sandbox, or if the run must outlive your session: `lattora start --profile PROFILE --json` takes the options of `run` and answers at once.
+- `lattora wait RUN --json` returns the result and exit code of the run. **Exit code 3: it still works**, so wait again. It looks for 100 seconds, or `--timeout SECONDS`.
+- `lattora cancel RUN --json` stops a run. Stop only your own. After `CANCELLED`, ask before you start it again.
+- Start one run at a time: each needs about 3 GiB of memory. After `MEMORY_LOW`, `wait` for other runs, or ask the user to close programs.
 - `CONFIRMATION_NEEDED` means the run is big (research, 10,000 or more VMs, or much disk). Tell the user the numbers, and add `--yes` only after they agree.
 
 ## Sandbox
 
-Reading commands work in a read-only sandbox. Commands that write need a folder that you may write: add `--output-dir ./lattora-results` (for `report`: `--output ./NAME`). `DATA_FOLDER_READ_ONLY` gives you the exact command. `results`, `status` and `explain` also search `./lattora-results`.
+Reading commands work in a read-only sandbox. Others need a folder that you may write: add `--output-dir ./lattora-results` (for `report`: `--output ./NAME`). `DATA_FOLDER_READ_ONLY` gives you the exact command. `results`, `status` and `explain` also search `./lattora-results`.
 
 ## Ask the user
 
