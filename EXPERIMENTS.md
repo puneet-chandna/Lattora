@@ -456,7 +456,8 @@ lattora results show latest --json
   while a VM is on it or moves to it.
 - Each result has `claims`: what may be said about it, and what not. An energy
   saving is given only where the text output gives one.
-- A run whose program was killed is shown as `lost`, once its Java process has ended too.
+- A run whose program was killed is shown as `lost`. If its Java process still works, the message
+  names it and says how to end it.
 
 Installing or updating Lattora also adds a small [skill file](DISTRIBUTION.md#the-skill-for-ai-agents),
 so that the agents know when to use it.

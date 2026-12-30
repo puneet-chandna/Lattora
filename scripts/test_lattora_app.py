@@ -17,10 +17,12 @@ from rich.cells import cell_len
 from textual.widgets import Input, Static
 
 import cloudsim
+from lattora_cases import Scene
 from lattora_computer import Computer
 from lattora_details import Details
 from lattora_jobs import Jobs
 from lattora_json import Failure
+from lattora_names import called, RULES
 from lattora_page import Job, Log, Reading
 from lattora_pages import Home, New, Runs
 from lattora_palette import MARK_ROWS
@@ -528,6 +530,49 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('FirstFit: no placement', words(page, '#w-side-text'))
             await pilot.press('left', 'down', 'm', 'x', 'full_stop')
             self.assertIsNone(self.app.return_code)
+
+    async def test_a_small_window_cuts_nothing_that_belongs_to_the_result(self):
+        names = ['GreedyDecreasing', 'BestFit', 'RuleStartHO', 'HO', 'GA', 'RandomSearch', 'RandomRepair', 'FirstFit', 'Greedy']
+        places = [[0, 2], [0, 3], [1, 2], [2, 3], [1, 3], [3, 1], [2, 1], [1, 0], [2, 2]]
+        for count, unplaced in ((3, 0), (5, 0), (9, 0), (9, 1)):
+            cases = {(0, name): place for name, place in zip(names[:count], places)}
+            if unplaced:
+                cases |= {(1, name): None if name == 'HO' else place for (_, name), place in cases.items()}
+            folder = self.scenario_run(cases, algorithms=names[:count], replications=1 + unplaced, optimizer={'population': 10, 'iterations': 4})
+            self.app = Workbench(folder.parent)
+            with patch.object(Scene, 'tries_of', lambda scene, key: 1 if key[2] in RULES else 130), patch.dict(os.environ, {'LATTORA_MOTION': 'off'}):
+                async with self.app.run_test(size=(60, 18)) as pilot:
+                    await self.until_page(pilot, Home)
+                    self.app.open_run(folder)
+                    page = await self.until_page(pilot, Run)
+                    await self.until(pilot, lambda: page.scene)
+                    page.scene.improved = {key: (123, .05) for key in page.scene.cases if key[2] not in RULES}
+                    for size in ((60, 18), (80, 24), (100, 20)):
+                        await pilot.resize_terminal(*size)
+                        for name in [name for name in names[:count] if size == (60, 18) or name in ('BestFit', 'HO', 'GA')]:
+                            page.key = 'own', 0, name
+                            page.draw()
+                            await pilot.pause()
+                            shown = [strip.text.rstrip() for strip in page._compositor.render_strips()]
+                            seen, side = ' '.join(' '.join(shown).split()), ' '.join(words(page, '#w-side-text').split())
+                            with self.subTest(size=size, algorithms=count, unplaced=unplaced, algorithm=name):
+                                self.assertIn('Checked by a second program', seen)
+                                self.assertIn('esc back', seen)
+                                self.assertIn('▌' + called(name), seen)
+                                self.assertEqual(len(shown), size[1])
+                                for line in words(page, '#w-side-text').splitlines():        # All of it is on the screen.
+                                    self.assertIn(' '.join(line.split()), seen)
+                                if name not in RULES:
+                                    self.assertRegex(side, r'too short.*still saved 5.0 %|still saved 5.0 %: too short')
+                                if unplaced:
+                                    self.assertIn('HO: no placement for 1 workload', seen)
+                                    self.assertIn('are compared.', side)
+                                elif 'more: see the details' not in seen:
+                                    self.assertEqual(count, sum(bool(re.search(rf'[ ▌]{called(name)} +▄', seen)) for name in names[:count]))
+                                self.assertTrue(unplaced or size == (100, 20) or 'more: see' not in seen)
+                                for line in shown:         # The words below the picture are a whole sentence.
+                                    if re.search('Tiles are|Each tile|Blocks are', line):
+                                        self.assertTrue(line.endswith('.'), line)
 
     async def test_algorithms_that_placed_different_vms_are_not_compared(self):
         folder = self.scenario_run({(0, 'FirstFit'): [0, 0], (0, 'BestFit'): None, (1, 'FirstFit'): None, (1, 'BestFit'): [2, 3]}, algorithms=['FirstFit', 'BestFit'], replications=2)

@@ -255,7 +255,7 @@ class Run(Page):
         if scene.day:
             if moved:
                 lattice.show_day(scene.day.rows[self.key], scene.day.horizon)
-            self.query_one('#w-caption').update(Text(f'Each line is a host, lit while VMs are on it: the {"darker" if self.app.theme.endswith("paper") else "brighter"}, the more cores.', c['muted']))
+            self.caption(f'Each line is a host, lit while VMs are on it: the {"darker" if self.app.theme.endswith("paper") else "brighter"}, the more cores.', 'Each line is a host, lit while VMs are on it.')
         elif scene.cases:
             case = scene.cases[self.key]
             if moved:
@@ -265,9 +265,14 @@ class Run(Page):
             self.call_after_refresh(lambda: self.complete and self.scene is scene and self.legend())        # The room for the picture is known then.
         self.draw_side(c)
         self.query_one(Keys).set(*[('←→', 'planner' if scene.day else 'algorithm', 'turn(1)')] if len(self.around()) > 1 else (), *[('↑↓', 'day' if scene.day else 'workload', 'workload(1)')] if len(self.workloads()) > 1 else (),
-                                 *[('m', 'measure', 'resource')] if scene.cases and next(iter(scene.cases.values())).inputs else (), ('e', 'details', 'evidence'), ('v', 'check again', 'validate'),
+                                 *[('m', 'measure', 'resource')] if scene.cases and lattice.display and next(iter(scene.cases.values())).inputs else (), ('e', 'details', 'evidence'), ('v', 'check again', 'validate'),
                                  *[('o', 'report', 'report')] if scene.profile in ('scenario', 'dynamic') else (), *[('x', 'export', 'export')] if scene.profile == 'scenario' else (),
                                  ('a', 'again', 'again'), ('?', 'keys', 'app.help'), ('esc', 'back', 'back'))
+
+    def caption(self, *texts):
+        """The first text that fits in the window: a sentence never ends in the middle."""
+        room = self.size.width - (4 if self.has_class('low') else 6)
+        self.query_one('#w-caption').update(Text(next((text for text in texts if len(text) <= room), texts[-1]), self.app.colours['muted']))
 
     def legend(self):
         c, case = self.app.colours, self.scene.cases[self.key]
@@ -275,53 +280,84 @@ class Run(Page):
         if host is not None and host < len(case.hosts):
             here = case.on_host(host)
             room = max(1, (self.size.width - 8) // 8)
-            caption.update(Text.assemble((case.host(host), c['text']), ('\n' + ', '.join(here[:room]) + (f' and {len(here) - room:,} more' if len(here) > room else ''), c['muted'])))
+            caption.update(Text.assemble((case.host(host), c['text']), ('\n' + ', '.join(here[:room]) + (f' and {len(here) - room:,} more' if len(here) > room else ''), c['muted']), no_wrap=True, overflow='ellipsis'))
             return
         names, lattice = case.resources(), self.query_one(Lattice)
         name = names[self.resource % len(names)]
         if lattice.size.width and towers(case.placement(name).capacity, *lattice.size) is None:
-            caption.update(Text(f'Each tile is a host: the {"darker" if self.app.theme.endswith("paper") else "brighter"}, the fuller. The {"palest" if self.app.theme.endswith("paper") else "dark"} ones are off.', c['muted']))
+            fuller, off = ('darker', 'palest') if self.app.theme.endswith('paper') else ('brighter', 'dark')
+            self.caption(f'Each tile is a host: the {fuller}, the fuller. The {off} ones are off.', f'Tiles are hosts: {fuller} is fuller, {off} is off.')
             return
         scarce = not self.resource % len(names) and self.size.width >= 100
-        first = f'Blocks are VMs, as tall as their {name}{", the scarcest here" if scarce else ""}.' if case.inputs else 'Blocks are VMs, their sizes unknown.' if self.has_class('slim') else 'Blocks are VMs. Their sizes are not recorded here.'
-        caption.update(Text(first if self.size.width < 72 else first + f' Warm is power, {"pale" if self.app.theme.endswith("paper") else "dark"} is off.', c['muted']))
+        warm = f' Warm is power, {"pale" if self.app.theme.endswith("paper") else "dark"} is off.'
+        first = [f'Blocks are VMs, as tall as their {name}{", the scarcest here" if scarce else ""}.'] if case.inputs else ['Blocks are VMs. Their sizes are not recorded here.', 'Blocks are VMs, their sizes unknown.']
+        self.caption(*(text + warm for text in first), *first)
 
     def on_lattice_looked(self, event):
         if self.scene and self.scene.cases:
             self.legend()
 
     def draw_side(self, c):
-        scene, width = self.scene, max(20, self.query_one('#w-side').size.width or 36)
-        self.query_one('#w-side').display = True
+        """The numbers and the words that belong to them. What the result means is never cut: before that the air goes, then the picture, then rows of other algorithms."""
+        scene, side, slim = self.scene, self.query_one('#w-side'), self.has_class('slim')
+        side.display, self.query_one('#w-side-title').display = True, False
+        width, high = max(20, side.size.width or 36), side.size.height
         title, rows, lost, warned = comparison(scene, self.key)
-        chosen, slim = self.key[-1] if self.key else None, self.has_class('slim')
-        text = [Text(title, c['muted'])] + ([] if slim else [Text('')])
-        high = self.query_one('#w-side').size.height
+        chosen, there = self.key[-1] if self.key else None, bool(scene.cases or scene.day)
         tight = len(rows) > 5 or self.has_class('low') or slim or high and 3 * len(rows) + 7 > high
         room = width - 26 - (11 if width > 60 else 0) if tight else width - 2          # Next to the picture there is no room for a thin bar and its number.
-        sizes = lengths([row[1] for row in rows], room, 2 if tight else 8)
-        for (name, _, amount, more, note), size in zip(rows, sizes):
+        bars = []
+        for (name, _, amount, more, note), size in zip(rows, lengths([row[1] for row in rows], room, 2 if tight else 8)):
             tone = c['text'] if name == chosen else c['muted']
             mark = ('▌' if name == chosen else ' ', c['high'])
             if tight:
-                text.append(Text.assemble(mark, (f'{called(name):<17}', tone), bar(size, room, c, name == chosen, thin=True), ((f'{amount:>11}' if width > 60 else '') + f'{more:>8}', tone)))
+                bars.append([Text.assemble(mark, (f'{called(name):<17}', tone), bar(size, room, c, name == chosen, thin=True), ((f'{amount:>11}' if width > 60 else '') + f'{more:>8}', tone))])
             else:
-                text += [Text.assemble(mark, (f'{called(name):<{width - 21}}', f'bold {tone}' if name == chosen else tone), (f'{amount:>11}', c['warm'] if name == chosen else tone), (f'{more:>8}', tone)),
-                         Text.assemble(mark, bar(size, room, c, name == chosen)), Text.assemble(mark, (note, c['muted'])), Text('', end='gap')]
-        text += [Text(line, c['muted']) for name, why in lost for line in textwrap.wrap(f'{called(name)}: {why}', width - 1, initial_indent=' ', subsequent_indent='   ')]
-        text += [Text(line, c['text']) for line in textwrap.wrap(' '.join(warned), width - 1)]
-        text += [Text('')] if tight and not slim else []
-        said = textwrap.wrap(method(scene, self.key), width - 1) if self.key and not (slim and self.key[-1] == GIVEN) else []
-        text += [Text(line, c['text']) for line in said[:1 if self.has_class('low') else 4]] + ([] if slim else [Text('')])
+                bars.append([Text.assemble(mark, (f'{called(name):<{width - 21}}', f'bold {tone}' if name == chosen else tone), (f'{amount:>11}', c['warm'] if name == chosen else tone), (f'{more:>8}', tone)),
+                             Text.assemble(mark, bar(size, room, c, name == chosen)), Text.assemble(mark, (note, c['muted'])), Text('', end='gap')])
+        without = [Text(line, c['muted']) for name, why in lost for line in textwrap.wrap(f'{called(name)}: {why}', width - 1, initial_indent=' ', subsequent_indent='   ')]
+        warning = [Text(line, c['text']) for line in textwrap.wrap(' '.join(warned), width - 1)]
         first, *others = checked(scene)
-        text += [Text.assemble(('✓ ', c['high']), (first, c['text'])), *(Text('  ' + line, c['muted']) for line in others)][:1 if slim and len(rows) > 6 else 3]
-        if high and not slim and len(text) > high:         # Air goes before words, and between the bars all of it or none.
-            last = max((index for index, line in enumerate(text) if line.end == 'gap'), default=0)
-            text = [line for index, line in enumerate(text) if line.end != 'gap' or index == last]
-            while len(text) > high and (gaps := [index for index, line in enumerate(text) if not line.plain]):
-                del text[gaps[-1]]
-        self.query_one('#w-side-title').update('')
-        self.query_one('#w-side-title').display = False
+        proof = [Text.assemble(('✓ ', c['high']), (first, c['text'])), *(Text('  ' + line, c['muted']) for line in others)]
+
+        def said(key, short):
+            return textwrap.wrap(method(scene, key, short), width - 1) if key and not (slim and key[-1] == GIVEN) else []
+
+        def lines(short, proofs, air):
+            space = [Text('')] if air else []
+            words = [Text(line, c['text']) for line in said(self.key, short)]
+            if slim:            # The picture keeps its size from one algorithm to the next.
+                words += [Text('')] * (max(len(said(key, short)) for key in self.around()) - len(words)) if self.key else []
+            return [Text(title, c['muted']), *space, *(line for lines_ in bars for line in lines_), *without, *warning, *(space if tight else []), *words, *space, *proof[:proofs]]
+
+        if slim:
+            body, low = self.query_one('#w-body'), self.has_class('low')
+            whole = self.query_one(Keys).region.y - self.query_one('#w-text').region.bottom
+            for short, proofs, picture, air in [way for way in ((False, 3, 5, 1), (True, 3, 3, 1), (True, 1, 2, 1), (True, 3, 0, 1), (True, 1, 0, 1), (True, 1, 0, 0)) if there or not way[2]]:
+                text, high = lines(short, proofs, False), whole - air - picture - (1 if low else 4) * bool(picture)
+                if len(text) <= high:
+                    break
+            there, body.styles.margin = bool(picture), (air, 0, 0, 0)
+            side.styles.margin, side.styles.max_height = (0, 0, 0 if low or not picture else 1, 0), len(text)
+        else:
+            for short, proofs in (False, 3), (True, 3), (True, 1):
+                text = lines(short, proofs, True)
+                gaps = [index for index, line in enumerate(text) if line.end == 'gap']         # Air goes before words, and between the bars all of it or none.
+                if len(text) > high:
+                    text = [line for index, line in enumerate(text) if index not in gaps[:-1]]
+                while len(text) > high and (gaps := [index for index, line in enumerate(text) if not line.plain]):
+                    del text[gaps[-1]]
+                if len(text) <= high:
+                    break
+            side.styles.margin, side.styles.max_height = 0, None
+        self.query_one(Lattice).display = self.query_one('#w-caption').display = there
+        if high > 0 and len(text) > high and len(without) > 2:
+            text = [line for line in text if line not in without[1:]]
+            text[text.index(without[0])] = Text(f' {len(lost)} did not {"end the same way" if scene.day else "place all of it"}: see the details', c['muted'])
+        if high > 0 and len(text) > high and tight:
+            over = [line for (line,), row in zip(bars, rows) if row[0] != chosen][-(len(text) - high) - 1:]
+            text = [line for line in text if not any(line is other for other in over[1:])]
+            text = [Text(f' {len(over)} more: see the details', c['muted']) if over and line is over[0] else line for line in text]
         self.query_one('#w-side-text').update(Text('\n').join(text))
 
     def around(self):
@@ -362,7 +398,7 @@ class Run(Page):
             self.draw()
 
     def action_host(self, by):
-        if self.ready() and self.scene.cases:
+        if self.ready() and self.scene.cases and self.query_one(Lattice).display:
             count, lattice = len(self.scene.cases[self.key].hosts), self.query_one(Lattice)
             lattice.look((lattice.marked + by) % count if lattice.marked is not None else 0 if by > 0 else count - 1)
 

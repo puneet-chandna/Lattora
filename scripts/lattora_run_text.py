@@ -33,7 +33,7 @@ def plan(options, resolved):
             f'  {"each" if len(names) > 1 else "alone"} {second}.', '', 'Then a second program', '  checks every result.')
 
 
-def method(scene, key):
+def method(scene, key, short=False):
     """What the chosen algorithm does. A search that was still getting better when its tries were used up says so, because then its result says little about it."""
     name = key[-1]
     if scene.day:
@@ -41,9 +41,11 @@ def method(scene, key):
     tries, text = scene.tries_of(key), METHODS.get(name, 'an algorithm')
     if not tries or tries == 1:
         return f'{called(name)}: {text}.'
-    text = f'{name}: {text}, {tries:,} tries.'
+    text = f'{name}: {tries:,} tries.' if short else f'{name}: {text}, {tries:,} tries.'
     last, gain = scene.improved.get(key, (None, 0))
-    if gain >= LATE:
+    if gain >= LATE and short:
+        text = f'{name}: {tries:,} tries, too short. The second half still saved {100 * gain:.1f} %.'
+    elif gain >= LATE:
         text += f' The second half still saved {100 * gain:.1f} %: too short to show what {name} can do.'
     elif last:
         text += (f' Nothing better after try {last:,}.' if last <= tries / 2 or not gain else f' The second half saved {"only " + format(100 * gain, ".1f") if gain >= .001 else "less than 0.1"} %.')

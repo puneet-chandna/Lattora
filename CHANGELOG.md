@@ -9,6 +9,9 @@ Frozen Research results are the same as in 2.1.0.
 
 - `lattora` opens a new app. Every host is a block with its VMs inside, and the warm floor is its power. When you choose another algorithm, the VMs move to where it has put them. For a dynamic run you see when each host was busy during the day. See [the guide](docs/app.md).
 - **A run goes on when you close the app.** Before, it was stopped. The app finds it again, also after a crash, and `Ctrl+C` still stops it.
+- The comparison of a result counts only the sets of VMs and the days that all algorithms finished. If there are none, it says so and shows no percentage.
+- A run whose program was killed is shown as lost at once, in the app and in `lattora status`, with the command that ends the Java process that may be left.
+- Results folders that you choose in the app stay in its list after a restart.
 - While a search works, you see how many placements it has tried and the best power so far.
 - One line says what an algorithm is, for example "a search, 130 tries". It also says if the search was too short to show what it can do, or if a simple rule was better.
 - Your own placement (`Given`) comes first, with its answer and the names of your hosts.
