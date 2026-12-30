@@ -4,6 +4,7 @@ import io
 from pathlib import Path
 import tempfile
 import os
+import pty
 import shlex
 import subprocess
 import tarfile
@@ -170,7 +171,7 @@ class PackagingTests(unittest.TestCase):
 
 
 class BootstrapArgumentsTests(unittest.TestCase):
-    def check_arguments(self, *, requested=False):
+    def check_arguments(self, *, requested=False, terminal=False):
         from lattora_context import sha256, target_platform
         for no_path in (False, True):
             with self.subTest(requested=requested, no_path=no_path), tempfile.TemporaryDirectory(prefix='bootstrap arguments ') as temporary:
@@ -186,7 +187,7 @@ class BootstrapArgumentsTests(unittest.TestCase):
                 forwarded=root/'forwarded.sh'
                 forwarded.write_text('#!/bin/bash\nset -eu\nprintf "%s\\n" "$#" "$@" > "$HOME/arguments"\n')
                 curl=tools/'curl'
-                curl.write_text('#!/bin/sh\nfor arg; do\n'+
+                curl.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$HOME/curl"\nfor arg; do\n'+
                     '  case "$arg" in */v2.1.1/install.sh) exec /bin/cat '+shlex.quote(str(forwarded))+' ;; esac\n'+
                     'done\nwhile [ "$#" -gt 0 ]; do\n'+
                     '  if [ "$1" = -o ]; then exec /bin/cp '+shlex.quote(str(archive))+' "$2"; fi\n'+
@@ -196,14 +197,25 @@ class BootstrapArgumentsTests(unittest.TestCase):
                 installer.write_text(builder.installer_script('2.1.0',{target:{'name':archive.name,'sha256':sha256(archive),'size':archive.stat().st_size}}))
                 flags=(['--version','2.1.1'] if requested else [])+(['--no-modify-path'] if no_path else [])
                 shell=os.environ.get('LATTORA_TEST_BASH','/bin/bash')
-                env={**os.environ,'HOME':str(home),'PATH':str(tools)+':/usr/bin:/bin:/usr/sbin:/sbin'}
-                result=subprocess.run([shell,installer,*flags],env=env,capture_output=True,text=True)
-                self.assertEqual(result.returncode,0,result.stderr)
-                self.assertTrue((home/'arguments').exists(), 'Bootstrap returned success without invoking installation: '+result.stderr)
+                env={**os.environ,'HOME':str(home),'PATH':str(tools)+':/usr/bin:/bin:/usr/sbin:/sbin','TERM':'xterm'}
+                if terminal:
+                    master,slave=pty.openpty()
+                    result=subprocess.run([shell,installer,*flags],env=env,stdout=subprocess.PIPE,stderr=slave)
+                    said=os.read(master,65536).decode(); os.close(slave); os.close(master)
+                    self.assertEqual(result.returncode,0,said)
+                    self.assertEqual(said.splitlines(),[f'Downloading Lattora 2.1.0 for {target}, 0 MB','Checking and unpacking the download'])
+                else:
+                    result=subprocess.run([shell,installer,*flags],env=env,capture_output=True,text=True)
+                    self.assertEqual((result.returncode,result.stderr),(0,''))
+                self.assertEqual('--progress-bar' in (home/'curl').read_text().splitlines(),terminal)
+                self.assertTrue((home/'arguments').exists(), 'Bootstrap returned success without invoking installation')
                 self.assertEqual((home/'arguments').read_text(), '1\n--no-modify-path\n' if no_path else '0\n')
 
     def test_native_bash_bootstrap_forwards_zero_or_one_options(self):
         self.check_arguments()
+
+    def test_a_person_sees_the_steps_and_a_progress_bar(self):
+        self.check_arguments(terminal=True)
 
     def test_native_bash_pinned_version_forwarding_preserves_options(self):
         self.check_arguments(requested=True)

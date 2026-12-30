@@ -35,9 +35,15 @@ case "$target" in
 @ASSETS_CASE@
   *) echo 'Unsupported target in this release.' >&2; exit 1 ;;
 esac
+# Short steps and a progress bar for people. Without a terminal curl reports as usual.
+meter=--show-error
+if [[ -t 2 && "${TERM:-dumb}" != dumb ]]; then meter=--progress-bar; fi
+say() { if [[ "$meter" == --progress-bar ]]; then printf '%s\n' "$1" >&2; fi; }
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/lattora-install.XXXXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
-curl -fL --retry 2 --connect-timeout 20 "https://github.com/$repository/releases/download/v$version/$asset" -o "$scratch/bundle.tar.gz"
+say "Downloading Lattora $version for $target, $(((size + 500000) / 1000000)) MB"
+curl -fL "$meter" --retry 2 --connect-timeout 20 "https://github.com/$repository/releases/download/v$version/$asset" -o "$scratch/bundle.tar.gz"
+say 'Checking and unpacking the download'
 if command -v sha256sum >/dev/null 2>&1; then
   actual="$(sha256sum "$scratch/bundle.tar.gz")"; actual="${actual%% *}"
 elif command -v shasum >/dev/null 2>&1; then
