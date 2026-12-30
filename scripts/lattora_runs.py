@@ -1,0 +1,352 @@
+"""Finished and unfinished runs, read from their folders: which there are, what they do now and what they found.
+
+Nothing here writes a file. A runner holds the lock of its folder, and the system frees it when the runner dies. So a
+run without an end whose lock is free is `lost`. Numbers come from cloudsim_results and dynamic_runner, never from a second
+calculation.
+"""
+from argparse import Namespace
+import csv
+from datetime import datetime, timezone
+import fcntl
+import json
+from pathlib import Path
+import re
+import time
+
+from cloudsim_results import PROFILES, build_result_summary
+import dynamic_runner as dynamic
+import lattora_context as context
+from lattora_json import Failure, code_of, command, memory
+import report_stats
+import research_runner as shared
+import scenario_runner as scenario
+import stress_runner as stress
+
+ENDED = {'complete': 'complete', 'failed': 'failed', 'timeout': 'time_limit', 'interrupted': 'cancelled'}
+STATES = (*ENDED.values(), 'preparing', 'running', 'validating', 'lost', 'unknown')
+WORKING = ('preparing', 'running', 'validating')
+MAX_BYTES = 16 * 1024 ** 2
+SHOWN = 20
+
+
+# Finding runs
+
+def folders(output_dir=None):
+    """The folders that are searched: the given one, or the library and ./lattora-results."""
+    if output_dir is not None:
+        return [Path(output_dir).resolve()]
+    library = context.get_context().results
+    return list(dict.fromkeys(path.resolve() for path in (library, library/'stress', Path('lattora-results'))
+                              if path.is_dir() or path == library))
+
+
+def metadata(folder):
+    """The runner.json of an experiment, or None for any other folder."""
+    path = folder/'runner.json'
+    try:
+        if path.is_symlink() or path.stat().st_size > MAX_BYTES:
+            return None
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get('action') not in (None, 'profile') or data.get('profile') not in PROFILES or data.get('status') == 'checked':
+        return None
+    return {**data, 'output_directory': str(folder)}
+
+
+def locked(folder):
+    """Does a runner hold the lock? None if there is no lock to look at."""
+    try:
+        with (folder/'run.lock').open('rb') as file:
+            fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return None
+
+
+def read(folder):
+    """The metadata of one run with its `state`, or None."""
+    data = metadata(folder)
+    if data is None:
+        return None
+    if data.get('exit_code') is None:
+        held = locked(folder)
+        if not held:
+            data = metadata(folder) or data     # The runner may have finished between the two looks.
+        if data.get('exit_code') is None:
+            return {**data, 'state': 'unknown' if held is None else working_state(data) if held else 'lost'}
+    return {**data, 'state': ENDED.get(data.get('status'), 'failed')}
+
+
+def working_state(data):
+    status = str(data.get('status'))
+    return ('validating' if status.endswith('validation') else 'running' if status.startswith('calibration')
+            or status in ('production', *shared.FROZEN_PROFILES) else 'preparing')
+
+
+def every(output_dir=None):
+    """All runs, newest first."""
+    found = (read(path) for parent in folders(output_dir) if parent.is_dir() for path in parent.iterdir() if path.is_dir() and not path.is_symlink())
+    return sorted((data for data in found if data), key=lambda data: str(data.get('started_at')), reverse=True)
+
+
+def find(name, output_dir=None):
+    """One run by its folder name, the last part of that name, `latest` or a path."""
+    path = Path(name)
+    if path.is_dir():
+        for folder in (path.resolve(), *path.resolve().parents):
+            data = read(folder)
+            if data:
+                return data
+    searched = folders(output_dir)
+    if name == 'latest':
+        found = every(output_dir)[:1]
+    else:
+        found = [data for parent in searched if parent.is_dir() for path in parent.iterdir()
+                 if name in (path.name, path.name.rpartition('-')[2]) and (data := read(path))]
+    if len(found) == 1:
+        return found[0]
+    if found:
+        raise Failure('RUN_AMBIGUOUS', 'These runs have this name: ' + ', '.join(data['output_directory'] for data in found))
+    raise Failure('RUN_NOT_FOUND', f'No run "{name}" in ' + ' or '.join(map(str, searched)) + '.', value=name)
+
+
+# What a run is and does
+
+def number(value):
+    """Enough digits to calculate with; the CSV files have all of them."""
+    return float(f'{value:.9g}') if isinstance(value, float) else value
+
+
+def seconds(data):
+    """From the start to the end, or until now while the run works."""
+    try:
+        start = datetime.fromisoformat(data['started_at'])
+        end = datetime.fromisoformat(data['finished_at']) if data.get('finished_at') else datetime.now(timezone.utc) if data['state'] in WORKING else None
+        return end and round((end - start).total_seconds(), 1)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def name_of(data):
+    arguments = data.get('arguments') or []
+    preset = arguments[arguments.index('--preset') + 1] if '--preset' in arguments[:-1] else None
+    return preset or (data.get('resolved_config') or {}).get('name')
+
+
+def algorithms(data):
+    resolved = data.get('resolved_config') or {}
+    return resolved.get('replanners') or resolved.get('algorithms') or list(scenario.DEFAULT_ALGORITHMS)
+
+
+def row(data):
+    """One run in a list."""
+    folder = Path(data['output_directory'])
+    return {'id': folder.name, 'profile': data['profile'], 'name': name_of(data), 'state': data['state'], 'validation': data.get('validation'),
+            'started_at': data.get('started_at'), 'algorithms': algorithms(data), 'directory': str(folder)}
+
+
+def progress(data):
+    """What a working run does now, read by the same functions as the progress lines of `lattora run`."""
+    folder, status, profile = Path(data['output_directory']), str(data.get('status')), data['profile']
+    now = {}
+    stage = status.removesuffix('-validation')
+    if data['state'] == 'running' or stage == 'production':
+        if profile == 'dynamic':
+            now = dynamic.progress(folder/stage/'artifacts', data['planned_work'], None)
+        elif profile == 'scenario':
+            now = scenario.progress(folder/stage/'artifacts', data['resolved_config'], None)
+        elif profile == 'stress':
+            config = Namespace(**data['effective_config'])
+            if stage != 'production':       # A calibration is a small run with four cases.
+                config.replications = 1
+            now = stress.progress(folder/stage/'artifacts', config, None, stress.estimate(config, []))
+        else:
+            now = shared.read_progress(folder/profile, profile=profile)
+    signs = [path.stat().st_mtime for path in (folder/'runner.json', folder/'console.log') if path.is_file()]
+    return {'stage': status, 'done': now.get('done'), 'total': now.get('total'), 'detail': now.get('detail'),
+            'elapsed_s': seconds(data), 'last_sign_of_life_s': round(max(0, time.time() - max(signs)), 1)}
+
+
+def workload(data):
+    """The size of the experiment."""
+    plan, config = data.get('planned_work') or {}, data.get('effective_config') or {}
+    resolved = data.get('resolved_config') or {}
+    if data['profile'] == 'stress':
+        return {'vms': config['vms'], 'hosts': config['hosts'], 'replications': config['replications'], 'master_seed': config['seed']}
+    if resolved:
+        return {'vms': plan['vms'] if data['profile'] == 'dynamic' else scenario.vm_count(resolved), 'hosts': sum(host['count'] for host in resolved['hosts']),
+                'replications': resolved['replications'], 'master_seed': resolved['master_seed'], 'unused_hosts': resolved['unused_hosts']}
+    config = (data.get('invocation') or {}).get('effective_config') or {}
+    return {'scenarios': str(config.get('scenarios', '')).split(','), 'replications': int(config.get('replications', 0)),
+            'master_seed': int(config.get('master.seed', 0)), 'evaluations_per_search': int(config.get('evaluation.budget', 0))}
+
+
+def repeat(data):
+    """The command that runs the same experiment again, or None if its input is gone or changed."""
+    kept = []
+    arguments = iter(data.get('arguments') or [])
+    for argument in arguments:
+        if argument == '--config':
+            next(arguments)
+            path = request(data)
+            if path is None:
+                return None
+            kept += ['--config', path]
+        elif argument != '--plain':
+            kept.append(argument)
+    return command('run', '--profile', data['profile'], *kept, '--json')
+
+
+def request(data):
+    """A configuration file with the recorded bytes: the original, or the copy in the run if it does not need another file."""
+    if data['profile'] in shared.FROZEN_PROFILES:
+        path = data.get('config')
+        return path if path and Path(path).is_file() else None
+    copy = [] if 'trace' in (data.get('resolved_config') or {}) or not data.get('run_directory') else [Path(data['run_directory'])/'config/requested.json']
+    return next((str(path) for path in (Path(data.get('request_file') or ''), *copy)
+                 if path.is_file() and shared.sha256(path) == data.get('config_sha256')), None)
+
+
+# What a run found
+
+def replayed(data):
+    """Did the check repeat every search? `none`: these profiles check the rows, but do not search again."""
+    text = str((data.get('production') or {}).get('replay') or '')
+    if not text:
+        return 'none'
+    open_rounds = re.search(r'(\d+) only checked', text)
+    return 'full' if text.startswith(('REPLAYED', 'CHECKED: this run contains no search')) or (
+        text.startswith('REPEATED') and not (open_rounds and int(open_rounds[1])) and 'following some recorded plans' not in text) else 'partial'
+
+
+def claims(data, pairs=()):
+    """What may be said about a run. It travels with the numbers."""
+    if data['state'] != 'complete' or data.get('validation') != 'PASS':
+        return {'kind': 'none', 'validation': data.get('validation'), 'replay': 'none', 'say': ['This run is not valid evidence.'],
+                'do_not_say': ['Any number of this run as a result']}
+    research, replay = data['profile'] == 'research', replayed(data)
+    say = ['In this simulation, for these VMs, hosts and settings']
+    forbidden = ['This saves energy in a real datacenter']
+    if research:
+        say.append('The recorded decisions: CLAIM or NO_CLAIM')
+        forbidden.append('Any claim or test beyond the recorded decisions')
+    else:
+        forbidden.append('One algorithm is better in general, or a difference is significant')
+    if replay == 'partial':
+        say.append('The rows were checked; not every search was repeated')
+        forbidden.append('Every search was repeated')
+    if any(pair['saving_kj'] is None for pair in pairs):
+        say.append('Where saving_kj is null the work differs, so there is no saving')
+    if any(pair['caution'] == 'UNEQUAL_PROGRESS' for pair in pairs):
+        say.append('With UNEQUAL_PROGRESS: name the saving only together with work_done_difference_percent')
+    return {'kind': 'research' if research else 'descriptive', 'validation': 'PASS', 'replay': replay, 'say': say, 'do_not_say': forbidden}
+
+
+def result(data):
+    """Everything about one run. A finished run without checked numbers is a Failure, never a result."""
+    run = {**row(data), 'exit_code': data.get('exit_code'), 'elapsed_s': seconds(data)}
+    del run['algorithms']
+    found = {'run': run, 'workload': workload(data)}
+    if data['state'] != 'complete':
+        return {**found, 'claims': claims(data)}
+    summary = build_result_summary(data)
+    if summary['error'] or not summary['algorithms']:
+        raise Failure('VALIDATION_FAILED', summary['error'] or 'The run has no checked result.', run=run['id'])
+    if data['profile'] == 'dynamic':
+        return {**found, **dynamic_result(data)}
+    cases = found['workload']['replications'] if data['profile'] in ('scenario', 'stress') else None
+    found['algorithms'] = [{'name': entry['algorithm'], 'workload': entry['scenario'], 'cases': entry['cases'],
+                            'without_placement': cases - entry['cases'] if cases else 0,
+                            'energy_kj_mean': number(entry['energy_j'] and entry['energy_j'] / 1000),
+                            'sla_percent': number(entry['sla'] and 100 * entry['sla']), 'time_ms_mean': number(entry['runtime_ms'])}
+                           for entry in summary['algorithms']]
+    if data['profile'] == 'research':
+        found['decisions'] = decisions(data)
+    return {**found, 'notes': summary['notes'], 'claims': claims(data)}
+
+
+def decisions(data):
+    """The recorded decisions of the frozen analysis; build_result_summary has just checked them."""
+    with (Path(data['run_directory'])/'analysis/pairwise_primary.csv').open(encoding='utf-8', newline='') as file:
+        return [{'scenario': line['scenario'], 'baseline': line['baseline'], 'claim': line['claim'], 'decision': line['decision'],
+                 'p_holm': number(float(line['p_holm']))} for line in csv.DictReader(file)]
+
+
+def dynamic_result(data):
+    run = Path(data['run_directory'])
+    hashes = json.loads((run/'run.json').read_text(encoding='utf-8'))['files']
+    if shared.sha256(run/'raw/vms.csv') != hashes.get('raw/vms.csv'):
+        raise Failure('VALIDATION_FAILED', 'Result evidence changed: raw/vms.csv', run=Path(data['output_directory']).name)
+    with (run/'raw/cases.csv').open(encoding='utf-8', newline='') as file:
+        total, each = dynamic.comparison_facts(list(csv.DictReader(file)), dynamic.vm_outcomes(run/'raw/vms.csv'))
+    rows = []
+    for entry in data['results']['totals']:
+        vms = entry['finished'] + entry['rejected'] + entry['unfinished']
+        rows.append({'name': entry['replanner'], 'energy_kj_total': number(entry['energy_mj'] / 1e6),
+                     **{key: entry[key] for key in ('finished', 'rejected', 'unfinished')},
+                     'sla_percent': {'min': number(100 * entry['violations'] / vms), 'max': number(100 * (entry['violations'] + entry['undecided']) / vms)},
+                     'moves': entry['moves_done'], 'boots': entry['boots']})
+    total, shown = ([{key: number(value) for key, value in pair.items()} for pair in pairs] for pairs in (total, each[:SHOWN]))
+    cautions = {name: report_stats.REASONS[name] for name in ('UNEQUAL_WORK', 'UNEQUAL_PROGRESS') if any(pair['caution'] == name for pair in each)}
+    return {'algorithms': rows, 'totals_are_over_replications': data['resolved_config']['replications'], 'overall': total, 'comparisons': shown,
+            'comparisons_total': len(each), 'cautions': cautions, 'claims': claims(data, each)}
+
+
+def files(data):
+    """Where to read more. Tables are relative to the run directory."""
+    folder, run = Path(data['output_directory']), data.get('run_directory')
+    tables = sorted(path.relative_to(run).as_posix() for path in Path(run).rglob('*.csv')) if run and Path(run).is_dir() else []
+    return {'log': str(folder/'console.log'), 'run_directory': run, 'tables': tables[:SHOWN]}
+
+
+# Why a run failed
+
+def problem(data):
+    """The Failure of a run that ended badly or never ended; None for a complete run."""
+    folder, state, text = Path(data['output_directory']), data['state'], str(data.get('error') or '')
+    name = folder.name
+    if state == 'complete':
+        return None
+    if state in WORKING or state == 'unknown':
+        return Failure('RUN_NOT_COMPLETE', 'The run still works.' if state in WORKING else
+                       'The run has no end. An older version made it, so nobody can tell if it still works.', run=name)
+    if state == 'lost':
+        return Failure('RUN_LOST', f'The runner died during "{data.get("status")}".', run=name)
+    if state == 'time_limit':
+        return Failure('TIME_LIMIT', text, run=name)
+    if state == 'cancelled':
+        return Failure('CANCELLED', text, run=name, exit=data['exit_code'])
+    code, more = code_of(text), {}
+    if code == 'INFEASIBLE':
+        reason = next((entry['reason'] for entry in data.get('feasibility') or [] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
+        text, more = reason or text, {'field': 'hosts'}
+    if code == 'MEMORY_LOW':
+        more = memory(text)
+    return Failure(code, text.partition('; retained: ')[0], run=name, exit=data['exit_code'], **more)
+
+
+def log(data, code, limit=SHOWN):
+    """(file, its last useful lines) of the step that failed. Repeated progress lines count once."""
+    folder = Path(data['output_directory'])
+    names = {'VALIDATION_FAILED': ['validation.log'], 'BUILD_FAILED': ['python-tests.log', 'build.log', 'maven-version.log'],
+             'ENGINE_FAILED': ['java.log', data['profile'] + '.log'], 'INFEASIBLE': ['java.log']}.get(code, [])
+    found = [path for name in names for path in folder.rglob(name) if path.stat().st_size]
+    path = max(found, key=lambda path: path.stat().st_mtime, default=folder/'console.log')
+    if not path.is_file():
+        return None, []
+    with path.open('rb') as file:
+        file.seek(max(0, path.stat().st_size - 64 * 1024))
+        lines = file.read().decode('utf-8', errors='replace').splitlines()
+    useful, last = [], None
+    for line in lines:
+        shape = re.sub(r'\d+', '', line)
+        if line.strip():
+            if shape == last:
+                useful.pop()
+            useful.append(shared.sanitize(line)[:300])
+            last = shape
+    return str(path), useful[-limit:]
+

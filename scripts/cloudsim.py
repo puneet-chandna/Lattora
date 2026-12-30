@@ -120,6 +120,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument('--replay', action='store_true', help='with --validate: repeat every search of a scenario or dynamic run, whatever its size')
     parser.add_argument('--plain', action='store_true', help='plain progress; automatic for nonterminal output')
     parser.add_argument('--dry-run', action='store_true', help='preview a profile without children or output creation')
+    parser.add_argument('--json', action='store_true', help='with "lattora run": one JSON object on stdout, progress on stderr (beta: fields may still change)')
+    parser.add_argument('--yes', action='store_true', help='with --json: start a big run (research, 10,000 or more VMs, or much disk) that the user agreed to')
     parser.add_argument('--heap-mib', type=shared.heap_value, default=1024)
     parser.add_argument('--output-dir', type=stress.output_path, help='parent for unique retained outputs')
     parser.add_argument('--config', type=stress.output_path, help='scenario and dynamic: JSON configuration; frozen profiles: properties file with master.seed and log.level')
@@ -138,6 +140,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     options.arguments = arguments
     options.action = 'profile' if options.profile else next((a for a in ('check', 'build', 'test', 'validate', 'setup') if getattr(options, a)), None)
     if arguments and options.action is None: parser.error('select an action: --profile, --check, --build, --test or --validate')
+    if options.yes and not options.json: parser.error('--yes requires --json; without it a run starts at once')
+    if options.json and options.action != 'profile': parser.error('--json requires --profile')
     if options.replay and options.action != 'validate': parser.error('--replay requires --validate')
     if options.action != 'profile':
         incompatible = {'--config', '--skip-build', '--force-build', '--workers', '--dry-run', *('--'+field.replace('_', '-') for field in STRESS_FLAGS)}

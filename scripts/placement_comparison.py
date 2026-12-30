@@ -234,13 +234,18 @@ def positive(value):
     return int(value)
 
 
-def main(argv=None, *, default_output=None):
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog='lattora compare', description=__doc__, allow_abbrev=False)
     parser.add_argument('directory', type=Path, help='completed scenario experiment or its run directory')
     parser.add_argument('--output-dir', type=Path, help='parent for the new comparison directory')
     parser.add_argument('--state-limit', type=positive, default=placement_reference.DEFAULT_STATE_LIMIT,
                         help='placement states explored per workload before its optimum is reported as unknown (default: %(default)s)')
-    args = parser.parse_args(argv)
+    parser.add_argument('--json', action='store_true', help='with "lattora compare": one JSON object on stdout, messages on stderr (beta: fields may still change)')
+    return parser.parse_args(argv)
+
+
+def compare(args, default_output=None):
+    """Check the run, compare it and write the files. Return (their folder, the comparison)."""
     targets = run_validation.validation_targets(args.directory)
     require(len(targets) == 1 and targets[0][1] == 'scenario', 'Comparison needs a scenario experiment; use lattora run --profile scenario.')
     run = targets[0][0].resolve()
@@ -252,6 +257,11 @@ def main(argv=None, *, default_output=None):
     parent.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix='compare-', dir=parent))
     write(result, run, output)
+    return output, result
+
+
+def main(argv=None, *, default_output=None):
+    output, _ = compare(parse_args(argv), default_output)
     print((output/'report.md').read_text(encoding='utf-8'))
     print(f'Comparison written to: {output}')
     return 0

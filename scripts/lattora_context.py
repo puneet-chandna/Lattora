@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -36,6 +37,21 @@ class ReadOnlyFolder(ValueError):
     def __init__(self, path, option='--output-dir', value='./lattora-results', evidence=None):
         super().__init__(f'Results cannot be written to {path}, because this folder is read-only here.')
         self.option, self.value, self.evidence = option, value, evidence
+
+    def command(self, arguments):
+        """The same command, with its results in the current folder. None if they cannot be there either."""
+        here = Path.cwd().resolve()
+        if not writable(here) or self.evidence and here.is_relative_to(self.evidence): return None
+        end = arguments.index('--') if '--' in arguments else len(arguments)
+        kept = []; skip = False
+        for argument in arguments[:end]:
+            if not skip and argument != self.option and not argument.startswith(self.option+'='): kept.append(argument)
+            skip = not skip and argument == self.option
+        launcher = 'lattora' if get_context().bundled else str(ROOT/'lattora.sh')
+        return shlex.join([launcher,*kept,self.option,self.value,*arguments[end:]])
+
+    def advice(self):
+        return 'Run the command in a folder that can be written'+(' and is outside the experiment.' if self.evidence else '.')
 
 
 def version_tuple(value):

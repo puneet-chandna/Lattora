@@ -1,0 +1,232 @@
+"""Runs read from their folders: the state of each, its numbers, and no number where the text output gives none."""
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import dynamic_runner as dynamic
+import lattora_context
+import lattora_json
+import lattora_runs as runs
+import research_runner as shared
+import test_dynamic_runner
+
+HOLDER = '''import sys, time
+sys.path.insert(0, {scripts!r})
+from pathlib import Path
+import research_runner as shared
+control = shared.ProcessControl(None, Path({scripts!r}).parent)
+control.own(Path({folder!r}))
+print("ready", flush=True)
+time.sleep(60)
+'''
+
+
+class RunFolder(unittest.TestCase):
+    """One complete dynamic run of the stand-in engine, copied for every test."""
+    @classmethod
+    def setUpClass(cls):
+        fixture = test_dynamic_runner.DynamicRunnerTest()
+        fixture.setUp()
+        cls.addClassCleanup(fixture.doCleanups)
+        code, _, cls.original, _ = fixture.run_with('complete', '--config', str(fixture.write()))
+        assert code == 0
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.output = Path(folder.name).resolve()/'results'
+        self.folder = self.output/self.original.name
+        shutil.copytree(self.original, self.folder)
+        data = json.loads((self.folder/'runner.json').read_text())
+        self.save(json.loads(json.dumps(data).replace(str(self.original), str(self.folder))))
+
+    def save(self, data=None, **changes):
+        path = self.folder/'runner.json'
+        path.write_text(json.dumps({**(data or json.loads(path.read_text())), **changes}))
+
+    def unfinished(self, status='production'):
+        self.save(status=status, exit_code=None, finished_at=None, validation='NOT_RUN')
+
+    def read(self):
+        return runs.read(self.folder)
+
+
+class StateTest(RunFolder):
+    def hold(self):
+        """Another process that owns the run, as a runner does."""
+        source = HOLDER.format(scripts=str(Path(runs.__file__).parent), folder=str(self.folder))
+        holder = subprocess.Popen([sys.executable, '-B', '-c', source], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        self.assertEqual('ready\n', holder.stdout.readline())
+        return holder
+
+    def test_a_finished_runner_frees_its_lock(self):
+        self.assertTrue((self.folder/'run.lock').is_file())
+        self.assertIs(False, runs.locked(self.folder))
+        self.assertEqual('complete', self.read()['state'])
+
+    def test_a_killed_runner_is_lost(self):
+        self.unfinished()
+        holder = self.hold()
+        self.assertEqual('running', self.read()['state'])
+        self.assertEqual('RUN_NOT_COMPLETE', runs.problem(self.read()).code)
+        holder.send_signal(signal.SIGKILL)
+        holder.wait()
+        self.assertEqual('lost', self.read()['state'])
+        self.assertEqual('RUN_LOST', runs.problem(self.read()).code)
+
+    def test_the_states_of_a_working_run(self):
+        self.hold()
+        for status, state in (('preflight', 'preparing'), ('build', 'preparing'), ('calibration-50', 'running'), ('production', 'running'),
+                              ('smoke', 'running'), ('production-validation', 'validating'), ('validation', 'validating')):
+            self.unfinished(status)
+            self.assertEqual(state, self.read()['state'], status)
+
+    def test_progress_comes_from_the_rows_that_exist(self):
+        self.unfinished()
+        self.hold()
+        now = runs.progress(self.read())
+        self.assertEqual(('production', 2), (now['stage'], now['total']))
+        self.assertGreaterEqual(now['last_sign_of_life_s'], 0)
+
+    def test_a_run_of_an_older_version_without_an_end_is_unknown(self):
+        self.unfinished()
+        (self.folder/'run.lock').unlink()
+        self.assertEqual('unknown', self.read()['state'])
+
+    def test_a_runner_that_ends_between_the_two_looks_is_not_lost(self):
+        self.unfinished()
+        before, after = json.loads((self.folder/'runner.json').read_text()), {'exit_code': 0, 'status': 'complete'}
+        with patch.object(runs, 'metadata', side_effect=[before, {**before, **after}]):
+            self.assertEqual('complete', self.read()['state'])
+
+    def test_reading_changes_nothing_and_works_without_write_permission(self):
+        before = {path: path.stat().st_mtime_ns for path in self.output.rglob('*')}
+        (self.folder/'run.lock').chmod(0o444)
+        self.folder.chmod(0o555)
+        self.addCleanup(self.folder.chmod, 0o755)
+        runs.result(self.read())
+        self.assertIs(False, runs.locked(self.folder))
+        self.assertEqual(before, {path: path.stat().st_mtime_ns for path in self.output.rglob('*')})
+
+    def test_ends(self):
+        for status, code, state, name in (('failed', 1, 'failed', 'FAILED'), ('timeout', 124, 'time_limit', 'TIME_LIMIT'),
+                                          ('interrupted', 143, 'cancelled', 'CANCELLED')):
+            self.save(status=status, exit_code=code, error='It stopped')
+            problem = runs.problem(self.read())
+            self.assertEqual((state, name, code), (self.read()['state'], problem.code, problem.exit))
+            self.assertEqual('none', runs.result(self.read())['claims']['kind'])
+
+
+class FindTest(RunFolder):
+    def found(self, name, output=True):
+        return runs.find(str(name), self.output if output else None)['output_directory']
+
+    def test_names(self):
+        for name in (self.folder.name, self.folder.name.rpartition('-')[2], 'latest', self.folder, self.folder/'production/artifacts'):
+            self.assertEqual(str(self.folder), self.found(name), name)
+        os.chdir(self.enterContext(tempfile.TemporaryDirectory(dir=self.output.parent)))
+        self.addCleanup(os.chdir, runs.context.ROOT)
+        shutil.copytree(self.output, 'lattora-results')
+        self.assertEqual(str(Path('lattora-results').resolve()/self.folder.name), self.found(self.folder.name, output=False))
+
+    def test_wrong_names(self):
+        for name in ('nope', '..', '/', ''):
+            with self.subTest(name=name), self.assertRaises(lattora_json.Failure) as caught:
+                self.found(name)
+            self.assertEqual('RUN_NOT_FOUND', caught.exception.code)
+        shutil.copytree(self.folder, self.output/('scenario-1-' + self.folder.name.rpartition('-')[2]))
+        with self.assertRaises(lattora_json.Failure) as caught:
+            self.found(self.folder.name.rpartition('-')[2])
+        self.assertEqual('RUN_AMBIGUOUS', caught.exception.code)
+
+    def test_other_folders_are_not_runs(self):
+        for name, text in (('validate-1', '{"action": "validate", "profile": "dynamic"}'), ('odd', '[]'), ('broken', '{'), ('check-1', '{"status": "checked"}')):
+            (self.output/name).mkdir()
+            (self.output/name/'runner.json').write_text(text)
+        (self.output/'link').symlink_to(self.folder)
+        self.assertEqual([str(self.folder)], [data['output_directory'] for data in runs.every(self.output)])
+
+
+class ResultTest(RunFolder):
+    def cases(self, change):
+        """Change rows of a run and make its hashes fit again, as a different but consistent run."""
+        run = Path(json.loads((self.folder/'runner.json').read_text())['run_directory'])
+        path = run/'raw/vms.csv'
+        path.write_text(change(path.read_text()))
+        manifest = json.loads((run/'run.json').read_text())
+        manifest['files']['raw/vms.csv'] = shared.sha256(path)
+        (run/'run.json').write_text(json.dumps(manifest))
+
+    def test_the_saving_is_that_of_the_text(self):
+        found = runs.result(self.read())
+        pair, = found['comparisons']
+        text = dynamic.table(self.read()['results'])
+        self.assertTrue(pair['same_outcome'])
+        self.assertEqual(0, pair['saving_kj'])
+        self.assertIn('Drain against None: the same energy (same outcome for every VM)', text)
+        self.assertEqual((1, 1), (found['overall'][0]['replications'], found['overall'][0]['replications_with_same_outcome']))
+
+    def test_no_saving_if_one_vm_ended_differently(self):
+        def reject(text):
+            lines = text.splitlines(keepends=True)
+            place = next(index for index, line in enumerate(lines) if line.startswith('0,Drain,'))
+            fields = lines[place].split(',')
+            fields[3] = 'REJECTED' if fields[3] != 'REJECTED' else 'FINISHED'
+            return ''.join([*lines[:place], ','.join(fields), *lines[place + 1:]])
+        self.cases(reject)
+        with patch.object(runs, 'build_result_summary', return_value={'error': None, 'algorithms': [1]}):
+            found = runs.result(self.read())
+        for pair in (*found['comparisons'], *found['overall']):
+            self.assertEqual((None, None, 'UNEQUAL_WORK'), (pair['saving_kj'], pair['saving_percent'], pair['caution']))
+        self.assertIn('UNEQUAL_WORK', found['cautions'])
+        self.assertIn('no saving', ' '.join(found['claims']['say']))
+
+    def test_changed_files_give_no_numbers(self):
+        run = Path(json.loads((self.folder/'runner.json').read_text())['run_directory'])
+        for name in ('raw/cases.csv', 'raw/vms.csv'):
+            text = (run/name).read_text()
+            (run/name).write_text(text.replace('Drain', 'drain'))
+            with self.subTest(name=name), self.assertRaises(lattora_json.Failure) as caught:
+                runs.result(self.read())
+            self.assertEqual('VALIDATION_FAILED', caught.exception.code)
+            (run/name).write_text(text)
+        runs.result(self.read())
+
+    def test_the_command_that_repeats_a_run_needs_the_same_input(self):
+        path = Path(self.read()['request_file'])
+        self.assertIn(' --config ', runs.repeat(self.read()))
+        with patch.object(Path, 'is_file', lambda self: self != path):
+            self.assertIsNone(runs.repeat(self.read()), 'the copy in the run needs the trace next to the original')
+
+    def test_a_partial_replay_is_named(self):
+        for text, expected in (('', 'none'), ('REPLAYED 4 searches', 'full'), ('REPEATED 6 of 6 cases with equal rows', 'full'),
+                               ('CHECKED, NOT REPLAYED: replaying needs up to 9 steps', 'partial'), ('CHECKED: this run contains no search to replay', 'full'),
+                               ('REPEATED 4 of 18 cases with equal rows and 14 by following some recorded plans; search rounds: 152 repeated, 667 only checked', 'partial'),
+                               ('REPEATED 6 of 6 cases with equal rows; search rounds: 9 repeated, 0 only checked', 'full')):
+            self.save(production={'replay': text})
+            self.assertEqual(expected, runs.replayed(self.read()), text)
+            self.assertEqual(expected == 'partial', 'Every search was repeated' in runs.claims(self.read())['do_not_say'])
+
+
+class LogTest(RunFolder):
+    def test_repeated_progress_is_one_line_and_the_list_is_short(self):
+        (self.folder/'console.log').write_text('start\n' + ''.join(f'done {number}/900\n' for number in range(900)) + '\x1b[31mend\n')
+        name, lines = runs.log(self.read(), 'FAILED')
+        self.assertEqual((str(self.folder/'console.log'), ['start', 'done 899/900']), (name, lines[:2]))
+        self.assertNotIn('\x1b', ''.join(lines))
+        (self.folder/'console.log').write_text(''.join(f'{chr(97 + number % 26) * (number + 1)}\n' for number in range(90)))
+        self.assertEqual(runs.SHOWN, len(runs.log(self.read(), 'FAILED')[1]))
+
+
+if __name__ == '__main__':
+    unittest.main()

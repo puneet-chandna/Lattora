@@ -1,0 +1,246 @@
+"""The commands with --json: one object on stdout for every end, exact error codes, and nothing changed without --json."""
+from argparse import Namespace
+from contextlib import redirect_stderr, redirect_stdout
+import errno
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import cloudsim
+import lattora
+import lattora_commands as commands
+import lattora_context
+import lattora_json
+import lattora_runs as runs
+import scenario_runner as scenario
+import test_lattora_cli
+import test_lattora_runs
+
+
+class Call(unittest.TestCase):
+    def call(self, *arguments):
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors), patch('builtins.input', side_effect=AssertionError('a prompt')):
+            try:
+                code = lattora.main(list(map(str, arguments)))
+            except SystemExit as stop:
+                code = stop.code
+        return code, output.getvalue(), errors.getvalue()
+
+    def folder_for_files(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name).resolve()
+
+    def frame(self, *arguments):
+        code, output, errors = self.call(*arguments, '--json')
+        self.assertEqual(1, output.count('\n'), output)
+        self.assertTrue(output.endswith('\n'))
+        found = json.loads(output, parse_constant=self.fail)
+        self.assertEqual({'schema_version', 'kind', 'ok', 'warnings', 'next', 'data' if found['ok'] else 'error'}, found.keys())
+        self.assertEqual(code == 0, found['ok'])
+        self.assertLess(len(output.encode()), 20 * 1024 if found['ok'] else 8 * 1024)
+        if not found['ok']:
+            self.assertEqual({'code', 'message', 'field', 'value', 'allowed', 'fix', 'retry', 'run'}, found['error'].keys())
+            self.assertIn('Lattora: ' + found['error']['message'], errors)
+        return code, found, errors
+
+    def refused(self, code, *arguments, exit=None):
+        status, found, _ = self.frame(*arguments)
+        self.assertEqual((code, lattora_json.CODES[code].exit if exit is None else exit), (found['error']['code'], status), found['error'])
+        return found
+
+
+class ErrorTest(Call):
+    def test_wrong_commands(self):
+        for code, arguments in (('USAGE', ['nonsense']), ('USAGE', []), ('USAGE', ['--version']), ('USAGE', ['run']), ('USAGE', ['run', '--profile', 'wrong']),
+                                ('USAGE', ['run', '--profile', 'smoke', '--vms', '3']), ('USAGE', ['run', '--check']), ('USAGE', ['results', '--limit', '0']),
+                                ('USAGE', ['explain']), ('USAGE', ['validate']), ('USAGE', ['compare']), ('USAGE', ['report', '--wrong']),
+                                ('USAGE', ['agent', 'wrong']), ('NOT_SUPPORTED', ['update']), ('NOT_SUPPORTED', ['uninstall']), ('NOT_SUPPORTED', ['inventory']),
+                                ('PRESET_UNKNOWN', ['run', '--profile', 'dynamic', '--preset', 'day-host-off']), ('PRESET_UNKNOWN', ['presets', 'day-host-off']),
+                                ('RUN_NOT_FOUND', ['results', 'show', 'nope']), ('RUN_NOT_FOUND', ['compare', 'nope']), ('RUN_NOT_FOUND', ['report', 'nope']),
+                                ('RUN_NOT_FOUND', ['validate', 'nope']), ('RUN_NOT_FOUND', ['explain', 'NO_SUCH_CODE'])):
+            with self.subTest(arguments=arguments):
+                self.refused(code, *arguments)
+
+    def test_wrong_configurations_name_the_field(self):
+        folder = self.folder_for_files()
+        good = scenario.preset_config('known-answer-feasible')
+        for change, code, field in (({'replications': 0}, 'CONFIG_INVALID', 'replications'), ({'wrong': 1}, 'CONFIG_INVALID', None),
+                                    ({'hosts': [{**good['hosts'][0], 'count': -1}]}, 'CONFIG_INVALID', 'hosts[0].count')):
+            path = folder/'config.json'
+            path.write_text(json.dumps({**good, **change}))
+            found = self.refused(code, 'run', '--profile', 'scenario', '--config', path, '--dry-run')
+            self.assertEqual(field, found['error']['field'], found['error'])
+        path.write_text('{')
+        self.refused('CONFIG_INVALID', 'run', '--profile', 'scenario', '--config', path)
+        self.refused('CONFIG_UNREADABLE', 'run', '--profile', 'dynamic', '--config', folder/'missing.json')
+        self.assertEqual(['config.json'], os.listdir(folder))
+
+    def test_the_text_of_an_error_gives_its_code(self):
+        for text, code in (('Insufficient usable memory: 900 MiB available, 3072 MiB required', 'MEMORY_LOW'),
+                           ('Independent scenario validation failed with exit 1', 'VALIDATION_FAILED'),
+                           ('SCENARIO_INFEASIBLE: total ram', 'INFEASIBLE'), ('Production child failed with exit 1', 'ENGINE_FAILED'),
+                           ('Distribution integrity failed: payload', 'INSTALL_DAMAGED'), ('something new', 'FAILED')):
+            self.assertEqual(code, lattora_json.code_of(text), text)
+        self.assertEqual('DISK_LOW', lattora_json.failure(OSError(errno.ENOSPC, 'No space left on device')).code)
+        self.assertEqual('INTERNAL', lattora_json.failure(TypeError('a bug')).code)
+
+    def test_an_unexpected_error_and_ctrl_c_still_give_one_object(self):
+        for error, code in ((RuntimeError('a bug'), 'INTERNAL'), (KeyboardInterrupt(), 'CANCELLED')):
+            with patch.object(runs, 'every', side_effect=error):
+                self.refused(code, 'results')
+
+    def test_control_characters_and_long_texts_are_cut(self):
+        found = self.refused('RUN_NOT_FOUND', 'results', 'show', '\x1b[31m' + 'x' * 5000)
+        self.assertNotIn('\x1b', found['error']['message'])
+        self.assertLess(len(found['error']['message']), 1100)
+
+    def test_every_code_is_explained(self):
+        for code in lattora_json.CODES:
+            self.assertEqual(code, self.frame('explain', code)[1]['data']['code'])
+            self.assertIn(code, self.call('explain', code)[1])
+
+
+class PlanTest(Call):
+    def test_a_dry_run_shows_the_size_and_writes_nothing(self):
+        with patch.object(subprocess, 'Popen', side_effect=AssertionError('unexpected process')):
+            for arguments in (['--profile', 'smoke'], ['--profile', 'stress', '--preset', 'micro'], ['--profile', 'scenario', '--preset', 'resource-pressure'],
+                              ['--profile', 'dynamic', '--preset', 'day-planners']):
+                data = self.frame('run', *arguments, '--dry-run')[1]['data']
+                self.assertFalse(data['needs_care'], data)
+                self.assertGreater(data['work']['cases'], 0)
+                self.assertGreaterEqual(data['needs']['memory_mib'], 3072)
+
+    def test_a_big_run_needs_the_yes_of_the_user(self):
+        big = ['run', '--profile', 'stress', '--preset', 'large']
+        with patch.object(cloudsim, 'execute', side_effect=AssertionError('started')):
+            for arguments in (big, ['run', '--profile', 'research']):
+                found = self.refused('CONFIRMATION_NEEDED', *arguments)
+                self.assertTrue(found['error']['fix'].endswith(' '.join([*arguments, '--json', '--yes'])))
+                self.assertEqual([], found['next'], 'nothing may start without the user')
+                self.assertTrue(self.frame(*arguments, '--dry-run')[1]['data']['needs_care'])
+        with patch.object(shutil, 'disk_usage', return_value=Namespace(free=11 * 1024**2)):
+            self.refused('CONFIRMATION_NEEDED', 'run', '--profile', 'smoke')
+        with patch.object(cloudsim, 'execute', side_effect=ValueError('started')):
+            self.assertEqual('started', self.refused('FAILED', *big, '--yes')['error']['message'])
+
+    def test_proven_impossible_work_stops_before_the_start(self):
+        for extra in ([], ['--dry-run'], ['--yes']):
+            self.refused('INFEASIBLE', 'run', '--profile', 'scenario', '--preset', 'known-answer-infeasible', *extra)
+
+    def test_yes_and_json_do_not_change_the_old_command(self):
+        self.assertEqual(2, self.call('run', '--profile', 'smoke', '--yes')[0])
+        with patch.object(cloudsim, 'main', return_value=0) as main:
+            self.assertEqual(0, self.call('run', '--profile', 'stress', '--preset', 'large')[0])
+        main.assert_called_once_with(['--profile', 'stress', '--preset', 'large'])
+
+
+class RunTest(Call, test_lattora_runs.RunFolder):
+    """`run --json` around the end of a runner, and the commands that read the run."""
+    def run_json(self, **changes):
+        self.save(**changes)
+        data = json.loads((self.folder/'runner.json').read_text())
+
+        def execute(options, *, dashboard, on_complete):
+            print('text of the runner')
+            dashboard.render('production', {'done': 1, 'total': 2})
+            on_complete({**data, 'output_directory': str(self.folder)})
+            return data['exit_code']
+        with patch.object(cloudsim, 'execute', side_effect=execute):
+            return self.frame('run', '--profile', 'dynamic', '--preset', 'day-hosts-off', '--output-dir', self.output)
+
+    def test_a_complete_run_is_the_same_as_results_show(self):
+        code, found, errors = self.run_json()
+        self.assertEqual((0, 'run.result'), (code, found['kind']))
+        self.assertIn('text of the runner', errors)
+        self.assertIn('[production] 1/2 cases', errors)
+        shown = self.frame('results', 'show', self.folder.name, '--output-dir', self.output)[1]['data']
+        self.assertEqual(found['data'], {key: shown[key] for key in found['data']})
+        self.assertIn('report', found['next'][0])
+
+    def test_a_failed_run_keeps_its_exit_code_and_name(self):
+        for changes, name, code in (({'status': 'timeout', 'exit_code': 124, 'error': 'Time limit reached'}, 'TIME_LIMIT', 124),
+                                    ({'status': 'interrupted', 'exit_code': 143, 'error': 'Interrupted by signal 15'}, 'CANCELLED', 143),
+                                    ({'status': 'failed', 'exit_code': 3, 'error': 'Production child failed with exit 3'}, 'ENGINE_FAILED', 3),
+                                    ({'status': 'failed', 'exit_code': 1, 'error': 'Insufficient usable memory: 900 MiB available, 3072 MiB required'},
+                                     'MEMORY_LOW', 1)):
+            with self.subTest(name=name):
+                exit_code, found, _ = self.run_json(**changes)
+                self.assertEqual((name, code, self.folder.name), (found['error']['code'], exit_code, found['error']['run']))
+                self.assertIn('explain', found['next'][0])
+
+    def test_reading_commands(self):
+        place = ['--output-dir', self.output]
+        listed = self.frame('results', *place)[1]['data']
+        self.assertEqual((1, 1, self.folder.name), (listed['shown'], listed['total'], listed['results'][0]['id']))
+        self.assertEqual(0, self.frame('results', *place, '--state', 'failed')[1]['data']['total'])
+        self.assertEqual(0, self.frame('status', *place)[1]['data']['working'])
+        self.assertIsNone(self.frame('explain', 'latest', *place)[1]['data']['error'])
+        for arguments in (['results'], ['results', 'show', 'latest'], ['status'], ['explain', 'latest']):
+            code, output, errors = self.call(*arguments, *place)
+            self.assertEqual((0, ''), (code, errors))
+            self.assertIn(self.folder.name, output)
+        self.assertIn('Drain against None', self.call('results', 'show', 'latest', *place)[1])
+
+    def test_a_lost_run_is_explained(self):
+        self.unfinished()
+        found = self.frame('explain', 'latest', '--output-dir', self.output)[1]['data']
+        self.assertEqual(('lost', 'RUN_LOST'), (found['state'], found['error']['code']))
+        self.assertIn('RUN_LOST', self.call('explain', 'latest', '--output-dir', self.output)[1])
+
+    def test_validate_report_and_compare(self):
+        def execute(options, *, dashboard, on_complete):
+            on_complete({'exit_code': 1, 'status': 'failed', 'error': 'Rows disagree'})
+        with patch.object(cloudsim, 'execute', side_effect=execute):
+            self.refused('VALIDATION_FAILED', 'validate', self.folder)
+        self.refused('NOT_SUPPORTED', 'compare', self.folder)
+        made = self.frame('report', self.folder)[1]['data']
+        self.assertTrue(all(Path(path).exists() for path in made['files'].values()))
+        self.refused('FILE_EXISTS', 'report', self.folder)
+        self.save(status='failed', exit_code=1)
+        self.refused('RUN_NOT_COMPLETE', 'report', self.folder)
+
+
+class InstalledJsonTest(Call):
+    setUp = test_lattora_cli.InstalledTests.setUp
+
+    @unittest.skipIf(os.geteuid() == 0, 'root ignores permissions')
+    def test_a_read_only_library_stops_with_the_command_to_use(self):
+        self.home.chmod(0o555)
+        self.addCleanup(self.home.chmod, 0o755)
+        better = 'lattora run --profile smoke --json --output-dir ./lattora-results'
+        found = self.refused('DATA_FOLDER_READ_ONLY', 'run', '--profile', 'smoke')
+        self.assertEqual(('Run: ' + better, [better]), (found['error']['fix'], found['next']))
+        planned = self.frame('run', '--profile', 'smoke', '--dry-run')[1]
+        self.assertEqual([better], planned['next'])
+        self.assertTrue(planned['warnings'])
+        for arguments in (['results'], ['status'], ['presets'], ['agent'], ['explain', 'MEMORY_LOW']):
+            self.assertEqual(0, self.frame(*arguments)[0])
+        self.hashed.assert_not_called()
+
+
+class PresetTest(Call):
+    def test_every_preset_has_a_purpose_and_its_configuration_works(self):
+        names = {name for module in (commands.stress, *cloudsim.CONFIGURED.values()) for name in module.PRESETS}
+        self.assertEqual(names, commands.PURPOSES.keys())
+        listed = self.frame('presets')[1]['data']['presets']
+        self.assertEqual(names, {row['name'] for row in listed})
+        folder = self.folder_for_files()
+        for row in listed:
+            shown = self.frame('presets', row['name'])[1]
+            self.assertIn(row['name'], self.call('presets', row['name'])[1])
+            if row['profile'] != 'stress' and row['name'] != 'known-answer-infeasible':
+                (folder/'copy.json').write_text(json.dumps(shown['data']['config']))
+                copied = self.frame('run', '--profile', row['profile'], '--config', folder/'copy.json', '--dry-run')[1]['data']
+                self.assertEqual((row['cases'], row['vms'], row['hosts']), tuple(copied['work'][key] for key in ('cases', 'vms', 'hosts')))
+
+
+if __name__ == '__main__':
+    unittest.main()

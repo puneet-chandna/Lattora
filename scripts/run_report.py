@@ -157,7 +157,7 @@ def write(files, output):
             new.rename(output)
 
 
-def main(argv=None):
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog='lattora report', description=__doc__, allow_abbrev=False,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('directory', type=Path, help='finished scenario or dynamic experiment, or its run directory')
@@ -166,7 +166,12 @@ def main(argv=None):
     parser.add_argument('--baseline', metavar='NAME', help='scenario runs: the algorithm to compare with (default: the first of '
                         + ', '.join(report_static.RULES) + ' in the run)')
     parser.add_argument('--replay', action='store_true', help='repeat every search in the check, however long that takes')
-    args = parser.parse_args(argv)
+    parser.add_argument('--json', action='store_true', help='with "lattora report": one JSON object on stdout, messages on stderr (beta: fields may still change)')
+    return parser.parse_args(argv)
+
+
+def make(args, say):
+    """Check the run and write its report. Return the folder of the report."""
     run, kind, root = locate(args.directory)
     output = args.output.absolute() if args.output else root.with_name(root.name + '-report')
     output = output.parent.resolve()/output.name
@@ -176,10 +181,15 @@ def main(argv=None):
         free = next(name for number in itertools.count(1) if not os.path.lexists(name := output.name + (f'-{number}' if number > 1 else '')))
         raise lattora_context.ReadOnlyFolder(output, '--output', './'+free, root)
     lattora_context.get_context().verify()
-    print('Checking the run with its independent validator...', flush=True)
+    say('Checking the run with its independent validator...')
     files = build(run, kind, args.baseline, args.replay)
     check_target(output, root, args.overwrite)
     write(files, output)
+    return output
+
+
+def main(argv=None):
+    output = make(parse_args(argv), lambda text: print(text, flush=True))
     print(f'Report: {output/"report.html"}\nAlso there: report.md, tables/ (CSV), evidence.json and {MANIFEST}')
     return 0
 

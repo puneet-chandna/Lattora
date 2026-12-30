@@ -1,0 +1,169 @@
+"""One result object for every command, printed as text or as one line of JSON, and the exact code of every error.
+
+A command returns an `Answer` or raises a `Failure`. The JSON format is beta. Readers must ignore unknown fields
+and stop at an unknown first number of `schema_version`. The names of the error codes do not change.
+"""
+from collections import namedtuple
+from contextlib import redirect_stderr
+import errno
+import io
+import json
+import re
+import shlex
+import sys
+
+from cloudsim_build import BuildFailure
+import dynamic_model
+import lattora_context as context
+import research_runner as shared
+import scenario_runner as scenario
+
+SCHEMA_VERSION = '1.0'
+ROOM = 1000
+
+Answer = namedtuple('Answer', 'kind data text warnings next exit', defaults=('', (), (), 0))
+Code = namedtuple('Code', 'exit retry meaning fix')
+CODES = {
+    'USAGE': Code(2, False, 'The command, an option or a combination of options is wrong.', 'Run the command with --help.'),
+    'CONFIG_INVALID': Code(2, False, 'A key or a value in the configuration is wrong.',
+                           'Correct the value that the message names. "lattora presets NAME --json" shows a complete example.'),
+    'CONFIG_UNREADABLE': Code(1, False, 'The configuration or its list of VMs cannot be read.', 'Check the path.'),
+    'PRESET_UNKNOWN': Code(2, False, 'There is no preset with this name.', 'Run "lattora presets" for all names.'),
+    'FILE_EXISTS': Code(1, False, 'The output exists already and is not replaced.', 'Choose another output.'),
+    'INFEASIBLE': Code(1, False, 'It is proven that these VMs do not fit on these hosts.', 'Use more or larger hosts, or fewer or smaller VMs.'),
+    'MEMORY_LOW': Code(1, True, 'Not enough memory is free to start Java.', 'Close other programs, then run the same command again.'),
+    'DISK_LOW': Code(1, True, 'The disk is full.', 'Free some space, or use --output-dir on another disk.'),
+    'DATA_FOLDER_READ_ONLY': Code(1, False, 'The results folder cannot be written, for example in a sandbox.',
+                                  'Add --output-dir ./lattora-results in a folder that can be written.'),
+    'CONFIRMATION_NEEDED': Code(2, False, 'The run is big, so the user must agree first.', 'Ask the user, then add --yes.'),
+    'RUN_NOT_FOUND': Code(2, False, 'No run has this name.', 'Run "lattora results --json" for all runs.'),
+    'RUN_AMBIGUOUS': Code(2, False, 'More than one run has this name.', 'Use the full path of the run.'),
+    'RUN_NOT_COMPLETE': Code(1, False, 'The run has not finished, so it has no result.', 'Look at it with "lattora status RUN --json".'),
+    'NOT_SUPPORTED': Code(1, False, 'This command cannot do that for this kind of run, or has no JSON output.',
+                          'Run "lattora agent" for what is possible.'),
+    'VALIDATION_FAILED': Code(1, False, 'The independent check disagrees with the run, or its files were changed.',
+                              'Do not use the numbers of this run.'),
+    'TIME_LIMIT': Code(124, False, 'The run reached its --time-limit. Its partial files are no evidence.', 'Use a longer --time-limit or a smaller run.'),
+    'CANCELLED': Code(130, True, 'The run was stopped by a signal, such as Ctrl+C. Its partial files are no evidence.', 'Run the same command again.'),
+    'RUN_LOST': Code(1, True, 'The program that ran the experiment was killed before it could finish. Its partial files are no evidence.',
+                     'Run the same command again.'),
+    'ENGINE_FAILED': Code(1, False, 'The Java engine stopped with an error.', 'Read the log lines of "lattora explain RUN".'),
+    'BUILD_FAILED': Code(1, False, 'The build or its tests failed. Only a source checkout builds.', 'Read the build log.'),
+    'JAVA_MISSING': Code(1, False, 'No usable Java 21 was found. Only a source checkout needs one.', 'Run "./lattora.sh --setup", or set JAVA_HOME to a JDK 21.'),
+    'INSTALL_DAMAGED': Code(1, False, 'Files of the installed app are missing or changed.', 'Install Lattora again.'),
+    'FAILED': Code(1, False, 'The command could not do its work. The message says why.', 'Follow the message.'),
+    'INTERNAL': Code(1, False, 'A bug in Lattora.', 'Report it at https://github.com/puneet-chandna/Lattora/issues.')}
+# An error text is all that a finished run records, so the same rules serve new and old runs. The first match counts.
+TEXTS = tuple((re.compile(pattern), code) for pattern, code in (
+    ('Insufficient usable memory', 'MEMORY_LOW'), ('SCENARIO_INFEASIBLE', 'INFEASIBLE'), ('No space left on device', 'DISK_LOW'),
+    ('[Ii]ndependent .*validation failed|did not report its replay status|did not validate|(Case|Result) .*changed', 'VALIDATION_FAILED'),
+    ('child failed with exit', 'ENGINE_FAILED'), ('Build/check failed|Build inputs|Maven|Java (verification|test)|packaged (target|JAR)|Packaged JAR', 'BUILD_FAILED'),
+    ('Distribution|manifest|reinstall Lattora|engine (provenance|integrity)', 'INSTALL_DAMAGED'),
+    ('Java setup required|JDK 21|must be version 21', 'JAVA_MISSING'),
+    ('exists. Choose another', 'FILE_EXISTS'), ('needs a scenario experiment|runs are descriptive only|[Rr]esearch runs', 'NOT_SUPPORTED'), ('Select exactly one supported|Select a run or campaign', 'RUN_NOT_FOUND'), ('is incomplete|not complete|did not complete', 'RUN_NOT_COMPLETE')))
+FIELD = re.compile(r'(?:unknown field: |duplicate field: )?((?:' + '|'.join({*scenario.TOP_KEYS, *dynamic_model.TOP_KEYS}) + r')(?:\[\d+\])?(?:\.\w+)*)')
+
+
+class Failure(Exception):
+    """An error with one of the CODES. `next` has commands that can help."""
+    def __init__(self, code, message, *, fix=None, next=(), run=None, exit=None, field=None, value=None, allowed=None):
+        super().__init__(message)
+        self.code, self.message, self.next = code, clip(message), tuple(next)
+        self.fix = fix or CODES[code].fix
+        self.exit = CODES[code].exit if exit is None else exit
+        self.details = {'field': field, 'value': value, 'allowed': allowed}
+        self.run = run
+
+    def facts(self):
+        return {'code': self.code, 'message': self.message, **self.details, 'fix': self.fix, 'retry': CODES[self.code].retry, 'run': self.run}
+
+
+def clip(text):
+    text = shared.sanitize(text)
+    return text if len(text) <= ROOM else text[:ROOM] + ' …'
+
+
+def command(*arguments):
+    """A complete command for a shell."""
+    launcher = 'lattora' if context.get_context().bundled else str(context.ROOT/'lattora.sh')
+    return shlex.join([launcher, *map(str, arguments)])
+
+
+def code_of(text):
+    return next((code for pattern, code in TEXTS if pattern.search(text)), 'FAILED')
+
+
+def memory(text):
+    """Value, limit and fix of a memory error."""
+    free, needed = map(int, re.search(r'(\d+) MiB available, (\d+) MiB required', text).groups())
+    fix = CODES['MEMORY_LOW'].fix + (' A smaller --heap-mib also helps.' if needed > 3072 else ' A smaller --heap-mib does not help.')
+    return {'value': free, 'allowed': f'{needed} MiB or more', 'fix': fix}
+
+
+def failure(error, arguments=()):
+    """The Failure of any exception. `arguments` is the command that raised it."""
+    text = str(error)
+    if isinstance(error, Failure):
+        return error
+    if isinstance(error, context.ReadOnlyFolder):
+        better = error.command(arguments)
+        return Failure('DATA_FOLDER_READ_ONLY', text, fix='Run: ' + better if better else error.advice(), next=[better] if better else ())
+    if isinstance(error, scenario.UnreadableConfig):
+        return Failure('CONFIG_UNREADABLE', text)
+    if isinstance(error, scenario.ConfigError):
+        field, allowed = FIELD.match(text), re.search(' must be (.+)', text)
+        return Failure('CONFIG_INVALID', text, field=field and field[1], allowed=allowed and clip(allowed[1]))
+    if isinstance(error, FileExistsError):
+        return Failure('FILE_EXISTS', text)
+    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+        return Failure('DISK_LOW', text)
+    if isinstance(error, KeyboardInterrupt):
+        return Failure('CANCELLED', 'Stopped by Ctrl+C.')
+    if isinstance(error, BuildFailure):
+        return Failure('BUILD_FAILED', text)
+    if not isinstance(error, (OSError, ValueError, KeyError)):
+        return Failure('INTERNAL', f'{type(error).__name__}: {text}')
+    code = code_of(text)
+    return Failure(code, text, **(memory(text) if code == 'MEMORY_LOW' else {}))
+
+
+def parsed(parse, arguments):
+    """The options of a command. A wrong option becomes a Failure instead of the usage text; --help still prints."""
+    said = io.StringIO()
+    try:
+        with redirect_stderr(said):
+            return parse(arguments)
+    except SystemExit as stop:
+        if not stop.code:
+            raise
+        cause = stop.__context__
+        if isinstance(cause, scenario.ConfigError):
+            raise failure(cause) from stop
+        text = said.getvalue().strip()
+        text = text.rpartition(': error: ')[2] or text
+        if isinstance(cause, (OSError, UnicodeError)):
+            raise Failure('CONFIG_UNREADABLE', text) from stop
+        if type(cause) is ValueError:
+            raise Failure('CONFIG_INVALID', text) from stop
+        raise Failure('PRESET_UNKNOWN' if text.startswith('argument --preset: invalid choice') else 'USAGE', text) from stop
+
+
+def show(answer, as_json):
+    if as_json:
+        print_json({'kind': answer.kind, 'ok': True, 'data': answer.data, 'warnings': list(answer.warnings), 'next': list(answer.next)})
+    else:
+        print('\n'.join(shared.sanitize(line) for line in [*answer.text.split('\n'), *('Warning: ' + text for text in answer.warnings)]))
+    return answer.exit
+
+
+def show_failure(error, as_json):
+    if as_json:
+        print_json({'kind': 'error', 'ok': False, 'error': error.facts(), 'warnings': [], 'next': list(error.next)})
+    print('Lattora: ' + error.message, file=sys.stderr)
+    if not as_json:
+        print(shared.sanitize(error.fix), file=sys.stderr)
+    return error.exit
+
+
+def print_json(frame):
+    print(json.dumps({'schema_version': SCHEMA_VERSION, **frame}, ensure_ascii=False, allow_nan=False), flush=True)
