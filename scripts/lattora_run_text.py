@@ -8,7 +8,8 @@ from rich.text import Text
 
 from lattora_cases import waiting
 from lattora_json import CODES
-from lattora_names import METHODS, PLANNERS, RULES, lasted, spoken
+from algorithm_table import GIVEN
+from lattora_names import called, METHODS, PLANNERS, RULES, lasted, spoken
 import lattora_runs as runs
 
 LATE = .01      # A search whose second half still saved so much was stopped, not finished.
@@ -27,7 +28,7 @@ def plan(options, resolved):
         sets, names, first, second = options.replications, ('HO', 'GA', 'FirstFit', 'BestFit'), f'{options.vms:,} VMs are waiting', f'on the same {options.hosts:,} hosts'
     else:
         return 'The frozen workloads', '', 'HO, GA, FirstFit and BestFit', '  place the same VMs.', '', 'Then a second program', '  checks every result.'
-    named = textwrap.wrap(', '.join(names), 34)
+    named = textwrap.wrap(', '.join(map(called, names)), 34)
     return (first, *([f'  {sets:,} different sets of them.'] if sets > 1 else []), '', *named,
             f'  {"each" if len(names) > 1 else "alone"} {second}.', '', 'Then a second program', '  checks every result.')
 
@@ -39,7 +40,7 @@ def method(scene, key):
         return f'{name}: {PLANNERS.get(name, "a planner")}.'
     tries, text = scene.tries_of(key), METHODS.get(name, 'an algorithm')
     if not tries or tries == 1:
-        return f'{name}: {text}.'
+        return f'{called(name)}: {text}.'
     text, order = f'{name}: {text}, {tries:,} tries.', scene.ranking(key[0])
     last, gain = scene.improved.get(key, (None, 0))
     if gain >= LATE:
@@ -239,7 +240,10 @@ def headline(scene, key=None, short=False):
     key = key or scene.best()
     case, watts, energy = scene.cases[key], scene.power_of(key), scene.energy_of(key)
     off = len(case.hosts) - case.used
-    return (f'{case.algorithm} uses {case.used:,} of {len(case.hosts):,} hosts for {len(case.places):,} VMs',
+    if case.algorithm == GIVEN and 'your_placement' in scene.result:
+        said = scene.result['your_placement']['text'].replace('Your placement (Given) uses', 'It uses')
+        return f'Your placement uses {case.used:,} of {len(case.hosts):,} hosts for {len(case.places):,} VMs', '. '.join(part for part in said.partition(' The watts are')[0].split('. ') if 'equally good' not in part) + ' What it assumes: see the details.' if short else said
+    return (f'{called(case.algorithm)} uses {case.used:,} of {len(case.hosts):,} hosts for {len(case.places):,} VMs',
             '   '.join(part for part in (f'{off:,} {"is" if off == 1 else "are"} {"off" if case.empty == "off" else "idle"}' if off else 'every host is in use', f'{watts:,.0f} W predicted' if watts else '',
                                        f'{energy:,.1f} kJ simulated' if energy else '') if part))
 

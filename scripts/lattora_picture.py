@@ -139,6 +139,7 @@ class Placement:
     power: list = field(default_factory=list)       # Watts of each host, or empty.
     peak: float = 1
     empty: str = 'off'                              # What a host without a VM does: off, idle or waits.
+    named: list = field(default_factory=list)       # The names of the hosts, or empty.
 
 
 class Picture:
@@ -266,7 +267,9 @@ class Picture:
         columns, column = tower.width // 2, tower.x // 2
         waiting = self.now.places is None
         value = '' if waiting or host not in self.used and at < self.switches.get(host, at) else f'{watts:,.0f} W' if host in self.used or self.now.empty == 'idle' else 'off'
-        name = str(host + 1)
+        named, name = self.now.named[host] if self.now.named else '', str(host + 1)
+        if named and len(named) + len(value.removesuffix(' W')) < columns:
+            name = named
         if len(name) + len(value) + 2 > columns:
             value = value.removesuffix(' W')
         canvas.write(column, tower.label, name[:columns], c['muted'] if host in self.used else c['dim'])

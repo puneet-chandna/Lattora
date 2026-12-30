@@ -1,4 +1,5 @@
 """The screens of the app: what the keys do, what starts, and what stays when something fails."""
+import hashlib
 import io
 import json
 import os
@@ -27,6 +28,7 @@ import lattora_splash as splash
 from lattora_widgets import Ask, Choices, Lattice, Mark
 from lattora_workbench import Workbench
 import test_dynamic_runner
+import test_lattora_placement
 
 
 class Terminal(io.StringIO):
@@ -329,6 +331,60 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.press('r')
                 await self.until_page(pilot, Runs)
                 self.app.go_home()
+            self.assertIsNone(self.app.return_code)
+
+    def scenario_run(self, cases, **more):
+        fixture = test_lattora_placement.PlacementTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.make(test_lattora_placement.config([{'label': 'db'}, {'label': 'web'}], **more), cases)
+        run = Path(fixture.folder)/'production/artifacts/scenario-1'
+        record = json.loads((run/'run.json').read_text())
+        for name in ('raw/cases.csv', 'raw/placements.csv'):       # The engine also writes the name of the scenario.
+            head, *rows = (run/name).read_text().splitlines()
+            if 'scenario' not in head.split(','):
+                (run/name).write_text('\n'.join([head + ',scenario', *(row + ',own' for row in rows)]) + '\n')
+                record['files'][name] = hashlib.sha256((run/name).read_bytes()).hexdigest()
+        (run/'run.json').write_text(json.dumps(record))
+        return Path(fixture.folder)
+
+    async def test_the_placement_of_the_user_comes_first_and_has_no_tries_and_no_time(self):
+        folder = self.scenario_run({(0, 'FirstFit'): [0, 0], (0, 'BestFit'): [1, 1], (0, 'Given'): [0, 1]}, algorithms=['FirstFit', 'BestFit', 'Given'], placement={'file': 'now.csv'})
+        for size in ((120, 34), (80, 24)):
+            self.app = Workbench(folder.parent)
+            async with self.app.run_test(size=size) as pilot:
+                await self.until_page(pilot, Home)
+                self.app.open_run(folder)
+                page = await self.until_page(pilot, Run)
+                await self.until(pilot, lambda: page.scene)
+                self.assertIsNone(page.problem and page.problem.message)
+                self.assertEqual(page.key[2], 'Given')
+                self.assertIn('Your placement uses 2 of', words(page, '#w-title'))
+                text, side = words(page), words(page, '#w-side-text')
+                self.assertIn('The best one that was found, by FirstFit, uses 1 host', text)
+                self.assertIn('not proven', text)
+                self.assertIn('Your placement', side)
+                self.assertNotIn('Given', side + text)
+                self.assertNotIn('tries', side)
+                self.assertNotIn('one try', side)
+                await pilot.press('left')
+                await self.until(pilot, lambda: 'uses 1 of' in words(page, '#w-title'))
+                await pilot.press('e')
+                page = await self.until_page(pilot, Details)
+                await self.until(pilot, lambda: page.found)
+                self.assertRegex(words(page, '#w-words'), r'Your placement +1 .* –\n')
+
+    async def test_a_run_in_which_nothing_was_placed_says_so(self):
+        folder = self.scenario_run({(0, 'FirstFit'): None, (0, 'BestFit'): None}, algorithms=['FirstFit', 'BestFit'])
+        self.app = Workbench(folder.parent)
+        async with self.app.run_test(size=(120, 34)) as pilot:
+            await self.until_page(pilot, Home)
+            self.app.open_run(folder)
+            page = await self.until_page(pilot, Run)
+            await self.until(pilot, lambda: page.scene)
+            self.assertIn('No algorithm found a place', words(page, '#w-title'))
+            self.assertIn('FirstFit: no placement', words(page, '#w-side-text'))
+            await pilot.press('left', 'down', 'm', 'x', 'full_stop')
             self.assertIsNone(self.app.return_code)
 
     async def test_changed_files_show_no_number(self):

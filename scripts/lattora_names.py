@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 
+from algorithm_table import GIVEN
 import lattora_runs as runs
 
 DAMAGED = (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError)      # What a record can raise that somebody has changed or cut off.
@@ -30,7 +31,7 @@ METHODS = {
     'HO': 'a search', 'GA': 'a search', 'RandomSearch': 'random tries, the best one is kept', 'RandomRepair': 'random tries, the best one is kept',
     'RuleStartHO': 'a search that starts from the simple rules', 'FirstFit': 'a rule, takes the first host with room',
     'BestFit': 'a rule, takes the host with the least room left', 'Greedy': 'a rule, takes the host where the VM costs least',
-    'GreedyDecreasing': 'the rule Greedy, largest VMs first'}
+    'GreedyDecreasing': 'the rule Greedy, largest VMs first', GIVEN: 'made outside Lattora, so nobody knows its effort'}
 RULES = ('FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing')       # They place all VMs once and try nothing else.
 PLANNERS = {
     'None': 'every VM stays where it was placed first', 'Drain': 'a rule, moves VMs away so that a host can switch off', 'HO': 'a search for better moves',
@@ -45,6 +46,11 @@ def lasted(seconds):
     if seconds is None:
         return ''
     return f'{seconds:.1f} s' if seconds < 10 else f'{seconds:.0f} s' if seconds < 100 else f'{seconds / 60:.0f} min' if seconds < 5400 else f'{seconds / 3600:.1f} h'
+
+
+def called(algorithm):
+    """What an algorithm is called on a screen. The placement of the user is none."""
+    return 'Your placement' if algorithm == GIVEN else algorithm
 
 
 def ago(stamp):

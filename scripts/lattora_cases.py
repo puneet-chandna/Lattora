@@ -10,9 +10,10 @@ from operator import itemgetter
 from pathlib import Path
 
 from lattora_picture import Placement
-from lattora_placement import vm_names
+from algorithm_table import GIVEN
 from lattora_names import DAMAGED, titled
 import lattora_runs as runs
+from placement_file import host_names, vm_names
 
 RESOURCES = {'memory': ('ramMiB', 1024, 'GiB'), 'cores': ('pes', 1, 'cores'), 'network': ('bwMbps', 1000, 'Gbit/s'), 'disk': ('storageMiB', 1024, 'GiB')}
 RENAMED = dict(zip(('pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib', 'idle_w', 'max_w'), ('pes', 'mipsPerPe', 'ramMiB', 'bwMbps', 'storageMiB', 'idleW', 'maxW')))
@@ -27,8 +28,8 @@ def host_list(config):
 
 class Case:
     """One placement of one algorithm."""
-    def __init__(self, key, places, inputs, empty='off', names=(), hosts=None):
-        self.key, self.places, self.inputs, self.empty, self.names = key, places, inputs, empty, names
+    def __init__(self, key, places, inputs, empty='off', names=(), hosts=None, named=None):
+        self.key, self.places, self.inputs, self.empty, self.names, self.named = key, places, inputs, empty, names, named or ()
         self.scenario, self.replication, self.algorithm = key
         self.hosts = inputs['hosts'] if inputs else [None] * (hosts or max(places) + 1)
         self.used = len(set(places))
@@ -57,17 +58,17 @@ class Case:
         low, high, watts = min(speed), max(speed), self.watts()
         return Placement([host[key] for host in self.hosts], [vm[key] for vm in vms], self.places,
                          [.75 - .75 * (value - low) / (high - low) if high > low else .5 for value in speed],
-                         list(self.names), watts, max(watts), self.empty)
+                         list(self.names), watts, max(watts), self.empty, list(self.named))
 
     def host(self, index):
         """What is on one host, as text."""
-        inside = [vm for vm, host in enumerate(self.places) if host == index]
+        inside, name = [vm for vm, host in enumerate(self.places) if host == index], self.named[index] if self.named else f'Host {index + 1}'
         if not self.inputs:
-            return f'Host {index + 1}: {len(inside)} VMs'
+            return f'{name}: {len(inside)} VMs'
         if not inside:
-            return f'Host {index + 1} is ' + ('off' if self.empty == 'off' else 'on and does nothing')
+            return f'{name} is ' + ('off' if self.empty == 'off' else 'on and does nothing')
         amount = lambda name, key, unit, word: f'{name} {sum(self.inputs["vms"][vm][key] for vm in inside) / unit:,.4g} of {self.hosts[index][key] / unit:,.4g}{" " + word if word != name else ""}'
-        return f'Host {index + 1}   {self.watts()[index]:,.0f} W   ' + '   '.join(amount(name, *how) for name, how in list(RESOURCES.items())[:3])
+        return f'{name}   {self.watts()[index]:,.0f} W   ' + '   '.join(amount(name, *how) for name, how in list(RESOURCES.items())[:3])
 
     def on_host(self, index):
         return [self.names[vm] if self.names else f'vm-{vm}' for vm, host in enumerate(self.places) if host == index]
@@ -114,17 +115,19 @@ class Scene:
                 if path.is_file():
                     runs.unchanged(self.data, f'scenarios/replication-{replication}.json')
                 inputs[replication] = json.loads(path.read_text(encoding='utf-8'))['inputs'] if path.is_file() else None
-            count = int(self.energy[key]['host_count']) if key in self.energy else None
+            count = int(self.energy.get(key, {}).get('host_count') or 0) or None
             names = vm_names(config, len(places)) if config else [f'vm-{vm}' for vm in range(len(places))]
-            self.cases[key] = Case(key, places, inputs[replication], (config or {}).get('unused_hosts', 'off'), names, count)
+            self.cases[key] = Case(key, places, inputs[replication], (config or {}).get('unused_hosts', 'off'), names, count, host_names(config) if config else None)
         tries = run/'raw/evaluations.csv'
         if tries.is_file() and tries.stat().st_size <= MOST_TRIES:
             runs.unchanged(self.data, 'raw/evaluations.csv')
             self.improved = last_improvements(tries)
 
     def best(self):
-        """The first case to show: the first workload as the algorithm with the least mean energy placed it, so that the picture and the comparison agree."""
+        """The first case to show: the first workload as the user placed it, or as the algorithm with the least mean energy did, so that the picture and the comparison agree."""
         first = next(iter(self.cases))[:2]
+        if (*first, GIVEN) in self.cases:
+            return *first, GIVEN
         means = {row['name']: row['energy_kj_mean'] for row in self.result['algorithms'] if row['workload'] == first[0] and row['energy_kj_mean'] is not None}
         return min((key for key in self.cases if key[:2] == first and key[2] in means), key=lambda key: means[key[2]], default=next(iter(self.cases)))
 

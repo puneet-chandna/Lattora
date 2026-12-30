@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from lattora_cases import CASE, Case
-from lattora_placement import vm_names
+from placement_file import host_names, vm_names
 
 TAIL = 1 << 20
 
@@ -97,4 +97,4 @@ class Following:
         if inputs and len(places) != len(inputs['vms']):
             return None
         config = self.config
-        return Case(key, places, inputs, (config or {}).get('unused_hosts', 'off'), vm_names(config, len(places)) if config else [f'vm-{vm}' for vm in range(len(places))])
+        return Case(key, places, inputs, (config or {}).get('unused_hosts', 'off'), vm_names(config, len(places)) if config else [f'vm-{vm}' for vm in range(len(places))], None, host_names(config) if config else None)

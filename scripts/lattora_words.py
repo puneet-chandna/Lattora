@@ -78,7 +78,7 @@ def fact(name, value):
         value = re.sub(r'· R(\d+)\b', lambda m: f'· {m[1]} set{"" if m[1] == "1" else "s"} of VMs', value)
         value = re.sub(r'(\d+) host class(es)?', lambda m: f'{m[1]} kind{"s" if m[2] else ""} of hosts', value)
         value = re.sub(r'· ([\d.]+) h ·', r'· \1 hours each ·', value).replace('unused hosts off', 'empty hosts switch off').replace('unused hosts idle', 'empty hosts stay on')
-        return 'What', re.sub(r',(?=[A-Za-z])', ', ', value.replace(' · ', '; '))
+        return 'What', re.sub(r'\bGiven\b', 'your placement', re.sub(r',(?=[A-Za-z])', ', ', value.replace(' · ', '; ')))
     if name == 'Master seed':
         return 'Seed', value
     if name == 'Completed':

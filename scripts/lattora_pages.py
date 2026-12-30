@@ -15,7 +15,8 @@ import cloudsim
 from lattora_cases import Scene, waiting
 import lattora_commands as commands
 from lattora_json import Failure, parsed
-from lattora_names import ago, FIRST, FROZEN, GROUPS, lasted, spoken, TITLES, titled
+from algorithm_table import GIVEN
+from lattora_names import ago, called, FIRST, FROZEN, GROUPS, lasted, spoken, TITLES, titled
 from lattora_page import Page
 import lattora_picture as picture
 import lattora_runs as runs
@@ -116,7 +117,7 @@ class Home(Page):
         case = self.scene.cases[key]
         self.query_one(Lattice).show(case.placement(case.resources()[0]))
         watts = self.scene.power_of(key)
-        self.query_one('#w-caption').update(Text.assemble((f'{case.algorithm} ', f'bold {c["text"]}'), (f'packs {len(case.places):,} VMs onto {case.used:,} of {len(case.hosts):,} hosts', c['text']),
+        self.query_one('#w-caption').update(Text.assemble((f'{called(case.algorithm)} ', f'bold {c["text"]}'), (f'{"puts" if case.algorithm == GIVEN else "packs"} {len(case.places):,} VMs onto {case.used:,} of {len(case.hosts):,} hosts', c['text']),
             (f'   {watts:,.0f} W' if watts else '', c['warm']), (f'   {titled(self.scene.data)}, {ago(self.scene.data["started_at"])}' if self.size.width > 90 else '', c['muted'])))
 
     def action_other(self):
@@ -197,7 +198,7 @@ class New(Pick):
         c, lattice = self.app.colours, self.query_one(Lattice)
         title, text, facts, hosts = TITLES.get(preset or profile, 'Your own VMs and hosts'), '', [], None
         if profile == 'own':
-            text = 'A JSON file with your hosts, your VMs and the algorithms to compare. "lattora inventory" makes one from your CSV lists, and "lattora config new" from a few options.'
+            text = 'A JSON file with your hosts, your VMs and the algorithms to compare. "lattora inventory" makes one from your CSV lists. With --placement it also gets the hosts on which your VMs are today, and the result says if there is a better place for them.'
         elif not preset:
             n, t, r, scenarios = cloudsim.FROZEN_SETTINGS[profile]
             text = FROZEN[profile]

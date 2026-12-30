@@ -9,7 +9,8 @@ from textual.binding import Binding
 
 from cloudsim_results import build_result_summary
 from lattora_jobs import clean
-from lattora_names import at_home, DAMAGED, lasted, real, titled
+from algorithm_table import GIVEN
+from lattora_names import at_home, called, DAMAGED, lasted, real, titled
 from lattora_page import Log, Reading
 import lattora_runs as runs
 from lattora_run_text import trouble
@@ -36,9 +37,9 @@ def numbers(algorithms, c, planners):
         table.add_column(name, justify='left' if name in ('Planner', 'Algorithm', 'Workload') else 'right', no_wrap=True)
     for row in algorithms:
         late = row.get('sla_text') or shown(None if row['sla'] is None else 100 * row['sla'], 3)
-        table.add_row(Text(clean(row['algorithm']), c['text']), *([Text(clean(row['scenario']), c['muted'])] if many else []), Text(f'{row["cases"]:,}', c['text']),
+        table.add_row(Text(clean(called(row['algorithm'])), c['text']), *([Text(clean(row['scenario']), c['muted'])] if many else []), Text(f'{row["cases"]:,}', c['text']),
                       Text('no placement' if row['energy_j'] is None else shown(row['energy_j'] / 1000, 2) + ' kJ', c['warm'] if row['energy_j'] is not None else c['muted']),
-                      Text(late + (' %' if late != '–' else ''), c['text']), *([Text(shown(row['runtime_ms'], 1) + ' ms', c['text'])] if timed else []))
+                      Text(late + (' %' if late != '–' else ''), c['text']), *([Text('–' if row['algorithm'] == GIVEN else shown(row['runtime_ms'], 1) + ' ms', c['text'])] if timed else []))
     return table
 
 

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 
@@ -304,8 +305,7 @@ class Workbench(Jobs, App):
         if again is None:
             self.notify(clean(why), severity='warning')
             return
-        arguments = [argument for argument in data.get('arguments') or [] if argument not in ('--plain', '--yes', '--json')]
-        self.start_arguments([*(() if '--profile' in arguments else ('--profile', data['profile'])), *arguments], titled(data))
+        self.start_arguments([argument for argument in shlex.split(again)[2:] if argument != '--json'], titled(data))      # Without the program and "run".
 
     def action_cancel(self):
         page = self.screen

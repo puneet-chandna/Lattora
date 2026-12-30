@@ -15,7 +15,8 @@ from textual.widgets import Static
 from lattora_cases import Scene, waiting
 from lattora_follow import Following
 from lattora_jobs import clean
-from lattora_names import DAMAGED, spoken, titled
+from algorithm_table import GIVEN
+from lattora_names import called, DAMAGED, spoken, titled
 from lattora_page import Log, Page
 from lattora_picture import Placement, towers
 import lattora_placement
@@ -129,7 +130,7 @@ class Run(Page):
         if newest and newest != self.drawn and time.monotonic() >= self.calm and not now.group.startswith('calibration') and (case := now.case(newest)):
             self.query_one(Lattice).show(case.placement(case.resources()[0]), 'move' if self.drawn and self.drawn[:2] == newest[:2] else 'fall')
             self.drawn, self.shown, self.calm = newest, newest[:2], time.monotonic() + 2.2       # Time to see one placement before the next.
-            self.query_one('#w-caption').update(Text.assemble((case.algorithm, f'bold {c["text"]}'), (f' uses {case.used:,} of {len(case.hosts):,} hosts', c['text']), (f'   {now.power[newest]:,.0f} W', c['warm'])))
+            self.query_one('#w-caption').update(Text.assemble((called(case.algorithm), f'bold {c["text"]}'), (f' uses {case.used:,} of {len(case.hosts):,} hosts', c['text']), (f'   {now.power[newest]:,.0f} W', c['warm'])))
 
     def draw_search(self, now, c):
         """The best power of the newest search, and what each algorithm has found for the same VMs."""
@@ -236,7 +237,7 @@ class Run(Page):
                 names = case.resources()
                 lattice.show(case.placement(names[self.resource % len(names)]), 'move' if self.shown in (None, self.key[:2]) else 'fall')
                 self.shown = self.key[:2]
-            self.legend()
+            self.call_after_refresh(lambda: self.complete and self.scene is scene and self.legend())        # The room for the picture is known then.
         self.draw_side(c)
         self.query_one(Keys).set(*[('←→', 'planner' if scene.day else 'algorithm', 'turn(1)')] if len(self.around()) > 1 else (), *[('↑↓', 'day' if scene.day else 'workload', 'workload(1)')] if len(self.workloads()) > 1 else (),
                                  *[('m', 'measure', 'resource')] if scene.cases and next(iter(scene.cases.values())).inputs else (), ('e', 'details', 'evidence'), ('v', 'check again', 'validate'),
@@ -270,21 +271,22 @@ class Run(Page):
         title, rows, lost = comparison(scene, self.key)
         chosen, slim = self.key[-1] if self.key else None, self.has_class('slim')
         text = [Text(title, c['muted'])] + ([] if slim else [Text('')])
-        tight = len(rows) > 5 or self.has_class('low') or slim
+        high = self.query_one('#w-side').size.height
+        tight = len(rows) > 5 or self.has_class('low') or slim or high and 3 * len(rows) + 7 > high
         room = width - 26 - (11 if width > 60 else 0) if tight else width - 2          # Next to the picture there is no room for a thin bar and its number.
         sizes = lengths([row[1] for row in rows], room, 2 if tight else 8)
         for (name, _, amount, more, note), size in zip(rows, sizes):
             tone = c['text'] if name == chosen else c['muted']
             mark = ('▌' if name == chosen else ' ', c['high'])
             if tight:
-                text.append(Text.assemble(mark, (f'{name:<17}', tone), bar(size, room, c, name == chosen, thin=True), ((f'{amount:>11}' if width > 60 else '') + f'{more:>8}', tone)))
+                text.append(Text.assemble(mark, (f'{called(name):<17}', tone), bar(size, room, c, name == chosen, thin=True), ((f'{amount:>11}' if width > 60 else '') + f'{more:>8}', tone)))
             else:
-                text += [Text.assemble(mark, (f'{name:<{width - 21}}', f'bold {tone}' if name == chosen else tone), (f'{amount:>11}', c['warm'] if name == chosen else tone), (f'{more:>8}', tone)),
+                text += [Text.assemble(mark, (f'{called(name):<{width - 21}}', f'bold {tone}' if name == chosen else tone), (f'{amount:>11}', c['warm'] if name == chosen else tone), (f'{more:>8}', tone)),
                          Text.assemble(mark, bar(size, room, c, name == chosen)), Text.assemble(mark, (note, c['muted'])), Text('')]
         for name, sets in lost:
             text.append(Text(f' {name}: no placement' + (f' for {spoken(sets, "workload")}' if sets else ''), c['muted']))
         text += [Text('')] if tight and not slim else []
-        said = textwrap.wrap(method(scene, self.key), width - 1) if self.key else []
+        said = textwrap.wrap(method(scene, self.key), width - 1) if self.key and not (slim and self.key[-1] == GIVEN) else []
         text += [Text(line, c['text']) for line in said[:1 if self.has_class('low') else 4]] + ([] if slim else [Text('')])
         first, *others = checked(scene)
         text += [Text.assemble(('✓ ', c['high']), (first, c['text'])), *(Text('  ' + line, c['muted']) for line in others)][:1 if slim and len(rows) > 6 else 3]
