@@ -104,7 +104,11 @@ def agent_session(command, env, cwd, logs):
     ask(command,['run','--profile','scenario','--preset','known-answer-infeasible',*place],env,cwd,logs,error='INFEASIBLE')
     ask(command,['run','--profile','research'],env,cwd,logs,error='CONFIRMATION_NEEDED')
     ask(command,['results','show','no-such-run'],env,cwd,logs,error='RUN_NOT_FOUND')
-    # The system frees the lock of a killed runner, so the run is not shown as working for ever.
+    killed_runner(command,env,cwd,logs,place)
+
+
+def killed_runner(command, env, cwd, logs, place):
+    """The system frees the lock when a killed runner and its Java process have ended, so the run is not shown as working for ever."""
     process=subprocess.Popen([str(command),'run','--profile','stress','--vms','500','--hosts','100','--population','30','--iterations','40',
                               '--replications','2',*place,'--json'],env=env,cwd=cwd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
@@ -112,7 +116,10 @@ def agent_session(command, env, cwd, logs):
         while not ask(command,['status',*place],env,cwd,logs)['data']['working']:
             require(process.poll() is None and time.monotonic()<deadline,'The working run was not shown')
     finally: process.kill(); process.wait()
-    require(ask(command,['explain','latest',*place],env,cwd,logs)['data']['error']['code']=='RUN_LOST','A killed runner is not lost')
+    deadline=time.monotonic()+300
+    while (code:=ask(command,['explain','latest',*place],env,cwd,logs)['data']['error']['code'])!='RUN_LOST':
+        require(code=='RUN_NOT_COMPLETE' and time.monotonic()<deadline,'A killed runner is not lost')
+        time.sleep(1)
 
 
 def skills(home):
