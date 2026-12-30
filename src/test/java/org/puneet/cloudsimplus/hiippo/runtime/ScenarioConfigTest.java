@@ -115,9 +115,9 @@ class ScenarioConfigTest {
         rejects("master_seed must be a signed 64-bit integer",d->d.remove("master_seed"));
         rejects("replications must be an integer from 1 to 10000",d->d.put("replications",0));
         rejects("replications must be an integer from 1 to 10000",d->d.put("replications",10001));
-        rejects("algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair,RuleStartHO",d->algorithms(d));
-        rejects("algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair,RuleStartHO",d->algorithms(d,"HO","HO"));
-        rejects("algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair,RuleStartHO",d->algorithms(d,"Random"));
+        rejects("algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair,RuleStartHO,Given",d->algorithms(d));
+        rejects("algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair,RuleStartHO,Given",d->algorithms(d,"HO","HO"));
+        rejects("algorithms must be a non-empty array without duplicates, drawn from HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair,RuleStartHO,Given",d->algorithms(d,"Random"));
         rejects("optimizer is required when a search algorithm is configured",d->d.remove("optimizer"));
         rejects("optimizer is required when a search algorithm is configured",d->d.put("optimizer",5));
         rejects("optimizer is unused: no search algorithm is configured",d->algorithms(d,"FirstFit","BestFit"));

@@ -41,7 +41,7 @@ class AlgorithmsTest {
             List.of(PlacementTest.vm(0,2,3000,10,10,10),PlacementTest.vm(1,2,3000,20,20,20),PlacementTest.vm(2,2,3000,20,20,20)));
         var plans=Map.of("FirstFit",List.of(0,0,0),"BestFit",List.of(1,2,2),"Greedy",List.of(0,2,0),"GreedyDecreasing",List.of(0,0,2));
         int rules=0;
-        for(var entry:Algorithms.ALL) if(!entry.searches()) {
+        for(var entry:Algorithms.ALL) if(!entry.searches() && entry!=Algorithms.GIVEN) {
             var plan=new PlacementPlan(plans.get(entry.name())); rules++;
             assertEquals(new Algorithms.Result(plan,PlacementObjective.score(inputs,plan,WEIGHTED),1),
                 Algorithms.run(entry,new Task(inputs,WEIGHTED,null,null,evaluation->fail("a rule reports nothing"))));
@@ -50,7 +50,7 @@ class AlgorithmsTest {
     }
     @Test void anAlgorithmThatFindsNothingStillCountsItsEvaluations() throws Exception {
         var full=PlacementTest.input(List.of(PlacementTest.host(0,1,3000,10,10,10)),SearchTest.tiny().vms());
-        for(var entry:Algorithms.ALL) assertEquals(new Algorithms.Result(null,null,entry.searches()?8:1),
+        for(var entry:Algorithms.ALL) if(entry!=Algorithms.GIVEN) assertEquals(new Algorithms.Result(null,null,entry.searches()?8:1),
             Algorithms.run(entry,new Task(full,WEIGHTED,entry.searches()?new Effort(2,1):null,entry.searches()?1L:null,evaluation->{})));
     }
     @Test void aWrongPlanIsRefused() {
@@ -100,6 +100,14 @@ class AlgorithmsTest {
             new Task(SearchTest.tiny(),WEIGHTED,new Effort(2,1),1L,evaluation->{ throw new IOException("disk full"); }))));
         assertSame(full,assertThrows(Throwable.class,()->Algorithms.run(new Algorithms.Entry("Mine",true,"","","",quiet),
             new Task(SearchTest.tiny(),WEIGHTED,new Effort(2,1),1L,evaluation->{ if(evaluation.evaluation()==8) throw full; }))));
+    }
+    @Test void onlyGivenGetsThePlacementOfTheUser() throws Exception {
+        var given=new Task(SearchTest.tiny(),WEIGHTED,null,null,evaluation->fail("it reports nothing"),GOOD);
+        assertEquals(new Algorithms.Result(GOOD,PlacementObjective.score(SearchTest.tiny(),GOOD,WEIGHTED),1),Algorithms.run(Algorithms.GIVEN,given));
+        assertEquals("Given needs a placement of the user",assertThrows(AlgorithmFailure.class,()->Algorithms.run(Algorithms.GIVEN,task(null,null))).getMessage());
+        refused("ALGORITHM_SETTINGS","Mine cannot use a placement of the user",false,task->fail("it must not start"),given);
+        // The reader of the file refuses this first, with a better message.
+        assertThrows(AlgorithmFailure.class,()->Algorithms.run(Algorithms.GIVEN,new Task(SearchTest.tiny(),WEIGHTED,null,null,evaluation->{},new PlacementPlan(List.of(0,0,0,1)))));
     }
     @Test void onlyASearchHasAnEffortAndASeed() {
         PlacementAlgorithm never=task->fail("it must not start");

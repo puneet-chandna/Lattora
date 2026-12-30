@@ -111,6 +111,36 @@ class ScenarioRunTest {
         }
         assertEquals(2,fingerprints.size(),"the power policy is part of the scenario fingerprint");
     }
+    /** The example in SCENARIOS.md, worked out by hand: 57600 of 40000 MIPS per host add 288 W to the 150 W of every host in use, for 600 s. */
+    static final String GIVEN="""
+        { "config_version": 1, "name": "my-servers", "master_seed": 123456, "replications": 2, "algorithms": ["Given","FirstFit"], "placement": {"file": "data/now.csv"},
+          "hosts": [{"count":4,"pes":16,"mips_per_pe":2500,"ram_mib":65536,"bw_mbps":10000,"storage_mib":2000000,"idle_w":150,"max_w":350}],
+          "vms": [{"label":"db","pes":8,"mips_per_pe":2400,"ram_mib":32768,"bw_mbps":1000,"storage_mib":500000,"length_seconds":600},
+                  {"label":"web","count":4,"pes":2,"mips_per_pe":2400,"ram_mib":4096,"bw_mbps":500,"storage_mib":50000,"length_seconds":600},
+                  {"label":"batch","count":2,"pes":4,"mips_per_pe":2400,"ram_mib":8192,"bw_mbps":200,"storage_mib":100000,"length_seconds":600}],
+          "workload": {"utilization":1.0,"release_seconds":0.0} }
+        """;
+    @Test void thePlacementOfTheUserIsScoredSimulatedAndKept() throws Exception {
+        byte[] file="vm,host_id\r\ndb,0\r\nweb-1,1\r\nweb-2,1\r\nweb-3,2\r\nweb-4,2\r\nbatch-1,3\r\nbatch-2,3\r\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Files.createDirectory(temp.resolve("data")); Files.write(temp.resolve("data/now.csv"),file);
+        var dir=run(config("my-servers",GIVEN),temp.resolve("out"));
+        var cases=rows(dir,"raw/cases.csv",CASE);
+        assertEquals(List.of("FirstFit","Given","FirstFit","Given"),cases.stream().map(row->row.get("algorithm")).toList());
+        for(var row:cases) {
+            boolean given=row.get("algorithm").equals("Given");
+            assertEquals(given?888:588,Double.parseDouble(row.get("predicted_power_w")),1e-9); assertEquals(given?532800:352800,Double.parseDouble(row.get("observed_energy_j")),1e-6);
+            assertEquals("1",row.get("evaluations")); assertEquals("",row.get("population")); assertEquals("",row.get("optimizer_seed"));
+        }
+        assertEquals(List.of("0","1","1","2","2","3","3"),rows(dir,"raw/placements.csv",PLACE).stream()
+            .filter(row->row.get("algorithm").equals("Given") && row.get("replication").equals("1")).map(row->row.get("host_id")).toList());
+        assertArrayEquals(file,Files.readAllBytes(dir.resolve("config/placement.csv")));
+        assertEquals(RunOutput.sha256(temp.resolve("data/now.csv")),json(dir.resolve("run.json")).getAsJsonObject("files").get("config/placement.csv").getAsString());
+        assertEquals(new JsonPrimitive("data/now.csv"),json(dir.resolve("config/resolved.json")).getAsJsonObject("placement").get("file"));
+        // Without it nothing new is stored.
+        var plain=run(config("plain",GIVEN.replace("\"Given\",","").replace("\"placement\": {\"file\": \"data/now.csv\"},","")),temp.resolve("out-plain"));
+        assertFalse(Files.exists(plain.resolve("config/placement.csv")));
+        assertFalse(json(plain.resolve("run.json")).getAsJsonObject("files").has("config/placement.csv")); assertFalse(json(plain.resolve("config/resolved.json")).has("placement"));
+    }
     @Test void knownAnswerFeasibleAndTightRunsReproduceTheirOptima() throws Exception {
         for(var expectation:List.of(Map.entry(FEASIBLE,125.0),Map.entry(TIGHT,400.0))) {
             String json=expectation.getKey(); boolean tight=json.equals(TIGHT);

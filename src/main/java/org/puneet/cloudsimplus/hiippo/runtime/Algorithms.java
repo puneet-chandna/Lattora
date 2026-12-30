@@ -17,6 +17,9 @@ public final class Algorithms {
     public record Result(PlacementPlan plan,PlacementObjective.Score score,int evaluations) {}
 
     private static final String UNIFORM="uniform random genes in VM id order", CHEAPEST="least added objective cost, lowest host id on ties";
+    /** The placement of the user, from a file. It is scored and simulated like every other plan. */
+    public static final Entry GIVEN=new Entry("Given",false,"made outside Lattora and read from a file; its effort and time are unknown","none","none",
+        task->Optional.of(task.given()));
     /** In canonical order: runs list their algorithms like this. */
     public static final List<Entry> ALL=List.of(
         search(Search.Algorithm.HO,"population search (Hippopotamus Optimization)",UNIFORM,CHEAPEST),
@@ -29,7 +32,8 @@ public final class Algorithms {
         search(Search.Algorithm.RandomSearch,"independent random candidates, best kept",UNIFORM,CHEAPEST),
         search(Search.Algorithm.RandomRepair,"independent random candidates, best kept",UNIFORM,"uniform random feasible host"),
         search(Search.Algorithm.RuleStartHO,"population search (Hippopotamus Optimization), no repeated placement requests",
-            "FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes",CHEAPEST));
+            "FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes",CHEAPEST),
+        GIVEN);
     public static final List<String> NAMES=ALL.stream().map(Entry::name).toList();
 
     private static Entry search(Search.Algorithm algorithm,String method,String start,String repair) {
@@ -70,7 +74,7 @@ public final class Algorithms {
 
     /**
      * Runs one algorithm. Checked here: a search gets an effort and a seed and reports exactly its budget, numbered in order; any other
-     * algorithm gets neither, reports nothing and counts as one evaluation; the plan places every VM within the limits of its host, and the
+     * algorithm gets neither, reports nothing and counts as one evaluation; only {@link #GIVEN} gets the placement of the user; the plan places every VM within the limits of its host, and the
      * score is computed from it. A failure of the sink ends the run even if the algorithm hides it; only an Error of the algorithm itself comes first.
      * Not checked here: what the evaluations say. The writers of scenario and stress runs refuse a best value that does not follow from the
      * reported evaluations or differs from the score of the final plan. The Python checker does the same from the files, and also checks
@@ -79,9 +83,11 @@ public final class Algorithms {
     public static Result run(Entry algorithm,PlacementAlgorithm.Task task) throws IOException {
         if((task.effort()!=null)!=algorithm.searches() || (task.seed()!=null)!=algorithm.searches())
             throw new AlgorithmFailure("ALGORITHM_SETTINGS",algorithm.name()+(algorithm.searches()?" needs":" cannot use")+" an effort and a seed",null);
+        if((task.given()!=null)!=(algorithm==GIVEN))
+            throw new AlgorithmFailure("ALGORITHM_SETTINGS",algorithm.name()+(algorithm==GIVEN?" needs":" cannot use")+" a placement of the user",null);
         int budget=algorithm.searches()?Search.budget(task.effort().population(),task.effort().iterations()):0;
         var reports=new Reports(algorithm,budget,task.progress()); PlacementPlan plan;
-        try { plan=algorithm.code().place(new PlacementAlgorithm.Task(task.inputs(),task.objective(),task.effort(),task.seed(),reports)).orElse(null); }
+        try { plan=algorithm.code().place(new PlacementAlgorithm.Task(task.inputs(),task.objective(),task.effort(),task.seed(),reports,task.given())).orElse(null); }
         catch(IOException | RuntimeException error) { reports.check(); throw error; }
         reports.check();
         if(reports.count!=budget) throw reports.mismatch(budget+" evaluations, not "+reports.count);

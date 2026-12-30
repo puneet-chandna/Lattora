@@ -2,6 +2,7 @@ package org.puneet.cloudsimplus.hiippo.runtime;
 
 import org.puneet.cloudsimplus.hiippo.placement.Objective;
 import org.puneet.cloudsimplus.hiippo.placement.PlacementAlgorithm;
+import org.puneet.cloudsimplus.hiippo.placement.PlacementPlan;
 import org.puneet.cloudsimplus.hiippo.scenario.*;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -12,11 +13,12 @@ import static org.puneet.cloudsimplus.hiippo.runtime.StrictJson.*;
 /**
  * Versioned static scenario configuration: strict JSON in, resolved document and generation spec out.
  * Every rejection is a single JSON-path-addressed sentence shared verbatim with the Python model.
+ * {@code placementFile} is the path as written, or null without {@code Given}; {@code placement} is null until that file was read.
  */
 public record ScenarioConfig(String name,long masterSeed,int replications,List<String> algorithms,
                              PlacementAlgorithm.Effort optimizer,Objective objective,long powerMaxWSum,
                              GenerationSpec generationSpec,Request request,
-                             String configSha256,String canonicalJson) implements StaticCampaign {
+                             String configSha256,String canonicalJson,String placementFile,PlacementFile placement) implements StaticCampaign {
     public static final int CONFIG_VERSION=1;
     public static final int SCHEMA_VERSION=3;
     public static final String PHASE="scenario";
@@ -53,7 +55,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         Map.entry("bw_mbps",new int[]{1,Integer.MAX_VALUE}), Map.entry("storage_mib",new int[]{1,Integer.MAX_VALUE}),
         Map.entry("idle_w",new int[]{1,Integer.MAX_VALUE}));
     private static final List<String> HOST_KEYS=List.of("count","pes","mips_per_pe","ram_mib","bw_mbps","storage_mib","idle_w","max_w");
-    private static final List<String> TOP_KEYS=List.of("config_version","name","master_seed","replications","algorithms","objective","unused_hosts","optimizer","hosts","vms","workload");
+    private static final List<String> TOP_KEYS=List.of("config_version","name","master_seed","replications","algorithms","placement","objective","unused_hosts","optimizer","hosts","vms","workload");
     private static final List<String> OPTIMIZER_KEYS=List.of("population","iterations");
     private static final List<String> OBJECTIVE_KEYS=List.of("kind","weights");
     private static final List<String> WEIGHT_KEYS=List.of("power","utilization");
@@ -72,9 +74,14 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     }
 
     public static ScenarioConfig load(Path file) throws IOException {
-        return resolve(read(file));
+        var config=resolve(read(file));
+        if(config.placementFile==null) return config;
+        var inputs=ScenarioGenerator.configuredInputs(config.masterSeed,PHASE,config.name,0,config.generationSpec);
+        var placement=PlacementFile.load(file.toAbsolutePath().getParent(),config.placementFile,config.generationSpec,inputs);
+        return new ScenarioConfig(config.name,config.masterSeed,config.replications,config.algorithms,config.optimizer,config.objective,config.powerMaxWSum,
+            config.generationSpec,config.request,config.configSha256,config.canonicalJson,config.placementFile,placement);
     }
-    /** Resolve an already-read request document; used by {@link #load} and by exact-parity tests. */
+    /** Resolve an already-read request document without the placement file that it can name; used by {@link #load} and by exact-parity tests. */
     static ScenarioConfig resolve(byte[] bytes) {
         return resolve(parse(bytes),sha256(bytes),new Request(bytes));
     }
@@ -138,9 +145,23 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             if((long)replications*(search*budget+baseline)>Integer.MAX_VALUE)
                 throw new IllegalArgumentException("total expected evaluations must not exceed "+Integer.MAX_VALUE);
         }
+        String placement=placement(document.get("placement"),algorithms);
+        if(placement!=null && !list && replications!=1)
+            throw new IllegalArgumentException("placement needs the same VMs in every replication: list your own VMs or set replications to 1");
         return new ScenarioConfig(name,seed.longValueExact(),replications,algorithms,optimizer,objective,powerMaxWSum,
             spec,request,sha256,canonical(name,seed.longValueExact(),replications,algorithms,optimizer,objective,
-            powerMaxWSum,spec));
+            powerMaxWSum,spec,placement),placement,null);
+    }
+    private static String placement(Object value,List<String> algorithms) {
+        boolean used=algorithms.contains(Algorithms.GIVEN.name());
+        if(value==null) {
+            if(used) throw new IllegalArgumentException("placement is required when algorithms has Given");
+            return null;
+        }
+        if(!used) throw new IllegalArgumentException("placement is unused: algorithms has no Given");
+        String file=value instanceof Map<?,?> declared?string(unknown(declared,List.of("file"),"placement").get("file")):null;
+        if(file==null || !file.matches("[^\\x00\\ud800-\\udfff]+")) throw new IllegalArgumentException("placement.file must be the name of a file");
+        return file;
     }
 
     /** Hosts without a VM are powered off by default; {@code idle} keeps them on for the whole run. */
@@ -349,10 +370,11 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         };
     }
     private static String canonical(String name,long masterSeed,int replications,List<String> algorithms,PlacementAlgorithm.Effort optimizer,
-                                    Objective objective,long powerMaxWSum,GenerationSpec spec) {
+                                    Objective objective,long powerMaxWSum,GenerationSpec spec,String placement) {
         var document=new LinkedHashMap<String,Object>();
         document.put("config_version",CONFIG_VERSION); document.put("name",name); document.put("master_seed",masterSeed);
         document.put("replications",replications); document.put("algorithms",algorithms);
+        if(placement!=null) document.put("placement",Map.of("file",placement));
         var objectiveRecord=new LinkedHashMap<String,Object>();
         objectiveRecord.put("kind",objective.kindName()); objectiveRecord.put("version",OBJECTIVE_VERSION);
         var weights=new LinkedHashMap<String,Object>();
@@ -403,6 +425,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     @Override public Objective objective() { return objective; }
     @Override public Integer searchPopulation() { return optimizer==null?null:optimizer.population(); }
     @Override public Integer searchIterations() { return optimizer==null?null:optimizer.iterations(); }
+    @Override public PlacementPlan given() { return placement==null?null:placement.plan(); }
     @Override public boolean recordsNoPlacement() { return true; }
     /** Definition and evaluation budget of every configured competitor, in canonical order. */
     public Map<String,Object> algorithmDefinitions() {

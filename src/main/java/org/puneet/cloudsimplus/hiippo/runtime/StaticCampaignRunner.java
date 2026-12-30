@@ -91,7 +91,7 @@ public final class StaticCampaignRunner {
                 effort=new PlacementAlgorithm.Effort(key.population(),key.iterations());
                 seed=Seeds.derive(campaign.masterSeed(),key.phase(),key.scenario(),key.replication(),"optimizer",key.algorithm());
             }
-            var found=Algorithms.run(algorithm,new PlacementAlgorithm.Task(spec.inputs(),campaign.objective(),effort,seed,sink));
+            var found=Algorithms.run(algorithm,new PlacementAlgorithm.Task(spec.inputs(),campaign.objective(),effort,seed,sink,algorithm==Algorithms.GIVEN?campaign.given():null));
             long nanos=System.nanoTime()-start;
             if(found.plan()==null) {
                 if(campaign.recordsNoPlacement()) return new CaseResult(null,null,found.evaluations(),null,nanos);
