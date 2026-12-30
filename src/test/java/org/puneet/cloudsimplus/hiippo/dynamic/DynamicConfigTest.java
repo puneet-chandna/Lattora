@@ -71,20 +71,20 @@ class DynamicConfigTest {
         rejects("trace",d->d.remove("generate")); rejects("trace",d->d.add("trace",JsonParser.parseString("{\"file\":\"vms.csv\"}")));
     }
     @Test void searchesNeedAnOptimizerWithinTheEvaluationLimit() throws Exception {
-        String searches=GENERATE.replace("[\"None\",\"Drain\"]","[\"RandomSearch\",\"None\",\"HO\"]");
+        String searches=GENERATE.replace("[\"None\",\"Drain\"]","[\"RuleStartHO\",\"RandomSearch\",\"None\",\"HO\"]");
         String good=searches.replace("\"hosts\"","\"optimizer\":{\"population\":4,\"iterations\":2},\"hosts\"");
         var config=load(good); assertEquals(4,config.population()); assertEquals(2,config.iterations());
         var resolved=JsonParser.parseString(config.resolvedJson()).getAsJsonObject();
-        assertEquals("[\"None\",\"HO\",\"RandomSearch\"]",resolved.get("replanners").toString()); assertEquals("{\"population\":4,\"iterations\":2}",resolved.get("optimizer").toString());
+        assertEquals("[\"None\",\"HO\",\"RandomSearch\",\"RuleStartHO\"]",resolved.get("replanners").toString()); assertEquals("{\"population\":4,\"iterations\":2}",resolved.get("optimizer").toString());
         rejects("optimizer",searches); rejects("optimizer",searches.replace("\"hosts\"","\"optimizer\":null,\"hosts\""));
         rejects("optimizer is unused",d->d.add("optimizer",JsonParser.parseString("{\"population\":4,\"iterations\":2}")));
         var none=none(generated()); none.add("optimizer",JsonParser.parseString("{\"population\":4,\"iterations\":2}")); rejects("optimizer is unused",none.toString());
         for(String value:List.of("0","3","null","\"4\"","2.5","2147483648")) rejects("optimizer.population",good.replace("\"population\":4","\"population\":"+value));
         for(String value:List.of("0","null","1.5","2147483648")) rejects("optimizer.iterations",good.replace("\"iterations\":2","\"iterations\":"+value));
         rejects("unknown field: optimizer.seed",good.replace("\"iterations\":2","\"iterations\":2,\"seed\":1"));
-        // 2 replications, 2 searches and 9 rounds: 59652320 evaluations per round are allowed, 59652326 are not.
-        assertDoesNotThrow(()->load(good.replace("\"population\":4","\"population\":2").replace("\"iterations\":2","\"iterations\":9942053")));
-        rejects("optimizer",good.replace("\"population\":4","\"population\":2").replace("\"iterations\":2","\"iterations\":9942054"));
+        // 2 replications, 3 searches and 9 rounds: 39768212 evaluations per round are allowed, 39768218 are not.
+        assertDoesNotThrow(()->load(good.replace("\"population\":4","\"population\":2").replace("\"iterations\":2","\"iterations\":6628035")));
+        rejects("optimizer",good.replace("\"population\":4","\"population\":2").replace("\"iterations\":2","\"iterations\":6628036"));
         rejects("optimizer",good.replace("\"population\":4","\"population\":2147483646").replace("\"iterations\":2","\"iterations\":2147483647"));
         // One search must fit even if no round fits in the run.
         String noRound=good.replace("\"replan_every_ms\":10000","\"replan_every_ms\":86400000"); assertNotEquals(good,noRound);

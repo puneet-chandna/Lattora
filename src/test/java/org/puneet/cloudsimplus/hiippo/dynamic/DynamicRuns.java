@@ -18,9 +18,9 @@ final class DynamicRuns {
     static String planning(int everyMs,int maxMoves,long price) {
         return ",\"replanners\":[\"None\",\"Drain\"],\"replan_every_ms\":"+everyMs+",\"max_moves_per_round\":"+maxMoves+",\"move_price_j_per_gib\":"+price;
     }
-    /** All five re-planners. */
+    /** All re-planners. */
     static String searching(int everyMs,int maxMoves,long price,int population,int iterations) {
-        return planning(everyMs,maxMoves,price).replace("\"Drain\"","\"Drain\",\"HO\",\"GA\",\"RandomSearch\"")
+        return planning(everyMs,maxMoves,price).replace("\"Drain\"","\"Drain\",\"HO\",\"GA\",\"RandomSearch\",\"RuleStartHO\"")
             +",\"optimizer\":{\"population\":"+population+",\"iterations\":"+iterations+"}";
     }
     static final String NONE=",\"replanners\":[\"None\"]";

@@ -9,11 +9,12 @@ byte. `Intervals` then rebuilds reservations, capacity, boots, energy, work and 
 recorded VM and move times alone, without an event loop, and must reach the same numbers.
 Raw files are read one row at a time; memory grows with hosts and VMs, not with rounds or moves.
 
-The rounds of HO, GA and RandomSearch are searched again from their seed. A round is only checked when
-last-bit differences between Java platforms leave its search open, or when repeating it would take too
-long (--replay repeats those too). Then its recorded plan must consist of allowed moves and beat moving
-nothing, and the simulation goes on with it, so every row is still compared exactly. The output says how
-many rounds were repeated and how many only checked.
+The rounds of HO, GA, RandomSearch and RuleStartHO are searched again from their seed. A round is only
+checked when last-bit differences between Java platforms leave its search open, or when repeating it would
+take too long (--replay repeats those too). Then its recorded plan must consist of allowed moves and beat
+moving nothing, and that of RuleStartHO must not be worse than Drain's for the same round. The simulation
+goes on with the recorded plan, so every row is still compared exactly. The output says how many rounds
+were repeated and how many only checked.
 
 A trace the user supplied is checked against its recorded copy only; the original file is not in the
 run. Recorded provenance identifies the engine; it does not prove which engine wrote the files.
@@ -363,9 +364,10 @@ class Searches:
         self.credit += self.income
         genes = len(search_round.vms)
         steps = self.budget * (genes + 8)       # 8 stands for the fixed cost of one evaluation
-        if search_round.algorithm == 'HO':
-            # In every iteration half of the members draw up to all members (12) and average them (genes).
-            steps += self.iterations * self.population ** 2 * (genes + 12) // 40
+        # In every iteration half of the members of HO draw up to all members (12) and average them (genes).
+        # RuleStartHO also compares every candidate with all members, which takes up to a third more time.
+        if search_round.algorithm in ('HO', 'RuleStartHO'):
+            steps += self.iterations * self.population ** 2 * (genes + 12) // (40 if search_round.algorithm == 'HO' else 30)
         if self.replay:
             return True
         if steps > self.credit:
@@ -416,7 +418,11 @@ class Searches:
                     f'{moves_file}: move {order} goes to its own host or to one without room')
             search_round.add(movable[vm_id], on[target], plan, room)
             previous = vm_id
-        require(not plan or search_round.exact_score(plan) < search_round.stay, f'{moves_file}: the plan is not better than no moves')
+        score = search_round.exact_score(plan)
+        require(not plan or score < search_round.stay, f'{moves_file}: the plan is not better than no moves')
+        # An empty plan can be worse as well.
+        require(search_round.algorithm != 'RuleStartHO' or score <= search_round.drained[0],
+                f"{moves_file}: the plan is worse than Drain's")
         return plan
 
     def case_finished(self, checked_before):

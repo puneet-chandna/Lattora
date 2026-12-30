@@ -35,7 +35,7 @@ def search_config():
     """One replication on eight hosts with all searches. Copying takes up to 32 s, so many moves outlive several rounds."""
     document = busy_config()
     document['hosts'][0]['count'], document['hosts'][1]['count'] = 5, 3
-    return {**document, 'replications': 1, 'replanners': ['None', 'HO', 'GA', 'RandomSearch'], 'move_price_j_per_gib': 0,
+    return {**document, 'replications': 1, 'replanners': ['None', 'HO', 'GA', 'RandomSearch', 'RuleStartHO'], 'move_price_j_per_gib': 0,
             'optimizer': {'population': 4, 'iterations': 2},
             'generate': {**GENERATE, 'run_ms': {'min': 5000, 'max': 60000}, 'ram_mib': [512, 2048, 4096]}}
 
@@ -305,8 +305,8 @@ class SearchRunTest(TamperTest):
         rows = [line.split(',') for line in (self.directory / 'raw/moves.csv').read_text().splitlines()[1:]]
         # Plans are read past the moves of later rounds.
         self.assertTrue(any(int(row[2]) > int(later[2]) and row[1] == later[1] for row, later in zip(rows, rows[1:])))
-        self.assertRegex(limited, f'^REPEATED 1 of 4 cases .* and 3 by .* checked .{rounds} above the step limit')
-        everything = f'REPEATED 4 of 4 cases with equal rows; search rounds: {rounds} repeated, 0 only checked; traces drawn again'
+        self.assertRegex(limited, f'^REPEATED 1 of 5 cases .* and 4 by .* checked .{rounds} above the step limit')
+        everything = f'REPEATED 5 of 5 cases with equal rows; search rounds: {rounds} repeated, 0 only checked; traces drawn again'
         self.assertEqual(everything, validator.validate(self.directory, replay=True))
         with patch.object(validator, 'STEP_LIMIT', 20_000_000):
             self.assertEqual(everything, validator.validate(self.directory))
@@ -326,22 +326,23 @@ class SearchRunTest(TamperTest):
 
     def test_the_step_limit_counts_the_whole_population_of_ho(self):
         # Every member of HO averages over the population, so 10000 members need about a minute even for one iteration.
-        resolved = {'replications': 1, 'horizon_ms': 70000, 'replan_every_ms': 60000, 'replanners': ['None', 'HO', 'GA'],
+        resolved = {'replications': 1, 'horizon_ms': 70000, 'replan_every_ms': 60000, 'replanners': ['None', 'HO', 'GA', 'RuleStartHO'],
                     'optimizer': {'population': 10000, 'iterations': 1}}
         with patch.object(validator, 'STEP_LIMIT', 20_000_000):
-            for name, repeated in (('GA', True), ('HO', False)):
+            for name, repeated in (('GA', True), ('HO', False), ('RuleStartHO', False)):
                 with self.subTest(name=name):
                     search_round = SimpleNamespace(algorithm=name, vms=[None] * 30)
                     self.assertEqual(validator.Searches(resolved, {}, False).affordable(search_round), repeated)
                     self.assertTrue(validator.Searches(resolved, {}, True).affordable(search_round))
             # With one VM there is little to average, but drawing the members to average takes just as long.
-            search_round = SimpleNamespace(algorithm='HO', vms=[None])
-            self.assertFalse(validator.Searches(resolved, {}, False).affordable(search_round))
+            for name in ('HO', 'RuleStartHO'):
+                search_round = SimpleNamespace(algorithm=name, vms=[None])
+                self.assertFalse(validator.Searches(resolved, {}, False).affordable(search_round), name)
 
     def test_an_open_round_is_checked_and_the_others_are_still_repeated(self):
         with patch.dict(search_replay.SEARCHES, HO=undecided):
             status = validator.validate(self.directory, replay=True)
-            self.assertRegex(status, '^REPEATED 3 of 4 .* [1-9][0-9]* repeated, ([0-9]+) only checked .\\1 a last bit decides.;')
+            self.assertRegex(status, '^REPEATED 4 of 5 .* [1-9][0-9]* repeated, ([0-9]+) only checked .\\1 a last bit decides.;')
             # Neither the open rounds nor anything after them may be wrong.
             for path, name, column in (('raw/rounds.csv', 'HO', 'score_plan_mj'), ('raw/moves.csv', 'HO', 'end_ms'),
                                        ('raw/vms.csv', 'HO', 'remaining_percent_ms'), ('raw/moves.csv', 'GA', 'target')):
@@ -388,6 +389,31 @@ class SearchRunTest(TamperTest):
             with self.subTest(message=message):
                 name = self.forge(change)
                 self.refused(f'^raw/moves.csv: round {name}: .*{message}')
+
+    def forge_rule_start(self, name, change):
+        """As forge, for the first round of this search in which Drain plans moves; change also receives Drain's score and moves."""
+        def other(search_round, plan):
+            _, score, _, moves = search_round.case.drain()
+            return change(search_round, plan, score, moves) if search_round.algorithm == name and moves else None
+        return self.forge(other)
+
+    @staticmethod
+    def between(search_round, plan, score, moves):
+        """One allowed move that is better than none, but worse than the plan of Drain."""
+        return next(([(vm, target)] for vm in search_round.vms for target in search_round.targets if search_round.allowed(vm, target, {})
+                     and score < search_round.exact_score([(vm, target)]) < search_round.stay), None)
+
+    def test_a_plan_worse_than_that_of_drain(self):
+        for change in (self.between, lambda search_round, plan, score, moves: []):
+            name = self.forge_rule_start('RuleStartHO', change)
+            self.refused(f"^raw/moves.csv: round {name}: the plan is worse than Drain's")
+            with self.assertRaisesRegex(ValueError, f'raw/rounds.csv: row .*{name},'):
+                validator.validate(self.directory, replay=True)
+            with patch.dict(search_replay.SEARCHES, RuleStartHO=undecided), self.assertRaisesRegex(ValueError, "worse than Drain's"):
+                validator.validate(self.directory, replay=True)
+            # The same is allowed for HO.
+            self.forge_rule_start('HO', change)
+            self.assertIn('; search rounds: 0 repeated', validator.validate(self.directory))
 
     def test_a_plan_with_too_many_moves(self):
         with patch.object(model.SearchRound, 'search', lambda search_round, ranges=True: []):
