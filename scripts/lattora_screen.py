@@ -21,7 +21,7 @@ from lattora_context import DISK_FULL, REPOSITORY, NetworkError, target_platform
 from research_runner import clip_cells, sanitize
 
 EXPECTED = (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError)
-FRAME = 1/16            # Seconds from one frame to the next.
+FRAME = 1/16            # Seconds from one frame to the next, of the list. A picture gets 1/30.
 TITLES = 8              # Lines of "New since" at most.
 ROOM = (20, 3)          # Columns and lines that a live screen needs.
 
@@ -81,7 +81,8 @@ def show(kind, active, *, retry, new=None):
     and `new` is the version that will be active, if that is known already."""
     stream = sys.stdout
     if not stream or not stream.isatty() or os.environ.get('TERM','dumb') == 'dumb' or not fits(stream): return Plain()
-    return Terminal(kind, active, retry, new, stream, os.environ)
+    import lattora_motion           # It needs this module.
+    return lattora_motion.for_terminal(kind, active, retry, new, stream, os.environ)
 
 
 def mix(one, two, share): return tuple(round(a+(b-a)*share) for a, b in zip(one[0],two[0])), one[1]
@@ -138,6 +139,7 @@ class Step:
 
 
 class Terminal(Steps):
+    frame = FRAME
     def __init__(self, kind, active, retry, new, stream, env):
         self.kind, self.active, self.retry, self.stream = kind, active, sanitize(retry), stream
         self.before = active(); self.new = new; self.notes = (); self.extra = []; self.next = []
@@ -185,7 +187,7 @@ class Terminal(Steps):
             try: self.draw(began)
             except (OSError,ValueError): return     # The terminal is gone; the work goes on.
             # A slow connection gets fewer frames, and each one shows the state of its own moment.
-            wait = max(FRAME,2*(time.monotonic()-began))
+            took = time.monotonic()-began; wait = max(self.frame-took,2*took)
             if self.stop.wait(wait): return
             if time.monotonic()-began > 2*wait+.2: time.sleep(.05)      # After `fg` the other thread says so first.
 
