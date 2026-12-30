@@ -52,7 +52,8 @@ picture() {
 can_paint() {
   [[ -t 1 && "$meter" == --progress-bar && -z "${NO_COLOR:-}" ]] || return 1
   case "${LATTORA_MOTION:-}" in off|0|no|none) return 1 ;; esac
-  [[ "$(locale charmap)" == UTF-8 && "$TERM" != linux ]] || return 1
+  # The variables and not `locale`, which says ASCII if the computer does not have the language of a visitor.
+  case "$TERM ${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in linux\ *) return 1 ;; *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) ;; *) return 1 ;; esac
   window="$(stty size <&3)" || return 1
   lines="${window% *}"; columns="${window#* }"
   [[ "$lines" -ge 17 && "$columns" -ge 57 ]] || return 1

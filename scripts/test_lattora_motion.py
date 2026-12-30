@@ -261,6 +261,7 @@ class InstallerTests(unittest.TestCase):
         self.assertRegex('\n'.join(rows),re.escape(f'  {sign} Lattora 2.10.0 is installed')); self.assertTrue((self.folder/'installed').exists())
 
     def test_a_download_is_a_picture(self):
+        self.env['LANG'] = 'nn_NO.utf8'         # A language that the computer may not have.
         process, got = self.start(); self.painted(got); self.go(); rows = self.assertEnd(process,got)
         self.assertTrue((self.folder/'installed').exists()); self.assertInstalled(rows)
         self.assertNotIn('Downloading Lattora',self.text(got)); self.assertIn('▄',self.text(got))
