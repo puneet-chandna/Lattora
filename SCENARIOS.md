@@ -1,16 +1,68 @@
-# Configured static scenarios
+# Your own servers and VMs
 
-`lattora run --profile scenario --config FILE.json` runs a static placement
-campaign over a versioned configuration document instead of the frozen profiles or the
-stress dimensions. A configuration declares host classes, VMs (sampled from value lists or
-[listed one by one](#your-own-vms-and-hosts)), workload lengths, algorithms, replications,
-seeds and optimizer effort.
+Describe your servers and VMs in one file, and Lattora compares placement rules on them. This guide starts with a small
+example. After it comes the reference: [every key](#configuration-document), [the algorithms](#algorithms-and-controls), how
+[power is counted](#objectives-and-normalization) and [what a run keeps](#recorded-request-resolution-and-hashes).
 
-Configured campaigns are descriptive: they measure placements, the selected objective's
-predicted components and simulated observed outcomes on the configured instance. They do
-not change, extend or re-interpret the [frozen research profiles](EXPERIMENTS.md);
-they record their own protocol identity (`static_scenario_v3`, `scenario_schema_version=3`,
-`objective_version=1`).
+In a scenario every VM starts at once and stays where it is. For VMs that come, go and move, see
+[dynamic workloads](EXPERIMENTS.md#dynamic-workloads).
+
+## A first scenario
+
+Two old servers need 210 W without work and 380 W at full load. Four newer ones of the same size need 80 W and 190 W. Where
+should these eight VMs go? Save this as `scenario.json`:
+
+```json
+{
+  "config_version": 1,
+  "name": "my-scenario",
+  "master_seed": 123456,
+  "replications": 1,
+  "algorithms": ["HO", "GA", "FirstFit", "BestFit"],
+  "optimizer": {"population": 10, "iterations": 4},
+  "hosts": [
+    {"count": 2, "pes": 16, "mips_per_pe": 3000, "ram_mib": 65536, "bw_mbps": 10000, "storage_mib": 2000000, "idle_w": 210, "max_w": 380},
+    {"count": 4, "pes": 16, "mips_per_pe": 3000, "ram_mib": 65536, "bw_mbps": 10000, "storage_mib": 2000000, "idle_w": 80, "max_w": 190}
+  ],
+  "vms": [
+    {"label": "db", "pes": 8, "mips_per_pe": 3000, "ram_mib": 32768, "bw_mbps": 1000, "storage_mib": 400000, "length_seconds": 600},
+    {"label": "web", "count": 4, "pes": 2, "mips_per_pe": 3000, "ram_mib": 8192, "bw_mbps": 500, "storage_mib": 40000, "length_seconds": 600},
+    {"label": "cache", "count": 2, "pes": 2, "mips_per_pe": 3000, "ram_mib": 16384, "bw_mbps": 1000, "storage_mib": 20000, "length_seconds": 600},
+    {"label": "build", "pes": 6, "mips_per_pe": 3000, "ram_mib": 16384, "bw_mbps": 500, "storage_mib": 100000, "length_seconds": 600}
+  ],
+  "workload": {"utilization": 1.0, "release_seconds": 0.0}
+}
+```
+
+`pes` are cores, `mips_per_pe` is the speed of one core, and `idle_w` and `max_w` are the power of a server without work and at
+full load. Then run it and look at the best placement:
+
+```sh
+lattora run --profile scenario --config scenario.json
+lattora placement latest
+```
+
+```text
+Predicted power 338.8 W, highest CPU use 87.5 %
+...
+2 of 6 hosts in use, 4 empty (switched off)
+...
+HOST  KIND     CORES  MEMORY       NETWORK     DISK            POWER W
+2     hosts.1  14/16  57344/65536  3000/10000  240000/2000000  176.2
+      web-1, web-3, web-4, cache-2, build
+3     hosts.1  12/16  57344/65536  2500/10000  460000/2000000  162.5
+      db, web-2, cache-1
+```
+
+The best placement of this run uses two of the newer servers and leaves the other four off. `FirstFit` uses the two old
+servers, because they come first in the list, and needs 696.2 W (`lattora placement latest --algorithm FirstFit`).
+
+You do not have to write the file by hand. [`lattora config new`](EXPERIMENTS.md#experiments-without-a-json-file) makes it from
+options, and [`lattora inventory`](#your-own-vms-and-hosts) from two CSV files.
+
+## More ways to run
+
+A preset is a scenario that ships with the app, see [all presets](#bundled-presets):
 
 ```sh
 lattora run --profile scenario --preset known-answer-tight
@@ -18,14 +70,21 @@ lattora run --profile scenario --preset known-answer-tradeoff
 lattora run --profile scenario --config scenario.json --output-dir ./my-results
 lattora run --profile scenario --preset heterogeneous-hosts --dry-run
 lattora validate "/path/to/retained/scenario-<uuid>" --plain
-lattora placement latest
 lattora compare "/path/to/retained/scenario-<uuid>"
 ```
 
-`--preset NAME` writes the named bundled configuration and `--config FILE` a copy of the
-checked file to `scenario-request.json` in the folder of the run. The engine reads only that, so
+`--dry-run` shows the plan without running it. `--preset NAME` writes the named bundled configuration and `--config FILE` a
+copy of the checked file to `scenario-request.json` in the folder of the run. The engine reads only that, so
 the retained `config/requested.json` is always the exact request document the engine resolves,
 and a later change of your file cannot reach the run.
+
+## What the results mean
+
+Configured campaigns are descriptive: they measure placements, the selected objective's
+predicted components and simulated observed outcomes on the configured instance. They do
+not change, extend or re-interpret the [frozen research profiles](EXPERIMENTS.md#frozen-profiles);
+they record their own protocol identity (`static_scenario_v3`, `scenario_schema_version=3`,
+`objective_version=1`).
 
 ## Configuration document
 

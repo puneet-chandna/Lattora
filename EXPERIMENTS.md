@@ -1,5 +1,18 @@
 # Running and interpreting experiments
 
+Pick the part that fits your question. You need only one of them to start:
+
+| You want to | Read |
+| --- | --- |
+| Compare placement rules on your own servers and VMs, without writing a file | [Experiments without a JSON file](#experiments-without-a-json-file) |
+| See if moving VMs during the day saves energy | [Dynamic workloads](#dynamic-workloads) |
+| Turn a finished run into charts, tables and data | [Turn a run into a report](#turn-a-run-into-a-report) |
+| Leave a long run in the background | [Long runs](#long-runs-in-the-background) |
+| Let an AI agent run the experiments | [Use an AI agent](#use-an-ai-agent) |
+| Repeat the fixed experiments of this project | [Frozen profiles](#frozen-profiles) |
+| Try a size of your own, up to thousands of VMs | [Static Stress](#static-stress) |
+| Understand the numbers and files of a run | [What is measured](#what-is-measured) and [retained outputs](#retained-outputs) |
+
 The commands in this guide use the installed `lattora` app on Linux and native
 Apple Silicon macOS. Start with `lattora run --help`, or open `lattora` to review
 the run plan in the terminal. Source contributors can use the same profile flags
