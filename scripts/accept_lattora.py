@@ -68,7 +68,61 @@ def sandbox(command, env, home, logs, work):
             run([command,action,result,'--output-dir','./lattora-results'],env,work,logs/f'sandbox-{action}.log')
         run([command,'report',result],env,work,logs/'sandbox-report.log')
         run([command,'uninstall','--yes'],env,work,logs/'sandbox-uninstall.log',success=False)
+        for arguments in (['agent'],['presets'],['results'],['status'],['explain','latest'],['results','show','latest']):
+            ask(command,arguments,env,work,logs)
+        refused=ask(command,example[:-1],env,work,logs,error='DATA_FOLDER_READ_ONLY')
+        require(refused['next']==[shlex.join(['lattora',*example[:-1],'--json','--output-dir','./lattora-results'])],'No clear next command in JSON')
     require(command.is_file(),'Uninstall changed a read-only installation')
+
+
+def ask(command, arguments, env, cwd, logs, *, error=None):
+    """One command with --json: exactly one object on stdout, and the exit code fits it."""
+    process=subprocess.run([str(command),*map(str,arguments),'--json'],env=env,cwd=cwd,capture_output=True,text=True,timeout=600)
+    with (logs/'json.log').open('a') as log: log.write(f'{arguments}: {process.returncode}\n{process.stdout}{process.stderr}\n')
+    require(process.stdout.count('\n')==1,f'Not one line of JSON: {arguments}')
+    found=json.loads(process.stdout)
+    require(found['ok']==(process.returncode==0) and found.get('error',{}).get('code')==error,f'Unexpected answer: {arguments}; see {logs}/json.log')
+    return found
+
+
+def agent_session(command, env, cwd, logs):
+    """What an AI agent does: read the guide, plan, run, read, explain. Then a runner is killed."""
+    place=['--output-dir','agent results']
+    run([command,'agent'],env,cwd,logs/'agent-guide.log')
+    require('lattora' in ask(command,['agent'],env,cwd,logs)['data']['guide'],'No guide')
+    require(ask(command,['doctor',*place],env,cwd,logs)['data']['installed'],'Doctor does not know the installed app')
+    example=['run','--profile','scenario','--preset','resource-pressure',*place]
+    require(ask(command,[*example,'--dry-run'],env,cwd,logs)['data']['work']['vms']==36,'Wrong plan')
+    done=ask(command,example,env,cwd,logs)['data']; directory=done['run']['directory']
+    require(done['run']['validation']=='PASS' and len(done['algorithms'])==4 and done['claims']['kind']=='descriptive','Wrong result')
+    require(ask(command,['results','show','latest',*place],env,cwd,logs)['data']['algorithms']==done['algorithms'],'Another result later')
+    require(ask(command,['validate',directory,*place],env,cwd,logs)['data']['validation']=='PASS','Validation failed')
+    require(ask(command,['compare',directory,*place],env,cwd,logs)['data']['workloads']==1,'Wrong comparison')
+    require(Path(ask(command,['report',directory],env,cwd,logs)['data']['files']['html']).is_file(),'No report')
+    moved=ask(command,['run','--profile','dynamic','--preset','day-hosts-off',*place],env,cwd,logs)['data']['overall']
+    require(len(moved)==1 and moved[0]['saving_kj']>0 and moved[0]['caution'] is None,'Wrong saving')
+    ask(command,['run','--profile','scenario','--preset','known-answer-infeasible',*place],env,cwd,logs,error='INFEASIBLE')
+    ask(command,['run','--profile','research'],env,cwd,logs,error='CONFIRMATION_NEEDED')
+    ask(command,['results','show','no-such-run'],env,cwd,logs,error='RUN_NOT_FOUND')
+    # The system frees the lock of a killed runner, so the run is not shown as working for ever.
+    process=subprocess.Popen([str(command),'run','--profile','stress','--vms','500','--hosts','100','--population','30','--iterations','40',
+                              '--replications','2',*place,'--json'],env=env,cwd=cwd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    try:
+        deadline=time.monotonic()+60
+        while not ask(command,['status',*place],env,cwd,logs)['data']['working']:
+            require(process.poll() is None and time.monotonic()<deadline,'The working run was not shown')
+    finally: process.kill(); process.wait()
+    require(ask(command,['explain','latest',*place],env,cwd,logs)['data']['error']['code']=='RUN_LOST','A killed runner is not lost')
+
+
+def skills(home):
+    return [home/folder/'skills/lattora-vm-placement/SKILL.md' for folder in ('.claude','.agents')]
+
+
+def check_skills(home, expected):
+    """Both files have the text of this installation, or are absent."""
+    text=(expected/'scripts/agent_skill.md').read_bytes() if expected else None
+    for path in skills(home): require((path.read_bytes() if path.exists() else None)==text,f'Wrong skill file: {path}')
 
 
 def fixture_bundle(original, destination, version):
@@ -83,9 +137,11 @@ def fixture_bundle(original, destination, version):
                 data = data.replace(b'Implementation-Version: '+old,b'Implementation-Version: '+version.encode())
             output.writestr(item,data)
     temporary.replace(jar)
+    skill = destination/'scripts/agent_skill.md'
+    with skill.open('a') as output: output.write('Fixture '+version+'\n')
     manifest = load_json(destination/'distribution.json')
     manifest.update(version=version,diagnostic=True)
-    manifest['files']['engine/app.jar'] = {'sha256':sha256(jar),'size':jar.stat().st_size}
+    for path in (jar,skill): manifest['files'][path.relative_to(destination).as_posix()] = {'sha256':sha256(path),'size':path.stat().st_size}
     (destination/'distribution.json').write_text(json.dumps(manifest))
     verify_distribution(destination)
 
@@ -116,8 +172,15 @@ def management(root, workspace):
                 require(lattora.main(['update',version]) == 0,'Pinned update failed')
                 require((base/'current').resolve().name == version,'Update did not activate')
                 require(root.exists(),'Update removed running release')
+                check_skills(Path.home(),base/'versions'/version)
                 require(lattora.main(['rollback']) == 0,'Rollback failed')
                 require((base/'current').resolve() == root,'Rollback did not restore release')
+                check_skills(Path.home(),root)
+                # An older version only activates the update. The first command of the new version writes the skill.
+                manager.update(version); check_skills(Path.home(),root)
+                subprocess.run([str(manager.command_path()),'presets'],check=True,stdout=subprocess.DEVNULL)
+                check_skills(Path.home(),base/'versions'/version)
+                require(lattora.main(['rollback']) == 0,'Second rollback failed')
     # Two separate installers must serialize the same real payload safely.
     env = dict(os.environ)
     commands = [subprocess.Popen([str(fixture/'bin/lattora'),'_install','--no-modify-path'],
@@ -202,6 +265,7 @@ def accept(archive, report):
             staged=roots[0]; manifest=verify_distribution(staged)
             evidence['version']=manifest['version']; evidence['source_revision']=manifest['source_revision']
             home=work/'fresh user home'; home.mkdir(); cwd=work/'arbitrary invocation'; cwd.mkdir()
+            for name in ('.claude','.codex'): (home/name).mkdir()       # Both agents are present.
             tools=work/'tools'; tools.mkdir()
             # The shell launcher needs dirname; no application runtimes are exposed.
             for name in ('dirname','uname','getconf','mktemp','rm','mkdir','wc','tr','tar','awk','gzip','sha256sum','shasum'):
@@ -222,6 +286,10 @@ def accept(archive, report):
                             '  if [ "$1" = -o ]; then exec '+shlex.quote(shutil.which('cp'))+' '+shlex.quote(str(archive))+' "$2"; fi\n'+
                             '  shift\ndone\nexit 98\n'); curl.chmod(0o755)
             run(['/bin/bash',installer],env,cwd,logs/'install.log')
+            check_skills(home,staged)
+            require('lattora agent remove' in (logs/'install.log').read_text(),'The installer does not say how to remove the skill')
+            run(['/bin/bash',installer,'--no-agent-skill'],env,cwd,logs/'install-without-skill.log')
+            check_skills(home,None)
             # Experiments have no network tool on their PATH after bootstrap.
             curl.unlink()
             command=home/'.local/bin/lattora'; current=home/'.local/share/lattora/current'
@@ -234,6 +302,14 @@ def accept(archive, report):
             python=root/'runtime/python/bin/python3'
             run([staged/'bin/lattora','_install'],env,cwd,logs/'rerun.log')
             require(bash_config(home).read_text().count('# >>> lattora PATH >>>')==1,'PATH was appended twice')
+            check_skills(home,None)
+            run([command,'agent','install'],env,cwd,logs/'agent-install.log'); check_skills(home,root)
+            skills(home)[0].write_text('changed by the user')
+            run([command,'agent','remove'],env,cwd,logs/'agent-remove.log')
+            require(skills(home)[0].read_text()=='changed by the user' and not skills(home)[1].exists(),'Wrong removal of the skill')
+            skills(home)[0].unlink(); run([command,'results'],env,cwd,logs/'results.log'); check_skills(home,None)
+            run([command,'agent','install'],env,cwd,logs/'agent-install-again.log'); check_skills(home,root)
+            evidence['checks'].append('skill for AI agents: automatic, opt-out, install, remove and a changed file')
             evidence['checks'].append('checksum bootstrap, fresh installation, spaced paths, PATH setup and rerun')
             for arguments in (['--version'],['doctor'],['run','--help'],['completion','bash'],['completion','zsh'],['completion','fish']):
                 run([command,*arguments],env,cwd,logs/(arguments[0].replace('-','')+'-'+arguments[-1]+'.log'))
@@ -254,6 +330,8 @@ def accept(archive, report):
                 if profile=='stress': require(metadata['production']['sampled_peak_rss_bytes']>0,'No native RSS samples')
                 run([command,'validate',outputs[0],'--plain'],env,cwd,logs/(profile+'-independent.log'))
                 evidence['checks'].append(profile+' offline execution and independent validation')
+            agent_session(command,env,cwd,logs)
+            evidence['checks'].append('JSON output of a whole agent session, and a killed runner')
             # A small dynamic run on a supplied trace; its path is relative to the configuration, not to the caller.
             workload=cwd/'dynamic workload'; workload.mkdir()
             (workload/'vms.csv').write_text('vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib\n'
@@ -304,6 +382,7 @@ def accept(archive, report):
             require(library.exists(),'Update removed results')
             run([command,'uninstall','--yes'],env,cwd,logs/'uninstall.log')
             require(config.exists() and library.exists() and not command.exists(),'Uninstall did not preserve user data')
+            check_skills(home,None)
             evidence['checks'].append('update fixtures, pinned install, rollback, concurrency, interruption, damaged manifest/JAR, provenance mismatch, data preservation')
         evidence['status']='PASS'
     except BaseException as error:

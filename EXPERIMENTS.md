@@ -324,6 +324,34 @@ invalid values are rejected. Scenario and optimizer settings remain frozen;
 `output.dir` is not a configuration key. Stress uses `--seed` and its own
 explicit flags instead of `--config`.
 
+## Use an AI agent
+
+Agents such as Claude Code and Codex can plan, run and read experiments. Ask for
+what you want, for example "Use lattora: does moving VMs save energy if empty
+hosts switch off?". The agent reads `lattora agent`, a short guide of the
+installed version.
+
+`run`, `results`, `status`, `explain`, `presets`, `validate`, `compare`, `report`
+and `doctor` accept `--json`. They print one JSON object on stdout and messages on
+stderr. The JSON format is **beta**: fields may still change.
+
+```sh
+lattora run --profile dynamic --preset day-hosts-off --dry-run --json
+lattora run --profile dynamic --preset day-hosts-off --json
+lattora results show latest --json
+```
+
+- An error has a fixed `error.code`, such as `MEMORY_LOW`, and a `fix`. `lattora explain CODE` says what it means.
+- With `--json`, a big run (Research, 10,000 or more VMs, or much disk) stops with
+  `CONFIRMATION_NEEDED` until `--yes` is added. The agent must ask you first.
+  Commands without `--json` start at once, as before.
+- Each result has `claims`: what may be said about it, and what not. An energy
+  saving is given only where the text output gives one.
+- A run whose program was killed is shown as `lost`.
+
+Installing or updating Lattora also adds a small [skill file](DISTRIBUTION.md#the-skill-for-ai-agents),
+so that the agents know when to use it.
+
 ## Workers and memory
 
 `--workers auto` (default) runs independent cases concurrently within CPU and
