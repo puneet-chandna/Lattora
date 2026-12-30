@@ -184,6 +184,28 @@ class StaticTableTest(Folder):
             self.assertEqual(expected, report.settings['baseline_source'])
             self.assertEqual(expected == 'chosen', 'replaces the default, FirstFit' in report_markdown.markdown(report))
 
+    def test_the_placement_of_the_user(self):
+        def text(baseline=None):
+            return report_markdown.markdown(report_text_static.build(report_static.collect(self.run_directory, baseline)))
+        self.static()
+        self.assertNotIn('Given', text())
+        # The same run, but its third algorithm is Given and has a placement in both replications.
+        for name in ('config/resolved.json', 'raw/cases.csv'):
+            path = self.run_directory/name
+            path.write_text(path.read_text().replace('BestFit', 'Given').replace('1,Given,b,NO_PLACEMENT,NONE,nothing fits,1,0,,,,', '1,Given,b,RUN_OK,,,1,2000000,1.0,10.0,1000.0,1.0'))
+        resolved = json.loads((self.run_directory/'config/resolved.json').read_text())
+        (self.run_directory/'config/resolved.json').write_text(json.dumps({**resolved, 'placement': {'file': 'now.csv'}}))
+        (self.run_directory/'raw/placements.csv').write_text('replication,algorithm,vm_id,host_id\n' + ''.join(
+            f'{number},{name},{vm},{vm if name == "Given" else 0}\n' for number in (0, 1) for name in self.SCORES if name != 'BestFit' for vm in (0, 1))
+            + ''.join(f'{number},Given,{vm},{vm}\n' for number in (0, 1) for vm in (0, 1)))
+        shown = text()
+        self.assertIn('Your placement (Given) uses 2 hosts and 10.0 W. The best one that was found, by HO, uses 1 host and 5.0 W, which is 50.0 % less power.', shown)
+        self.assertIn('make this report with `--baseline Given`', shown)
+        self.assertIn('set `placement.file` in the copied request to `placement.csv`', shown)
+        self.assertNotIn('make this report with', text('Given'))
+        times = {key[1]: row['placement_time_ms'] for key, row in report_static.collect(self.run_directory)['tables']['cases'].index.items()}
+        self.assertEqual({'HO': 2.0, 'FirstFit': 2.0, 'Given': None}, times)
+
     def test_checkpoints_keep_both_ends(self):
         for budget in (1, 2, 30, 1230):
             points = report_static.checkpoints(budget)

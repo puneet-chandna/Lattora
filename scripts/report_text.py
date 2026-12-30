@@ -89,6 +89,9 @@ def closing(report, kind, data, limits, options):
                    *(['This run used your own trace, which is not part of the request. Copy `config/requested.json` and '
                       '`traces/replication-0.csv` to a new folder, set `trace.file` in the copied request to `replication-0.csv`, and run that request.']
                      if 'trace' in data['resolved'] else []),
+                   *(['This run used your own placement, which is not part of the request. Copy `config/requested.json` and '
+                      '`config/placement.csv` to a new folder, set `placement.file` in the copied request to `placement.csv`, and run that request.']
+                     if 'placement' in data['resolved'] else []),
                    'A repeated experiment has another run ID and other measured times. All other results must be equal.')
     report.section('Files', Block('list', [f'`{table.file}`: {table.title}' for table in report.tables.values()]),
                    '`manifest.json` has the SHA-256 of every input and output file, the analysis version and all settings. The tables '

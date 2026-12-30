@@ -21,6 +21,7 @@ import shutil
 import signal
 import time
 
+import algorithm_table
 import cloudsim
 from cloudsim_results import PROFILES, build_result_summary
 import dynamic_runner as dynamic
@@ -268,7 +269,7 @@ def likeness(data):
     if data['profile'] in shared.FROZEN_PROFILES:
         settings, names = (data.get('invocation') or {}).get('effective_config'), ('master.seed', 'log.level')
     execution = data.get('execution') or {}
-    return (data['profile'], execution.get('workers'), execution.get('shared_heap_mib'), data.get('config_sha256'), data.get('trace_sha256'),
+    return (data['profile'], execution.get('workers'), execution.get('shared_heap_mib'), data.get('config_sha256'), data.get('trace_sha256'), data.get('placement_sha256'),
             [(settings or {}).get(name) for name in names])
 
 
@@ -324,13 +325,16 @@ def same_input(data, option, value):
     presets = cloudsim.CONFIGURED[data['profile']]
     if option == '--preset' and value in presets.PRESETS and scenario.request_digest(presets.preset_config(value)) == data.get('config_sha256'):
         return [option, value], None
-    trace, run = ((data.get('resolved_config') or {}).get('trace') or {}).get('file'), data.get('run_directory')
+    resolved, run = data.get('resolved_config') or {}, data.get('run_directory')
+    file, digest = next(((resolved[key].get('file'), data.get(key + '_sha256')) for key in ('trace', 'placement') if resolved.get(key)), (None, None))
     # First the user's own file. In older versions that is `request_file`, now it is the copy that the engine got.
-    # What the engine keeps cannot be used with a trace, because its trace is in another folder.
-    for path in map(Path, filter(None, (data.get('config_file'), data.get('request_file') or value, run and not trace and Path(run)/'config/requested.json'))):
-        if same(path, data.get('config_sha256')) and (not trace or same(path.parent/trace, data.get('trace_sha256'))):
+    # What the engine keeps cannot be used with a trace or a placement, because that file is in another folder.
+    for path in map(Path, filter(None, (data.get('config_file'), data.get('request_file') or value, run and not file and Path(run)/'config/requested.json'))):
+        if same(path, data.get('config_sha256')) and (not file or same(path.parent/file, digest)):
             return ['--config', str(path)], None
-    return None, 'The configuration or its list of VMs is gone or has changed.' + (f' The run kept what it used in {run}/config and {run}/traces.' if run and trace else '')
+    if 'placement' in resolved:
+        return None, 'The configuration or its placement file is gone or has changed.' + (f' The run kept what it used in {run}/config.' if run else '')
+    return None, 'The configuration or its list of VMs is gone or has changed.' + (f' The run kept what it used in {run}/config and {run}/traces.' if run and file else '')
 
 
 # What a run found
@@ -368,6 +372,8 @@ def claims(data, pairs=(), overall=(), unplaced=False):
     if unplaced:
         say.append('How many workloads each algorithm could not place')
         forbidden.append('A difference between the means of algorithms that did not place the same workloads')
+    if algorithm_table.GIVEN in ((data.get('resolved_config') or {}).get('algorithms') or ()):
+        forbidden.append('Given is faster or needs less effort than an algorithm: it was made before the run, and nobody measured how')
     if any(pair['saving_kj'] is None for pair in pairs):
         say.append('Where saving_kj is null the work differs, so there is no saving')
     say += [f'The overall saving of {pair["algorithm"]} only with: in {pair["replications_with_same_outcome"]} of {pair["replications"]} replications'
@@ -406,6 +412,8 @@ def result(data, shown=SHOWN):
         used = hosts_in_use(data)
         for entry in found['algorithms']:
             entry['hosts_in_use'] = used.get(entry['name'])
+        if 'your_placement' in summary:
+            found['your_placement'] = summary['your_placement']
     return {**found, 'notes': summary['notes'], 'claims': claims(data, unplaced=any(entry['without_placement'] for entry in found['algorithms']))}
 
 

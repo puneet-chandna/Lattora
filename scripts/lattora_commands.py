@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 
+import algorithm_table
 import cloudsim
 import dynamic_runner as dynamic
 import lattora_agent as skill
@@ -186,7 +187,7 @@ def estimate(options):
     details = getattr(options, f'{options.profile}_options', None)
     execution = shared.execution_settings(1 if options.profile == 'dynamic' else options.workers, options.heap_mib)
     found = runs.earlier({'profile': options.profile, 'execution': execution, 'config_sha256': getattr(details, 'config_sha256', None),
-                          'trace_sha256': getattr(details, 'trace_sha256', None), 'effective_config': details and vars(details),
+                          'trace_sha256': getattr(details, 'trace_sha256', None), 'placement_sha256': getattr(details, 'placement_sha256', None), 'effective_config': details and vars(details),
                           'invocation': {'effective_config': getattr(options, 'frozen', (None, None))[1]}}, options.output_dir)
     if not found:
         return {'seconds': None, 'basis': 'no finished run of the same experiment on this computer was found'}
@@ -289,6 +290,8 @@ def show_text(data, found):
             for row in found['algorithms'])]), '', *found['notes']]
         if (options := runs.placement_options(data)) is not None:
             lines += ['', 'Which VM goes where: ' + command('placement', run['directory'], *options)]
+        if 'your_placement' in found:
+            lines += ['Which placement is the best possible: ' + command('compare', run['directory'])]
     lines += ['', 'Folder: ' + run['directory'], 'Again: ' + (found['repeat'] or found['no_repeat_because']).removesuffix(' --json')]
     return '\n'.join(lines)
 
@@ -413,7 +416,8 @@ def start(arguments, _):
 def inputs(options):
     """What is in the files that an experiment reads. The runner reads them again, and must find what `start` has checked."""
     details = getattr(options, f'{options.profile}_options', None)
-    return json.dumps([getattr(options, 'frozen', (None, None))[1], getattr(details, 'config_sha256', None), getattr(details, 'trace_sha256', None), len(options.stdin or b'')])
+    return json.dumps([getattr(options, 'frozen', (None, None))[1], getattr(details, 'config_sha256', None), getattr(details, 'trace_sha256', None), getattr(details, 'placement_sha256', None),
+                       len(options.stdin or b'')])
 
 
 def launch(checked, arguments, stdin=b''):
@@ -451,7 +455,7 @@ def background(checked, *arguments):
     try:
         options = parsed(lambda given: cloudsim.parse_args(given, dashboard.stdin), arguments)
         if inputs(options) != checked:
-            raise Failure('CONFIG_INVALID', 'The configuration or its list of VMs was changed while the run started, so nothing has started.',
+            raise Failure('CONFIG_INVALID', 'The configuration or a file that it names was changed while the run started, so nothing has started.',
                           fix='Start the experiment again when the files do not change any more.')
         data = execute(options, dashboard)
         if not dashboard.named:
@@ -625,8 +629,9 @@ def compare(arguments):
         'run': str(options.directory), 'validation': 'PASS', 'workloads': len(result['references']), 'proven_workloads': proven,
         'algorithms': [{'name': row['algorithm'], 'cases': row['cases'], 'placed': row['placed'], 'proven_placed': row['proven_placed'], 'optimal': row['optimal'],
                         'mean_gap_percent': percent(row['mean_gap']), 'worst_gap_percent': percent(row['max_gap']), 'evaluations': row['evaluations_per_case'],
-                        'time_ms_mean': runs.number(row['mean_allocation_wall_ns'] / 1e6)} for row in result['algorithms']],
+                        'time_ms_mean': None if row['algorithm'] == algorithm_table.GIVEN else runs.number(row['mean_allocation_wall_ns'] / 1e6)} for row in result['algorithms']],
         'pairs': [{'a': row['algorithm_a'], 'b': row['algorithm_b'], **{key: row[key] for key in placement_comparison.PAIRS[3:]}} for row in result['pairs']],
+        **({'your_placement': result['your_placement']} if result['your_placement'] else {}),
         'findings': placement_comparison.findings(result),
         'claims': {**claims, 'say': [*claims['say'], 'A gap is the distance to a proven optimum; null is unknown']},
         'directory': str(output)}, warnings=runs.diagnostic_warnings(data))
@@ -689,12 +694,12 @@ COMMANDS = (    # (command, what it does, does it have --json)
     ('lattora status [RUN]', 'Show what works now, and the last run that ended', True),
     ('lattora explain RUN|CODE', 'Say why a run failed, or what an error code means', True),
     ('lattora presets [NAME]', 'List the ready examples, or show the configuration of one', True),
-    ('lattora config schema|new', 'List every key of a configuration, or make one from options', True),
+    ('lattora config schema|new', 'List every key of a configuration, or make one from options (--placement FILE.csv: your own placement)', True),
     ('lattora validate DIRECTORY', 'Independently validate retained evidence (--replay repeats every search of a large run)', True),
     ('lattora placement RUN', 'Show which VM goes on which host in a finished scenario run', True),
     ('lattora compare DIRECTORY', 'Compare a scenario run with proven optimums, or the planners of a dynamic run with no moves', True),
     ('lattora report DIRECTORY', 'Turn a finished scenario or dynamic run into tables, charts and a report', True),
-    ('lattora inventory', 'Turn your own VM and host CSV files into a scenario', True),
+    ('lattora inventory', 'Turn your own VM and host CSV files into a scenario (--placement FILE.csv adds where your VMs run now)', True),
     ('lattora agent', 'Guide for AI agents; "install" and "remove" change their skill file', True),
     ('lattora doctor', 'Check runtime, memory and installation', True),
     ('lattora update [VERSION]', 'Install a stable release (--check to inspect)', False),

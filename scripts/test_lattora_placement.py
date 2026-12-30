@@ -127,6 +127,58 @@ class PlacementTest(test_lattora_json.Call):
         used = {row['name']: row['hosts_in_use'] for row in self.frame('results', 'show', self.folder)[1]['data']['algorithms']}
         self.assertEqual({'FirstFit': {'min': 2, 'max': 2}, 'BestFit': {'min': 1, 'max': 1}, 'Greedy': {'min': 1, 'max': 1}}, used)
 
+    def test_the_placement_of_the_user_next_to_the_best_one(self):
+        own = {'algorithms': ['FirstFit', 'BestFit', 'Given'], 'placement': {'file': 'now.csv'}}
+        show = lambda: self.frame('results', 'show', self.folder)[1]['data']
+        # A small host in use needs 100 W, and 12.5 W for each VM: 2 of 8 cores at half the speed.
+        self.make(config([{}, {}], **own), {(0, 'FirstFit'): [0, 0], (0, 'BestFit'): [1, 1], (0, 'Given'): [0, 1]})
+        found = show()
+        text = ('Your placement (Given) uses 2 hosts and 225.0 W. The best one that was found, by FirstFit and BestFit, uses 1 host and 125.0 W, '
+                'which is 44.4 % less power. It is not proven that this is the best possible one.')
+        self.assertEqual((text, text, False), (found['your_placement']['text'], found['notes'][0], found['your_placement']['proven']))
+        better = found['your_placement']['better']
+        self.assertEqual((['FirstFit', 'BestFit'], 1, 125.0), tuple(better[key] for key in ('algorithms', 'hosts_in_use', 'power_w')))
+        self.assertEqual({'FirstFit': False, 'BestFit': False, 'Given': True}, {row['name']: row['time_ms_mean'] is None for row in found['algorithms']}, 'nobody knows its time')
+        self.assertIn('Given is faster', ' '.join(found['claims']['do_not_say']))
+        shown = self.call('results', 'show', self.folder)[1]
+        self.assertIn(text + '\n', shown)
+        self.assertIn('Which placement is the best possible: ' + command('compare', self.folder) + '\n', shown)
+        self.assertEqual(('Given', 2), tuple(self.shown('--algorithm', 'Given')[key] for key in ('algorithm', 'hosts_in_use')))
+        self.assertIn('Not the best of this run: FirstFit', self.call('placement', self.folder, '--algorithm', 'Given')[1])
+        # Two equal small hosts in another order: the same value.
+        run = self.make(config([{}, {}], **own), {(0, 'FirstFit'): [0, 0], (0, 'BestFit'): None, (0, 'Given'): [1, 1]})
+        self.assertIsNone(show()['your_placement']['better'])
+        placements = run/'raw/placements.csv'
+        placements.write_bytes(placements.read_bytes().replace(b'Given,1,1', b'Given,1,0'))
+        self.assertIn('raw/placements.csv', self.refused('VALIDATION_FAILED', 'results', 'show', self.folder)['error']['message'])
+        placements.unlink()
+        os.mkfifo(placements)
+        self.refused('VALIDATION_FAILED', 'results', 'show', self.folder)
+        # Nothing of this without Given.
+        self.make(config([{}]), {(0, 'FirstFit'): [0], (0, 'BestFit'): [0]})
+        found = show()
+        self.assertNotIn('your_placement', found)
+        self.assertNotIn('Given', json.dumps(found))
+        self.assertNotIn('best possible', self.call('results', 'show', self.folder)[1])
+
+    def test_a_run_is_repeated_only_with_the_same_placement(self):
+        folder = self.folder_for_files()
+        path, now = folder/'mine.json', folder/'now.csv'
+        document = config([{}, {}], ['FirstFit', 'Given'], placement={'file': 'now.csv'})
+        path.write_text(json.dumps(document))
+        now.write_text('vm_id,host_id\n0,0\n1,1\n')
+        self.make(document, {(0, 'FirstFit'): [0, 0], (0, 'Given'): [0, 1]})
+        self.change(arguments=['--config', str(path)], config_file=str(path), config_sha256=shared.sha256(path), placement_sha256=shared.sha256(now))
+        self.assertIn(shlex.quote(str(path)), runs.repeat(runs.read(self.folder))[0])
+        data = runs.read(self.folder)
+        self.assertNotEqual(runs.likeness(data), runs.likeness({**data, 'placement_sha256': 'x'}), 'another placement is another experiment')
+        for change in (lambda: now.write_text('vm_id,host_id\n0,1\n1,0\n'), now.unlink):
+            change()
+            again, why = runs.repeat(runs.read(self.folder))
+            self.assertIsNone(again)
+            self.assertIn('its placement file is gone or has changed', why)
+            self.assertIn(data['run_directory'] + '/config', why, 'where the copy is')
+
     def test_the_objective_decides_what_is_best(self):
         for objective, best in (('power', 'BestFit'), ('utilization', 'FirstFit')):
             self.make(config([{}, {}], objective={'kind': objective}), {(0, 'FirstFit'): [0, 1], (0, 'BestFit'): [0, 0]})
