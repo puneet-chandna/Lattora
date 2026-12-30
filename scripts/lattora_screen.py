@@ -144,7 +144,7 @@ class Terminal(Steps):
         self.kind, self.active, self.retry, self.stream = kind, active, sanitize(retry), stream
         self.before = active(); self.new = new; self.notes = (); self.extra = []; self.next = []
         self.change = self.headed = True; self.erased = False
-        self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = self.woken = False
+        self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = False
         encoding = (stream.encoding or 'ascii').lower()
         plain = 'utf' not in encoding or (env.get('LC_ALL') or env.get('LANG')) in ('C','POSIX') or env.get('TERM') == 'linux'
         self.signs = ASCII if plain else UNICODE
@@ -181,7 +181,6 @@ class Terminal(Steps):
 
     # Drawing. A line is a list of (text, colour, bold).
     def animate(self):
-        signal.pthread_sigmask(signal.SIG_BLOCK,[signal.SIGCONT])       # Only the other thread can handle it, also while it waits.
         while True:
             began = time.monotonic()
             try: self.draw(began)
@@ -189,7 +188,6 @@ class Terminal(Steps):
             # A slow connection gets fewer frames, and each one shows the state of its own moment.
             took = time.monotonic()-began; wait = max(self.frame-took,2*took)
             if self.stop.wait(wait): return
-            if time.monotonic()-began > 2*wait+.2: time.sleep(.05)      # After `fg` the other thread says so first.
 
     def painted(self, line, width):
         """(The line as it is written, its width in cells.) It never wraps."""
@@ -220,7 +218,7 @@ class Terminal(Steps):
         if len(lines) >= height: step = self.now; lines = [self.step_line(step,now,width)] if step else []
         frame = [self.painted(line,width) for line in lines]
         texts = [text for text,_ in frame]
-        if self.woken: self.woken = False; self.drawn, self.cells = [], []      # After Ctrl+Z and `fg`: below what the shell wrote.
+        if self.woken(): self.drawn, self.cells = [], []      # After Ctrl+Z and `fg`: below what the shell wrote.
         # A terminal that became narrower has wrapped the last frame.
         rows = sum(max(1,math.ceil(cells/columns)) for cells in self.cells)
         same = rows == len(self.cells)
@@ -298,9 +296,13 @@ class Terminal(Steps):
 
     def __enter__(self):
         self.stream.flush()
-        def woken(*_): self.woken = True
-        signal.signal(signal.SIGCONT,woken)
+        signal.signal(signal.SIGCONT,lambda *_: None); signal.pthread_sigmask(signal.SIG_BLOCK,[signal.SIGCONT])
         self.thread.start(); return self
+
+    def woken(self):
+        """If the program was stopped since the last question. The system keeps the signal until then, so no frame can come before it."""
+        if signal.SIGCONT not in signal.sigpending(): return False
+        signal.sigwait([signal.SIGCONT]); return True
 
     def __exit__(self, kind, error, trace):
         """Ctrl+C is the KeyboardInterrupt of Python here too: it ends the work, and after that only what is still drawn or waits."""
