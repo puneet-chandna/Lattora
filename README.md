@@ -116,7 +116,7 @@ Use `lattora run --help` for all experiment options.
 | `lattora run --profile scenario --config FILE` | Run a configured static scenario from a versioned document |
 | `lattora run --profile dynamic --preset day-hosts-off` | Run a ready example with arriving and moving VMs |
 | `lattora run --profile dynamic --config FILE` | Run your own VM trace, or let Lattora draw one |
-| `lattora inventory --vms CSV --hosts CSV --output FILE` | Turn your own VM and host lists into a scenario document |
+| `lattora inventory --vms CSV --hosts CSV --output FILE` | Turn your own VM and host lists into a scenario document. `--placement CSV` adds where your VMs run now, to see if a better placement exists ([guide](SCENARIOS.md#compare-where-your-vms-run-now)) |
 | `lattora validate DIRECTORY` | Independently validate retained results; the searches of small scenario and dynamic runs are repeated too, those of larger dynamic runs in part (`--replay` repeats all of them) |
 | `lattora placement RUN` | Show which VM goes on which host in a finished scenario run ([guide](SCENARIOS.md#which-vm-goes-on-which-host)) |
 | `lattora compare DIRECTORY` | Compare a scenario run's algorithms with simple rules, random search and proven optimums |

@@ -1,6 +1,6 @@
 ---
 name: lattora-vm-placement
-description: Run and explain VM placement experiments with the lattora command. Use when the user wants to place virtual machines on hosts, compare placement algorithms, see what moving VMs saves or costs, or read Lattora results. It simulates; it does not change real servers.
+description: Run and explain VM placement experiments with the lattora command. Use when the user wants to place virtual machines on hosts, compare placement algorithms, check if their current placement could use fewer servers or less power, see what moving VMs saves or costs, or read Lattora results. It simulates; it does not change real servers.
 ---
 Lattora simulates the placement of VMs on hosts and checks every result with a second program.
 

@@ -344,6 +344,7 @@ lattora config new scenario --name web --output - \
 - `--config -` reads the configuration from stdin, for `run` and `start`. A relative trace path then starts at the current folder.
 
 Lists of VMs and hosts in CSV files become a scenario with [`lattora inventory`](SCENARIOS.md#your-own-vms-and-hosts).
+Both commands take `--placement FILE.csv` to [compare where your VMs run now](SCENARIOS.md#compare-where-your-vms-run-now) with the algorithms.
 
 ## Configuration and paths
 
