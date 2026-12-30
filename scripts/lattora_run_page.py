@@ -298,7 +298,7 @@ class Run(Page):
             self.legend()
 
     def draw_side(self, c):
-        """The numbers and the words that belong to them. What the result means is never cut: before that the air goes, then the picture, then rows of other algorithms."""
+        """The numbers and the words that belong to them. What the result means is never cut: before that it is said in fewer words, then the air goes, then the picture, then rows of other algorithms."""
         scene, side, slim = self.scene, self.query_one('#w-side'), self.has_class('slim')
         side.display, self.query_one('#w-side-title').display = True, False
         width, high = max(20, side.size.width or 36), side.size.height
@@ -340,12 +340,12 @@ class Run(Page):
             there, body.styles.margin = bool(picture), (air, 0, 0, 0)
             side.styles.margin, side.styles.max_height = (0, 0, 0 if low or not picture else 1, 0), len(text)
         else:
-            for short, proofs in (False, 3), (True, 3), (True, 1):
+            for short, proofs, dense in (False, 3, False), (True, 3, False), (True, 3, True), (True, 1, True):
                 text = lines(short, proofs, True)
                 gaps = [index for index, line in enumerate(text) if line.end == 'gap']         # Air goes before words, and between the bars all of it or none.
                 if len(text) > high:
                     text = [line for index, line in enumerate(text) if index not in gaps[:-1]]
-                while len(text) > high and (gaps := [index for index, line in enumerate(text) if not line.plain]):
+                while dense and len(text) > high and (gaps := [index for index, line in enumerate(text) if not line.plain]):
                     del text[gaps[-1]]
                 if len(text) <= high:
                     break

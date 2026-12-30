@@ -57,7 +57,8 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
         self.folder = TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.root = Path(self.folder.name).resolve()
-        for change in (patch.dict(os.environ, {'HOME': str(self.root)}), patch.object(Jobs, 'check')):
+        for change in (patch.dict(os.environ, {'HOME': str(self.root)}), patch.object(Jobs, 'check'),
+                       patch.object(Workbench, 'NOTIFICATION_TIMEOUT', 60)):          # A busy computer must not hide a message before the test has read it.
             change.start()
             self.addCleanup(change.stop)
         self.app = Workbench(self.root/'results')
