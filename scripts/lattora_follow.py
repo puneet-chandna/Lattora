@@ -36,7 +36,7 @@ class Following:
     def __init__(self, folder, profile):
         self.folder, self.profile, self.part = Path(folder), profile, None
         self.cases, self.series, self.at, self.now, self.stage, self.tables = {}, {}, {}, {}, '', {}
-        self.evaluations, self.done, self.total, self.expected = 0, 0, None, None
+        self.told, self.evaluations, self.done, self.total, self.expected = 0, 0, 0, None, None
         self.config, self.power, self.current, self.group = None, {}, None, None
 
     def look(self):
@@ -51,7 +51,7 @@ class Following:
         if parts[-1].parent != self.part:
             self.part = parts[-1].parent
             self.group = self.part.relative_to(self.folder).parts[0]
-            self.cases, self.series, self.at, self.power, self.evaluations, self.done = {}, {}, {}, {}, 0, 0
+            self.cases, self.series, self.at, self.power, self.told, self.evaluations, self.done = {}, {}, {}, {}, 0, 0, 0
             names = ('evaluations', 'placements', 'cases') if self.profile in ('stress', 'scenario') else ('optimizer_trace', 'placements', 'main_results')
             self.tables = {kind: Table(self.part/f'raw/{name}.csv') for kind, name in zip(('evaluations', 'placements', 'cases'), names)}
         try:
@@ -65,13 +65,14 @@ class Following:
         for row in self.tables['evaluations'].rows():
             key = row['scenario'], int(row['replication']), row['algorithm']
             value = row.get('best_power_w') or row.get('best_fitness_w')
-            self.evaluations += 1
+            self.told += 1
             self.current = key
             if value:
                 found = self.series.setdefault(key, [])
                 if not found or float(value) < found[-1][1]:
                     found.append((int(row['evaluation']), float(value)))
                 self.at[key] = int(row['evaluation'])
+        self.evaluations = max(self.told, self.now.get('completed_evaluations') or 0)     # The rows of a case come when it is finished; the count comes earlier.
         for key, rows in groupby(self.tables['placements'].rows(), CASE):
             key = key[0], int(key[1]), key[2]
             self.cases.setdefault(key, []).extend(int(row['host_id']) for row in rows)

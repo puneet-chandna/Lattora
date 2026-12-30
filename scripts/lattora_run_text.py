@@ -1,12 +1,17 @@
 """What the app says about a run: the plan before it, the answer after it, and the reason when it failed."""
+from dataclasses import dataclass, field
 import re
+import shutil
 import textwrap
 
 from rich.text import Text
 
 from lattora_cases import waiting
-from lattora_names import spoken
+from lattora_json import CODES
+from lattora_names import METHODS, PLANNERS, lasted, spoken
 import lattora_runs as runs
+
+LATE = .8       # A search that still improved in the last fifth of its tries was stopped, not finished.
 
 
 def plan(options, resolved):
@@ -27,18 +32,115 @@ def plan(options, resolved):
             f'  {"each" if len(names) > 1 else "alone"} {second}.', '', 'Then a second program', '  checks every result.')
 
 
+def method(scene, key):
+    """What the chosen algorithm does. A search that was still getting better when its tries were used up says so, because then its result says little about it."""
+    name = key[-1]
+    if scene.day:
+        return f'{name}: {PLANNERS.get(name, "a planner")}.'
+    tries, text = scene.tries_of(key), METHODS.get(name, 'an algorithm')
+    if not tries or tries == 1:
+        return f'{name}: {text}.'
+    last, text = scene.improved.get(key), f'{name}: {text}, {tries:,} tries.'
+    if last is None:
+        return text
+    return text + (f' It still got better at try {last:,}: too short to show what {name} can do.' if last > LATE * tries else f' Nothing better after try {last:,}.')
+
+
+# A run that failed
+
+@dataclass
+class Trouble:
+    title: str
+    said: str
+    help: str
+    bars: list = field(default_factory=list)      # (label, amount, its text). The first is what was needed.
+    calm: bool = False                            # Somebody wanted it, so it is no error.
+
+
+KINDS = {'ram_mib': ('memory', 1024, 'GiB'), 'storage_mib': ('disk', 1024, 'GiB'), 'bw_mbps': ('network', 1000, 'Gbit/s'), 'pes': ('cores', 1, 'cores'), 'mips': ('computing power', 1, 'MIPS')}
+# (title, what helps here). The other codes use their own texts.
+TROUBLES = {
+    'INFEASIBLE': ('These VMs cannot fit on these hosts', 'Use more or larger hosts, or fewer or smaller VMs.'),
+    'NO_PLACEMENT': ('No host was found for some VM', 'Use more or larger hosts, a longer search or another algorithm.'),
+    'MEMORY_LOW': ('Not enough free memory for Java', 'Close other programs, then press a to try again.'),
+    'DISK_LOW': ('The disk is full', 'Free some space, then press a to run it again. Your other runs are safe.'),
+    'DATA_FOLDER_READ_ONLY': ('The results cannot be written', 'Allow writing in this folder, or start Lattora with --output-dir and another folder.'),
+    'CANCELLED': ('This run was stopped', 'Press a to run it again from the start.'),
+    'TIME_LIMIT': ('The time limit ended this run', 'Give it a longer time limit, or make the run smaller.'),
+    'RUN_LOST': ('This run was killed', 'Press a to run it again from the start.'),
+    'RUN_NOT_COMPLETE': ('This run has no end', 'Look on the computer that made it, or press a to run it here.'),
+    'RUN_MOVED': ('This run was moved', 'Put its folder back where it was made. It is not damaged.'),
+    'VALIDATION_FAILED': ('The second program does not agree', 'Do not use the numbers of this run. Press l to read what the check found.'),
+    'ENGINE_FAILED': ('The engine stopped with an error', 'Press l to read its log.'),
+    'CONFIG_INVALID': ('This file has a mistake', 'Correct it in the file, then start again. "lattora config schema scenario" lists every key.'),
+    'CONFIG_UNREADABLE': ('This file cannot be read', 'Check the path, and that the file holds JSON.'),
+    'INSTALL_DAMAGED': ('Files of Lattora are missing or changed', 'Run "lattora uninstall", then install it again. Results and settings stay.'),
+    'JAVA_MISSING': ('Java 21 was not found', 'Press F5: the setup can install it for this project only.')}
+
+
 def shortage(message):
     """(what is missing, how much the VMs need, how much the hosts have), when the engine says so."""
     found = re.search(r'total (\w+) demand (\d+) exceeds total host \w+ capacity (\d+)', message)
-    kinds = {'ram_mib': ('memory', 1024, 'GiB'), 'storage_mib': ('disk', 1024, 'GiB'), 'bw_mbps': ('network', 1000, 'Gbit/s'), 'pes': ('cores', 1, 'cores'), 'mips': ('computing power', 1, 'MIPS')}
-    return (kinds[found[1]], int(found[2]), int(found[3])) if found and found[1] in kinds else None
+    return (KINDS[found[1]], int(found[2]), int(found[3])) if found and found[1] in KINDS else None
 
 
-def short_text(short, c, width):
-    (name, divisor, unit), need, there = short
-    held = round(width * there / need)
-    return Text.assemble((f'All hosts together have too little {name}.\n\n', c['muted']), (f'{"The VMs need":<16}', c['muted']), ('█' * held, c['high']), ('█' * (width - held), c['hot']), (f'  {need / divisor:,.1f} {unit}\n\n', c['text']),
-                         (f'{"The hosts have":<16}', c['muted']), ('█' * held, c['line']), (' ' * (width - held), c['text']), (f'  {there / divisor:,.1f} {unit}', c['text']))
+def sentence(text):
+    text = text.strip().rstrip('.')
+    return text[:1].upper() + text[1:] + '.' if text else ''
+
+
+def trouble(problem, data=None, came=None):
+    """How to show a Failure. `came` is how far the run came: (finished cases, all cases)."""
+    code, details = problem.code, problem.details
+    title, helps = TROUBLES.get(code, ('This run did not finish' if data else 'This run could not start', problem.fix))
+    found = Trouble(title, sentence(problem.message), helps, calm=code == 'CANCELLED')
+    short = shortage(problem.message)
+    if code == 'INFEASIBLE' and short:
+        (name, unit, word), need, there = short
+        found.said = f'All hosts together have too little {name}.'
+        found.bars = [('The VMs need', need, f'{need / unit:,.1f} {word}'), ('The hosts have', there, f'{there / unit:,.1f} {word}')]
+    elif code == 'MEMORY_LOW' and isinstance(details['value'], int):
+        need = int(re.match(r'\d+', details['allowed'])[0])
+        found.said = 'Java was not started, because it could run out of memory in the middle.'
+        found.bars = [('Java needs', need, f'{need:,} MiB'), ('Free were', details['value'], f'{details["value"]:,} MiB')]
+        if need > 3072:
+            found.help = 'Close other programs, or give Java less memory with F5. Then press a to try again.'
+    elif code == 'DISK_LOW':
+        found.said = 'The run could not write its files.' + (f' {shutil.disk_usage(data["output_directory"]).free / (1 << 30):,.1f} GiB are free now.' if data and data.get('output_directory') else '')
+    elif code == 'TIME_LIMIT':
+        found.said = 'It used all the time that --time-limit allows.'
+    elif code == 'CANCELLED':
+        found.said = 'Somebody stopped it: in the app, with Ctrl+C or with "lattora cancel".'
+    elif code == 'RUN_LOST':
+        found.said = 'The computer went off, something ended the program that ran it, or the disk was full.' if 'The disk is full' not in problem.message else problem.message
+        if 'still works' in problem.message:
+            found.said, found.help = problem.message, problem.fix
+    elif code == 'CONFIG_INVALID' and details['allowed'] and str(details['allowed']) not in problem.message:
+        found.said += f' Allowed: {details["allowed"]}.'
+    elif code == 'ENGINE_FAILED' and problem.fix != CODES[code].fix:       # The cause is known.
+        found.said, found.help = 'Java needed more memory than it may use.', 'Give Java more memory with F5, or make the run smaller.'
+    if not found.bars and came and came[1]:
+        done, total = came
+        found.bars = [('Finished', done, f'{done:,} of {spoken(total, "case")}'), ('', total, '')]
+        if data and (took := runs.seconds(data)):
+            found.said += f' It worked for {lasted(took)}.'
+        found.said += ' The files of the finished cases are kept, but they are no result.' if done else ' No case was finished.'
+    return found
+
+
+def trouble_text(found, c, width):
+    """The reason and its bars. The part that is missing has the colour of an error; how far a run came has not."""
+    text = Text(found.said, c['muted'])
+    if not found.bars:
+        return text
+    room = max(8, width - 32)
+    (first, one, said), (second, two, other) = found.bars
+    if not second:
+        done = round(room * one / two)
+        return text.append_text(Text.assemble((f'\n\n{first:<16}', c['muted']), ('█' * done, c['high']), ('█' * (room - done), c['panel']), (f'  {said}', c['text'])))
+    held = min(room, round(room * two / one))
+    return text.append_text(Text.assemble((f'\n\n{first:<16}', c['muted']), ('█' * held, c['high']), ('█' * (room - held), c['error']), (f'  {said}\n\n', c['text']),
+                                          (f'{second:<16}', c['muted']), ('█' * held, c['line']), (' ' * (room - held), c['text']), (f'  {other}', c['text'])))
 
 
 def headline(scene, key=None, short=False):
@@ -46,9 +148,8 @@ def headline(scene, key=None, short=False):
     if scene.data['state'] in runs.WORKING:
         return 'This run works now', 'Open it to watch.'
     if scene.problem:
-        said = scene.problem.message.rstrip('.') + '.'
-        return {'INFEASIBLE': 'These VMs cannot fit on these hosts', 'CANCELLED': 'You stopped this run', 'TIME_LIMIT': 'The time limit ended this run',
-                'RUN_LOST': 'This run ended without a result', 'RUN_NOT_COMPLETE': 'This run still works'}.get(scene.problem.code, 'This run did not finish'), said[0].upper() + said[1:]
+        found = trouble(scene.problem, scene.data)
+        return found.title, found.said
     if scene.day:
         replication, planner = key or (0, scene.day.names[-1])
         lit, day = scene.day.lit((replication, planner)), f'on day {replication + 1}' if scene.day.replications > 1 else 'on average'
@@ -58,9 +159,10 @@ def headline(scene, key=None, short=False):
         saving, less = against['saving_percent'], against['work_done_difference_percent']
         moves = next(row['moves'] for row in scene.result['algorithms'] if row['name'] == planner)
         other = scene.day.lit((replication, scene.day.names[0]))
+        days = f'In {"these" if scene.day.replications > 1 else "this"} {spoken(scene.day.replications, "simulated day")} only. ' + ('Others can differ.' if short else 'Other VMs, hosts or days can give another answer.')
         return (f'{planner} needs {abs(saving):.1f} % {"less" if saving >= 0 else "more"} energy than no moves' if abs(saving) >= .05 else f'{planner} needs as much energy as no moves',
-                '   '.join((spoken(moves, 'move'), f'{abs(less):.2f} % {"less" if less < 0 else "more"} work done' if less is not None and abs(less) >= .005 else 'the same work done',
-                            f'{lit:.1f} of {len(scene.day.hosts)} hosts busy {day}' + (f', without moves {other:.1f}' if not short else ''))))
+                days + '\n' + '   '.join((spoken(moves, 'move'), f'{abs(less):.2f} % {"less" if less < 0 else "more"} work done' if less is not None and abs(less) >= .005 else 'the same work done',
+                                           f'{lit:.1f} of {len(scene.day.hosts)} hosts busy' + (f' {day}, without moves {other:.1f}' if not short else ''))))
     if not scene.cases:
         return f'{scene.name}: complete', ''
     key = key or scene.best()

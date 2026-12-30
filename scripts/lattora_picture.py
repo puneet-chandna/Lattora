@@ -142,7 +142,7 @@ class Picture:
 
     def show(self, placement, columns, rows, at, motion=True):
         """Draw this placement from the time `at` on. Blocks that were visible go to their new host; new ones fall in from above."""
-        before, used, resized = self.boxes, self.used, self.size != (columns, rows)
+        before, used, resized, known = self.boxes, self.used, self.size != (columns, rows), self.now is placement
         self.now, self.size = placement, (columns, rows)
         self.towers = towers(placement.capacity, columns, rows) if placement.capacity and columns > 3 and rows > 2 else None
         self.boxes, self.used, self.moves, self.switches, self.begin, self.end = {}, set(), [], {}, at, at
@@ -161,7 +161,7 @@ class Picture:
         if self.tiled and len(set(placement.shade or ())) > 1:         # Two colours and a gap do not fit into one character.
             self.boxes = {vm: (x, round(y / 4) * 4, width, round((y + height) / 4) * 4 - round(y / 4) * 4, *more) for vm, (x, y, width, height, *more) in self.boxes.items()}
         self.used = set(on)
-        if not motion or resized and before or len(self.boxes) > MOVING_BLOCKS:
+        if not motion or resized and (before or known) or len(self.boxes) > MOVING_BLOCKS:
             return
         order = sorted(self.boxes, key=lambda vm: (self.boxes[vm][5], -self.boxes[vm][1]))
         spread = min(.9, .035 * len(order))
@@ -192,15 +192,12 @@ class Picture:
                 self.tiles(canvas, c)
             return canvas
         for host, tower in enumerate(self.towers):
-            life, heat = self.life(host, at), 0
-            if host in self.switches and host not in self.used:
-                past = (at - self.switches[host]) / DARK
-                heat = max(0, 1 - past) if past > 0 else 1
+            life = self.life(host, at)
             slab = mix(c['off'], c['panel'], life)
             canvas.box(tower.x, tower.foot - tower.height, tower.width, tower.height, mix(slab, c['line'], .6) if host == marked else slab)
             watts = now.power[host] if now.power else 0
-            strip = mix(c['off'], c['warm'], .3 + .7 * watts / now.peak) if host in self.used and life == 1 else mix(c['off'], c['hot'], heat * .8)
-            canvas.box(tower.x, tower.foot, tower.width, 3, strip)
+            power = .3 + .7 * watts / now.peak if host in self.used else .3         # The power of a host goes out with its light.
+            canvas.box(tower.x, tower.foot, tower.width, 3, mix(c['off'], c['warm'], power * life if now.places is not None else 0))
             if tower.label is not None:
                 self.label(canvas, c, host, tower, watts, life, at)
         landed, flying = {vm for vm, *_ in self.moves}, []

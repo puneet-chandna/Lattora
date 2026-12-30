@@ -2,6 +2,7 @@
 from pathlib import Path
 import time
 
+from rich.console import Group
 from rich.table import Table
 from rich.text import Text
 from textual import work
@@ -17,7 +18,7 @@ import lattora_commands as commands
 from lattora_names import ago, FIRST, FROZEN, GROUPS, lasted, spoken, TITLES, titled
 import lattora_picture as picture
 import lattora_runs as runs
-from lattora_run_text import headline, short_text, shortage
+from lattora_run_text import headline, trouble, trouble_text
 from lattora_widgets import Choices, Keys, Lattice, Mark
 
 
@@ -265,11 +266,11 @@ class New(Pick):
         c = self.app.colours
         rows = self.facts + ([('Time', before)] if before else [])
         profile, preset = self.query_one('#w-list').value
-        rows += [('In a shell', 'lattora run --profile ' + profile if not preset else f'lattora run --profile stress --preset {preset}' if profile == 'stress' else f'lattora run --preset {preset}')] if profile != 'own' and not self.has_class('slim') else []
         table = Table.grid(padding=(0, 2))
         for name, value in rows:
             table.add_row(Text(name if not self.has_class('slim') else name.split()[0], c['muted']), Text(value, c['text']))
-        self.query_one('#w-facts').update(table)
+        shell = Text(f'\nlattora run --profile {profile}' + (f' --preset {preset}' if preset else ''), c['dim']) if profile != 'own' and not self.has_class('slim') else ''
+        self.query_one('#w-facts').update(Group(table, shell))
 
     @work(thread=True, exclusive=True)
     def estimate(self, value):
@@ -324,10 +325,9 @@ class Runs(Pick):
             return
         c, lattice = self.app.colours, self.query_one(Lattice)
         title, facts = headline(scene)
-        self.query_one('#w-title').update(Text(title, f'bold {c["error"] if scene.problem else c["text"]}'))
-        short = scene.problem and shortage(scene.problem.message)
-        room = self.query_one('#w-text').size.width - 28
-        self.query_one('#w-text').update(short_text(short, c, room) if short and room > 10 else Text(facts, c['muted']))
+        self.query_one('#w-title').update(Text(title, f'bold {c["error"] if scene.problem and scene.problem.code not in ("CANCELLED", "RUN_NOT_COMPLETE") else c["text"]}'))
+        room = self.query_one('#w-text').size.width
+        self.query_one('#w-text').update(trouble_text(trouble(scene.problem, scene.data), c, room) if scene.problem and room > 40 else Text(facts, c['muted']))
         lattice.display = bool(scene.cases or scene.day)
         if scene.cases:
             case = scene.cases[scene.best()]

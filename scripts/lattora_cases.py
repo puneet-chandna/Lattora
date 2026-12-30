@@ -16,6 +16,7 @@ import lattora_runs as runs
 RESOURCES = {'memory': ('ramMiB', 1024, 'GiB'), 'cores': ('pes', 1, 'cores'), 'network': ('bwMbps', 1000, 'Gbit/s'), 'disk': ('storageMiB', 1024, 'GiB')}
 RENAMED = dict(zip(('pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib', 'idle_w', 'max_w'), ('pes', 'mipsPerPe', 'ramMiB', 'bwMbps', 'storageMiB', 'idleW', 'maxW')))
 CASE = itemgetter('scenario', 'replication', 'algorithm')
+MOST_TRIES = 16 << 20       # Bytes of recorded tries that are read to say when a search stopped getting better.
 
 
 def host_list(config):
@@ -83,7 +84,7 @@ class Scene:
     def __init__(self, data):
         self.data, self.folder = data, Path(data['output_directory'])
         self.profile, self.name = data['profile'], runs.name_of(data) or data['profile']
-        self.cases, self.result, self.problem, self.energy = {}, None, None, {}
+        self.cases, self.result, self.problem, self.energy, self.improved = {}, None, None, {}, {}
         self.day = None
         if data['state'] in runs.WORKING:
             return
@@ -117,12 +118,20 @@ class Scene:
             count = int(self.energy[key]['host_count']) if key in self.energy else None
             names = vm_names(config, len(places)) if config else [f'vm-{vm}' for vm in range(len(places))]
             self.cases[key] = Case(key, places, inputs[replication], (config or {}).get('unused_hosts', 'off'), names, count)
+        tries = run/'raw/evaluations.csv'
+        if tries.is_file() and tries.stat().st_size <= MOST_TRIES:
+            runs.unchanged(self.data, 'raw/evaluations.csv')
+            self.improved = last_improvements(tries)
 
     def best(self):
         """The first case to show: the first workload as the algorithm with the least mean energy placed it, so that the picture and the comparison agree."""
         first = next(iter(self.cases))[:2]
         means = {row['name']: row['energy_kj_mean'] for row in self.result['algorithms'] if row['workload'] == first[0] and row['energy_kj_mean'] is not None}
         return min((key for key in self.cases if key[:2] == first and key[2] in means), key=lambda key: means[key[2]], default=next(iter(self.cases)))
+
+    def tries_of(self, key):
+        value = self.energy.get(key, {}).get('evaluations')
+        return int(value) if value else None
 
     def energy_of(self, key):
         row = self.energy.get(key, {})
@@ -139,6 +148,18 @@ def read_places(path):
     with path.open(encoding='utf-8', newline='') as file:
         for key, rows in groupby((row for row in csv.DictReader(file) if row.get('phase') != 'sensitivity'), CASE):
             yield (key[0], int(key[1]), key[2]), [int(row['host_id']) for row in rows]
+
+
+def last_improvements(path):
+    """The number of the try that gave the final placement, for each case."""
+    best, found = {}, {}
+    with path.open(encoding='utf-8', newline='') as file:
+        for row in csv.DictReader(file):
+            value = row.get('best_objective_score') or row.get('best_power_w')
+            key = row['scenario'], int(row['replication']), row['algorithm']
+            if value and (key not in best or float(value) < best[key]):
+                best[key], found[key] = float(value), int(row['evaluation'])
+    return found
 
 
 class Day:

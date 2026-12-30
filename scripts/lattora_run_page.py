@@ -1,6 +1,7 @@
 """One run on the screen: while it works, and then its result on the same picture."""
 from argparse import Namespace
 from pathlib import Path
+import textwrap
 import time
 
 from rich.text import Text
@@ -11,12 +12,13 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
 from cloudsim_tui import clean
-from lattora_cases import Scene
+from lattora_cases import Scene, waiting
 from lattora_follow import Following
 from lattora_names import lasted, spoken, titled
 from lattora_pages import Page, Reading
+from lattora_picture import Placement
 import lattora_placement
-from lattora_run_text import headline, short_text, shortage
+from lattora_run_text import headline, method, trouble, trouble_text
 import lattora_runs as runs
 from lattora_widgets import bar, Curve, Keys, Lattice, Progress
 
@@ -33,6 +35,7 @@ class Run(Page):
         super().__init__()
         self.plan, self.calm = plan, 0
         self.data, self.place, self.hosts = data, title, hosts
+        self.problem, self.came, self.arguments = None, None, ()       # `arguments`: what to start again if the run never got a folder.
         self.scene, self.key, self.resource, self.following, self.drawn, self.shown = None, None, 0, None, None, None
         self.started, self.live = time.monotonic(), data is None or data['state'] in runs.WORKING
 
@@ -64,7 +67,19 @@ class Run(Page):
             self.follow()
         else:
             self.query_one('#w-progress').display = False
-            self.read(self.data)
+            self.draw_trouble(self.app.colours) if self.problem else self.read(self.data)
+
+    def on_resize(self, event):
+        super().on_resize(event)
+        self.call_after_refresh(self.redraw)        # The new widths are known then.
+
+    def redraw(self):
+        if self.live:
+            self.follow()
+        elif self.scene:
+            self.draw(moved=False)
+        elif self.problem:
+            self.draw_trouble(self.app.colours)
 
     # While it works
 
@@ -103,7 +118,7 @@ class Run(Page):
         facts = [lasted(elapsed) if elapsed >= 10 else f'{elapsed:.0f} s']
         if working and now.total:
             facts.insert(0, f'{now.done:,} of {now.total:,} cases')
-        if working and now.expected:
+        if working and now.expected and now.evaluations:
             facts.insert(1, f'{now.evaluations:,} of {now.expected:,} placements tried')
         if working and active.get('horizon_ms'):
             facts.insert(1, f'{active["time_ms"] / 3600000:.1f} of {active["horizon_ms"] / 3600000:g} simulated hours')
@@ -117,7 +132,8 @@ class Run(Page):
             return
         self.draw_search(now, c)
         if not self.drawn:
-            self.query_one('#w-caption').update('')
+            tried = active.get('evaluation')
+            self.query_one('#w-caption').update(Text(f'{active["algorithm"]} has tried {spoken(tried, "placement")}. Its best one appears here when it is finished.' if tried else '', c['muted']))
         newest = next((key for key in reversed(now.cases) if key in now.power), None)
         if newest and newest != self.drawn and time.monotonic() >= self.calm and not name.startswith('calibration') and (case := now.case(newest)):
             self.query_one(Lattice).show(case.placement(case.resources()[0]), 'move' if self.drawn and self.drawn[:2] == newest[:2] else 'fall')
@@ -152,14 +168,41 @@ class Run(Page):
         self.query_one('#w-curve').display = False
         self.read(data)
 
-    def fail(self, message):
+    def fail(self, problem):
         """A run that ended before it had a folder."""
-        self.live = False
-        c = self.app.colours
-        self.query_one('#w-progress').display = False
-        self.query_one('#w-title').update(Text('This run could not start', f'bold {c["error"]}'))
-        self.query_one('#w-text').update(Text(message, c['muted']))
-        self.query_one(Keys).set(('n', 'new run', 'app.new'), ('f5', 'setup', "app.forms('setup')"), ('esc', 'back', 'back'))
+        self.live, self.problem = False, problem
+        if self.is_mounted:         # Else on_mount shows it.
+            self.query_one('#w-progress').display = False
+            self.draw_trouble(self.app.colours)
+
+    def draw_trouble(self, c):
+        """Why there is no result, and what helps."""
+        now, data = self.following, self.scene and self.scene.data
+        if self.scene and self.came is None:
+            now = now or Following(data['output_directory'], data['profile'])
+            now.look()
+            self.came = now.done, now.total
+        found = trouble(self.problem, data, self.came)
+        if self.problem.code.startswith('CONFIG') and '--config' in self.arguments:
+            found.said += f' ({clean(self.arguments[self.arguments.index("--config") + 1])})'
+        self.query_one('#w-side').display = False
+        self.show_empty(data)
+        self.query_one('#w-title').update(Text(found.title, f'bold {c["text" if found.calm else "error"]}'))
+        self.query_one('#w-text').update(trouble_text(found, c, min(92, self.size.width - 6)) + Text.assemble(('\n\nWhat helps\n', c['muted']), (found.help, c['text'])))
+        self.query_one('#w-caption').display = False
+        self.query_one(Keys).set(*[('a', 'run again', 'again')] if data or self.arguments else (), *[('l', 'log', 'log'), ('e', 'details', 'evidence')] if data else (),
+                                 ('n', 'new run', 'app.new'), ('f5', 'setup', "app.forms('setup')"), ('esc', 'back', 'back'))
+
+    def show_empty(self, data):
+        """The hosts of a run without a result are empty."""
+        lattice, config = self.query_one(Lattice), (data or {}).get('resolved_config')
+        if not self.hosts and data and data['profile'] == 'stress' and 'hosts' in (data.get('effective_config') or {}):
+            self.hosts = Placement([1] * data['effective_config']['hosts'], [], None)
+        elif config and not self.hosts:
+            self.hosts = waiting(config)
+        lattice.display = bool(self.hosts)
+        if self.hosts and lattice.placement is not self.hosts:
+            lattice.show(self.hosts, 'still')
 
     @work(thread=True, exclusive=True)
     def read(self, data):
@@ -182,21 +225,16 @@ class Run(Page):
 
     def draw(self, moved=True):
         c, scene, lattice = self.app.colours, self.scene, self.query_one(Lattice)
+        if scene.problem:
+            self.problem = scene.problem
+            self.draw_trouble(c)
+            return
         title, facts = headline(scene, self.key, self.has_class('slim'))
-        self.query_one('#w-title').update(Text(title, f'bold {c["error"] if scene.problem and scene.problem.code != "CANCELLED" else c["text"]}'))
+        self.query_one('#w-title').update(Text(title, f'bold {c["text"]}'))
         many = self.workloads() if self.key else ()
         if len(many) > 1:
             facts += f'   {"day" if scene.day else "workload"} {many.index(self.key[0] if scene.day else self.key[:2]) + 1} of {len(many)}'
         self.query_one('#w-text').update(Text(facts, c['muted']))
-        if scene.problem:
-            self.query_one('#w-body').display = False
-            short = shortage(scene.problem.message)
-            if short:
-                self.query_one('#w-text').update(short_text(short, c, min(60, self.size.width - 34)))
-            self.query_one('#w-caption').update(Text.assemble(('What helps\n', c['muted']), (scene.problem.fix or 'Look at the log.', c['text'])))
-            self.query_one('#w-caption').set_class(True, 'tall')
-            self.query_one(Keys).set(('l', 'log', 'log'), ('e', 'details', 'evidence'), ('a', 'run again', 'again'), ('n', 'new run', 'app.new'), ('esc', 'back', 'back'))
-            return
         if scene.day:
             if moved:
                 lattice.show_day(scene.day.rows[self.key], scene.day.horizon)
@@ -225,8 +263,8 @@ class Run(Page):
         names = case.resources()
         name = names[self.resource % len(names)]
         scarce = not self.resource % len(names) and self.size.width >= 100
-        first = f'Blocks are VMs, as tall as their {name}{", the scarcest here" if scarce else ""}.' if case.inputs else 'Blocks are VMs. Their sizes are not recorded here.'
-        caption.update(Text(first + f' Warm is power, {"pale" if self.app.theme.endswith("paper") else "dark"} is off.', c['muted']))
+        first = f'Blocks are VMs, as tall as their {name}{", the scarcest here" if scarce else ""}.' if case.inputs else 'Blocks are VMs, their sizes unknown.' if self.has_class('slim') else 'Blocks are VMs. Their sizes are not recorded here.'
+        caption.update(Text(first if self.size.width < 72 else first + f' Warm is power, {"pale" if self.app.theme.endswith("paper") else "dark"} is off.', c['muted']))
 
     def on_lattice_looked(self, event):
         if self.scene and self.scene.cases:
@@ -242,8 +280,10 @@ class Run(Page):
             here = [row for row in scene.result['algorithms'] if row['workload'] == self.key[0]]
             rows = [(row['name'], row['energy_kj_mean'], self.hosts_text(row['name'])) for row in here if row['energy_kj_mean'] is not None]
             cases = max((row['cases'] for row in here), default=1)
+            lost = [(row['name'], row['without_placement'] if row['cases'] else 0) for row in here if row['without_placement']]
             title = 'Energy' + (f', mean of {cases:,} workloads' if cases > 1 else '')
         rows.sort(key=lambda row: row[1])
+        lost = lost if scene.cases else []
         least, most, chosen = rows[0][1], rows[-1][1], self.key[-1]
         slim = self.has_class('slim')
         text = [Text(title, c['muted'])] + ([] if slim else [Text('')])
@@ -263,7 +303,11 @@ class Run(Page):
             else:
                 text += [Text.assemble(mark, (f'{name:<{width - 21}}', f'bold {tone}' if name == chosen else tone), (f'{amount:>11}', c['warm'] if name == chosen else tone), (f'{more:>8}', tone)),
                          Text.assemble(mark, bar(energy / most, width - 2, c, name == chosen)), Text.assemble(mark, (note, c['muted'])), Text('')]
+        for name, sets in lost:
+            text.append(Text(f' {name}: no placement' + (f' for {spoken(sets, "workload")}' if sets else ''), c['muted']))
         text += [Text('')] if tight and not slim else []
+        said = textwrap.wrap(method(scene, self.key), width - 1)
+        text += [Text(line, c['text']) for line in said[:1 if self.has_class('low') else 4]] + ([] if slim else [Text('')])
         replay = scene.result['claims'].get('replay')
         text += [Text.assemble(('✓ ', c['high']), ('Checked by a second program', c['text'])), Text(('  Every plan was made again.' if scene.day else '  Every search was repeated.') if replay == 'full' else '  The recorded rows were checked.' if replay == 'partial' else '  The recorded numbers agree.', c['muted']),
                  Text('  A simulation of these VMs only.', c['muted'])][:1 if slim and len(rows) > 6 else 3]
@@ -273,7 +317,7 @@ class Run(Page):
 
     def hosts_text(self, name):
         used = [case.used for (workload, _, algorithm), case in self.scene.cases.items() if workload == self.key[0] and algorithm == name]
-        return f'{min(used):,}' + (f' to {max(used):,}' if max(used) > min(used) else '') + ' hosts in use'
+        return (f'{min(used):,} to {max(used):,} hosts' if max(used) > min(used) else spoken(max(used), 'host')) + ' in use'
 
     def around(self):
         """The cases with the same VMs."""
@@ -335,6 +379,8 @@ class Run(Page):
     def action_again(self):
         if self.data and not self.live:
             self.app.again(self.data)
+        elif self.problem and self.arguments:
+            self.app.start_arguments(self.arguments, self.place)
 
     def action_export(self):
         if not self.ready() or self.scene.profile != 'scenario':

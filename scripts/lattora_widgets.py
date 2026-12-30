@@ -195,6 +195,8 @@ class Choices(Drawn, can_focus=True):
             index += by
         if 0 <= index < len(self.items):
             self.move(index)
+        elif len(self.items) > 1:
+            self.action_edge(by)
 
     def action_edge(self, by):
         self.move(next(index for index in (range(len(self.items)) if by > 0 else reversed(range(len(self.items)))) if self.items[index][3] is not None))

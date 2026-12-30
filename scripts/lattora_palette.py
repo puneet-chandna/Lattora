@@ -2,14 +2,14 @@
 from functools import lru_cache
 
 
-# One meaning for each colour in every theme: `low` to `high` is a placed VM, `warm` and `hot` are power, `off` is a dark host.
+# One meaning for each colour in every theme: `low` to `high` is a placed VM, `warm` is power, `error` only an error, `off` is a dark host.
 COLOURS = {
     'cloudsim': dict(ground='#0d171b', panel='#1b3640', line='#2c505c', text='#e6eeee', muted='#8d9b9f', dim='#54666d', low='#2a7d73', high='#72d1bd',
-                     bright='#d6fff5', warm='#f2c179', hot='#ee7d62', off='#13222a', ink='#0d171b', error='#ff8f86', raised='#132b34'),
+                     bright='#d6fff5', warm='#f2c179', off='#13222a', ink='#0d171b', error='#ff8f86', raised='#132b34'),
     'cloudsim-ember': dict(ground='#17110f', panel='#3a2b25', line='#574138', text='#f3eae4', muted='#a8978d', dim='#6b5a51', low='#4f7f6b', high='#a8d8b4',
-                           bright='#eefff0', warm='#f0b26b', hot='#f0785a', off='#231a17', ink='#17110f', error='#ff958c', raised='#2a1f1b'),
+                           bright='#eefff0', warm='#f0b26b', off='#231a17', ink='#17110f', error='#ff958c', raised='#2a1f1b'),
     'cloudsim-paper': dict(ground='#f6f3ec', panel='#d9ddd3', line='#b9c3b9', text='#22302f', muted='#62706d', dim='#7f8a84', low='#9ccabf', high='#22776a',
-                           bright='#0c3f39', warm='#a9661b', hot='#c9553a', off='#eae6dc', ink='#f6f3ec', error='#a8352b', raised='#eae6db')}
+                           bright='#0c3f39', warm='#a9661b', off='#eae6dc', ink='#f6f3ec', error='#a8352b', raised='#eae6db')}
 
 
 @lru_cache(4096)

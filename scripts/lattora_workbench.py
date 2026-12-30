@@ -17,14 +17,15 @@ import cloudsim
 from cloudsim_tui import CloudSimApp, clean
 from lattora_cases import waiting
 from lattora_names import TITLES, titled
+from lattora_json import Failure, failure, parsed
 from lattora_pages import Home, New, Page, Pick, Reading, Runs
 from lattora_palette import COLOURS, fit, mix
 import lattora_picture as picture
 from lattora_run_page import Run
 from lattora_run_text import plan
 import lattora_runs as runs
-from lattora_widgets import Ask, Drawn
 import lattora_splash as splash
+from lattora_widgets import Ask, Drawn
 
 
 class Workbench(CloudSimApp):
@@ -38,7 +39,6 @@ class Workbench(CloudSimApp):
     #w-hero { height: 3; margin-bottom: 1; } #w-mark { width: 1fr; height: 3; }
     Home Lattice { height: 1fr; min-height: 5; }
     #w-caption { margin-top: 1; height: 2; }
-    #w-caption.tall { height: auto; margin-top: 1; }
     Home #w-caption { height: 1; margin: 1 0; }
     #w-choices { height: 6; margin-bottom: 1; } .column { width: 1fr; } #w-recent-column { padding-left: 4; }
     .heading { margin: 0; text-style: none; color: $text-muted; }
@@ -50,7 +50,7 @@ class Workbench(CloudSimApp):
     #w-body { height: 1fr; margin-top: 1; } #w-body #w-lattice { width: 1fr; height: 1fr; } #w-side { width: 41; padding-left: 5; height: 1fr; }
     #w-curve { height: 6; margin: 1 0; } #w-progress { height: 1; margin-bottom: 1; }
     Page.slim #w-body { layout: vertical; } Page.slim #w-side { width: 100%; height: auto; max-height: 11; padding: 0; margin: 0 0 1 0; } Page.slim #w-curve { height: 3; margin: 0; }
-    Page.low #w-caption { margin-top: 0; height: 1; } Page.low #w-caption.tall { margin-top: 1; height: auto; } Page.low #w-progress { margin: 0; } Home.low #w-caption { margin: 0 0 1 0; }
+    Page.low #w-caption { margin-top: 0; height: 1; } Page.low #w-progress { margin: 0; } Home.low #w-caption { margin: 0 0 1 0; }
     Ask { align: center middle; background: $background 60%; }
     Ask > Vertical { width: 90%; max-width: 62; height: auto; padding: 1 3; background: $surface; }
     Ask Static { height: auto; } .ask-title { text-style: bold; } .ask-text { color: $text-muted; margin: 1 0; }
@@ -157,8 +157,8 @@ class Workbench(CloudSimApp):
                 page.refresh_top()
                 for widget in page.query(Drawn):
                     widget.refresh()
-                if isinstance(page, Run) and page.scene:
-                    page.draw(moved=False)
+                if isinstance(page, Run):
+                    page.redraw()
                 elif isinstance(page, Home) and page.scene:
                     page.show_case()
                 elif isinstance(page, Pick) and page.query_one('#w-list').value is not None:
@@ -190,20 +190,25 @@ class Workbench(CloudSimApp):
 
     def start_arguments(self, arguments, title):
         if self.busy and self.running_profile:
-            self.notify('A run works already. It is in "Recent".', severity='warning')
+            self.say('Another run still works. It is the first one under "Recent".', 'warm')
             return
         try:
-            options = self.parsed(arguments)
-        except (ValueError, OSError) as error:
-            self.notify(clean(error), severity='error')
+            options = parsed(cloudsim.parse_args, arguments)
+        except (Failure, ValueError, OSError) as error:
+            page = Run(None, title)
+            page.arguments = arguments
+            self.go_home()
+            self.push_screen(page)
+            page.fail(failure(error))
             return
         if self.checked is not None and not self.ready:
-            self.action_forms('setup')
-            return
+            self.check_readiness()      # Memory may be free by now.
         resolved = options.scenario_options.resolved if options.profile == 'scenario' else options.dynamic_options.resolved if options.profile == 'dynamic' else None
         hosts = waiting(resolved) if resolved else picture.Placement([1] * options.hosts, [], None) if options.profile == 'stress' else None
+        page = Run(None, title, hosts, plan(options, resolved))
+        page.arguments = arguments
         self.go_home()
-        self.push_screen(Run(None, title, hosts, plan(options, resolved)))
+        self.push_screen(page)
         self.last_args, self.last_action, self.running_profile = arguments, 'profile', options.profile
         self.when_checked(arguments)
 
@@ -215,7 +220,7 @@ class Workbench(CloudSimApp):
             CloudSimApp.begin(self, arguments)
         else:
             self.running_profile = None
-            self.finish_run({'error': 'Java or memory is missing. F5 shows what to do.'})
+            self.finish_run({'error': self.not_ready or 'This computer is not ready.'})
 
     def begin(self, arguments):
         self.running_profile = arguments[arguments.index('--profile') + 1] if '--profile' in arguments else None
@@ -230,9 +235,8 @@ class Workbench(CloudSimApp):
             path = Path(path).expanduser()
             try:
                 chosen = 'dynamic' if 'replanners' in json.loads(path.read_text(encoding='utf-8')) else 'scenario'
-            except (OSError, ValueError, TypeError) as error:
-                self.notify(f'This file cannot be used: {clean(error)}', severity='error')
-                return
+            except (OSError, ValueError, TypeError):
+                chosen = 'scenario'         # Its reader says what is wrong.
             self.start_arguments([*self.preset_arguments(chosen, ''), '--config', str(path)], path.stem)
         text = 'Give the path of a JSON file with hosts, VMs and algorithms.'
         if preset:
@@ -255,8 +259,12 @@ class Workbench(CloudSimApp):
         elif self.busy and self.process and self.running_profile:
             self.push_screen(Ask('Stop this run?', text, 'Stop the run', 'Keep going', danger=True),
                              lambda yes: self.process.send_signal(2) if yes and self.process and self.process.returncode is None else None)
-        elif not self.running_profile and self.busy and self.process:
-            super().action_cancel()
+        elif not self.running_profile and self.busy and self.process and not isinstance(page, Page):
+            super().action_cancel()         # A build or a setup in the forms.
+        elif isinstance(page, Home):
+            self.action_quit_requested()
+        else:
+            self.say('Nothing to stop here. q leaves Lattora', 'muted')
 
     @work(exclusive=True, group='report')
     async def stop_run(self, data):
@@ -272,6 +280,11 @@ class Workbench(CloudSimApp):
         return process.returncode, clean(said[-1] if said else 'The command ended without a reason.')
 
     # What the worker says
+
+    def record_result(self, metadata):
+        if metadata.get('action') == 'check':
+            self.not_ready = metadata.get('error')
+        super().record_result(metadata)
 
     def check_readiness(self):
         self.checked = None
@@ -308,7 +321,7 @@ class Workbench(CloudSimApp):
         if data:
             page.finish(data)
         else:
-            page.fail(clean(metadata.get('error') or 'The worker ended without a reason.'))
+            page.fail(runs.problem({'exit_code': 1, 'error': 'The program that runs experiments ended without a reason.', **metadata, 'state': 'failed'}))
 
     # What can be done with a run
 
