@@ -208,7 +208,7 @@ BEGIN {
   for (n = fallen; n < landed && now >= at[n]; n++) { x = (now-at[n])/.42; layer(n, fallen, (1-x*x)*(high/tall+1), now) }
   if (!lost && landed < blocks && now > (landed ? at[landed-1] : -1)+.35) {        # The megabyte that is on its way fills with its bytes, and falls from there.
     x = bytes/size*blocks-landed; if (x > 0) { y = (now-(landed ? at[landed-1] : -1)-.35)/.3; if (y > 1) y = 1; hang(landed, x, y, now) } }
-  frame = "\033[?2026h\033[?25l\033[?7l\r\033[" drawn "A" picture() "\r\n" caption(lost ? "" : phase == "end" ? "Unpacked" : phase, share, now) "\r\n\033[?7h\033[?25h\033[?2026l"
+  frame = "\033[?2026h\033[?25l\033[?7l\r\033[" drawn "A" picture() "\r\n" (lost ? "\033[K" : caption(phase == "end" ? "Unpacked" : phase, share, now)) "\r\n\033[?7h\033[?25h\033[?2026l"
   printf "%s", frame; fflush(); print "." > back; fflush(back)
 }
 function hang(n, share, seen, now,   k, x, y, z, i, light, names) {

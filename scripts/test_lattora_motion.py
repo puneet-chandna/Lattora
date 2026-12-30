@@ -312,7 +312,7 @@ class InstallerTests(unittest.TestCase):
     def test_each_failure_is_told_below_the_picture(self):
         def fails(text, title, step=lambda: None):
             process, got = self.start(); self.painted(got); step(); self.go(); rows = self.assertEnd(process,got,(1,))
-            self.assertEqual(['  ✗ '+title,'    '+text,'','  Nothing was installed. Try again with the same command.','',''],rows[-6:]); self.assertFalse((self.folder/'installed').exists())
+            self.assertEqual(['','  ✗ '+title,'    '+text,'','  Nothing was installed. Try again with the same command.','',''],rows[-7:]); self.assertFalse((self.folder/'installed').exists())
         (self.folder/'cut').touch(); fails('end of response','Download'); (self.folder/'cut').unlink()
         self.asset['sha256'] = 'a'*64; fails('Download checksum mismatch.','Check the download')
 
