@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -17,13 +18,15 @@ import test_dynamic_runner
 import test_lattora_json
 import test_lattora_runs
 
-# The program `lattora` without Java. HANG names a stage that never ends, and BROKEN a way to die early.
+# The program `lattora` without Java. HANG names a stage that never ends, and BROKEN a way to die early, or `wait`: for the file `go` before the engine.
 PROGRAM = '''
 import errno, os, sys, time
 from pathlib import Path
 sys.path.insert(0, {scripts!r})
 import lattora, lattora_commands, research_runner as shared
 lattora_commands.PROGRAM = Path(__file__)
+if os.environ.get('BROKEN') == 'silent' and sys.argv[1] == 'start':
+    lattora_commands.runs.row = lambda run: time.sleep(60)      # It knows the folder, but it never answers.
 run, broken = shared.ProcessControl.run, os.environ.get('BROKEN')
 
 def hang(self, command, log, stage, **keywords):
@@ -38,11 +41,11 @@ def environment(control, heap):
     return Path({java!r}), 4 * 1024**3
 
 def artifact(args, metadata, control, outer, profile, root):
+    while broken == 'wait' and not Path({pid!r}).with_name('go').exists():
+        time.sleep(.05)
     (outer/(profile + '.jar')).write_bytes(b'engine')
     return outer/(profile + '.jar'), outer/(profile + '.jar')
 
-    while broken == 'wait' and not Path({pid!r}).with_name('go').exists():
-        time.sleep(.05)
 def full(**keywords):
     raise OSError(errno.ENOSPC, 'No space left on device')
 
@@ -55,8 +58,6 @@ if sys.argv[1] == '_start':
         shared.tempfile.mkdtemp = full
     if broken == 'crash':
         sys.exit('no memory for Python')
-    if broken == 'slow':
-        time.sleep(60)
     if broken == 'late':
         time.sleep(1)
 sys.exit(lattora.main(sys.argv[1:]))
@@ -247,18 +248,14 @@ class BackgroundTest(unittest.TestCase):
         config = Path(self.dynamic[-1])
         process = self.begin('start', *self.dynamic, '--output-dir', self.output, BROKEN='wait')
         code, found = self.answer(process)
-        self.assertEqual((143, 'CANCELLED'), (code, found['error']['code']))
-        self.until(lambda: not self.lives(runner))
-        self.assertFalse(self.output.exists())
-
-    def test_a_start_that_is_killed_before_its_answer_leaves_no_working_run(self):
-        process = self.begin('start', *self.dynamic, '--output-dir', self.output, BROKEN='late', HANG='production')
-        self.until(lambda: self.pid.is_file() and self.pid.read_text())
-        process.kill()
-        process.communicate()
-        folder, = self.until(lambda: self.output.is_dir() and list(self.output.iterdir()))
-        code, found = self.ask('wait', folder)
-        self.assertEqual((143, 'CANCELLED'), (code, found['error']['code']))
+        self.assertEqual(0, code, found)
+        for path in (config, *config.parent.glob('*/*.csv')):
+            path.unlink()
+        (self.base/'go').touch()
+        code, found = self.ask('wait', found['data']['run']['directory'])
+        self.assertEqual((0, 'PASS'), (code, found['data']['run']['validation']))
+        again = self.ask('results', 'show', found['data']['run']['directory'])[1]['data']['repeat']
+        self.assertIn('dynamic-request.json', again)
 
 
 class RefusedStartTest(test_lattora_json.Call):
@@ -278,7 +275,10 @@ class RefusedStartTest(test_lattora_json.Call):
         example = ['start', '--profile', 'smoke', *self.place]
         with patch.object(shared, 'usable_memory', return_value=1024**3):
             found = self.refused('MEMORY_LOW', *example)
+            code, output, errors = self.call(*example)
         self.assertEqual((1024, True), (found['error']['value'], found['error']['retry']))
+        self.assertEqual((1, ''), (code, output))
+        self.assertIn('Close other programs', errors)
         with patch.object(commands.shutil, 'disk_usage', return_value=type('Usage', (), {'free': 1024**2})):
             self.refused('DISK_LOW', *example)
         with patch.object(context, 'writable', side_effect=lambda path: path != self.place[1]):
@@ -326,6 +326,37 @@ class RefusedCancelTest(test_lattora_json.Call, test_lattora_runs.RunFolder):
             code, found, _ = self.frame('cancel', self.folder)
         self.assertEqual((3, False, 'running'), (code, found['data']['changed'], found['data']['runs'][0]['state']))
         self.assertTrue((self.folder/shared.CANCEL).exists(), 'the runner can still find the request')
+
+    def test_too_little_memory_while_another_run_works(self):
+        """Then the end of that run helps, and nobody has to close a program."""
+        failed = self.output/'dynamic-failed'
+        shutil.copytree(self.folder, failed)
+        self.unfinished()
+        problem = {'status': 'failed', 'exit_code': 1, 'error_code': 'MEMORY_LOW', 'error': 'Insufficient usable memory: 900 MiB available, 3072 MiB required'}
+        (failed/'runner.json').write_text(json.dumps({**json.loads((failed/'runner.json').read_text()), **problem}))
+        with patch.object(commands.runs, 'locked', return_value=True), patch.object(shared, 'usable_memory', return_value=1024**3):
+            for arguments in (['start', '--profile', 'smoke', '--output-dir', self.output], ['wait', failed]):
+                found = self.refused('MEMORY_LOW', *arguments)
+                self.assertIn('work now: 1.', found['error']['fix'])
+                self.assertIn(f'wait {commands.command(self.folder).split()[-1]}', found['next'][0])
+        self.assertIn('explain', self.refused('MEMORY_LOW', 'wait', failed)['next'][0])
+
+    def test_what_to_do_after_a_run_without_a_result(self):
+        """Not the last command again, because that is `wait`."""
+        self.save(status='interrupted', exit_code=130, error='Interrupted by signal 2')
+        for command in ('wait', 'explain'):
+            code, found, _ = self.frame(command, self.folder)
+            problem = found['error'] if command == 'wait' else found['data']['error']
+            self.assertEqual(('CANCELLED', False), (problem['code'], problem['retry']))
+            self.assertIn('lattora cancel', problem['message'])
+        self.assertIn(' run --profile dynamic ', found['next'][0])
+        self.unfinished()
+        found = self.refused('RUN_LOST', 'wait', self.folder)
+        self.assertIn('explain', found['next'][0])
+        self.assertIn('disk was full', found['error']['message'])
+        self.assertIn(' run --profile dynamic ', self.frame('explain', self.folder)[1]['next'][0])
+        with patch.object(commands.shutil, 'disk_usage', return_value=type('Usage', (), {'free': 0})):
+            self.assertIn('disk is full now', self.refused('RUN_LOST', 'wait', self.folder)['error']['message'])
 
     def test_a_failed_run_never_looks_like_one_that_still_works(self):
         """Java ends with exit code 3 when its heap is full."""

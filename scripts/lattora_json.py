@@ -21,7 +21,7 @@ SCHEMA_VERSION = '1.0'
 ROOM = 1000
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
-Answer = namedtuple('Answer', 'kind data text warnings next exit', defaults=('', (), (), 0))
+Answer = namedtuple('Answer', 'kind data text warnings next exit shown', defaults=('', (), (), 0, None))       # `shown` is called after the answer was printed.
 Code = namedtuple('Code', 'exit retry meaning fix')
 CODES = {
     'USAGE': Code(2, False, 'The command, an option or a combination of options is wrong.', 'Run the command with --help.'),
@@ -31,7 +31,7 @@ CODES = {
     'PRESET_UNKNOWN': Code(2, False, 'There is no preset with this name.', 'Run "lattora presets" for all names.'),
     'FILE_EXISTS': Code(1, False, 'The output exists already and is not replaced.', 'Choose another output.'),
     'INFEASIBLE': Code(1, False, 'It is proven that these VMs do not fit on these hosts.', 'Use more or larger hosts, or fewer or smaller VMs.'),
-    'MEMORY_LOW': Code(1, True, 'Not enough memory is free to start Java.', 'Close other programs, then run the same command again.'),
+    'MEMORY_LOW': Code(1, True, 'Not enough memory is free to start Java.', 'Close other programs, then start the experiment again.'),
     'DISK_LOW': Code(1, True, 'Not enough disk space is free.', 'Free some space, or use --output-dir on another disk.'),
     'DATA_FOLDER_READ_ONLY': Code(1, False, 'The results folder cannot be written, for example in a sandbox.',
                                   'Add --output-dir ./lattora-results in a folder that can be written.'),
@@ -44,9 +44,10 @@ CODES = {
     'VALIDATION_FAILED': Code(1, False, 'The independent check disagrees with the run, or its files were changed.',
                               'Do not use the numbers of this run.'),
     'TIME_LIMIT': Code(124, False, 'The run reached its --time-limit. Its partial files are no evidence.', 'Use a longer --time-limit or a smaller run.'),
-    'CANCELLED': Code(130, True, 'The run was stopped by "lattora cancel" or a signal, such as Ctrl+C. Its partial files are no evidence.', 'Run the same command again.'),
-    'RUN_LOST': Code(1, True, 'The program that ran the experiment was killed before it could finish. Its partial files are no evidence.',
-                     'Run the same command again.'),
+    'CANCELLED': Code(130, False, 'The run was stopped by "lattora cancel", Ctrl+C or another signal. Its partial files are no evidence.',
+                      'Somebody stopped this run. Ask the user before you start it again.'),
+    'RUN_LOST': Code(1, True, 'The program that ran the experiment ended without a result: it was killed, or the disk was full. Its partial files are no evidence.',
+                     'Start the experiment again with the command that "lattora explain RUN" gives. In a sandbox use "lattora run", not "lattora start".'),
     'ENGINE_FAILED': Code(1, False, 'The Java engine stopped with an error.', 'Read the log lines of "lattora explain RUN".'),
     'BUILD_FAILED': Code(1, False, 'The build or its tests failed. Only a source checkout builds.', 'Read the build log.'),
     'JAVA_MISSING': Code(1, False, 'No usable Java 21 was found. Only a source checkout needs one.', 'Run "./lattora.sh --setup", or set JAVA_HOME to a JDK 21.'),
@@ -125,7 +126,8 @@ def failure(error, arguments=()):
         return Failure('DISK_LOW', text)
     if isinstance(error, KeyboardInterrupt):
         number = getattr(error, 'number', signal.SIGINT)
-        return Failure('CANCELLED', f'Stopped by the signal {signal.Signals(number).name}.', exit=128 + number)
+        return Failure('CANCELLED', f'Stopped by the signal {signal.Signals(number).name}.', exit=128 + number,
+                       fix='Somebody stopped this command. Ask the user before you use it again.')
     code = getattr(error, 'error_code', None)
     if not code and not isinstance(error, (OSError, ValueError, KeyError)):
         return Failure('INTERNAL', f'{type(error).__name__}: {text}')
@@ -184,10 +186,14 @@ def ignore_signals():
 
 
 def show(answer, as_json):
+    if answer.shown:        # From here on no signal can come between the answer and what depends on it.
+        ignore_signals()
     if as_json:
         print_json({'kind': answer.kind, 'ok': True, 'data': answer.data, 'warnings': list(answer.warnings), 'next': list(answer.next)})
     else:
-        print('\n'.join(shared.sanitize(line) for line in [*answer.text.split('\n'), *('Warning: ' + text for text in answer.warnings)]))
+        print('\n'.join(shared.sanitize(line) for line in [*answer.text.split('\n'), *('Warning: ' + text for text in answer.warnings)]), flush=bool(answer.shown))
+    if answer.shown:
+        answer.shown()
     return answer.exit
 
 

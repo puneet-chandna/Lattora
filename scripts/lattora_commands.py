@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import select
 import signal
 import subprocess
 import sys
@@ -118,9 +119,24 @@ def ended(data, *run):
     """The answer about a run that has ended: its result, or its Failure. `run` names it in the next command."""
     problem = runs.problem(data)
     if problem:
-        raise Failure(problem.code, problem.message, fix=problem.fix, run=problem.run, exit=problem.exit,
-                      next=[command('explain', *run, '--json')] if problem.run else [], **problem.details)
+        problem.next = (command('explain', *run, '--json'),) if problem.run else ()
+        if problem.code == 'MEMORY_LOW':
+            wait_for_others(problem, working(Path(data['output_directory']).parent if problem.run else None))
+        raise problem
     return result_answer('run.result', data, runs.result(data))
+
+
+def working(output_dir):
+    """The folders of the runs that work now, also outside of `output_dir`."""
+    return list(dict.fromkeys(data['output_directory'] for place in (None, output_dir) for data in runs.every(place) if data['state'] in runs.WORKING))
+
+
+def wait_for_others(problem, others):
+    """The end of another run gives back its memory, so nobody has to close a program."""
+    if others:
+        problem.fix = f'Lattora runs that work now: {len(others)}. Wait until they end, then start the experiment again. Or: ' + problem.fix
+        problem.next = (command('wait', others[0], '--json'), *problem.next)
+    return problem
 
 
 def where(options):
@@ -309,7 +325,7 @@ def explain(arguments, parse):
                                  'Do not say:', *('- ' + line for line in claims['do_not_say'])]),
                       next=[command('results', 'show', data['output_directory'], '--json')])
     _, file, lines, _ = runs.log(data, problem.code)
-    again = runs.repeat(data)[0] if CODES[problem.code].retry else None
+    again = runs.repeat(data)[0] if CODES[problem.code].retry or problem.code == 'CANCELLED' else None
     return Answer('explain.run', {'run': name, 'state': data['state'], 'error': problem.facts(), 'claims': runs.claims(data), 'log_file': file, 'log': lines},
                   '\n'.join([f'{name}: {data["state"]}', f'{problem.code}: {problem.message}', problem.fix, '', *(['Log: ' + file] if file else []), *lines]),
                   next=[again] if again else [])
@@ -318,14 +334,25 @@ def explain(arguments, parse):
 # Runs in the background
 
 class Started(Progress):
-    """Says nothing but where the run is, as soon as the runner has its folder and holds its locks. Later output goes to console.log."""
+    """Says nothing but where the run is, as soon as the runner has its folder and holds its locks. Later output goes to console.log.
+
+    stdin is a pipe from `start`, which writes to it after its answer. If the pipe ends before that, nobody knows of this run, so it stops."""
+    def __init__(self):
+        super().__init__(True)
+        self.starter = os.dup(0)
+        with open(os.devnull) as nothing:
+            os.dup2(nothing.fileno(), 0)        # The processes of the run must not read from the pipe.
+
     def poll(self, control):
+        if self.starter is not None and select.select([self.starter], [], [], 0)[0]:
+            if not os.read(self.starter, 1):
+                control.on_signal(signal.SIGTERM, None)
+            os.close(self.starter)
+            self.starter = None
         if self.console and not self.named:
             self.named = True
-            try:
+            with suppress(BrokenPipeError):
                 os.write(1, json.dumps({'directory': str(Path(self.console.name).parent)}).encode() + b'\n')
-            except BrokenPipeError:     # `start` was killed, so nobody would know of this run.
-                control.on_signal(signal.SIGTERM, None)
             for number in (1, 2):
                 os.dup2(self.console.fileno(), number)
 
@@ -341,9 +368,13 @@ def start(arguments, _):
     if options.dry_run:
         raise Failure('USAGE', '--dry-run starts nothing, so it has no use here.', fix='Run: ' + command('run', *given, '--json'))
     allow('start', arguments, options, *planned(options))
-    shared.require_memory(options.heap_mib)
-    others = {data['output_directory'] for place in (None, options.output_dir) for data in runs.every(place) if data['state'] in runs.WORKING}
-    data = runs.read(launch([argument for argument in given if argument != '--yes']))
+    others = working(options.output_dir)
+    try:
+        shared.require_memory(options.heap_mib)
+    except ValueError as error:
+        raise wait_for_others(failure(error), others) from error
+    folder, known = launch([argument for argument in given if argument != '--yes'])
+    data = runs.read(folder)
     if data['state'] not in (*runs.WORKING, 'complete', 'unknown'):
         ended(data, data['output_directory'])
     row = {key: value for key, value in runs.row(data).items() if key in ('id', 'profile', 'name', 'state', 'directory')}
@@ -352,37 +383,37 @@ def start(arguments, _):
         warnings.append('This file system has no locks, so nobody can see if the run still works. Use "lattora run" here.')
     following = command('wait', row['directory'], '--json')
     return Answer('run.started', {'run': row, 'other_runs': len(others)},
-                  f'Started {row["id"]}. It goes on without this terminal.\nFolder: {row["directory"]}\nWait for it: {following.removesuffix(" --json")}', warnings, [following])
+                  f'Started {row["id"]}. It goes on without this terminal.\nFolder: {row["directory"]}\nWait for it: {following.removesuffix(" --json")}', warnings, [following], shown=known)
 
 
 def launch(arguments):
-    """Start a runner in its own session, so that it outlives this command, its terminal and the agent. Return the folder of the run."""
+    """Start a runner in its own session, so that it outlives this command, its terminal and the agent. Return the folder of the run
+    and a function that tells the runner that its run is known. If this command ends without that, the run stops: see `Started`."""
     process = subprocess.Popen([sys.executable, '-B', str(PROGRAM), '_start', *arguments],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+
+    def known():
+        with suppress(BrokenPipeError):     # The run may have ended already.
+            os.write(process.stdin.fileno(), b'1')
     said = []
-    try:
-        with process.stdout as output:
-            for line in output:
-                try:
-                    found = json.loads(line)
-                except ValueError:
-                    said.append(line.decode(errors='replace'))
-                    continue
-                if 'directory' in found:
-                    return Path(found['directory'])
-                process.wait()
-                raise Failure(**found)
-        raise Failure('FAILED', f'The runner ended with exit code {process.wait()} before the run had a folder: ' + ' '.join(said[-3:]))
-    except KeyboardInterrupt:       # Nobody would know of a run that goes on now.
-        with suppress(OSError):
-            os.killpg(process.pid, signal.SIGTERM)
-        raise
+    with process.stdout as output:
+        for line in output:
+            try:
+                found = json.loads(line)
+            except ValueError:
+                said.append(line.decode(errors='replace'))
+                continue
+            if 'directory' in found:
+                return Path(found['directory']), known
+            process.wait()
+            raise Failure(**found)
+    raise Failure('FAILED', f'The runner ended with exit code {process.wait()} before the run had a folder: ' + ' '.join(said[-3:]))
 
 
 def background(arguments):
     """The process that `launch` starts: run the experiment, and report an error on stdout if there is no folder yet."""
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
-    dashboard = Started(True)
+    dashboard = Started()
     try:
         data = execute(parsed(cloudsim.parse_args, arguments), dashboard)
         if not dashboard.named:

@@ -353,7 +353,8 @@ lattora cancel RUN
   and returns 3 if the run has not ended by then. It works for every run of this version on the
   same computer, also for one of the terminal workbench. A run that has already ended is not changed.
 - If the runner itself was killed, its Java process can go on alone. `wait` and `cancel` then
-  say `RUN_LOST` and name the process. Lattora never ends that process by itself.
+  say `RUN_LOST` and name the process. Lattora never ends that process by itself. A full disk also
+  gives `RUN_LOST`, if the end of the run could not be written.
 
 A sandbox can end all processes of a command when the command ends. Use `lattora run` there.
 

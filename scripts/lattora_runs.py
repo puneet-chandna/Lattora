@@ -15,6 +15,8 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
+import signal
 import time
 
 import cloudsim
@@ -78,16 +80,18 @@ def locked(folder, name='run.lock'):
 
 
 def read(folder):
-    """The metadata of one run with its `state`, or None."""
+    """The metadata of one run with its `state`, or None. `abandoned`: the runner was killed, but the process that it started still works.
+    Everything is decided here, from one look at the locks, so that all parts of an answer agree."""
     data = metadata(folder)
     if data is None:
         return None
     if data.get('exit_code') is None:
-        held = locked(folder)
+        # In this order: a runner that ends normally frees run.lock first, so it never looks abandoned.
+        dead, held = here(data) and locked(folder, 'runner.lock') is False, locked(folder)
         if not held:
             data = metadata(folder) or data     # The runner may have finished between the two looks.
         if data.get('exit_code') is None:
-            return {**data, 'state': working_state(data) if held else 'lost' if held is not None and here(data) else 'unknown'}
+            return {**data, 'state': working_state(data) if held else 'lost' if held is not None and here(data) else 'unknown', 'abandoned': dead and held}
     return {**data, 'state': ENDED.get(data.get('status'), 'failed')}
 
 
@@ -108,15 +112,9 @@ def here(data):
     return data.get('host', platform.node()) == platform.node()
 
 
-def abandoned(data):
-    """Was the runner killed while the process that it started still works? The runner frees run.lock first, so a normal end never looks like this."""
-    folder = Path(data['output_directory'])
-    return here(data) and locked(folder, 'runner.lock') is False and locked(folder) is True
-
-
 def works(data):
     """Can the run still give a result?"""
-    return data['state'] in WORKING and not abandoned(data)
+    return data['state'] in WORKING and not data.get('abandoned')
 
 
 def child(data):
@@ -398,22 +396,28 @@ def problem(data):
     name = folder and Path(folder).name
     if state == 'complete':
         return None
-    if state in WORKING and abandoned(data):
+    if data.get('abandoned'):
         pid = child(data)
         return Failure('RUN_LOST', f'The runner died during "{data.get("status")}", but {f"process {pid}" if pid else "a process"} that it started '
                        'still works. This run can never give a result.', run=name,
                        fix='Wait until that process has ended' + (f', or end it: if "ps -ww -o command= -p {pid}" names this run, use "kill {pid}"' if pid else '')
-                       + '. Then run the same command again.')
+                       + '. ' + CODES['RUN_LOST'].fix)
     if state in WORKING or state == 'unknown':
         return Failure('RUN_NOT_COMPLETE', 'The run still works.' if state in WORKING else
                        'The run has no end. An older version or another computer made it, so this computer cannot tell if it still works.',
-                       fix=None if state in WORKING else 'Look on the computer that made it, or run the same command again.', run=name)
+                       fix=None if state in WORKING else 'Look on the computer that made it, or start the experiment again with the command of "lattora results show RUN".',
+                       run=name)
     if state == 'lost':
-        return Failure('RUN_LOST', f'The runner died during "{data.get("status")}".', run=name)
+        full = shutil.disk_usage(folder).free < shared.MIB
+        return Failure('RUN_LOST', f'The runner ended during "{data.get("status")}" and could not record why. '
+                       + ('The disk is full now, so that is probably the reason.' if full else 'It was killed, or the disk was full.'), run=name,
+                       fix='Free some space first. ' + CODES['RUN_LOST'].fix if full else None)
     if state == 'time_limit':
         return Failure('TIME_LIMIT', text, run=name)
     if state == 'cancelled':
-        return Failure('CANCELLED', text, run=name, exit=data['exit_code'])
+        number = data['exit_code'] - 128
+        return Failure('CANCELLED', 'The run was stopped by ' + ('"lattora cancel" or Ctrl+C.' if number == signal.SIGINT else f'the signal {signal.Signals(number).name}.'),
+                       run=name, exit=data['exit_code'])
     code, more = data.get('error_code'), {}
     if code not in CODES:       # An older version records no code, and a newer one may have others.
         code = code_of(text)
@@ -466,5 +470,7 @@ def log(data, code=None, limit=SHOWN, part=None):
         return (part, str(path), *last_lines(path, limit)) if path else (part, None, [], 0)
     part = {'VALIDATION_FAILED': 'validation', 'BUILD_FAILED': 'build', 'ENGINE_FAILED': 'engine', 'INFEASIBLE': 'engine'}.get(code) or (
         'build' if data['state'] in WORKING and data.get('status') == 'build' else {'running': 'engine', 'validating': 'validation'}.get(data['state'], 'console'))
-    found = logs(data, part)[-1:]
-    return log(data, limit=limit, part=part if any(map(has_text, found)) else 'console')     # This step has printed nothing.
+    found = logs(data, part)
+    if data['state'] in WORKING:        # Text of an earlier step says nothing about this one.
+        found = found[-1:]
+    return log(data, limit=limit, part=part if any(map(has_text, found)) else 'console')

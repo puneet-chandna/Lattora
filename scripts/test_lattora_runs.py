@@ -102,18 +102,21 @@ class StateTest(RunFolder):
         self.unfinished()
         holder, child = self.hold()
         self.assertEqual('running', self.read()['state'])
-        self.assertFalse(runs.abandoned(self.read()))
+        self.assertTrue(runs.works(self.read()))
         self.assertEqual('RUN_NOT_COMPLETE', runs.problem(self.read()).code)
         holder.kill()
         holder.wait()
         self.assertEqual('running', self.read()['state'], 'the child still works')
-        self.assertTrue(runs.abandoned(self.read()))
-        problem = runs.problem(self.read())
+        seen = self.read()
+        self.assertFalse(runs.works(seen))
+        problem = runs.problem(seen)
         self.assertEqual('RUN_LOST', problem.code)
         self.assertIn(f'process {child} ', problem.message)
         self.assertIn(f'kill {child}', problem.fix)
         self.end(child)
         self.until(lambda: self.read()['state'] == 'lost')
+        self.assertFalse(runs.works(seen), 'what was seen stays true when the process ends a moment later')
+        self.assertEqual('RUN_LOST', runs.problem(seen).code)
         self.assertNotIn(str(child), runs.problem(self.read()).message + runs.problem(self.read()).fix)
 
     def test_a_normal_end_and_a_cancel_free_the_lock_at_once(self):
@@ -297,12 +300,12 @@ class ResultTest(RunFolder):
             again, why = runs.repeat(data)
             self.assertEqual((same, not same), (bool(again), bool(why)), text)
         self.assertIn('master.seed=77', why)
-
-    def test_a_number_that_is_not_finite_is_damage(self):
-        self.save(heap_mib=float('nan'))
         copy = self.output/'request.properties'
         copy.write_text('master.seed=77')
         self.assertIn(str(copy), runs.repeat({**data, 'request_file': str(copy)})[0])
+
+    def test_a_number_that_is_not_finite_is_damage(self):
+        self.save(heap_mib=float('nan'))
         self.assertEqual('complete', self.read()['state'])
         with self.assertRaises(lattora_json.Failure) as caught:
             runs.result(self.read())
@@ -397,6 +400,7 @@ class LogTest(RunFolder):
         self.assertEqual(('console', ['now']), runs.log(data)[::2])
         self.assertEqual(('engine', ['pilot']), runs.log(data, part='engine')[::2])
         self.assertEqual(('build', None, [], 0), runs.log(data, part='build'))
+        self.assertEqual(('engine', ['pilot']), runs.log({**data, 'state': 'failed'}, 'ENGINE_FAILED')[::2], 'for a run that failed it is the last text of the engine')
         (self.folder/'production/java.log').write_text('case 1')
         self.assertEqual(('engine', ['case 1']), runs.log(data)[::2])
 
