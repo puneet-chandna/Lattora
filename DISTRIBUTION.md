@@ -89,9 +89,13 @@ curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/in
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --no-agent-skill
 ```
 
-In a terminal the bootstrap shows short steps and a progress bar; otherwise curl
-reports as usual. The screen of an update belongs to the version that is installed
-before it, so a new look appears one update later.
+In a terminal the bootstrap shows the download as a moving picture; for plain steps
+and a progress bar, end the command with `| LATTORA_MOTION=off bash`. Small windows and
+`NO_COLOR` get the plain steps too. Without a terminal curl reports as usual. On a light
+background that the terminal does not tell, `LATTORA_THEME=light` chooses light colours.
+The picture only watches: if it cannot go on, the installation does. The screen of an
+update belongs to the version that is installed before it, so a new look appears one
+update later.
 
 For an unpublished candidate, extract the verified archive and run its launcher
 from that directory:

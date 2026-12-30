@@ -1,6 +1,7 @@
 # The first scene of an installation: every megabyte is a block that falls into a hall of servers.
 # It draws exactly what Hall in scripts/lattora_scene.py draws, so the program can go on with the same picture.
-# A line of input is one frame: seconds, a finer clock or 0, bytes, phase, share of the phase. One line goes back when it is drawn.
+# A line of input is one frame: seconds, a finer clock or 0, bytes, phase, share of the phase,
+# LINESxCOLUMNS of the window or 0x0, and 1 after Ctrl+Z. One line goes back when it is drawn.
 function letter(name, place) { place = int(place*(shades[name]-1)+.5); if (place < 0) place = 0; if (place >= shades[name]) place = shades[name]-1; return substr(letters, first[name]+place+1, 1) }
 function up(value) { return value == int(value) ? value : value > 0 ? int(value)+1 : int(value) }
 function round(value) { return value < 0 ? -int(.5-value) : int(value+.5) }
@@ -143,7 +144,7 @@ function caption(phase, share, now,   left, right_, n, mb, fast, rest, gap) {
 function room_for_it(   n) { printf "\r\n"; for (n = 0; n < lines+2; n++) printf "\r\n"; drawn = lines+2 }
 function setup(   n, i, j) {
   wide = 4*columns; high = 4*lines
-  for (right = int(4*columns/4); right > 3; right--) {
+  for (right = columns; right > 3; right--) {
     rise = int(.155*right+.5); if (rise < 1) rise = 1; tall = int(.64*right+.5)
     if (reach*right <= (columns < 132 ? wide : 528)-8 && reach*rise+(storeys+.45)*tall <= high) break
   }
@@ -153,7 +154,6 @@ function setup(   n, i, j) {
   empty = ""; for (n = 0; n < wide; n += 256) empty = empty pen[none]
   empty = substr(empty, 1, wide); for (n = 0; n < high; n++) base[n] = old[n] = empty
   key = substr(empty, 1, 16); for (n = 0; n < lines; n++) for (x = 0; x < columns; x++) cells[n, x] = key
-  for (n = servers-1; n >= 0; n--) order[servers-1-n] = n
 }
 BEGIN {
   for (n = 33; n < 127; n++) if (n != 34 && n != 92) letters = letters sprintf("%c", n)

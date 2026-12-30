@@ -5,13 +5,15 @@ Frozen Research results are the same as in 2.1.0.
 
 ## 2.10.0 (2026-12-30)
 
-**New: a better update screen**
+**New: a moving picture while you install and update**
 
-- `lattora update` now shows each step in your terminal: how much is downloaded, how fast, the time left, and what is checked and tested. At the end it says what is new since your version and how to go back. You see it when you update from 2.10.0.
-- `lattora update --check` says what is new and which command installs it. `lattora rollback` and the installer look the same way.
+- The first installation shows a hall of servers. Every megabyte that arrives is a block, and at the end the blocks become the name.
+- `lattora update` shows your version and the next one on three wheels. The new number is built from what is downloaded, and it turns to the front when it is active. Below the picture you see the step, how much is downloaded, how fast, and the time left. You see it when you update from 2.10.0.
+- At the end, `lattora update` says what is new since your version and how to go back. `lattora update --check` says what is new and which command installs it. `lattora rollback` looks the same way.
+- `LATTORA_MOTION=off` shows a quiet list of the steps instead. Small windows get a list too. If the picture has a problem, the installation goes on without it.
 - If something fails, the screen says why, what to do, and which version is active.
 - An update moves the unpacked files instead of copying them. It is faster and needs about 390 MB less free space. All checks are still done.
-- Without a terminal, the output is still plain lines, with one short line before the download and one before the installation. `NO_COLOR`, narrow windows and terminals without UTF-8 work too.
+- Without a terminal, the output is still plain lines, with one short line before the download and one before the installation. `NO_COLOR` and terminals without UTF-8 work too.
 
 **Fixed**
 

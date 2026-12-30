@@ -11,7 +11,7 @@ from pathlib import Path
 
 import lattora_scene as scene
 import lattora_screen as screen
-from lattora_screen import ACCENT, MUTED, Terminal, clip_cells, seconds, sanitize, size, version_tuple
+from lattora_screen import ACCENT, MUTED, Terminal, clip_cells, seconds, size, version_tuple
 
 HANDED = re.compile(r'(\d+) (\d+) (\d+) (\d+) (\d+) (/.*)')       # Columns and lines of the terminal, lines of the picture, blocks, the process that draws, the folder of the installer.
 LINES = 5               # Below and above the picture: one empty line each, the caption and the cursor.

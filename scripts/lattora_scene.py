@@ -196,18 +196,18 @@ class Hall:
     """Twelve servers in three rows, filled by the installer with a block for every megabyte. At the end the blocks are the name."""
     ROWS, DEEP = 4, 3
     PITCH, RIM = 2.75, .2
-    OFF, TURN, WELD, LIGHT = .5, 1.35, .2, .45       # The end: servers off, the camera turns, the blocks join, a light runs over the name.
+    OFF, TURN, LIGHT = .5, 1.35, .45       # The end: servers off, the camera turns, a light runs over the name.
 
-    def __init__(self, columns, lines, blocks, palette, shape=None):
+    def __init__(self, columns, lines, blocks, palette):
         self.canvas = Canvas(columns,lines,palette); self.palette = palette; self.blocks = 4*max(1,math.ceil(blocks/4))      # Whole layers.
         self.high = max(1,math.ceil(self.blocks/38)); self.room = 4*self.high       # 134 MB fill 9 of 12 servers.
         wide = (self.ROWS+self.DEEP)*self.PITCH-1.5+4*self.RIM
-        for x in range(4*columns//4,3,-1):
-            self.shape = shape or (x,max(1,round(.155*x)),round(.64*x)); right, up, tall = self.shape
-            if shape or wide*right <= 4*min(columns,WIDEST)-8 and wide*up+(self.high+.45)*tall <= 4*lines: break
+        for x in range(columns,3,-1):
+            self.shape = (x,max(1,round(.155*x)),round(.64*x)); right, up, tall = self.shape
+            if wide*right <= 4*min(columns,WIDEST)-8 and wide*up+(self.high+.45)*tall <= 4*lines: break
         right, up, tall = self.shape; self.flat = View((right,-right,0),(up,up,tall),(.67,.67,-.31))
         self.middle = (self.ROWS*self.PITCH-.75)/2, (self.DEEP*self.PITCH-.75)/2
-        self.ox = 2*columns-round((self.ROWS-self.DEEP)/2*self.PITCH*right*0); self.oy = 4*lines-round((wide/2)*up+.45*tall)-1
+        self.ox = 2*columns; self.oy = 4*lines-round((wide/2)*up+.45*tall)-1
         self.servers = sorted(((i,j) for i in range(self.ROWS) for j in range(self.DEEP)),key=lambda at: (-at[0]-at[1],at[0]))      # From the back, so nothing falls behind something.
         self.places = [self.place(number) for number in range(self.blocks)]
         self.checked = 0.; self.armed = self.over = self.lost = None
@@ -359,7 +359,6 @@ class Counter:
             tile = view.box(0,0,0,1,0 if normal[1] else 1,0 if normal[2] else 1).get(face)
             if not tile: continue
             digits = self.digits(version[number],columns); shade = shades[face]; leaves = min(1,abs(angle)/80); first = face == 'front'; empty = [palette('floor',.3+.4*shade+.07*odd) for odd in (0,1)]
-            ex, ey = view.at(0,deep*normal[1],deep*normal[2])
             # The ground of the blocks, so that no light comes through where their places are rounded.
             if first or len(self.landed) == len(self.slots) and not self.lost:
                 canvas.fill(view.box(x,-half,-half,wide,self.SIDE,self.SIDE).get(face,()),ox,oy,palette('block',(.09*(1-leaves) if first else .22)*(.5+.6*shade)))
