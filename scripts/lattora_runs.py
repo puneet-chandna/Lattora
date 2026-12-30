@@ -10,6 +10,7 @@ import csv
 from datetime import datetime, timezone
 import fcntl
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -109,7 +110,7 @@ def around(path):
 def find(name, output_dir=None):
     """One run by its folder name, the last part of that name, `latest` or a path. A name is searched in `output_dir` first, if it is given."""
     path = Path(name)
-    given = around(path) if path.is_dir() else None
+    given = around(path) if os.path.isdir(path) else None      # Path.is_dir fails for a very long name before Python 3.14.
     if given and (output_dir is None or '/' in name):
         return given
     searched = folders(output_dir)
