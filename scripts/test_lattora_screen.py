@@ -328,6 +328,10 @@ class ScreenTests(unittest.TestCase):
         deadline = time.monotonic()+20
         while not ready(): self.assertLess(time.monotonic(),deadline); time.sleep(.01)
 
+    def stopped(self, process):
+        """Waits until it is stopped, but not forever."""
+        status = []; self.until(lambda: status.append(os.waitpid(process.pid,os.WUNTRACED|os.WNOHANG)) or status[-1][0]); self.assertTrue(os.WIFSTOPPED(status[-1][1]))
+
     def assertEnd(self, process, code, said=''):
         self.assertEqual((code,said),(process.wait(20),process.stderr.read().decode()))
 
@@ -341,7 +345,7 @@ class ScreenTests(unittest.TestCase):
         for point in ('health_check','long'):       # The other thread is busy, or waits.
             process, got, slave = self.child(point)
             for turn in range(4):
-                process.send_signal(signal.SIGTSTP); self.assertTrue(os.WIFSTOPPED(os.waitpid(process.pid,os.WUNTRACED)[1]))
+                process.send_signal(signal.SIGTSTP); self.stopped(process)
                 os.write(slave,b'shell %d\r\n' % turn); time.sleep(.45); process.send_signal(signal.SIGCONT)
                 self.until(lambda: b'Lattora' in b''.join(got).partition(b'shell %d' % turn)[2])        # The whole list again.
             (self.folder/'go').touch(); self.assertEnd(process,0); self.until(lambda: b'Go back' in b''.join(got)); self.back()
@@ -352,15 +356,24 @@ class ScreenTests(unittest.TestCase):
                 else: self.assertEqual([f'shell {turn}','','  Lattora  2.8.0 → 2.10.0'],after[:3])
 
     def test_after_fg_in_another_window_the_lines_of_the_shell_stay(self):
-        process, got, slave = self.child('health_check'); process.send_signal(signal.SIGTSTP); self.assertTrue(os.WIFSTOPPED(os.waitpid(process.pid,os.WUNTRACED)[1]))
+        process, got, slave = self.child('health_check'); process.send_signal(signal.SIGTSTP); self.stopped(process)
         os.write(slave,b'shell\r\n'); fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',24,70,0,0)); process.send_signal(signal.SIGCONT)
         after = lambda: b''.join(got).partition(b'shell')[2]; self.until(lambda: b'Lattora' in after()); self.assertNotRegex(after().decode().partition('Lattora')[0],r'\x1b\[\d+A')
         (self.folder/'go').touch(); self.assertEnd(process,0); self.back()
 
+    def test_ctrl_z_many_times_and_at_the_end(self):
+        process, got, slave = self.child('health_check')
+        for turn in range(30):
+            process.send_signal(signal.SIGTSTP)
+            if turn % 3: process.send_signal(signal.SIGTSTP)
+            self.stopped(process); process.send_signal(signal.SIGCONT)
+            if turn % 2: time.sleep(.03)
+        (self.folder/'go').touch(); self.until(lambda: b'2.10.0' in b''.join(got)); process.send_signal(signal.SIGTSTP); time.sleep(.3); process.send_signal(signal.SIGCONT); self.assertEnd(process,0); self.back()
+
     def test_ctrl_z_waits_for_the_end_of_a_picture(self):
         process, got, slave = self.child('health_check'); termios.tcflow(slave,termios.TCOOFF); time.sleep(.3); process.send_signal(signal.SIGTSTP); time.sleep(.3)
         self.assertEqual(0,os.waitpid(process.pid,os.WUNTRACED|os.WNOHANG)[0]); termios.tcflow(slave,termios.TCOON)
-        self.assertTrue(os.WIFSTOPPED(os.waitpid(process.pid,os.WUNTRACED)[1])); self.until(lambda: b''.join(got).endswith(b'\x1b[?2026l'))
+        self.stopped(process); self.until(lambda: b''.join(got).endswith(b'\x1b[?2026l'))
         process.send_signal(signal.SIGCONT); (self.folder/'go').touch(); self.assertEnd(process,0); self.back()
 
     def test_one_ctrl_c_ends_a_program_whose_terminal_stands_still(self):

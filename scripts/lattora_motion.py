@@ -157,10 +157,10 @@ class Motion(Terminal):
     def give_up(self):
         """From here to the end the list of steps, in the place of the picture."""
         self.listed = True; self.frame = Terminal.frame; rows, self.rows = self.rows, []
-        self.write('\r'+(f'\x1b[{min(len(rows),size(self.stream)[1]-1)}A' if rows and not self.woken() else '')+'\x1b[J')
+        self.write('\r'+(f'\x1b[{min(len(rows),size(self.stream)[1]-1)}A' if rows and not self.woken else '')+'\x1b[J')
 
     def picture_at(self, now):
-        if self.woken(): self.rows = []         # After Ctrl+Z and `fg`: below what the shell wrote.
+        if self.woken: self.woken = False; self.rows = []         # After Ctrl+Z and `fg`: below what the shell wrote.
         if size(self.stream) != self.shape:
             self.fit(); old = len(self.rows); self.rows = []; self.write('\r'+(f'\x1b[{min(old,self.shape[1]-1)}A' if old else '')+'\x1b[J')
         passed = max(0,min(.2,now-self.last)); self.last = now; self.follow(passed); self.picture.paint(now-self.began)
@@ -168,7 +168,7 @@ class Motion(Terminal):
 
     def put(self, rows):
         """Writes only the cells that changed. The cursor waits below the last row."""
-        if self.woken(): self.rows = []
+        if self.woken: self.woken = False; self.rows = []
         old = self.rows; width = self.shape[0]-1; out_ = ['\x1b[?7l\r'+(f'\x1b[{len(old)}A' if old else '')]; kept = []
         for index, row in enumerate(rows):
             before = old[index] if index < len(old) else None

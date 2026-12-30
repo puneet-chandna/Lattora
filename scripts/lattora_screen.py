@@ -144,7 +144,7 @@ class Terminal(Steps):
         self.kind, self.active, self.retry, self.stream = kind, active, sanitize(retry), stream
         self.before = active(); self.new = new; self.notes = (); self.extra = []; self.next = []
         self.change = self.headed = True; self.erased = False
-        self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = False
+        self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = self.woken = self.asked = False
         encoding = (stream.encoding or 'ascii').lower()
         plain = 'utf' not in encoding or (env.get('LC_ALL') or env.get('LANG')) in ('C','POSIX') or env.get('TERM') == 'linux'
         self.signs = ASCII if plain else UNICODE
@@ -153,7 +153,7 @@ class Terminal(Steps):
         self.drawn = []; self.cells = []; self.hurry = False; self.lit = None
         self.speeds = deque(maxlen=10); self.speed = 0
         self.began = self.last = time.monotonic()
-        self.stop = threading.Event(); self.thread = threading.Thread(target=self.animate,daemon=True)
+        self.drawing = threading.Lock(); self.stop = threading.Event(); self.thread = threading.Thread(target=self.animate,daemon=True)
 
     # What the installation reports. Only these run while the thread draws, so each sets few values.
     def begin(self, name):
@@ -181,14 +181,14 @@ class Terminal(Steps):
 
     # Drawing. A line is a list of (text, colour, bold).
     def animate(self):
+        signal.pthread_sigmask(signal.SIG_BLOCK,[signal.SIGCONT])       # The other thread handles it before the next picture.
         while True:
-            began = time.monotonic()
-            try: self.draw(began)
+            try:
+                with self.drawing: began = time.monotonic(); self.draw(began)
             except (OSError,ValueError): return     # The terminal is gone; the work goes on.
             # A slow connection gets fewer frames, and each one shows the state of its own moment.
             took = time.monotonic()-began; wait = max(self.frame-took,2*took)
             if self.stop.wait(wait): return
-            self.may_stop()
 
     def painted(self, line, width):
         """(The line as it is written, its width in cells.) It never wraps."""
@@ -219,7 +219,7 @@ class Terminal(Steps):
         if len(lines) >= height: step = self.now; lines = [self.step_line(step,now,width)] if step else []
         frame = [self.painted(line,width) for line in lines]
         texts = [text for text,_ in frame]
-        if self.woken(): self.drawn, self.cells = [], []      # After Ctrl+Z and `fg`: below what the shell wrote.
+        if self.woken: self.woken = False; self.drawn, self.cells = [], []      # After Ctrl+Z and `fg`: below what the shell wrote.
         # A terminal that became narrower has wrapped the last frame.
         rows = sum(max(1,math.ceil(cells/columns)) for cells in self.cells)
         same = rows == len(self.cells)
@@ -297,22 +297,26 @@ class Terminal(Steps):
 
     def __enter__(self):
         self.stream.flush()
-        signal.signal(signal.SIGCONT,lambda *_: None); signal.pthread_sigmask(signal.SIG_BLOCK,[signal.SIGCONT,signal.SIGTSTP])
+        def woken(*_): self.woken = True
+        signal.signal(signal.SIGCONT,woken); signal.signal(signal.SIGTSTP,self.ctrl_z)
         self.thread.start(); return self
 
-    def may_stop(self):
-        """Ctrl+Z works between two pictures, so that the shell does not write into half of one."""
-        signal.pthread_sigmask(signal.SIG_UNBLOCK,[signal.SIGTSTP]); signal.pthread_sigmask(signal.SIG_BLOCK,[signal.SIGTSTP])
+    def ctrl_z(self, *_):
+        """The program stops between two pictures, so that the shell does not write into half of one."""
+        if self.asked: return
+        self.asked = True
+        if not self.stop.is_set():          # Else this thread draws, and stops in its next pause.
+            with self.drawing: self.suspend()
+            self.asked = False
 
-    def woken(self):
-        """If the program was stopped since the last question. The system keeps the signal until then, so no frame can come before it."""
-        if signal.SIGCONT not in signal.sigpending(): return False
-        signal.sigwait([signal.SIGCONT]); return True
+    def suspend(self):
+        signal.signal(signal.SIGTSTP,signal.SIG_DFL); signal.raise_signal(signal.SIGTSTP); signal.signal(signal.SIGTSTP,self.ctrl_z)
 
     def __exit__(self, kind, error, trace):
         """Ctrl+C is the KeyboardInterrupt of Python here too: it ends the work, and after that only what is still drawn or waits."""
         self.stop.set(); stopped = isinstance(error,KeyboardInterrupt)
         self.code = 130 if stopped else 1 if error else 0
+        if stopped: self.asked = False
         try:
             # On a terminal that stands still nothing more can be said.
             if stopped and not select.select([],[self.stream.fileno()],[],.5)[1]: return True
@@ -322,13 +326,15 @@ class Terminal(Steps):
             else: return False
         except KeyboardInterrupt: pass
         except (OSError,ValueError): return self.code != 1     # The terminal is gone, so an error is told in the usual way.
-        finally: signal.pthread_sigmask(signal.SIG_UNBLOCK,[signal.SIGCONT,signal.SIGTSTP])
+        finally:
+            signal.signal(signal.SIGTSTP,signal.SIG_DFL)
+            if self.asked: signal.raise_signal(signal.SIGTSTP)
         return True
 
     def pause(self, wait):
         try:
             if not self.hurry: time.sleep(wait)
-            self.may_stop()
+            if self.asked: self.suspend(); self.asked = False
         except KeyboardInterrupt: self.hurry = True     # Only the animation ends.
 
     def print(self, *line, lit=None):

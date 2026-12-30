@@ -327,7 +327,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_after_ctrl_z_the_picture_comes_again_below_the_shell(self):
         process, got = self.start(); self.painted(got)
-        os.killpg(process.pid,signal.SIGSTOP); os.waitid(os.P_PID,process.pid,os.WSTOPPED|os.WNOWAIT); time.sleep(.1); os.write(self.slave,b'\r\nshell\r\n'); os.killpg(process.pid,signal.SIGCONT)
+        os.killpg(process.pid,signal.SIGSTOP); screens.ScreenTests.stopped(self,process); time.sleep(.1); os.write(self.slave,b'\r\nshell\r\n'); os.killpg(process.pid,signal.SIGCONT)
         self.painted(got,4); self.go(); rows = self.assertEnd(process,got); place = rows.index('shell')
         self.assertInstalled(rows[place:])
 
