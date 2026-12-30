@@ -3,7 +3,6 @@
 Steps is silent, Plain prints the lines that scripts and agents read, and Terminal draws. The drawing is done here and not
 with rich, so an update has no second way for the case that a library is damaged, and only changed lines are written.
 """
-import atexit
 from collections import deque
 from itertools import groupby
 import math
@@ -25,7 +24,6 @@ EXPECTED = (OSError, ValueError, KeyError, tarfile.TarError, subprocess.Subproce
 FRAME = 1/16            # Seconds from one frame to the next.
 TITLES = 8              # Lines of "New since" at most.
 ROOM = (20, 3)          # Columns and lines that a live screen needs.
-SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP)
 
 # While it waits and when it is done.
 STEPS = {'find': ('Look for a new version', 'Found the new version'), 'download': ('Download', 'Downloaded'),
@@ -144,7 +142,7 @@ class Terminal(Steps):
         self.kind, self.active, self.retry, self.stream = kind, active, sanitize(retry), stream
         self.before = active(); self.new = new; self.notes = (); self.extra = []; self.next = []
         self.change = True; self.erased = False
-        self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = self.leaving = self.lost = False
+        self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = self.woken = False
         encoding = (stream.encoding or 'ascii').lower()
         plain = 'utf' not in encoding or (env.get('LC_ALL') or env.get('LANG')) in ('C','POSIX') or env.get('TERM') == 'linux'
         self.signs = ASCII if plain else UNICODE
@@ -153,7 +151,7 @@ class Terminal(Steps):
         self.drawn = []; self.cells = []; self.hurry = False; self.lit = None
         self.speeds = deque(maxlen=10); self.speed = 0
         self.began = self.last = time.monotonic()
-        self.stop = threading.Event(); self.thread = threading.Thread(target=self.animate,daemon=True); self.drawing = threading.RLock()
+        self.stop = threading.Event(); self.thread = threading.Thread(target=self.animate,daemon=True)
 
     # What the installation reports. Only these run while the thread draws, so each sets few values.
     def begin(self, name):
@@ -181,13 +179,15 @@ class Terminal(Steps):
 
     # Drawing. A line is a list of (text, colour, bold).
     def animate(self):
+        signal.pthread_sigmask(signal.SIG_BLOCK,[signal.SIGCONT])       # Only the other thread can handle it, also while it waits.
         while True:
             began = time.monotonic()
-            try:
-                with self.drawing: self.draw(began)
+            try: self.draw(began)
             except (OSError,ValueError): return     # The terminal is gone; the work goes on.
             # A slow connection gets fewer frames, and each one shows the state of its own moment.
-            if self.stop.wait(max(FRAME,2*(time.monotonic()-began))): return
+            wait = max(FRAME,2*(time.monotonic()-began))
+            if self.stop.wait(wait): return
+            if time.monotonic()-began > 2*wait+.2: time.sleep(.05)      # After `fg` the other thread says so first.
 
     def painted(self, line, width):
         """(The line as it is written, its width in cells.) It never wraps."""
@@ -205,8 +205,9 @@ class Terminal(Steps):
         return ''.join(f'\x1b[{codes}m{text}\x1b[0m' if codes and text else text for codes, text in written), cut
 
     def write(self, text):
-        # Not through the stream: its lock would stop the end of the program while the terminal stands still.
-        data = text.encode(self.stream.encoding or 'ascii','replace')
+        """One picture at once, and the cursor is hidden only inside it: whatever ends or stops the program, nothing has to be given back.
+        Not through the stream: its lock would stop the end of the program while the terminal stands still."""
+        data = ('\x1b[?2026h\x1b[?25l'+text+'\x1b[?25h\x1b[?2026l').encode(self.stream.encoding or 'ascii','replace')
         while data: data = data[os.write(self.stream.fileno(),data):]
 
     def draw(self, now):
@@ -214,18 +215,19 @@ class Terminal(Steps):
         if not fits(self.stream): return        # It became too small. A frame would scroll.
         lines = self.lines(now,width)
         # A very low terminal has room for the step that works now, not for the whole list.
-        if len(lines) >= height: lines = [self.step_line(self.now,now,width)] if self.now else []
+        if len(lines) >= height: step = self.now; lines = [self.step_line(step,now,width)] if step else []
         frame = [self.painted(line,width) for line in lines]
         texts = [text for text,_ in frame]
+        if self.woken: self.woken = False; self.drawn, self.cells = [], []      # After Ctrl+Z and `fg`: below what the shell wrote.
         # A terminal that became narrower has wrapped the last frame.
         rows = sum(max(1,math.ceil(cells/columns)) for cells in self.cells)
         same = rows == len(self.cells)
         if texts != self.drawn or not same:
-            # One picture at once, without the cursor, and without wrapping if the size is just changing.
-            out = ['\x1b[?2026h\x1b[?25l\x1b[?7l\r'+(f'\x1b[{rows}A' if rows else '')+('' if same else '\x1b[J')]
+            # Without wrapping, if the size is just changing.
+            out = ['\x1b[?7l\r'+(f'\x1b[{rows}A' if rows else '')+('' if same else '\x1b[J')]
             for index, text in enumerate(texts):
                 out.append(('' if same and index < len(self.drawn) and self.drawn[index] == text else text+'\x1b[K')+'\r\n')
-            self.write(''.join(out)+'\x1b[J\x1b[?7h\x1b[?2026l')
+            self.write(''.join(out)+'\x1b[J\x1b[?7h')
             self.drawn, self.cells = texts, [cells for _,cells in frame]
 
     def lines(self, now, width):
@@ -292,58 +294,31 @@ class Terminal(Steps):
             line.append((self.signs['full' if share >= .6 else 'half' if share >= .15 else 'track'],colour,False))
         return line+[('  '+text,MUTED,False) for text in numbers.values()]
 
-    # Signals and the end.
     def __enter__(self):
         self.stream.flush()
-        self.before_signals = {number:signal.signal(number,self.signalled) for number in SIGNALS if signal.getsignal(number) != signal.SIG_IGN}
-        atexit.register(self.close)     # Whatever ends the program, also a Ctrl+C between two lines here.
-        try: self.thread.start(); return self
-        except BaseException: self.close(); raise
-
-    def signalled(self, number, frame):
-        if number == signal.SIGTSTP: self.sleep()
-        elif not self.leaving: raise KeyboardInterrupt if number == signal.SIGINT else SystemExit(128+number)
-        else:       # The work is done, so this only ends the animation, or a wait for a terminal that stands still.
-            self.hurry = True
-            if not self.lost and not self.writable(): self.lost = True; raise KeyboardInterrupt
-
-    def writable(self): return bool(select.select([],[self.stream.fileno()],[],.2)[1])
-
-    def show_cursor(self):
-        try:
-            if self.writable(): self.write('\x1b[0m\x1b[?25h')
-        except (OSError,ValueError): pass
-
-    def sleep(self):
-        """Ctrl+Z: the shell gets its cursor back. After `fg` the next frame is drawn below what the shell wrote."""
-        held = self.drawing.acquire(timeout=.5)
-        self.show_cursor()
-        signal.signal(signal.SIGTSTP,signal.SIG_DFL); os.kill(os.getpid(),signal.SIGTSTP)
-        signal.signal(signal.SIGTSTP,self.signalled); self.drawn, self.cells = [], []
-        if held: self.drawing.release()
-
-    def close(self):
-        self.stop.set()
-        if self.thread.ident: self.thread.join(.5)
-        self.show_cursor()
-        for number, handler in self.before_signals.items(): signal.signal(number,handler)
+        def woken(*_): self.woken = True
+        signal.signal(signal.SIGCONT,woken)
+        self.thread.start(); return self
 
     def __exit__(self, kind, error, trace):
-        self.leaving = True; self.stop.set()
-        stopped = isinstance(error,(KeyboardInterrupt,SystemExit))
-        self.code = 0 if error is None else 130 if isinstance(error,KeyboardInterrupt) else error.code if stopped else 1
+        """Ctrl+C is the KeyboardInterrupt of Python here too: it ends the work, and after that only what is still drawn or waits."""
+        self.stop.set(); stopped = isinstance(error,KeyboardInterrupt)
+        self.code = 130 if stopped else 1 if error else 0
         try:
+            # On a terminal that stands still nothing more can be said.
+            if stopped and not select.select([],[self.stream.fileno()],[],.5)[1]: return True
             while self.thread.is_alive(): self.thread.join(.1)
             if error is None: self.finish()
             elif stopped or isinstance(error,EXPECTED): self.fail(error,stopped)
             else: return False
-        except (OSError,ValueError,KeyboardInterrupt): pass     # The terminal is gone or stands still.
-        finally:
-            self.close(); atexit.unregister(self.close)
+        except KeyboardInterrupt: pass
+        except (OSError,ValueError): return self.code != 1     # The terminal is gone, so an error is told in the usual way.
         return True
 
     def pause(self, wait):
-        if not self.hurry: time.sleep(wait)
+        try:
+            if not self.hurry: time.sleep(wait)
+        except KeyboardInterrupt: self.hurry = True     # Only the animation ends.
 
     def print(self, *line, lit=None):
         """A last line, which may be long. `lit` is the text that a light runs over."""

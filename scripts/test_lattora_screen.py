@@ -1,5 +1,6 @@
 """The screen of an update in a real pseudo terminal, with small packages and without a network."""
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -97,13 +98,17 @@ class ScreenTests(unittest.TestCase):
             with patch.object(screen.Terminal,'finish',quick), open(slave,'w',encoding='utf-8',newline='') as stream: code = self.run_in(stream,list(arguments),env,**options)
         finally: os.write(kept,b'\0'); reader.join(10); os.close(kept); os.close(master)     # macOS may drop what is unread at the last close.
         written = b''.join(got).decode().removesuffix('\0')
-        self.assertEqual(live,written.endswith('\x1b[?25h'),'The cursor is given back')
+        self.assertCursor(written); self.assertEqual(live,'\x1b' in written)
         # A busy computer can need some seconds.
         return code, written, [re.sub(r'(, in)? +\d+ s$','',row) for row in shown(written,columns,lines)]
 
     def drawn(self): return screen.Terminal('update',lambda: '2.8.0','again',None,io.StringIO(),self.env)
 
     def active(self): return (self.base/'current').resolve().name
+
+    def assertCursor(self, written):
+        """It is hidden only inside one picture, and that comes as a whole."""
+        self.assertEqual('',re.sub(r'\x1b\[\?2026h\x1b\[\?25l((?!\?25|\?2026).)*\x1b\[\?25h\x1b\[\?2026l','',written,flags=re.DOTALL) if '\x1b' in written else '')
 
     def assertClean(self):
         self.assertEqual([],[*self.base.glob('.download-*'),*(self.base/'versions').glob('.staging-*')])
@@ -196,8 +201,8 @@ class ScreenTests(unittest.TestCase):
     def test_ctrl_c_at_the_end_only_ends_the_animation(self):
         draw = screen.Terminal.draw
         def interrupted(steps, now):
-            if steps.lit: os.kill(os.getpid(),signal.SIGINT)
             draw(steps,now)
+            if steps.lit: threading.Timer(.02,os.kill,(os.getpid(),signal.SIGINT)).start()
         with patch.object(screen.Terminal,'draw',interrupted): code, _, rows = self.terminal('update',animation=True)
         self.assertEqual((0,'2.10.0'),(code,self.active())); self.assertIn('  Go back with: lattora rollback',rows)
 
@@ -255,6 +260,10 @@ class ScreenTests(unittest.TestCase):
                                   '  ✓ Lattora 2.10.0 is installed','    Added a skill.','',f'{start}export PATH="{home}/.local/bin:$PATH"','  Start with: lattora','',''],rows)
                 self.assertEqual(not flags,(Path(home)/('.bash_profile' if sys.platform == 'darwin' else '.bashrc')).exists())
                 self.assertEqual(0,subprocess.run([Path(home)/'.local/bin/lattora']).returncode)
+                output = io.StringIO(); configure = install.configure_path; asked = []
+                with patch.object(install,'configure_path',lambda env: asked.append(env) or configure(env)): self.assertEqual(0,self.run_in(output,['_install',*flags],{'HOME':home}))
+                self.assertEqual(('Activate now' if flags else 'Open a new terminal, or activate now')+f': export PATH="{home}/.local/bin:$PATH"',output.getvalue().splitlines()[1])
+                self.assertEqual(0 if flags else 1,len(asked))
 
     def test_advice_fits_the_error(self):
         with tempfile.TemporaryDirectory(dir=self.folder) as home:
@@ -269,6 +278,14 @@ class ScreenTests(unittest.TestCase):
         with patch.object(install.urllib.request,'urlopen',return_value=io.BytesIO(b'no json')), self.assertRaises(ValueError) as caught: install.fetch_json('https://example.invalid')
         self.assertNotIsInstance(caught.exception,lattora_context.NetworkError)
 
+    def test_a_step_that_ends_while_a_low_window_is_drawn(self):
+        class Ends(screen.Terminal):        # The other thread is always faster.
+            now = property(lambda self: self.__dict__.pop('last_step',None),lambda self, step: self.__dict__.update(last_step=step))
+        drawn = Ends('update',lambda: '2.8.0','again',None,io.StringIO(),self.env); written = []
+        with patch.object(screen,'size',return_value=(80,3)), patch.object(drawn,'write',written.append):
+            drawn.now = drawn.steps[0]; drawn.draw(time.monotonic()); drawn.draw(time.monotonic())
+        self.assertIn('Look for',written[0])
+
     def test_a_thread_that_stood_still_draws_on(self):
         drawn = self.drawn(); drawn.begin('find'); early = time.monotonic(); drawn.begin('download')
         for step in drawn.steps[:2]: self.assertTrue(drawn.step_line(step,early-9,80))
@@ -278,16 +295,21 @@ class ScreenTests(unittest.TestCase):
         for colour in (screen.DEEP[0],screen.MINT[0]): self.assertGreater(1.05/light(colour),3); self.assertGreater(light(colour)/.05,3)
 
     # Signals in a process of its own.
-    def child(self, point, stdout=None):
+    def child(self, point, stdout=None, ignored=()):
         """An update that waits at `point`. (process, what the terminal got so far, the terminal)"""
         master, slave = pty.openpty(); fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',24,80,0,0)); got = []
-        process = subprocess.Popen([sys.executable,'-B',__file__,'child',str(self.folder),point],stdout=stdout or slave,stderr=subprocess.PIPE,env=self.env,process_group=0)
+        for name in ('waits','go'): (self.folder/name).unlink(missing_ok=True)
+        # The shell that runs the tests can have switched off some signals.
+        def signals():
+            for number in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP,signal.SIGTSTP): signal.signal(number,signal.SIG_IGN if number in ignored else signal.SIG_DFL)
+        process = subprocess.Popen([sys.executable,'-B',__file__,'child',str(self.folder),point],stdout=stdout or slave,stderr=subprocess.PIPE,env=self.env,process_group=0,preexec_fn=signals)
         def read():
             try:
                 while data := os.read(master,65536): got.append(data)
             except OSError: pass
-        threading.Thread(target=read,daemon=True).start()
-        self.addCleanup(process.stderr.close); self.addCleanup(process.wait); self.addCleanup(process.kill); self.addCleanup(os.close,slave)
+        reader = threading.Thread(target=read,daemon=True); reader.start()
+        def close(): process.kill(); process.wait(); process.stderr.close(); os.close(slave); reader.join(5); os.close(master)
+        self.addCleanup(close)
         if not stdout: self.until(lambda: (self.folder/'waits').exists())
         return process, got, slave
 
@@ -295,50 +317,57 @@ class ScreenTests(unittest.TestCase):
         deadline = time.monotonic()+20
         while not ready(): self.assertLess(time.monotonic(),deadline); time.sleep(.01)
 
-    def assertCursor(self, got): self.until(lambda: b''.join(got).endswith(b'\x1b[?25h'))
+    def assertEnd(self, process, code, said=''):
+        self.assertEqual((code,said),(process.wait(20),process.stderr.read().decode()))
 
-    def test_a_signal_gives_the_cursor_back_and_removes_the_download(self):
-        for number, code in ((signal.SIGTERM,143),(signal.SIGHUP,129),(signal.SIGINT,130)):
-            with self.subTest(number=number):
-                process, got, _ = self.child('health_check'); process.send_signal(number)
-                self.assertEqual((code,b''),(process.wait(10),process.stderr.read())); self.assertCursor(got); self.assertClean(); self.assertEqual('2.8.0',self.active())
-                (self.folder/'waits').unlink()
+    def test_a_killed_update_leaves_the_cursor_and_the_next_one_cleans_up(self):
+        for number in (signal.SIGTERM,signal.SIGHUP):
+            process, got, _ = self.child('health_check'); time.sleep(.2); process.send_signal(number); self.assertEnd(process,-number)
+            self.until(lambda: b''.join(got).endswith(b'\x1b[?2026l')); self.assertCursor(b''.join(got).decode()); self.assertEqual('2.8.0',self.active())
+        self.assertTrue([*self.base.glob('.download-*')]); self.terminal('update'); self.assertClean()
 
-    def test_ctrl_c_in_the_first_and_last_line_gives_the_cursor_back(self):
-        for point in ('__enter__','__exit__'):
-            process, got, _ = self.child(point); self.assertEqual(130,process.wait(10)); self.assertCursor(got); (self.folder/'waits').unlink()
-        # Nothing draws over the line that says so.
-        drawn = self.drawn(); start = drawn.thread.start; before = signal.getsignal(signal.SIGINT)
-        with patch.object(drawn.thread,'start',lambda: (start(),signal.raise_signal(signal.SIGINT))), self.assertRaises(KeyboardInterrupt): drawn.__enter__()
-        self.assertFalse(drawn.thread.is_alive()); self.assertEqual(before,signal.getsignal(signal.SIGINT))
+    def test_after_ctrl_z_and_fg_the_list_is_drawn_below_the_shell(self):
+        for point in ('health_check','long'):       # The other thread is busy, or waits.
+            process, got, slave = self.child(point)
+            for turn in range(4):
+                process.send_signal(signal.SIGTSTP); self.assertTrue(os.WIFSTOPPED(os.waitpid(process.pid,os.WUNTRACED)[1]))
+                os.write(slave,b'shell %d\r\n' % turn); time.sleep(.45); process.send_signal(signal.SIGCONT); time.sleep(.2)
+            (self.folder/'go').touch(); self.assertEnd(process,0); self.until(lambda: b'Go back' in b''.join(got)); self.back()
+            written = b''.join(got).decode(); self.assertCursor(re.sub(r'shell \d\r\r?\n','',written)); rows = shown(written,80,24)
+            for turn in range(4): self.assertEqual([f'shell {turn}','','  Lattora  2.8.0 → 2.10.0'],rows[rows.index(f'shell {turn}'):][:3])
 
-    def test_ctrl_z_gives_the_cursor_back_and_draws_again(self):
-        process, got, slave = self.child('health_check'); process.send_signal(signal.SIGTSTP)
-        self.assertTrue(os.WIFSTOPPED(os.waitpid(process.pid,os.WUNTRACED)[1])); self.assertCursor(got)
-        os.write(slave,b'shell\r\n'); process.send_signal(signal.SIGCONT); (self.folder/'go').touch()
-        self.assertEqual(0,process.wait(10)); self.assertCursor(got)
-        rows = shown(b''.join(got).decode(),80,24); after = rows[rows.index('shell'):]
-        self.assertEqual(['shell','','  Lattora  2.8.0 → 2.10.0'],after[:3])
-
-    def test_ctrl_c_ends_a_program_whose_terminal_stands_still(self):
+    def test_one_ctrl_c_ends_a_program_whose_terminal_stands_still(self):
+        # While it works.
         process, _, slave = self.child('health_check'); termios.tcflow(slave,termios.TCOOFF); time.sleep(.3)
-        process.send_signal(signal.SIGINT)
-        self.until(lambda: not [*self.base.glob('.download-*')]); time.sleep(.3); process.send_signal(signal.SIGINT)
-        self.assertEqual((130,b''),(process.wait(10),process.stderr.read())); self.assertClean(); self.assertEqual('2.8.0',self.active())
-        (self.folder/'waits').unlink()
-        process, got, slave = self.child('follow_version')
-        # The switch is over before the rest is.
-        self.until(lambda: '✓ Switched' in re.sub(r'\x1b\[[^m]*m','',b''.join(got).decode(errors='ignore')))
-        termios.tcflow(slave,termios.TCOOFF); (self.folder/'go').touch(); time.sleep(1.5)
-        self.assertIsNone(process.poll()); process.send_signal(signal.SIGINT)
-        self.assertEqual((0,b''),(process.wait(10),process.stderr.read())); self.assertEqual('2.10.0',self.active())
+        began = time.monotonic(); process.send_signal(signal.SIGINT); self.assertEnd(process,130)
+        self.assertLess(time.monotonic()-began,3); self.assertClean(); self.assertEqual('2.8.0',self.active())
+        # After an error and after the end of the work. Only then it waits.
+        for point, code, active in (('failure',1,'2.8.0'),('follow_version',0,'2.10.0')):
+            process, got, slave = self.child(point)
+            # The switch is over before the rest is.
+            if not code: self.until(lambda: '✓ Switched' in re.sub(r'\x1b\[[^m]*m','',b''.join(got).decode(errors='ignore')))
+            termios.tcflow(slave,termios.TCOOFF); (self.folder/'go').touch(); time.sleep(1.2)
+            self.assertIsNone(process.poll()); process.send_signal(signal.SIGINT); self.assertEnd(process,code); self.assertEqual(active,self.active())
+
+    def test_ctrl_c_that_is_switched_off_stays_so(self):
+        process, _, _ = self.child('health_check',ignored=(signal.SIGINT,)); process.send_signal(signal.SIGINT); time.sleep(.2)
+        self.assertIsNone(process.poll()); (self.folder/'go').touch(); time.sleep(.1); process.send_signal(signal.SIGINT)
+        self.assertEnd(process,0); self.assertEqual('2.10.0',self.active())
+
+    def test_an_error_is_told_when_the_terminal_is_gone(self):
+        def gone(steps, *_): raise OSError(5,'Input/output error')
+        def refuse(root): raise ValueError('no health')
+        for health, code, said in ((refuse,1,'Lattora: no health\n'),(None,0,'')):
+            with patch.object(screen.Terminal,'write',gone), patch('sys.stderr',io.StringIO()) as errors:
+                master, slave = pty.openpty()
+                with open(slave,'w') as stream: self.assertEqual(code,self.run_in(stream,['update'],health=health))
+                os.close(master); self.assertEqual(said,errors.getvalue())
 
     def test_an_update_goes_on_when_nobody_reads(self):
-        (self.folder/'go').touch(); read, closed = os.pipe(); os.close(read)
+        read, closed = os.pipe(); os.close(read)
         for output in (closed,*([os.open('/dev/full',os.O_WRONLY)] if Path('/dev/full').exists() else [])):
-            process = self.child('follow_version',output)[0]; os.close(output)
-            self.assertEqual((0,b''),(process.wait(20),process.stderr.read())); self.assertEqual('2.10.0',self.active())
-            self.assertTrue((self.folder/'waits').exists(),'The skill is updated too'); (self.folder/'waits').unlink(); self.back()
+            process = self.child('follow_version',output)[0]; os.close(output); (self.folder/'go').touch(); self.assertEnd(process,0); self.assertEqual('2.10.0',self.active())
+            self.assertTrue((self.folder/'waits').exists(),'The skill is updated too'); self.back()
         with patch('sys.stdout',None): self.assertIsInstance(screen.show('update',lambda: None,retry=''),screen.Plain)
 
 
@@ -347,18 +376,13 @@ real_download = install.download
 
 def child(folder, point):
     """The other process: a real `lattora update` that stops at one place until the test goes on."""
-    for number in (signal.SIGTERM,signal.SIGHUP,signal.SIGTSTP): signal.signal(number,signal.SIG_DFL)      # `nohup` turns one off.
     case = ScreenTests(); case.folder = Path(folder); case.home = case.folder/'home'; case.notes = []
     def wait(*_, **__):
         (case.folder/'waits').touch()
-        while not (case.folder/'go').exists(): time.sleep(.01)
-    for item in case.patched(health=wait if point == 'health_check' else None,follow=wait if point == 'follow_version' else None): item.start()
-    def interrupted(*_):
-        (case.folder/'waits').touch(); time.sleep(.2); raise KeyboardInterrupt
-    if point == '__exit__': screen.Terminal.__exit__ = interrupted
-    if point == '__enter__':
-        start = threading.Thread.start
-        threading.Thread.start = lambda thread: (start(thread),interrupted())
+        if point == 'long': time.sleep(3); return      # As while the new version is tested.
+        while not (case.folder/'go').exists(): hashlib.sha256(bytes(3_000_000))     # Busy, as in a real update.
+    def fail(*_): wait(); raise ValueError('no health')
+    for item in case.patched(health={'health_check':wait,'long':wait,'failure':fail}.get(point),follow=wait if point == 'follow_version' else None): item.start()
     return lattora.main(['update'])
 
 
