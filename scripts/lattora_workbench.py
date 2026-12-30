@@ -1,4 +1,6 @@
 """The app: a home screen, the choice of an experiment, a run while it works, and its result as a picture."""
+from contextlib import contextmanager, suppress
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -36,6 +38,18 @@ from lattora_settings import Settings
 import lattora_splash as splash
 from lattora_widgets import Ask, Drawn
 from run_validation import campaign_selection_error
+
+
+@contextmanager
+def alone(folder):
+    """One app after the other. A file system without locks gives no protection, but it does not stop the app."""
+    place = os.open(folder, os.O_RDONLY)
+    try:
+        with suppress(OSError):
+            fcntl.flock(place, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(place)
 
 
 class Terminal(LineFilter):
@@ -105,7 +119,9 @@ class Workbench(Jobs, App):
             except ValueError as error:
                 self.unreadable = str(error)
         self.output_parent = Path(output_parent or self.context.results).resolve()
-        self.places = {self.output_parent}          # Where the runs of this session are, too.
+        chosen = self.preferences.get('folders')
+        self.places = dict.fromkeys((self.output_parent, *(Path(place) for place in (chosen if isinstance(chosen, list) else ()) if isinstance(place, str) and os.path.isabs(place))))      # Where runs were started from here, now and before.
+        self.closed = set()         # Folders that cannot be read. Each one is told once.
         self.typed, self.palettes = {}, {}
         self.saying = self.silence = None
         for name, c in COLOURS.items():
@@ -140,15 +156,26 @@ class Workbench(Jobs, App):
             self.palettes[self.theme] = {**c, 'faint': mix(c['ground'], c['warm'], .45), 'signs': 'halves' if self.unicode else 'colours'}
         return self.palettes[self.theme]
 
-    def remember(self, **values):
-        """Settings that the next start of the app has, too."""
-        self.preferences.update(values)
-        if self.context.bundled and not self.unreadable:
-            try:
-                self.context.config.parent.mkdir(parents=True, exist_ok=True)
-                install._atomic_json(self.context.config, self.preferences)
-            except OSError as error:
-                self.notify('The settings could not be saved: ' + clean(error), severity='warning')
+    def remember(self, folder=None, **values):
+        """Settings that the next start of the app has, too. Another open app can have changed the file, so only what is new here is changed in it.
+        `folder`: one more folder with runs. None is ever forgotten, because a drive can come back."""
+        path = self.context.config
+        if not self.context.bundled or self.unreadable:
+            self.preferences.update(values)
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with alone(path.parent):
+                found = context.load_json(path) if path.exists() else {}
+                if folder:
+                    known = found.get('folders')
+                    values['folders'] = list(dict.fromkeys((*(known if isinstance(known, list) else ()), str(folder))))
+                self.preferences = {**found, **values}
+                if self.preferences != found:
+                    install._atomic_json(path, self.preferences)
+        except (OSError, ValueError) as error:
+            self.preferences.update(values)
+            self.notify('The settings could not be saved: ' + clean(error), severity='warning')
 
     def hand_over(self, function, *values, **more):
         """From a thread: call this in the app, if it is still open."""
@@ -181,13 +208,29 @@ class Workbench(Jobs, App):
         return [page for page in self.screen_stack if isinstance(page, kind)]
 
     def every_run(self):
-        """The runs of the library, of ./lattora-results and of every folder that was chosen here."""
-        found = {data['output_directory']: data for place in (None, *self.places) for data in runs.every(place)}
+        """The runs of the library, of ./lattora-results and of every folder that was chosen here, now or before. A folder that is not there now has none."""
+        found = {}
+        for place in dict.fromkeys((*self.library(), *self.places)):
+            try:
+                found.update((data['output_directory'], data) for data in runs.every(place))
+            except (OSError, ValueError) as error:
+                if place not in self.closed:
+                    self.closed.add(place)
+                    self.hand_over(self.notify, f'The runs in {place} cannot be listed: {clean(getattr(error, "strerror", None) or error)}', severity='warning')
         return sorted(found.values(), key=lambda data: str(data.get('started_at')), reverse=True)
+
+    @staticmethod
+    def library():
+        try:
+            return runs.folders()
+        except OSError:
+            return [context.get_context().results]
 
     def open_run(self, folder):
         if data := runs.read(Path(folder)):
             self.push_screen(Run(data, titled(data)))
+        else:
+            self.say('This run is gone', 'warm')
 
     def say(self, text, tone='high', seconds=8):
         """A short message in the top line. It covers nothing."""
@@ -232,7 +275,7 @@ class Workbench(Jobs, App):
             'LATTORA_MOTION=off shows every picture without movement. In a shell, \n"lattora --help" lists all commands.'))
 
     def action_leave(self):
-        working = [page for page in self.pages(Run) if page.live] or [data for data in getattr(self.screen_stack[0], 'found', ()) if data['state'] in runs.WORKING]
+        working = [page for page in self.pages(Run) if page.live] or [data for data in getattr(self.screen_stack[0], 'found', ()) if runs.works(data)]
         if self.job and self.job != 'check':
             self.push_screen(Ask('Stop this job and leave?', 'It works only while Lattora is open. What it checks stays as it is.', 'Stop and leave', 'Stay', danger=True), lambda yes: yes and self.exit(0))
         elif working:
@@ -262,8 +305,13 @@ class Workbench(Jobs, App):
         resolved = options.scenario_options.resolved if options.profile == 'scenario' else options.dynamic_options.resolved if options.profile == 'dynamic' else None
         page.hosts = waiting(resolved) if resolved else picture.Placement([1] * options.hosts, [], None) if options.profile == 'stress' else None
         page.plan = plan(options, resolved)
-        self.places.add(options.output_dir.resolve())
+        place = options.output_dir.resolve()
+        if place not in self.places:
+            self.places[place] = None
+        if place != self.context.results.resolve():
+            self.remember(place)
         self.open_page(page)
+        page.was_open = True
         self.prepare_run(page, options)
 
     @work(thread=True, group='start')
@@ -276,10 +324,22 @@ class Workbench(Jobs, App):
             self.hand_over(page.fail, failure(error))
             return
         if folder:
-            self.hand_over(page.begin, runs.read(folder))
-            return
-        question = Ask(page.place, ' '.join(reasons) + ' You can stop it at any time.', 'Start')
-        self.hand_over(self.push_screen, question, lambda yes: self.prepare_run(page, options, True) if yes else self.go_back())
+            self.hand_over(page.begin, folder)
+        else:
+            self.hand_over(self.ask_first, page, options, reasons)
+
+    def ask_first(self, page, options, reasons):
+        """The question belongs to the page of the run. Somebody who has left that page is not asked on another one, and nothing starts."""
+        def answer(yes):
+            if yes:
+                self.prepare_run(page, options, True)
+                return
+            while page in self.screen_stack:
+                self.pop_screen()
+        if page in self.screen_stack:
+            self.push_screen(Ask(page.place, ' '.join(reasons) + ' You can stop it at any time.', 'Start'), answer)
+        else:
+            self.notify(f'{page.place} was not started, because you left before its question. {" ".join(reasons)}', severity='warning', timeout=20)
 
     def action_own(self, profile='own', preset=''):
         def start(path):
@@ -321,11 +381,12 @@ class Workbench(Jobs, App):
             page.dismiss(None)
 
     @work(thread=True, group='stop')
-    def stop_run(self, data):
+    def stop_run(self, data, page):
         try:
             commands.cancel([data['output_directory']], lambda parser, given: parsed(parser.parse_args, given))
-        except (Failure, OSError) as error:
+        except (Failure, OSError, ValueError) as error:
             self.hand_over(self.notify, clean(error), severity='error')
+            self.hand_over(page.not_stopped)
 
     # Jobs
 
@@ -407,5 +468,7 @@ def run():
         print('A capable terminal is required. Use "lattora run --help" without one.', file=sys.stderr)
         return 2
     app = Workbench()
-    app.run()
-    return app.return_code or 0
+    splash.owner = app          # From here on the app itself ends when a signal comes.
+    if not splash.asked:
+        app.run()
+    return 128 + splash.asked if splash.asked else app.return_code or 0

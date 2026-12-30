@@ -130,7 +130,7 @@ class Scene:
         self.cases, self.result, self.problem, self.energy, self.improved = {}, None, None, {}, {}
         self.day, self.found = None, {}
         try:
-            self.problem = None if data['state'] in runs.WORKING else runs.problem(data)
+            self.problem = None if runs.works(data) else runs.problem(data)
             if data['state'] == 'complete':
                 self.result = runs.result(data)
                 if self.profile == 'dynamic':

@@ -2,14 +2,18 @@
 
 It needs the terminal only, so it is there at once also on a slow computer. The app draws over it and does not clear the screen again.
 """
+from contextlib import contextmanager, suppress
 import os
 import shutil
+import signal
 import sys
 
 from lattora_palette import COLOURS, MARK_ROWS, NAME_ROWS, abilities, number, theme_for
 
 ENTER, LEAVE = '\x1b[?1049h', '\x1b[0m\x1b[?25h\x1b[?1049l'
 shown = False
+owner = None        # The app, as soon as there is one.
+asked = 0           # The signal that came when the app was there but did not listen yet.
 
 
 def painted(colour, layer, theme, depth):
@@ -32,9 +36,35 @@ def show(theme, out=None):
     c, (x, y) = COLOURS[theme], (3, 1) if rows >= 28 else (2, 0)
     left, right = painted(c['high'], 38, theme, depth), painted(c['text'], 38, theme, depth)
     lines = [f'\x1b[{y + row + 1};{x + 1}H{left}{mark:<8}{right}   {word}' for row, (mark, word) in enumerate(zip(MARK_ROWS, NAME_ROWS))]
+    shown = True            # First, so that a signal in the middle of the next line puts the terminal in order, too.
     out.write(ENTER + '\x1b[?25l' + painted(c['ground'], 48, theme, depth) + '\x1b[2J' + ''.join(lines))
     out.flush()
-    shown = True
+
+
+def ended(number, frame):
+    """A signal between the start of the program and the moment when the app listens itself. Before there is an app, the program ends at once by that
+    signal, whatever it is loading; after that the app ends in its own order, because it may have changed the terminal already."""
+    global asked
+    asked = number
+    if owner is None:
+        if shown:
+            with suppress(OSError):
+                os.write(sys.__stderr__.fileno(), LEAVE.encode())
+        signal.signal(number, signal.SIG_DFL)
+        signal.raise_signal(number)
+
+
+@contextmanager
+def guarded():
+    """While this is open, SIGTERM and Ctrl+C leave the terminal as it was."""
+    global owner, asked
+    asked, before = 0, {number: signal.signal(number, ended) for number in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        yield
+    finally:
+        owner = None
+        for number, handler in before.items():
+            signal.signal(number, handler)
 
 
 def hide(out=None):

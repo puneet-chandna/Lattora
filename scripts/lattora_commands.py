@@ -313,14 +313,14 @@ def status(arguments, parse):
         chosen = [runs.find(options.run, options.output_dir)]
     else:
         everything = runs.every(options.output_dir)
-        chosen = [data for data in everything if data['state'] in runs.WORKING]
-        chosen += [data for data in everything if data['state'] not in runs.WORKING][:1]
+        chosen = [data for data in everything if runs.works(data) or data.get('abandoned')]
+        chosen += [data for data in everything if data not in chosen][:1]
     found, lines = [], []
     for data in chosen:
         row, line = status_row(data)
         found.append(row)
         lines.append(line)
-    working = [data['output_directory'] for data in chosen if data['state'] in runs.WORKING]
+    working = [data['output_directory'] for data in chosen if runs.works(data)]
     following = [command('wait', path, '--json') for path in working] or [
         command(*(('results', 'show') if data['state'] == 'complete' else ('explain',)), data['output_directory'], '--json') for data in chosen]
     return Answer('status', {'runs': found, 'working': len(working)}, '\n'.join(lines) or 'No runs in ' + ' and '.join(map(str, runs.folders(options.output_dir))),
@@ -331,12 +331,13 @@ def status_row(data):
     """(what one run does now or how it ended, the same as a line of text)."""
     row = runs.row(data)
     del row['algorithms']
-    if data['state'] in runs.WORKING:
+    if runs.works(data):
         row.update(runs.progress(data))
     else:
         row.update(exit_code=data.get('exit_code'), elapsed_s=runs.seconds(data))
     cases = f', {row["done"]} of {row["total"]} cases' if row.get('done') is not None else ''
-    return row, f'{row["id"]}: {row["state"]}{cases}' + ('' if row['elapsed_s'] is None else f', {row["elapsed_s"]:.0f} s')
+    alone = f'\n{(problem := runs.problem(data)).message}\n{problem.fix}' if data.get('abandoned') else ''
+    return row, f'{row["id"]}: {row["state"]}{cases}' + ('' if row['elapsed_s'] is None else f', {row["elapsed_s"]:.0f} s') + alone
 
 
 def explain(arguments, parse):

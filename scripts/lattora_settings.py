@@ -34,7 +34,7 @@ BUILDS = (('if it has changed', None), ('always', '--force-build'), ('never, dia
 
 class Settings(Page):
     """`profile` is stress or a frozen one. The values stay until the app ends."""
-    BINDINGS = [Binding('down,tab', 'app.focus_next', show=False, priority=True), Binding('up,shift+tab', 'app.focus_previous', show=False, priority=True), Binding('ctrl+r', 'start', show=False)]
+    BINDINGS = [Binding('down,tab', 'app.focus_next', show=False, priority=True), Binding('up,shift+tab', 'app.focus_previous', show=False, priority=True), Binding('ctrl+r,enter', 'start', show=False)]
 
     def __init__(self, profile, preset=''):
         super().__init__()

@@ -148,6 +148,7 @@ TROUBLES = {
     'DATA_FOLDER_READ_ONLY': ('The results cannot be written', 'Allow writing in this folder, or start Lattora with --output-dir and another folder.'),
     'CANCELLED': ('This run was stopped', 'Press a to run it again from the start.'),
     'TIME_LIMIT': ('The time limit ended this run', 'Give it a longer time limit, or make the run smaller.'),
+    'RUN_NOT_FOUND': ('This run is gone', 'Its folder was deleted or moved while it was shown here. Press a to run it again.'),
     'RUN_LOST': ('This run was killed', 'Press a to run it again from the start.'),
     'RUN_NOT_COMPLETE': ('This run has no end', 'Look on the computer that made it, or press a to run it here.'),
     'RUN_MOVED': ('This run was moved', 'Put its folder back where it was made. It is not damaged.'),
@@ -228,7 +229,7 @@ def trouble_text(found, c, width):
 
 def headline(scene, key=None, short=False):
     """(the answer in one sentence, the facts below it)."""
-    if scene.data['state'] in runs.WORKING:
+    if runs.works(scene.data):
         return 'This run works now', 'Open it to watch.'
     if scene.problem:
         found = trouble(scene.problem, scene.data)

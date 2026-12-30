@@ -18,6 +18,7 @@ import cloudsim_runtime as runtime
 import lattora_commands as commands
 from lattora_json import Failure
 import lattora_runs as runs
+import lattora_splash as splash
 import research_runner as shared
 
 WORKER = cloudsim.ROOT/'scripts/cloudsim_worker.py'
@@ -77,7 +78,13 @@ class Jobs:
         loop = asyncio.get_running_loop()
         for number in (signal.SIGTERM, signal.SIGINT):
             self.handlers[number] = signal.getsignal(number)
-            loop.add_signal_handler(number, self.exit, 128 + number)
+            loop.add_signal_handler(number, self.leave, number)
+        if splash.asked:            # One came before this.
+            self.leave(splash.asked)
+
+    def leave(self, number):
+        """A signal ends the app with the code that a shell expects."""
+        self.exit(return_code=128 + number)
 
     async def on_unmount(self):
         await self.stop_worker()

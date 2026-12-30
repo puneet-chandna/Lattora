@@ -248,7 +248,7 @@ class Choices(Drawn, can_focus=True):
 
 
 class Option(Drawn, can_focus=True):
-    """One of a few values. The arrow keys, the space bar and a click change it."""
+    """One of a few values. The arrow keys, the space bar and a click change it. Enter belongs to the page, as in a field."""
     class Changed(Message):
         pass
 

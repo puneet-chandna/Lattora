@@ -25,6 +25,10 @@ import lattora_runs as runs
 from lattora_widgets import Curve, Keys, Lattice, Progress
 
 
+def gone(folder):
+    return runs.Failure('RUN_NOT_FOUND', f'The folder {folder} is gone')
+
+
 class Run(Page):
     """One run: while it works, and then its result, on the same picture."""
     BINDINGS = [Binding('left', 'turn(-1)', show=False), Binding('right', 'turn(1)', show=False), Binding('up', 'workload(-1)', show=False), Binding('down', 'workload(1)', show=False),
@@ -33,11 +37,11 @@ class Run(Page):
 
     def __init__(self, data=None, title='', hosts=None, plan=()):
         super().__init__()
-        self.plan, self.calm, self.stopping = plan, 0, False
+        self.plan, self.calm, self.stopping, self.was_open = plan, 0, False, False
         self.data, self.place, self.hosts = data, title, hosts
         self.problem, self.came, self.arguments = None, None, ()       # `arguments`: what to start again if the run never got a folder.
         self.scene, self.key, self.resource, self.following, self.drawn, self.shown = None, None, 0, None, None, None
-        self.started, self.live = time.monotonic(), data is None or data['state'] in runs.WORKING
+        self.started, self.live = time.monotonic(), data is None or runs.works(data)
 
     def compose(self) -> ComposeResult:
         yield from self.top()
@@ -72,17 +76,26 @@ class Run(Page):
             self.query_one('#w-progress').display = False
             self.draw_trouble(self.app.colours) if self.problem else self.read(self.data)
 
-    def begin(self, data):
+    def begin(self, folder):
         """The run that this page has waited for has its folder."""
+        data = runs.read(folder)
+        if data is None:
+            self.fail(gone(folder))
+            return
         self.data, self.following = data, Following(data['output_directory'], data['profile'])
         if self.stopping:
-            self.app.stop_run(data)
+            self.app.stop_run(data, self)
 
     def stop(self):
         """Without a folder there is nothing to stop yet, so the stop waits for it."""
         self.stopping = True
         if self.data and self.live:
-            self.app.stop_run(self.data)
+            self.app.stop_run(self.data, self)
+
+    def not_stopped(self):
+        """It works on, and it can be asked again."""
+        self.stopping = False
+        self.redraw()
 
     def redraw(self):
         if self.live:
@@ -104,7 +117,11 @@ class Run(Page):
         now = self.following
         if now:
             now.look()
-            if self.data and (data := runs.read(now.folder)) and data['state'] not in runs.WORKING:
+            data = runs.read(now.folder)
+            if data is None:
+                self.fail(gone(now.folder))
+                return
+            if not runs.works(data):
                 self.finish(data)
                 return
         self.draw_live(now)
@@ -165,15 +182,19 @@ class Run(Page):
         self.read(data)
 
     def fail(self, problem):
-        """A run that ended before it had a folder."""
+        """A run that ended before it had a folder, or whose folder is gone."""
         self.live, self.problem = False, problem
         if self.complete:       # Else on_mount shows it.
-            self.query_one('#w-progress').display = False
+            self.query_one('#w-progress').display = self.query_one('#w-curve').display = False
             self.draw_trouble(self.app.colours)
+        elif self.was_open and self not in self.app.screen_stack:           # Somebody has pressed Esc, and must not believe that it works.
+            found = trouble(problem)
+            self.app.notify(f'{self.place}: {found.title}. {found.said} {found.help}', severity='error', timeout=20)
 
     def draw_trouble(self, c):
         """Why there is no result, and what helps."""
-        now, data = self.following, self.scene and self.scene.data
+        now, data = self.following, self.scene.data if self.scene else self.data
+        lost = self.problem.code == 'RUN_NOT_FOUND'
         if self.scene and self.came is None:
             now = now or Following(data['output_directory'], data['profile'])
             now.look()
@@ -186,7 +207,7 @@ class Run(Page):
         self.query_one('#w-title').update(Text(found.title, f'bold {c["text" if found.calm else "error"]}'))
         self.query_one('#w-text').update(trouble_text(found, c, min(92, self.size.width - 6)) + Text.assemble(('\n\nWhat helps\n', c['muted']), (found.help, c['text'])))
         self.query_one('#w-caption').display = False
-        self.query_one(Keys).set(*[('a', 'run again', 'again')] if data or self.arguments else (), *[('l', 'log', 'log'), ('e', 'details', 'evidence')] if data else (),
+        self.query_one(Keys).set(*[('a', 'run again', 'again')] if data or self.arguments else (), *[('l', 'log', 'log'), ('e', 'details', 'evidence')] if data and not lost else (),
                                  ('n', 'new run', 'app.new'), ('f5', 'this computer', 'app.computer'), ('esc', 'back', 'back'))
 
     def show_empty(self, data):
@@ -351,7 +372,7 @@ class Run(Page):
             self.app.push_screen(Log('Log', lambda: (runs.log(data)[1] if (data := runs.read(folder)) else None) or folder/'console.log', live=self.live))
 
     def action_evidence(self):
-        if self.data and not self.live:
+        if self.data and not self.live and not (self.problem and self.problem.code == 'RUN_NOT_FOUND'):
             self.app.details(self.data)
 
     def action_validate(self):

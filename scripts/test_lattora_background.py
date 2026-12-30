@@ -230,10 +230,16 @@ class BackgroundTest(unittest.TestCase):
         for code, found in (self.answer(waiting), self.ask('cancel', folder)):
             self.assertEqual((1, 'RUN_LOST'), (code, found['error']['code']))
             self.assertIn(f'process {child} ', found['error']['message'])
+        code, found = self.ask('status', '--output-dir', self.output)
+        self.assertEqual((0, 0, 'lost', None), (code, found['data']['working'], *(found['data']['runs'][0][key] for key in ('state', 'elapsed_s'))))
+        self.assertIn('explain', found['next'][0])
+        text = subprocess.run([sys.executable, '-B', self.program, 'status', folder], capture_output=True, text=True, timeout=60).stdout
+        self.assertIn('lost', text)
+        self.assertIn(f'kill {child}', text)
         self.assertTrue(self.lives(child), 'Lattora ends no process that it does not own')
         self.assertFalse((folder/shared.CANCEL).exists())
         self.end(child)
-        self.until(lambda: self.ask('status', folder)[1]['data']['runs'][0]['state'] == 'lost')
+        self.until(lambda: 'kill' not in self.ask('explain', folder)[1]['data']['error']['fix'])
         for name in ('wait', 'cancel'):
             code, found = self.ask(name, folder)
             self.assertEqual((1, 'RUN_LOST'), (code, found['error']['code']))
@@ -319,6 +325,119 @@ class BackgroundTest(unittest.TestCase):
         self.assertEqual((0, 'PASS'), (code, found['data']['run']['validation']))
         again = self.ask('results', 'show', found['data']['run']['directory'])[1]['data']['repeat']
         self.assertIn('dynamic-request.json', again)
+
+
+class AppTest(unittest.IsolatedAsyncioTestCase):
+    """The app with real runs of its own and of others."""
+    setUp, clear, end, lives, at, begin, answer, ask, start = (getattr(BackgroundTest, name) for name in ('setUp', 'clear', 'end', 'lives', 'at', 'begin', 'answer', 'ask', 'start'))
+    until = BackgroundTest.until
+
+    async def asyncSetUp(self):
+        from lattora_jobs import Jobs
+        for change in (patch.dict(os.environ, {'HOME': str(self.base)}), patch.object(Jobs, 'check'), patch.object(commands, 'PROGRAM', self.program), patch.object(shared, 'require_memory')):
+            change.start()
+            self.addCleanup(change.stop)
+
+    async def soon(self, pilot, true):
+        end = time.monotonic() + 30
+        while not (found := true()):
+            self.assertLess(time.monotonic(), end, 'it took too long')
+            await pilot.pause(.02)
+        return found
+
+    def app(self):
+        from lattora_workbench import Workbench
+        return Workbench(self.output)
+
+    async def test_a_run_of_the_app_outlives_it(self):
+        from lattora_run_page import Run
+        from lattora_widgets import Ask
+        app = self.app()
+        with patch.dict(os.environ, {'BROKEN': 'wait'}):
+            async with app.run_test(size=(100, 30)) as pilot:
+                app.start_arguments([*map(str, self.dynamic), '--output-dir', str(self.output)], 'My day')
+                page = await self.soon(pilot, lambda: isinstance(app.screen, Run) and app.screen.data and app.screen)
+                self.assertTrue(page.live)
+                await pilot.press('q')
+                await self.soon(pilot, lambda: isinstance(app.screen, Ask))
+                await pilot.press('right', 'enter')
+                await self.soon(pilot, lambda: app.return_code is not None)
+        folder, runner = Path(page.data['output_directory']), int(self.pid.read_text())
+        self.assertTrue(self.lives(runner))
+        self.assertTrue(commands.runs.works(commands.runs.read(folder)))
+        (self.base/'go').touch()
+        self.assertEqual((0, 'PASS'), (lambda code, found: (code, found['data']['run']['validation']))(*self.ask('wait', folder)))
+        app = self.app()
+        async with app.run_test(size=(100, 30)) as pilot:
+            app.open_run(folder)
+            page = await self.soon(pilot, lambda: isinstance(app.screen, Run) and app.screen.scene and app.screen)
+            self.assertIsNone(page.problem)
+
+    async def test_the_app_stops_a_run_and_its_java(self):
+        from lattora_run_page import Run
+        folder, _ = self.start(HANG='production')
+        child, app = self.at(folder, 'production'), self.app()
+        async with app.run_test(size=(100, 30)) as pilot:
+            app.open_run(folder)
+            page = await self.soon(pilot, lambda: isinstance(app.screen, Run) and app.screen.following and app.screen)
+            page.stop()
+            await self.soon(pilot, lambda: page.problem)
+            self.assertEqual('CANCELLED', page.problem.code)
+        self.assertFalse(self.lives(child))
+
+    async def test_a_killed_runner_is_told_at_once_with_the_way_to_end_its_java(self):
+        from lattora_pages import Home
+        from lattora_run_page import Run
+        folder, _ = self.start(HANG='production')
+        child, app = self.at(folder, 'production'), self.app()
+        async with app.run_test(size=(100, 30)) as pilot:
+            home = await self.soon(pilot, lambda: isinstance(app.screen, Home) and getattr(app.screen, 'found', None) and app.screen)
+            outcomes = lambda: [row[2] for row in home.query_one('#w-recent').items]
+            await self.soon(pilot, lambda: outcomes() == ['working'])
+            app.open_run(folder)
+            page = await self.soon(pilot, lambda: isinstance(app.screen, Run) and app.screen.following and app.screen)
+            self.assertTrue(page.live)
+            self.end(int(self.pid.read_text()))
+            await self.soon(pilot, lambda: page.problem)
+            self.assertFalse(page.live)
+            self.assertEqual('RUN_LOST', page.problem.code)
+            said = str(page.query_one('#w-text').content)
+            self.assertIn(f'process {child} ', said)
+            self.assertIn(f'kill {child}', said)
+            app.go_home()
+            await self.soon(pilot, lambda: outcomes() == ['lost'])
+        self.assertTrue(self.lives(child))
+
+    async def test_a_stop_that_fails_can_be_asked_again(self):
+        from lattora_json import Failure
+        from lattora_run_page import Run
+        folder, _ = self.start(HANG='production')
+        self.at(folder, 'production')
+        app = self.app()
+        async with app.run_test(size=(100, 30)) as pilot:
+            app.open_run(folder)
+            page = await self.soon(pilot, lambda: isinstance(app.screen, Run) and app.screen.following and app.screen)
+            with patch.object(commands, 'cancel', side_effect=Failure('DATA_FOLDER_READ_ONLY', 'it is read-only')):
+                page.stop()
+                self.assertTrue(page.stopping)
+                await self.soon(pilot, lambda: not page.stopping)
+            self.assertTrue(page.live)
+            self.assertIn('read-only', ' '.join(notification.message for notification in app._notifications))
+
+    async def test_a_run_whose_folder_is_deleted_has_ended(self):
+        from lattora_run_page import Run
+        folder, _ = self.start(HANG='production')
+        child, app = self.at(folder, 'production'), self.app()
+        async with app.run_test(size=(100, 30)) as pilot:
+            app.open_run(folder)
+            page = await self.soon(pilot, lambda: isinstance(app.screen, Run) and app.screen.following and app.screen)
+            self.end(int(self.pid.read_text()))
+            self.end(child)
+            folder.rename(self.base/'elsewhere')
+            await self.soon(pilot, lambda: not page.live and page.problem)
+            self.assertIn(page.problem.code, ('RUN_NOT_FOUND', 'RUN_LOST'))
+            await pilot.press('l', 'escape', 'e', 'v', 'x', 'm')
+            self.assertIsNone(app.return_code)
 
 
 class RefusedStartTest(test_lattora_json.Call):

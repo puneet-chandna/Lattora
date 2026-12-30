@@ -1,7 +1,7 @@
 """Finished and unfinished runs, read from their folders: which there are, what they do now and what they found.
 
 Nothing here writes a file. A runner and its Java process hold the lock of the folder, and the system frees it when both have
-ended. So a run without an end whose lock is free is `lost`, if it was made on this computer. Numbers come from cloudsim_results and dynamic_runner, never from a second
+ended. So a run without an end is `lost` if it was made on this computer and its runner is dead, also while Java goes on alone. Numbers come from cloudsim_results and dynamic_runner, never from a second
 calculation.
 """
 from argparse import Namespace
@@ -86,7 +86,7 @@ def locked(folder, name='run.lock'):
 
 
 def read(folder):
-    """The metadata of one run with its `state`, or None. `abandoned`: the runner was killed, but the process that it started still works.
+    """The metadata of one run with its `state`, or None. `abandoned`: it is lost, but the process that its runner started still works.
     Everything is decided here, from one look at the locks, so that all parts of an answer agree."""
     data = metadata(folder)
     if data is None:
@@ -94,10 +94,11 @@ def read(folder):
     if data.get('exit_code') is None:
         # In this order: a runner that ends normally frees run.lock first, so it never looks abandoned.
         dead, held = here(data) and locked(folder, 'runner.lock') is False, locked(folder)
+        abandoned = bool(dead and held)
         if not held:
             data = metadata(folder) or data     # The runner may have finished between the two looks.
         if data.get('exit_code') is None:
-            return {**data, 'state': working_state(data) if held else 'lost' if held is not None and here(data) else 'unknown', 'abandoned': dead and held}
+            return {**data, 'state': 'lost' if abandoned or held is False and here(data) else working_state(data) if held else 'unknown', 'abandoned': abandoned}
     return {**data, 'state': ENDED.get(data.get('status'), 'failed')}
 
 
@@ -109,7 +110,7 @@ def working_state(data):
 
 def every(output_dir=None):
     """All runs, newest first."""
-    found = (read(path) for parent in folders(output_dir) if parent.is_dir() for path in parent.iterdir() if path.is_dir() and not path.is_symlink())
+    found = (read(path) for parent in folders(output_dir) if parent.is_dir() for path in parent.iterdir() if os.path.isdir(path) and not path.is_symlink())
     return sorted((data for data in found if data), key=lambda data: str(data.get('started_at')), reverse=True)
 
 
@@ -120,7 +121,7 @@ def here(data):
 
 def works(data):
     """Can the run still give a result?"""
-    return data['state'] in WORKING and not data.get('abandoned')
+    return data['state'] in WORKING
 
 
 def child(data):

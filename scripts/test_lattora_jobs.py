@@ -109,6 +109,17 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         await self.gone(worker)
         await self.gone(child)
 
+    async def test_a_signal_ends_the_app_with_its_code(self):
+        for number in (signal.SIGTERM, signal.SIGINT):
+            app = Alone()
+            async with app.run_test():
+                app.watch_signals()
+                signal.raise_signal(number)
+                async with asyncio.timeout(20):
+                    while app.return_code is None:
+                        await asyncio.sleep(.01)
+            self.assertEqual(app.return_code, 128 + number)
+
     async def test_a_dead_leader_does_not_hide_what_it_has_started(self):
         leader = (f'import subprocess, sys, time; child = subprocess.Popen([sys.executable, "-c", {SLEEPS!r}]);'
                   f'open({str(self.root/"number")!r}, "w").write(str(child.pid) + "\\n"); time.sleep(60)')

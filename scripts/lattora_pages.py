@@ -27,6 +27,7 @@ from lattora_widgets import Choices, Keys, Lattice, Mark
 class Home(Page):
     """The last placement, still alive, and the shortest way to the next one."""
     BINDINGS = [Binding('left,right,tab', 'other', show=False, priority=True)]
+    scene, found = None, ()         # An app that is ended while it starts never opens this page.
 
     def compose(self) -> ComposeResult:
         with Horizontal(id='w-hero'):
@@ -54,8 +55,8 @@ class Home(Page):
     def look(self):
         """A run that ends while nobody watches it gets its result in the list."""
         for data in self.found[:20]:
-            if data['state'] in runs.WORKING and (now := runs.read(Path(data['output_directory']))) and now['state'] != data['state']:
-                if now['state'] not in runs.WORKING:
+            if runs.works(data) and (now := runs.read(Path(data['output_directory']))) and now['state'] != data['state']:
+                if not runs.works(now):
                     self.app.say(f'{titled(now)}: {"finished" if now["state"] == "complete" else self.outcome(now)}', 'high' if now['state'] == 'complete' else 'warm')
                 self.load()
                 return

@@ -436,17 +436,18 @@ def main(argv=None) -> int:
             return 2
         if not cloudsim_runtime.ensure_ui(): return 2
         import lattora_splash as splash
-        splash.show(theme())
-        try:
-            from lattora_workbench import run
-            return run()
-        except ImportError as error:
-            splash.hide()
-            print('ERROR: interactive terminal application unavailable: '+shared.sanitize(error), file=sys.stderr)
-            return 2
-        except BaseException:
-            splash.hide()
-            raise
+        with splash.guarded():
+            splash.show(theme())
+            try:
+                from lattora_workbench import run
+                return run()
+            except ImportError as error:
+                splash.hide()
+                print('ERROR: interactive terminal application unavailable: '+shared.sanitize(error), file=sys.stderr)
+                return 2
+            except BaseException:
+                splash.hide()
+                raise
     if options.action == 'profile' and sys.stdout.isatty() and not options.plain and not options.dry_run and os.environ.get('TERM','dumb') not in ('','dumb'):
         try: import lattora_shell
         except ImportError: pass        # A checkout without the packages of the app gets the simple lines.

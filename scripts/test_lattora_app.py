@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 from tempfile import TemporaryDirectory
+import threading
 import time
 import unittest
 from unittest.mock import PropertyMock, patch
@@ -82,6 +84,10 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 await self.until(pilot, lambda: app.screen.query(Mark) and app.screen.query_one(Mark).region.width)
                 self.assertEqual(app.screen.query_one(Mark).region.offset, (x - 1, y - 1))
 
+    async def until_page_of(self, app, pilot, kind):
+        await self.until(pilot, lambda: isinstance(app.screen, kind) and app.screen.is_mounted)
+        return app.screen
+
     async def until_page(self, pilot, kind):
         await self.until(pilot, lambda: isinstance(self.app.screen, kind) and self.app.screen.is_mounted)
         return self.app.screen
@@ -144,6 +150,122 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 await self.until_page(pilot, Ask)
                 await pilot.press('right', 'enter')
                 await self.until(pilot, lambda: launch.called)
+
+    async def test_a_start_that_fails_after_somebody_left_is_told(self):
+        go = threading.Event()
+
+        def launch(options, arguments):
+            go.wait(20)
+            raise Failure('DISK_LOW', 'No space left')
+        with patch('lattora_workbench.prepare', return_value=(None, [])), patch('lattora_workbench.launch', side_effect=launch):
+            async with self.app.run_test(size=(80, 24)) as pilot:
+                home = await self.until_page(pilot, Home)
+                self.app.start_preset('stress', 'tiny')
+                await self.until_page(pilot, Run)
+                await pilot.press('escape')
+                await self.until(pilot, lambda: self.app.screen is home)
+                go.set()
+                await self.until(pilot, lambda: 'The disk is full' in runs_words(self.app))
+
+    async def test_a_late_question_never_opens_over_another_page(self):
+        for leave in (True, False):
+            go = threading.Event()
+
+            def prepare(options):
+                go.wait(20)
+                return None, ['It has 10,000 VMs.']
+            self.app = Workbench(self.root/'results')
+            with patch('lattora_workbench.prepare', side_effect=prepare), patch('lattora_workbench.launch') as launch:
+                async with self.app.run_test(size=(80, 24)) as pilot:
+                    home = await self.until_page(pilot, Home)
+                    self.app.start_preset('stress', 'large')
+                    await self.until_page(pilot, Run)
+                    await pilot.press('r' if leave else 'question_mark')
+                    other = await self.until_page(pilot, Runs if leave else Reading)
+                    go.set()
+                    if leave:
+                        await self.until(pilot, lambda: 'was not started' in runs_words(self.app))
+                        self.assertIs(self.app.screen, other)
+                    else:
+                        await self.until_page(pilot, Ask)
+                        await pilot.press('enter')
+                        await self.until(pilot, lambda: self.app.screen is home)
+                launch.assert_not_called()
+
+    async def test_enter_starts_from_every_setting(self):
+        with patch.object(Workbench, 'start_arguments') as start:
+            async with self.app.run_test(size=(80, 24)) as pilot:
+                await self.until_page(pilot, Home)
+                self.app.adjust('stress', 'tiny')
+                page = await self.until_page(pilot, Settings)
+                await self.until(pilot, lambda: page.plan)
+                page.query_one('#field-build').focus()
+                await pilot.press('right', 'enter')
+        start.assert_called_once()
+        self.assertIn('--force-build', start.call_args.args[0])
+
+    def installed(self):
+        """The app as an installation has it: with settings."""
+        for name, value in (('bundled', True), ('version', '2.1.0')):
+            change = patch(f'lattora_context.ExecutionContext.{name}', new_callable=PropertyMock, return_value=value)
+            change.start()
+            self.addCleanup(change.stop)
+        return Workbench().context.config
+
+    async def test_two_open_apps_keep_each_others_settings(self):
+        config = self.installed()
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('{"mine": 1}')
+        first, second = Workbench(), Workbench()
+        first.remember(heap_mib=2048)
+        second.remember(theme='cloudsim-paper')
+        first.remember('/one')
+        second.remember('/two')
+        self.assertEqual(json.loads(config.read_text()), {'mine': 1, 'heap_mib': 2048, 'theme': 'cloudsim-paper', 'folders': ['/one', '/two']})
+        self.assertEqual([path.name for path in config.parent.iterdir()], [config.name])
+
+    async def test_a_chosen_folder_is_there_after_a_restart_and_is_never_forgotten(self):
+        config, chosen = self.installed(), self.root/'drive/runs'
+        folder, output = self.dynamic_run()
+        async with (app := Workbench()).run_test(size=(80, 24)):
+            with patch.object(app, 'prepare_run'):
+                app.start_arguments(['--profile', 'stress', '--preset', 'tiny', '--output-dir', str(chosen)], 'x')
+                app.start_arguments(['--profile', 'stress', '--preset', 'tiny', '--output-dir', str(output)], 'x')
+        self.assertEqual(json.loads(config.read_text())['folders'], [str(chosen), str(output)])
+        app = Workbench()
+        async with app.run_test(size=(80, 24)) as pilot:         # `chosen` is not there now.
+            home = await self.until_page_of(app, pilot, Home)
+            await self.until(pilot, lambda: home.found)
+            self.assertEqual([data['output_directory'] for data in home.found], [str(folder)])
+            await pilot.press('t')
+            self.assertFalse(app._notifications)
+        self.assertEqual(json.loads(config.read_text())['folders'], [str(chosen), str(output)])
+        chosen.parent.mkdir()
+        shutil.copytree(folder, chosen/folder.name)              # The drive is back.
+        self.assertEqual(len(Workbench().every_run()), 2)
+        for damaged in ('x', [5, None, '', 'relative', '\x00', '/a\x00b'], {'a': 1}):
+            config.write_text(json.dumps({'folders': damaged}))
+            self.assertEqual(Workbench().every_run(), [])
+
+    @unittest.skipIf(os.getuid() == 0, 'root can read everything')
+    async def test_a_folder_that_cannot_be_read_hides_only_itself(self):
+        folder, output = self.dynamic_run()
+        for name in ('closed', 'results'):
+            (self.root/name/'scenario-1').mkdir(parents=True)
+        self.app = Workbench(output)
+        self.app.places[self.root/'closed'] = None
+        for path in (self.root/'closed', self.root/'results/scenario-1'):
+            path.chmod(0)
+            self.addCleanup(path.chmod, 0o700)
+        with patch('lattora_context.ExecutionContext.results', new_callable=PropertyMock, return_value=self.root/'results'):
+            async with self.app.run_test(size=(80, 24)) as pilot:
+                home = await self.until_page(pilot, Home)
+                await self.until(pilot, lambda: home.found)
+                await pilot.press('r')
+                await self.until(pilot, lambda: isinstance(self.app.screen, Runs) and getattr(self.app.screen, 'data', None))
+                self.assertEqual(list(self.app.screen.data), [str(folder)])
+                self.assertEqual(runs_words(self.app).count('cannot be listed'), 1)
+                self.assertIsNone(self.app.return_code)
 
     async def test_a_file_with_a_mistake_gets_a_page_and_no_run(self):
         path = self.root/'mine.json'
@@ -341,6 +463,15 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 await self.until(pilot, lambda: page.found)
                 await pilot.press('r')
                 await self.until_page(pilot, Runs)
+                self.app.go_home()
+            # A run that ended badly, or still works, with what a crash can leave in its other files.
+            path.write_text(json.dumps({**whole, 'profile': 'stress', 'status': 'failed', 'exit_code': 1, 'error': 'x'}))
+            part = next(folder.glob('production/artifacts/*'))
+            for name, text in (('raw/evaluations.csv', ''), ('raw/evaluations.csv', 'a,b\n1,2\n'), ('raw/cases.csv', '\x00\n\n'), ('progress.json', '[]'), ('progress.json', '{"current_case": 5, "expected_cases": "x"}'), ('progress.json', '')):
+                (part/name).write_text(text)
+                self.app.open_run(folder)
+                page = await self.until_page(pilot, Run)
+                await self.until(pilot, lambda: page.problem)
                 self.app.go_home()
             self.assertIsNone(self.app.return_code)
 
