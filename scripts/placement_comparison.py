@@ -237,11 +237,12 @@ def positive(value):
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(prog='lattora compare', description=__doc__, allow_abbrev=False)
-    parser.add_argument('directory', type=lattora_context.given_run, help='completed scenario experiment or its run directory')
-    parser.add_argument('--output-dir', type=Path, help='parent for the new comparison directory')
+    parser = argparse.ArgumentParser(prog='lattora compare', allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     description=__doc__ + '\nFor a dynamic run it shows every planner against the case without moves, and writes no files.')
+    parser.add_argument('directory', type=lattora_context.given_run, help='finished scenario or dynamic run: folder name, its last part, "latest" or a path')
+    parser.add_argument('--output-dir', type=Path, help='scenario: parent for the new comparison directory')
     parser.add_argument('--state-limit', type=positive, default=placement_reference.DEFAULT_STATE_LIMIT,
-                        help='placement states explored per workload before its optimum is reported as unknown (default: %(default)s)')
+                        help='scenario: placement states explored per workload before its optimum is reported as unknown (default: %(default)s)')
     parser.add_argument('--json', action='store_true', help='with "lattora compare": one JSON object on stdout, messages on stderr (beta: fields may still change)')
     return parser.parse_args(argv)
 
@@ -263,8 +264,8 @@ def compare(args, default_output=None):
     return output, result
 
 
-def main(argv=None, *, default_output=None):
-    output, _ = compare(parse_args(argv), default_output)
+def main(argv=None, *, options=None, default_output=None):
+    output, _ = compare(options or parse_args(argv), default_output)
     print((output/'report.md').read_text(encoding='utf-8'))
     print(f'Comparison written to: {output}')
     return 0

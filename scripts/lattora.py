@@ -160,8 +160,9 @@ def _main(arguments, as_json):
                 raise ValueError('Select --profile smoke|explore|research|stress|scenario|dynamic; use lattora run --help.')
             return cloudsim.main(arguments[1:])
         if arguments and arguments[0] == 'compare':
-            if planners := commands.planners(arguments[1:]): return lattora_json.show(planners,False)
-            return placement_comparison.main(arguments[1:],default_output=ctx.results if ctx.bundled else None)
+            options = placement_comparison.parse_args(arguments[1:])
+            if planners := commands.planners(options,arguments[1:]): return lattora_json.show(planners,False)
+            return placement_comparison.main(options=options,default_output=ctx.results if ctx.bundled else None)
         if arguments and arguments[0] == 'report': return run_report.main(arguments[1:])
         if arguments and arguments[0] == 'validate': return cloudsim.main(['--validate',*arguments[1:]])
         if arguments and not arguments[0].startswith('-'): raise ValueError('Unknown command: '+arguments[0])

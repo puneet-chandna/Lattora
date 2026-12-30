@@ -185,7 +185,8 @@ def estimate(options):
     details = getattr(options, f'{options.profile}_options', None)
     execution = shared.execution_settings(1 if options.profile == 'dynamic' else options.workers, options.heap_mib)
     found = runs.earlier({'profile': options.profile, 'execution': execution, 'config_sha256': getattr(details, 'config_sha256', None),
-                          'trace_sha256': getattr(details, 'trace_sha256', None), 'effective_config': details and vars(details)}, options.output_dir)
+                          'trace_sha256': getattr(details, 'trace_sha256', None), 'effective_config': details and vars(details),
+                          'invocation': {'effective_config': getattr(options, 'frozen', (None, None))[1]}}, options.output_dir)
     if not found:
         return {'seconds': None, 'basis': 'no finished run of the same experiment on this computer was found'}
     return {'seconds': round(statistics.median(found), 1), 'basis': f'{len(found)} finished run{"s" if len(found) > 1 else ""} of the same experiment on this computer'}
@@ -371,9 +372,9 @@ def start(arguments, _):
     given = [argument for argument in arguments if argument != '--json']
     if not any(argument.split('=')[0] == '--profile' for argument in given):
         raise Failure('USAGE', 'Select --profile smoke|explore|research|stress|scenario|dynamic; the options are those of lattora run --help.')
+    if '--dry-run' in given:        # Before anything waits for stdin.
+        raise Failure('USAGE', '--dry-run starts nothing, so it has no use here.', fix='Run: ' + command('run', *given, '--json') + from_stdin(given))
     options = parsed(cloudsim.parse_args, ['--json', *given])       # Only with --json it accepts --yes.
-    if options.dry_run:
-        raise Failure('USAGE', '--dry-run starts nothing, so it has no use here.', fix='Run: ' + command('run', *given, '--json'))
     allow('start', arguments, options, *planned(options))
     others = working(options.output_dir)
     try:
@@ -595,10 +596,8 @@ def validate(arguments):
 
 def compare(arguments):
     options = parsed(placement_comparison.parse_args, arguments)
-    options.directory = existing(options.directory, options.output_dir)
-    data = runs.around(options.directory)
-    if data and data['profile'] == 'dynamic' and data['state'] == 'complete':
-        return compare_planners(data, arguments)
+    if answer := planners(options, arguments, True):
+        return answer
     ctx = context.get_context()
     output, result = placement_comparison.compare(options, ctx.results if ctx.bundled else None)
     # A run directory on its own has no record of the build.
@@ -617,9 +616,15 @@ def compare(arguments):
         'directory': str(output)})
 
 
-def planners(arguments):
-    """The answer of `compare` in text, if the folder belongs to a finished dynamic run."""
-    data = runs.around(placement_comparison.parse_args(arguments).directory)
+def planners(options, arguments, as_json=False):
+    """Find the run that `compare` names. Its answer, if that is a finished dynamic run."""
+    try:
+        options.directory = existing(options.directory, options.output_dir)
+    except Failure as error:
+        if as_json or error.code != 'RUN_NOT_FOUND':
+            raise
+        return None     # The comparison checks the application first, and then says that this is no run.
+    data = runs.around(options.directory)
     if data and data['profile'] == 'dynamic' and data['state'] == 'complete':
         return compare_planners(data, arguments)
 

@@ -19,6 +19,7 @@ import lattora_commands as commands
 import lattora_context as context
 import lattora_json
 import lattora_runs as runs
+import placement_comparison
 import scenario_runner as scenario
 import test_lattora_cli
 import test_lattora_runs
@@ -261,6 +262,18 @@ class RunTest(Call, test_lattora_runs.RunFolder):
                         with self.subTest(command=command, name=name, place=place):
                             self.refused('FAILED', command, name, *place)
                             self.assertEqual(expected/self.folder.name, asked.pop())
+
+    def test_compare_as_text_takes_the_same_names(self):
+        asked = []
+        with patch.object(context.ExecutionContext, 'results', self.output), patch.object(placement_comparison, 'compare', side_effect=lambda options, _: asked.append(options.directory) or (self.output, {})):
+            (self.output/'report.md').write_text('The comparison')
+            for name in ('latest', self.folder.name, self.folder.name.rpartition('-')[2]):
+                self.assertIn('Drain', self.call('compare', name)[1], name)
+            self.save(profile='scenario')
+            for name in ('latest', self.folder.name, self.folder.name.rpartition('-')[2]):
+                self.assertIn('The comparison', self.call('compare', name)[1], name)
+        self.assertEqual([self.folder] * 3, asked)
+        self.assertIn('dynamic run', self.call('compare', '--help')[1])
 
     def test_a_path_is_never_the_name_of_another_run(self):
         library = self.output.parent/'library'
