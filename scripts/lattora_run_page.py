@@ -247,11 +247,13 @@ class Run(Page):
             self.draw_trouble(c)
             return
         title, facts = headline(scene, self.key, self.has_class('slim'))
-        self.query_one('#w-title').update(Text(title, f'bold {c["text"]}'))
-        many = self.workloads() if self.key else ()
+        title, facts, many, room = Text(title, f'bold {c["text"]}'), Text(facts, c['muted']), self.workloads() if self.key else (), self.room()
         if len(many) > 1:
-            facts += f'   {"day" if scene.day else "workload"} {many.index(self.key[0] if scene.day else self.key[:2]) + 1} of {len(many)}'
-        self.query_one('#w-text').update(Text(facts, c['muted']))
+            which = f'   {"day" if scene.day else "workload"} {many.index(self.key[0] if scene.day else self.key[:2]) + 1} of {len(many)}'
+            (title if len(facts.plain.splitlines()[-1] + which) > room >= len(title.plain + which) else facts).append(which, f'not bold {c["muted"]}')
+        self.query_one('#w-title').update(title)
+        self.query_one('#w-text').update(facts)
+        self.above = sum(len(text.wrap(self.app.console, room)) for text in (title, facts))        # The lines that these two will have.
         if scene.day:
             if moved:
                 lattice.show_day(scene.day.rows[self.key], scene.day.horizon)
@@ -264,15 +266,18 @@ class Run(Page):
                 self.shown = self.key[:2]
             self.call_after_refresh(lambda: self.complete and self.scene is scene and self.legend())        # The room for the picture is known then.
         self.draw_side(c)
+        more = [('m', 'measure', 'resource'), ('e', 'details', 'evidence')][0 if scene.cases and lattice.display and next(iter(scene.cases.values())).inputs else 1:]
         self.query_one(Keys).set(*[('←→', 'planner' if scene.day else 'algorithm', 'turn(1)')] if len(self.around()) > 1 else (), *[('↑↓', 'day' if scene.day else 'workload', 'workload(1)')] if len(self.workloads()) > 1 else (),
-                                 *[('m', 'measure', 'resource')] if scene.cases and lattice.display and next(iter(scene.cases.values())).inputs else (), ('e', 'details', 'evidence'), ('v', 'check again', 'validate'),
+                                 *more[::-1 if self.has_class('slim') else 1], ('v', 'check again', 'validate'),
                                  *[('o', 'report', 'report')] if scene.profile in ('scenario', 'dynamic') else (), *[('x', 'export', 'export')] if scene.profile == 'scenario' else (),
                                  ('a', 'again', 'again'), ('?', 'keys', 'app.help'), ('esc', 'back', 'back'))
 
+    def room(self):
+        return self.size.width - (4 if self.has_class('low') else 6)
+
     def caption(self, *texts):
         """The first text that fits in the window: a sentence never ends in the middle."""
-        room = self.size.width - (4 if self.has_class('low') else 6)
-        self.query_one('#w-caption').update(Text(next((text for text in texts if len(text) <= room), texts[-1]), self.app.colours['muted']))
+        self.query_one('#w-caption').update(Text(next((text for text in texts if len(text) <= self.room()), texts[-1]), self.app.colours['muted']))
 
     def legend(self):
         c, case = self.app.colours, self.scene.cases[self.key]
@@ -332,7 +337,7 @@ class Run(Page):
 
         if slim:
             body, low = self.query_one('#w-body'), self.has_class('low')
-            whole = self.query_one(Keys).region.y - self.query_one('#w-text').region.bottom
+            whole = self.query_one(Keys).region.y - self.query_one('#w-title').region.y - self.above
             for short, proofs, picture, air in [way for way in ((False, 3, 5, 1), (True, 3, 3, 1), (True, 1, 2, 1), (True, 3, 0, 1), (True, 1, 0, 1), (True, 1, 0, 0)) if there or not way[2]]:
                 text, high = lines(short, proofs, False), whole - air - picture - (1 if low else 4) * bool(picture)
                 if len(text) <= high:

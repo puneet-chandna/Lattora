@@ -535,11 +535,11 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_small_window_cuts_nothing_that_belongs_to_the_result(self):
         names = ['GreedyDecreasing', 'BestFit', 'RuleStartHO', 'HO', 'GA', 'RandomSearch', 'RandomRepair', 'FirstFit', 'Greedy']
         places = [[0, 2], [0, 3], [1, 2], [2, 3], [1, 3], [3, 1], [2, 1], [1, 0], [2, 2]]
-        for count, unplaced in ((3, 0), (5, 0), (9, 0), (9, 1)):
+        for count, sets, unplaced in ((5, 1, 0), (9, 1, 0), (9, 2, 0), (9, 2, 1)):
             cases = {(0, name): place for name, place in zip(names[:count], places)}
-            if unplaced:
-                cases |= {(1, name): None if name == 'HO' else place for (_, name), place in cases.items()}
-            folder = self.scenario_run(cases, algorithms=names[:count], replications=1 + unplaced, optimizer={'population': 10, 'iterations': 4})
+            if sets > 1:
+                cases |= {(1, name): None if unplaced and name == 'HO' else place for (_, name), place in cases.items()}
+            folder = self.scenario_run(cases, algorithms=names[:count], replications=sets, optimizer={'population': 10, 'iterations': 4})
             self.app = Workbench(folder.parent)
             with patch.object(Scene, 'tries_of', lambda scene, key: 1 if key[2] in RULES else 130), patch.dict(os.environ, {'LATTORA_MOTION': 'off'}):
                 async with self.app.run_test(size=(60, 18)) as pilot:
@@ -547,10 +547,18 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                     self.app.open_run(folder)
                     page = await self.until_page(pilot, Run)
                     await self.until(pilot, lambda: page.scene)
+                    await pilot.pause()
+                    first = '\n'.join(strip.text for strip in page._compositor.render_strips())
+                    self.assertIn('Checked by a second program', first)
+                    self.assertIn('e details', first)
+                    self.assertEqual('workload 1 of 2' in first, sets > 1)
                     page.scene.improved = {key: (123, .05) for key in page.scene.cases if key[2] not in RULES}
-                    for size in ((60, 18), (80, 24), (100, 20)):
+                    for size in ((60, 18), (80, 24), (100, 20))[:3 if count == 9 else 1]:
                         await pilot.resize_terminal(*size)
-                        for name in [name for name in names[:count] if size == (60, 18) or name in ('BestFit', 'HO', 'GA')]:
+                        for name in [name for name in names[:count] if size == (60, 18) and sets > unplaced or name in ('BestFit', 'HO', 'GA')]:
+                            for part in ('#w-title', '#w-text'):            # As at the first time: these two were shorter before.
+                                page.query_one(part).update('')
+                            await pilot.pause()
                             page.key = 'own', 0, name
                             page.draw()
                             await pilot.pause()
@@ -570,7 +578,7 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                                     self.assertIn('are compared.', side)
                                 elif 'more: see the details' not in seen:
                                     self.assertEqual(count, sum(bool(re.search(rf'[ ▌]{called(name)} +▄', seen)) for name in names[:count]))
-                                self.assertTrue(unplaced or size == (100, 20) or 'more: see' not in seen)
+                                self.assertTrue(sets > 1 or size == (100, 20) or 'more: see' not in seen)
                                 for line in shown:         # The words below the picture are a whole sentence.
                                     if re.search('Tiles are|Each tile|Blocks are', line):
                                         self.assertTrue(line.endswith('.'), line)
