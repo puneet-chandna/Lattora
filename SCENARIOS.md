@@ -18,6 +18,7 @@ lattora run --profile scenario --preset known-answer-tradeoff
 lattora run --profile scenario --config scenario.json --output-dir ./my-results
 lattora run --profile scenario --preset heterogeneous-hosts --dry-run
 lattora validate "/path/to/retained/scenario-<uuid>" --plain
+lattora placement latest
 lattora compare "/path/to/retained/scenario-<uuid>"
 ```
 
@@ -105,7 +106,7 @@ is a complete example.
 | Key | Unit | Required | Limits |
 | --- | --- | --- | --- |
 | `vms[i].count` | VMs | optional | 1..100000, default 1 |
-| `vms[i].label` | – | optional | your own name for the entry, `[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}`; recorded in the resolved document, never used |
+| `vms[i].label` | – | optional | your own name for the entry, `[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}`; recorded in the resolved document and shown by [`lattora placement`](#which-vm-goes-on-which-host), never used by an algorithm |
 | `vms[i].pes`, `ram_mib`, `bw_mbps`, `storage_mib` | PEs, MiB, Mb/s, MiB | yes | one integer, 1..2147483647, that at least one host class offers |
 | `vms[i].mips_per_pe` | MIPS per PE | yes | as above, and a multiple of 8 |
 | `vms[i].length_seconds` | seconds | yes | 1..1440 |
@@ -260,6 +261,36 @@ and `no_placement` in `analysis/summary.csv` count them, and means cover placed 
 The validator re-derives each constructive rule, so a recorded failure of `FirstFit`,
 `BestFit`, `Greedy` or `GreedyDecreasing` is checked and not merely believed. The frozen
 profiles still stop on such a case.
+
+## Which VM goes on which host
+
+`lattora placement RUN` shows one case of a finished scenario run: every host that is in use with
+its VMs, its reserved cores, memory, network and disk, and its predicted power. It also says how many hosts
+are in use and which are empty. It reads the recorded files, searches nothing and writes nothing.
+
+```sh
+lattora placement latest
+lattora placement RUN --algorithm FirstFit --replication 0
+lattora placement RUN --output placement.csv
+```
+
+* **Which case:** without options it is the one with the best value of the objective, and the first one in the order of the run if several
+  have the same value. The answer names the others. The same value does not mean the same placement.
+* **Several replications:** listed VMs are the same in each replication, so all cases are compared. Drawn VMs
+  are others each time, so there is no best replication. Then you see replication 0, or the one of `--replication`.
+* **Names:** a VM has its `label`. An entry `web` with `count` 3 gives `web-1`, `web-2` and `web-3`, in the order of the VM
+  ids. A VM without a label is `vm-ID`, such as `vm-0`. If a name occurs twice, the id is added: `web (id 4)`.
+* **Kind of host:** `hosts.0` is the first entry of `hosts` in the configuration, as in `--set hosts.0.count=8`.
+* **Big runs:** at most 30 hosts with together 200 VMs are shown, and the answer says so. `--output FILE.csv` writes
+  one row for each VM: `vm_id`, `vm`, `host_id`, `host_class` and what the VM needs. An existing file is only replaced with `--replace`.
+* An algorithm that placed nothing gives the error `NO_PLACEMENT`.
+
+`lattora results show RUN` has the hosts in use for each algorithm, as a range if the replications differ.
+**This is what a placement uses, not the smallest number that is possible.** The objective is power or CPU use, not the number of hosts,
+and with `unused_hosts` `idle` an empty host saves nothing.
+
+Only scenario runs have this command. In a dynamic run VMs move over time; there `most_hosts_in_use`
+in `lattora results show RUN --json` is the most hosts in use at once.
 
 ## Comparing algorithms with proven optimums
 

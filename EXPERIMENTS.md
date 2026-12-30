@@ -43,7 +43,8 @@ serially so their resource measurements remain comparable.
 
 [Measured sizes and times](docs/measured-limits.md) go up to 20,000 VMs in static and 100,000 VMs in
 dynamic runs. Start with a small search: in one test with 10,000 VMs, 10 iterations took `HO` 6 minutes and gave
-practically the same predicted power as a search of almost 8 hours.
+practically the same predicted power as a search of almost 8 hours. Over ten such workloads the small search of `HO`
+gave 15.6 to 15.8 % less predicted power than `FirstFit`.
 
 ## Configured static scenarios
 
@@ -58,6 +59,7 @@ lattora run --profile scenario --preset known-answer-tradeoff
 lattora run --profile scenario --config scenario.json --output-dir "./my results"
 lattora run --profile scenario --preset heterogeneous-hosts --dry-run
 lattora run --profile scenario --preset provable-optimum
+lattora placement latest
 lattora compare "/path/to/retained/scenario-<uuid>"
 ```
 
@@ -88,6 +90,9 @@ To use your own servers and VMs, list them in the configuration or convert two C
 Hosts without a VM count as switched off. If yours stay on, add `"unused_hosts": "idle"`: the
 saving from packing VMs onto fewer servers then disappears, see
 [unused hosts](SCENARIOS.md#unused-hosts).
+
+`lattora placement RUN` shows [which VM goes on which host](SCENARIOS.md#which-vm-goes-on-which-host), how full each host is
+and how many hosts are in use.
 
 `lattora compare` shows how far each algorithm is from the best possible placement, but only
 where that optimum is proven; otherwise it says unknown. It also pairs the algorithms on
@@ -412,7 +417,7 @@ hosts switch off?". The agent reads `lattora agent`, a short guide of the
 installed version.
 
 `run`, `start`, `wait`, `logs`, `cancel`, `results`, `status`, `explain`, `presets`, `config`, `inventory`,
-`validate`, `compare`, `report` and `doctor` accept `--json`. They print one JSON object on stdout and messages on
+`validate`, `placement`, `compare`, `report` and `doctor` accept `--json`. They print one JSON object on stdout and messages on
 stderr. The JSON format is **beta**: fields may still change. It is plain ASCII: a byte
 of a path that is not UTF-8 is an escape from `\udc80` to `\udcff`, which `os.fsencode`
 in Python turns back into the byte. A command that is stopped in its first half second,
@@ -431,6 +436,8 @@ lattora results show latest --json
 - The plan of `run --dry-run --json` has `estimate`: the seconds of finished runs of the same experiment on this computer.
   Without such a run it is `null`.
 - `lattora compare RUN` also compares the planners of a dynamic run with the case without moves.
+- In a scenario result, `hosts_in_use` is the fewest and the most hosts with a VM over the replications of each algorithm.
+  `lattora placement RUN` shows which VM is on which host.
 - In a dynamic result, `most_hosts_in_use` is the most hosts that were in use at the same time, for each planner. A host is in use
   while a VM is on it or moves to it.
 - Each result has `claims`: what may be said about it, and what not. An energy
