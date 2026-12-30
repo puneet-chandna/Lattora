@@ -62,11 +62,11 @@ public final class Algorithms {
         if(reported[0]!=budget) throw overspent(algorithm,budget,reported[0]);
         int evaluations=algorithm.searches()?budget:1;
         if(plan==null) return new Result(null,null,evaluations);
-        try { plan.validate(task.inputs()); }
+        // The score validates the plan first.
+        try { return new Result(plan,PlacementObjective.score(task.inputs(),plan,task.objective()),evaluations); }
         catch(IllegalArgumentException error) {
             throw new AlgorithmFailure("ALGORITHM_INVALID_PLACEMENT",algorithm.name()+" gave an invalid plan: "+error.getMessage(),error);
         }
-        return new Result(plan,PlacementObjective.score(task.inputs(),plan,task.objective()),evaluations);
     }
     private static AlgorithmFailure overspent(Entry algorithm,int budget,int reported) {
         return new AlgorithmFailure("ALGORITHM_BUDGET_MISMATCH",algorithm.name()+" must report "+budget+" evaluations, not "+reported,null);
