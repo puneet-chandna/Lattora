@@ -76,6 +76,12 @@ class InstallTests(unittest.TestCase):
 
     def writable_again(self): self.access(0o755,0o644)
 
+    def test_a_full_disk_gives_one_short_reason(self):
+        failed=install.shutil.Error([(f'from/{index}',f'to/{index}','[Errno 28] No space left on device') for index in range(5000)])
+        with patch.object(install.shutil,'copytree',side_effect=failed), self.assertRaises(ValueError) as caught: self.install('2.1.0')
+        self.assertEqual(str(caught.exception),'The application could not be copied: [Errno 28] No space left on device')
+        self.assertFalse((self.base/'current').exists())
+
     def test_install_creates_both_lock_files(self):
         self.install('2.1.0')
         self.assertTrue((self.base.parent/'.lattora-install.lock').is_file())

@@ -207,7 +207,9 @@ def _install_locked(staged, base, env, health, modify_path):
     else:
         with tempfile.TemporaryDirectory(prefix='.staging-',dir=versions) as temporary:
             payload = Path(temporary)/'bundle'
-            shutil.copytree(staged,payload,symlinks=True)
+            try: shutil.copytree(staged,payload,symlinks=True)
+            except shutil.Error as error:       # It lists every file, thousands on a full disk.
+                raise ValueError(f'The application could not be copied: {error.args[0][0][2]}') from error
             verify_distribution(payload); health(payload)
             payload.rename(destination)
     # A later session may run where this file can be read but not created.
