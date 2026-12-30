@@ -1,6 +1,75 @@
-"""The colours of the three themes, how an old terminal shows them, and the mark with the name."""
+"""The look of Lattora: its colours on every kind of terminal, its letters and its mark. The app, `run`, the installation and the update
+all take them from here. packaging/scene.awk has the same numbers for the time before there is a Python.
+
+Nothing here needs a library, so the first picture can come before they are loaded.
+"""
 from functools import lru_cache
 
+# Colours of the brand on a dark and on a light ground. Each ramp goes over its stops: (place, colour).
+INK, PAPER = (13,23,27), (246,243,236)
+DARK = {'floor':((0,INK),(.5,(19,43,52)),(1,(43,82,92))), 'block':((0,(22,62,61)),(.36,(47,143,131)),(.72,(114,209,189)),(1,(233,250,245))),
+        'warm':((0,INK),(.85,(242,193,121)),(1,(255,226,176))), 'red':((0,INK),(1,(217,83,79)))}
+LIGHT = {'floor':((0,PAPER),(.5,(222,224,214)),(1,(184,196,190))), 'block':((0,(16,74,68)),(.36,(38,122,111)),(.72,(84,184,164)),(1,(190,236,224))),
+         'warm':((0,PAPER),(.85,(214,150,62)),(1,(190,120,40))), 'red':((0,PAPER),(1,(196,62,58)))}
+
+
+def ramp(stops, place):
+    for (a,one),(b,two) in zip(stops,stops[1:]):
+        if place <= b: share = max(0,(place-a)/(b-a)); return tuple(int(x+(y-x)*share+.5) for x, y in zip(one,two))
+    return stops[-1][1]
+
+
+# What a terminal can show
+
+def abilities(stream, env):
+    """(the depth of its colours: 24, 8, 4 or 0 bits, does it show more than ASCII). The console of Linux has only a few of the signs."""
+    unicode = 'utf' in (stream.encoding or 'ascii').lower() and (env.get('LC_ALL') or env.get('LANG')) not in ('C', 'POSIX') and env.get('TERM') != 'linux'
+    return 0 if env.get('NO_COLOR') else 24 if env.get('COLORTERM') in ('truecolor', '24bit') else 8 if '256' in env.get('TERM', '') else 4, unicode
+
+
+def ground(env):
+    """'light' or 'dark' if somebody says so, else '': then the colours can be read on both."""
+    if env.get('LATTORA_THEME') in ('light', 'dark'):
+        return env['LATTORA_THEME']
+    last = env.get('COLORFGBG', '').split(';')[-1]
+    return 'light' if last in ('7', '15') else 'dark' if last else ''
+
+
+def lightness(red, green, blue):
+    return .3 * red + .6 * green + .1 * blue
+
+
+def light_sign(light, behind, dark, unicode):
+    """Without colours, or without the signs for half a cell, only the light of a cell can be shown: how far it is from the ground."""
+    share, signs = abs(light - behind) / (225 - behind if dark else behind - 60), ' ░▒▓█' if unicode else ' .:-=+*#@'
+    return signs[min(len(signs) - 1, int(share * len(signs) * 1.15 + .35))]
+
+
+# With few colours: the code and the tone of the ramps that it stands for. Chosen by hand, because the nearest numbers fall into greys and browns.
+# The 16 colours are different in every terminal; on a light ground black, cyan and light cyan are the three sides of a block.
+NEAR = {(8,'dark'): '234,19,36,43 236,26,46,60 236,30,60,72 237,44,76,92 23,24,66,64 23,34,95,90 30,46,134,123 36,64,168,151 79,114,209,189 158,165,228,214 195,225,248,242 137,135,112,78 179,214,172,110 222,246,205,140 131,150,65,62 167,217,83,79',
+        (8,'light'): '254,232,232,224 252,212,216,207 250,188,199,193 23,18,78,72 30,36,112,102 36,55,145,131 79,86,186,166 158,165,222,208 223,230,200,155 179,210,150,70 167,196,62,58',
+        (4,'dark'): '30,8,14,16 90,70,84,88 36,30,130,125 96,125,220,200 97,240,248,246 33,190,140,70 93,250,215,140 31,205,70,66',
+        (4,'light'): '37,206,211,204 30,20,80,73 36,32,112,102 96,75,175,155 97,190,236,224 33,220,172,100 31,196,62,58'}
+
+
+# The letters and the mark, in units that are as wide as they are high. A character is one unit wide and two high.
+LETTERFORMS = {'L':('X...','X...','X...','X...','X...','X...','XXXX'), 'a':('....','....','.XXX','X..X','X..X','X..X','.XXX'),
+               'tt':('.......','.X..X..','XXXXXXX','.X..X..','.X..X..','.X..X..','.XX.XX.'), 'o':('....','....','.XX.','X..X','X..X','X..X','.XX.'),
+               'r':('...','...','.XX','X..','X..','X..','X..')}
+MARK = ('X.X.X...','X.X.X...','X.X.XXXX','X.X.....','X.XXXXXX','X.......','XXXXXXXX')
+
+
+def rows_of(forms):
+    """Letters or the mark as rows of characters. Seven units stand on the lowest row, so the first row is half empty."""
+    lines = ['.' * sum(len(form[0]) + 1 for form in forms)] + ['.'.join(form[row] for form in forms) + '.' for row in range(7)]
+    return [''.join(' ▀▄█'[(upper == 'X') + 2 * (lower == 'X')] for upper, lower in zip(*lines[row:row + 2])).rstrip() for row in range(0, 8, 2)]
+
+
+NAME_ROWS, MARK_ROWS = rows_of([LETTERFORMS[letter] for letter in ('L', 'a', 'tt', 'o', 'r', 'a')]), rows_of([MARK])
+
+
+# The themes of the app
 
 # One meaning for each colour in every theme: `low` to `high` is a placed VM, `warm` is power, `error` only an error, `off` is a dark host.
 COLOURS = {
@@ -8,8 +77,13 @@ COLOURS = {
                      bright='#d6fff5', warm='#f2c179', off='#13222a', ink='#0d171b', error='#ff8f86', raised='#132b34'),
     'cloudsim-ember': dict(ground='#17110f', panel='#3a2b25', line='#574138', text='#f3eae4', muted='#a8978d', dim='#6b5a51', low='#4f7f6b', high='#a8d8b4',
                            bright='#eefff0', warm='#f0b26b', off='#231a17', ink='#17110f', error='#ff958c', raised='#2a1f1b'),
-    'cloudsim-paper': dict(ground='#f6f3ec', panel='#d9ddd3', line='#b9c3b9', text='#22302f', muted='#62706d', dim='#7f8a84', low='#9ccabf', high='#22776a',
+    'cloudsim-paper': dict(ground='#f6f3ec', panel='#d9ddd3', line='#b9c3b9', text='#22302f', muted='#62706d', dim='#7f8a84', low='#9ccabf', high='#267a6f',
                            bright='#0c3f39', warm='#a9661b', off='#eae6dc', ink='#f6f3ec', error='#a8352b', raised='#eae6db')}
+NAMES = {'cloudsim': 'Harbor', 'cloudsim-ember': 'Ember', 'cloudsim-paper': 'Paper'}
+# On a ground that nobody knows, as in a shell. None is the colour of the terminal itself.
+READABLE = {'accent': ((50, 160, 136), 36), 'good': ((79, 160, 67), 32), 'bad': ((217, 83, 79), 31), 'muted': ((125, 139, 143), 90)}
+EITHER = dict(ground=None, panel='#74848a', line='#74848a', text=None, muted='#7d8b8f', dim='#7d8b8f', low='#2f8f83', high='#32a088', bright='#2f8f83', warm='#d09a50', off='#56646a',
+              ink=None, error='#d9534f', faint='#a08a66')
 
 
 @lru_cache(4096)
@@ -20,73 +94,31 @@ def mix(one, two, share):
     return '#' + ''.join(f'{round(x + (y - x) * share):02x}' for x, y in zip(a, b))
 
 
-@lru_cache(4096)
-def fit(colour):
-    """The nearest of the 256 colours of an old terminal. A wrong hue hurts more than a wrong brightness: a dark brown becomes grey, never red."""
-    def parts(red, green, blue):
-        light = .3 * red + .59 * green + .11 * blue
-        return light, 2 * (red - light), 2 * (blue - light)
-    steps = (0, 95, 135, 175, 215, 255)
-    given = [int(colour[at:at + 2], 16) for at in (1, 3, 5)]
-    choices = [(8 + 10 * grey,) * 3 for grey in range(24)] + [(255,) * 3]
-    if max(given) - min(given) >= 48:
-        choices = [(red, green, blue) for red in steps for green in steps for blue in steps]
-    wanted = parts(*given)
-    return '#%02x%02x%02x' % min(choices, key=lambda choice: sum((one - other) ** 2 for one, other in zip(parts(*choice), wanted)))
-
-
-# With 16 colours nothing is near enough, so each tone is chosen by hand: its number in the terminal. A blend gets the number of the tone that it is nearest to.
-SIXTEEN = {'cloudsim': dict(ground=0, off=0, raised=8, panel=8, line=8, text=15, muted=7, dim=8, low=6, high=14, bright=15, warm=11, faint=3, error=9),
-           'cloudsim-ember': dict(ground=0, off=0, raised=8, panel=8, line=8, text=15, muted=7, dim=8, low=2, high=10, bright=15, warm=11, faint=3, error=9),
-           'cloudsim-paper': dict(ground=15, off=7, raised=7, panel=7, line=7, text=0, muted=8, dim=8, low=14, high=6, bright=0, warm=3, faint=11, error=1)}
-STANDARD = ('#000000', '#aa0000', '#00aa00', '#aa5500', '#0000aa', '#aa00aa', '#00aaaa', '#aaaaaa', '#555555', '#ff5555', '#55ff55', '#ffff55', '#5555ff', '#ff55ff', '#55ffff', '#ffffff')
-# The same with 256 colours where the nearest colour does not keep tones apart: the VMs from low to high, and the faint bars.
-VMS = {'cloudsim': ('#5f8787', '#5faf87', '#5fafaf', '#87d7af'), 'cloudsim-ember': ('#5f875f', '#87af87', '#87af5f', '#afd7af'), 'cloudsim-paper': ('#87d7af', '#87af87', '#5f8787', '#005f5f')}
-FAINT = {'cloudsim': '#87875f', 'cloudsim-ember': '#87875f', 'cloudsim-paper': '#d7af87'}
+# The app also has text and a painted ground, which the pictures above do not have. The numbers are those of the 256 colours; the first 16 are the 16 colours.
+ALSO = {(8, 'dark'): dict(ground=233, text=255, muted=247, dim=241, error=210), (8, 'light'): dict(ground=255, text=236, muted=242, dim=245, error=124, faint=180),
+        (4, 'dark'): dict(ground=0, raised=8, text=15, muted=7, dim=8, faint=3, error=9), (4, 'light'): dict(ground=15, raised=7, text=0, muted=8, dim=8, warm=3, faint=11, error=1)}
+VMS = {(8, 'dark'): (30, 36, 79), (8, 'light'): (79, 36, 30), (4, 'dark'): (6, 14), (4, 'light'): (14, 6)}       # From the smallest to the largest.
 
 
 @lru_cache(65536)
-def shown(colour, depth, theme):
-    """The colour that a terminal with 16 or 256 colours shows instead."""
-    c, numbers = COLOURS[theme], SIXTEEN[theme]
-    tones, share = {**c, 'faint': mix(c['ground'], c['warm'], .45)}, next((step / 16 for step in range(17) if mix(c['low'], c['high'], step / 16) == colour), None)
-    if depth == 256:
-        return VMS[theme][round(3 * share)] if share is not None else FAINT[theme] if colour == tones['faint'] else fit(colour)
-    if share is not None:
-        return STANDARD[numbers['high' if share >= .5 else 'low']]
+def number(colour, depth, theme):
+    """The number of a colour of the app on a terminal with 256 or 16 colours."""
+    c, kind = COLOURS[theme], (depth, 'light' if theme == 'cloudsim-paper' else 'dark')
+    name = next((name for name in ALSO[kind] if {**c, 'faint': mix(c['ground'], c['warm'], .45)}[name] == colour), None)
+    if name:
+        return ALSO[kind][name]
+    step = next((step for step in range(17) if mix(c['low'], c['high'], step / 16) == colour), None)
+    if step is not None:
+        return VMS[kind][min(len(VMS[kind]) - 1, step * len(VMS[kind]) // 16)]
     given = [int(colour[at:at + 2], 16) for at in (1, 3, 5)]
-    away = lambda name: sum((value - int(tones[name][at:at + 2], 16)) ** 2 for value, at in zip(given, (1, 3, 5)))
-    exact = next((name for name in numbers if tones[name] == colour), None)         # A blend never gets the colour of a text.
-    return STANDARD[numbers[exact or min(numbers.keys() - {'text', 'muted', 'dim'}, key=lambda name: (away(name), name))]]
+    code = min((tuple(map(int, item.split(','))) for item in NEAR[kind].split()), key=lambda item: sum((one - other) ** 2 for one, other in zip(given, item[1:])))[0]
+    return code if depth == 8 else code - 30 if code < 38 else code - 82
 
 
 # What a terminal without UTF-8 gets. Every sign is as wide as the one that it stands for.
-PLAIN = {**dict.fromkeys(map(ord, '█▆▇▊▉▛▜▙▟'), '#'), **dict.fromkeys(map(ord, '▄▁▂▃▖▗'), '_'), **dict.fromkeys(map(ord, '▀▔▘▝'), '"'), **dict.fromkeys(map(ord, '▌▐▍▎▏▕▋'), '|'), **dict.fromkeys(map(ord, '▚▞▅░▒▓'), ':'),
+PLAIN = {**dict.fromkeys(map(ord, '█▆▇▊▉▛▜▙▟'), '#'), **dict.fromkeys(map(ord, '▄'), '='), **dict.fromkeys(map(ord, '▁▂▃▖▗'), '_'), **dict.fromkeys(map(ord, '▀▔▘▝'), '"'), **dict.fromkeys(map(ord, '▌▐▍▎▏▕▋'), '|'), **dict.fromkeys(map(ord, '▚▞▅░▒▓'), ':'),
          **dict(zip(map(ord, '━─╸╺│┃✓√·…–‹›←→↑↓×'), '=--=||++-~-<><>^vx'))}
 
 
 def plain(text):
     return text if text.isascii() else ''.join(sign if sign.isascii() else PLAIN.get(ord(sign), '?') for sign in text)
-
-
-# In a shell the ground belongs to the user. These tones can be read on a dark one and on a light one; None is the colour of the terminal itself.
-EITHER = dict(ground=None, panel='#74848a', line='#74848a', text=None, muted='#7d8a8e', dim='#7d8a8e', low='#2f8f83', high='#57b3a3', bright='#2f8f83', warm='#d09a50', off='#56646a',
-              ink=None, error='#d9635a', faint='#a08a66')
-
-
-def ground(env):
-    """'dark', 'light' or '' if nobody knows: what a terminal says about its ground, or what the user has set."""
-    if env.get('LATTORA_THEME') in ('dark', 'light'):
-        return env['LATTORA_THEME']
-    last = env.get('COLORFGBG', '').rpartition(';')[2]
-    return ('light' if int(last) in (7, 15) else 'dark') if last.isdigit() and int(last) < 16 else ''
-
-
-NAMES = {'cloudsim': 'Harbor', 'cloudsim-ember': 'Ember', 'cloudsim-paper': 'Paper'}
-MARK = ('█ █ █▄', '█ █▄▄▄', '█▄▄▄▄▄')
-LETTERS = {'L': ('█   ', '█   ', '█▄▄▄'), 'a': ('    ', '▄▀▀█', '▀▄▄█'), 't': ('█  ', '█▀▀', '▀▄▄'), 'o': ('    ', '▄▀▀▄', '▀▄▄▀'), 'r': ('   ', '█▄▀', '█  ')}
-
-
-def name(text='Lattora'):
-    """The three rows of the name in large letters."""
-    return [' '.join(LETTERS[letter][row] for letter in text) for row in range(3)]

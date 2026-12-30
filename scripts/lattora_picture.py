@@ -8,7 +8,7 @@ from functools import lru_cache
 from itertools import groupby
 from math import ceil, pi, sin
 
-from lattora_palette import mix
+from lattora_palette import light_sign, lightness, mix
 
 QUADRANTS = ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█'       # Bits: 1 top left, 2 top right, 4 bottom left, 8 bottom right.
 LOWER = ' ▁▂▃▄▅▆▇█'
@@ -42,11 +42,20 @@ def cell(ground, *points):
 
 class Canvas:
     """A picture with 2 points in the width and 8 in the height of every character cell."""
-    def __init__(self, columns, rows, ground):
-        self.columns, self.rows, self.ground = columns, rows, ground
+    def __init__(self, columns, rows, c):
+        self.columns, self.rows, self.ground, self.signs = columns, rows, c['ground'], c.get('signs', 'halves')
         self.width, self.height = 2 * columns, 8 * rows
-        self.points = [[ground] * self.width for _ in range(self.height)]
+        self.points = [[self.ground] * self.width for _ in range(self.height)]
         self.words = {}
+
+    def whole(self, points):
+        """A cell without the signs for a part of it: the colour that has the most of it, or only its light."""
+        if self.signs == 'colours':
+            most = max(dict.fromkeys(points), key=points.count)
+            return ' ', most, most
+        light = sum(lightness(*map(lambda at: int(colour[at:at + 2], 16), (1, 3, 5))) for colour in points) / len(points)
+        behind = lightness(*(int(self.ground[at:at + 2], 16) for at in (1, 3, 5)))
+        return light_sign(light, behind, behind < 128, self.signs == 'shades'), self.ground, self.ground
 
     def box(self, x, y, width, height, colour):
         left, right = max(0, round(x)), min(self.width, round(x) + round(width))
@@ -65,7 +74,7 @@ class Canvas:
             rows, found = self.points[8 * row:8 * row + 8], []
             for column, points in enumerate(zip(*(part for line in rows for part in (line[::2], line[1::2])))):
                 word = self.words.get((row, column))
-                found.append((word[0], word[1], points[6], word[2]) if word else (*cell(self.ground, *points), False))
+                found.append((word[0], word[1], points[6], word[2]) if word else (*(cell(self.ground, *points) if self.signs == 'halves' else self.whole(points)), False))
             yield [(''.join(part[0] for part in parts), *style) for style, parts in ((style, list(parts)) for style, parts in groupby(found, lambda part: part[1:]))]
 
 
@@ -186,7 +195,7 @@ class Picture:
     def draw(self, colours, at, marked=None):
         """A canvas with the picture at the time `at`. `marked` is the host that the user looks at."""
         c, now = colours, self.now
-        canvas = Canvas(*self.size, c['ground'])
+        canvas = Canvas(*self.size, c)
         if not self.towers:
             if now.capacity:
                 self.tiles(canvas, c)
@@ -197,7 +206,7 @@ class Picture:
             canvas.box(tower.x, tower.foot - tower.height, tower.width, tower.height, mix(slab, c['line'], .6) if host == marked else slab)
             watts = now.power[host] if now.power else 0
             power = .3 + .7 * watts / now.peak if host in self.used else .3         # The power of a host goes out with its light.
-            canvas.box(tower.x, tower.foot, tower.width, self.floor, mix(c['off'], c['warm'], power * life if now.places is not None else 0))
+            canvas.box(tower.x, tower.foot, tower.width, self.floor if canvas.signs == 'halves' else 5, mix(c['off'], c['warm'], power * life if now.places is not None else 0))
             if tower.label is not None:
                 self.label(canvas, c, host, tower, watts, life, at)
         landed, flying = {vm for vm, *_ in self.moves}, []

@@ -26,7 +26,7 @@ from lattora_json import Failure, failure, parsed
 from lattora_names import TITLES, titled
 from lattora_page import Job, Page, Reading
 from lattora_pages import Home, New, Runs
-from lattora_palette import COLOURS, mix, plain, shown
+from lattora_palette import COLOURS, abilities, mix, number, plain
 import lattora_picture as picture
 from lattora_run_page import Run
 from lattora_run_text import plan, trouble
@@ -46,12 +46,12 @@ class Terminal(LineFilter):
     def style(self, style):
         theme = self.app.theme
         if (style, theme) not in self.styles:
-            seen = lambda colour: colour and Color.from_rgb(*Color.parse(shown(colour.get_truecolor().hex, self.depth, theme)).triplet)
+            seen = lambda colour: colour and Color.from_ansi(number(colour.get_truecolor().hex, self.depth, theme))
             self.styles[style, theme] = style + Style.from_color(seen(style.color), seen(style.bgcolor))
         return self.styles[style, theme]
 
     def apply(self, segments, background):
-        return [Segment(text if self.unicode else plain(text), self.style(style) if style and self.depth else style, control) for text, style, control in segments]
+        return [Segment(text if self.unicode else plain(text), self.style(style) if style and self.depth < 24 else style, control) for text, style, control in segments]
 
 
 class Workbench(Jobs, App):
@@ -64,7 +64,7 @@ class Workbench(Jobs, App):
     Page.low { padding: 0 2; } Page.low Keys { height: 1; }
     .top { height: 1; margin-bottom: 1; }
     .where { width: 1fr; } .state { width: auto; }
-    #w-hero { height: 3; margin-bottom: 1; } #w-mark { width: 1fr; height: 3; }
+    #w-hero { height: 4; margin-bottom: 1; } #w-mark { width: 1fr; height: 4; }
     Home Lattice { height: 1fr; min-height: 5; }
     #w-caption { margin-top: 1; height: 2; }
     Home #w-caption { height: 1; margin: 1 0; }
@@ -112,8 +112,9 @@ class Workbench(Jobs, App):
                                       dark=name != 'cloudsim-paper', variables={'text-muted': c['muted']}))
         chosen = self.preferences.get('theme')
         self.theme = chosen if chosen in COLOURS else 'cloudsim'
-        depth, self.unicode = 0 if self.no_color else {'256': 256, 'standard': 16}.get(self.console.color_system, 0), splash.unicode(sys.__stderr__)
-        if depth or not self.unicode:
+        depth, self.unicode = abilities(sys.__stderr__, os.environ)
+        depth = 24 if self.no_color else depth          # Textual has made greys then.
+        if depth < 24 or not self.unicode:
             self._filters.append(Terminal(self, depth, self.unicode))
         self.motion = os.environ.get('LATTORA_MOTION', '').lower() not in ('off', '0', 'no') and self.animation_level != 'none'
 
@@ -134,7 +135,7 @@ class Workbench(Jobs, App):
     def colours(self):
         if self.theme not in self.palettes:
             c = COLOURS.get(self.theme, COLOURS['cloudsim'])
-            self.palettes[self.theme] = {**c, 'faint': mix(c['ground'], c['warm'], .45)}
+            self.palettes[self.theme] = {**c, 'faint': mix(c['ground'], c['warm'], .45), 'signs': 'halves' if self.unicode else 'colours'}
         return self.palettes[self.theme]
 
     def remember(self, **values):

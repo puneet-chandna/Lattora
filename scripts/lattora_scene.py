@@ -9,16 +9,12 @@ a block is some slices of it, and a cell is a key of 16 letters whose best sign 
 """
 import math
 
+from lattora_palette import DARK, LETTERFORMS, LIGHT, MARK, NEAR, light_sign, lightness, ramp
+
 WIDEST = 132            # Columns that a picture uses at most; it stands in the middle of a wider window.
 ROOM = (56,14)          # Columns and lines that a picture needs.
 LETTERS = [code for code in range(33,127) if chr(code) not in '"\\']
 
-# Colours of the brand on a dark and on a light ground. Each ramp goes over its stops: (place, colour).
-INK, PAPER = (13,23,27), (246,243,236)
-DARK = {'floor':((0,INK),(.5,(19,43,52)),(1,(43,82,92))), 'block':((0,(22,62,61)),(.36,(47,143,131)),(.72,(114,209,189)),(1,(233,250,245))),
-        'warm':((0,INK),(.85,(242,193,121)),(1,(255,226,176))), 'red':((0,INK),(1,(217,83,79)))}
-LIGHT = {'floor':((0,PAPER),(.5,(222,224,214)),(1,(184,196,190))), 'block':((0,(16,74,68)),(.36,(38,122,111)),(.72,(84,184,164)),(1,(190,236,224))),
-         'warm':((0,PAPER),(.85,(214,150,62)),(1,(190,120,40))), 'red':((0,PAPER),(1,(196,62,58)))}
 SHADES = {'floor':16, 'block':46, 'warm':20, 'red':9}
 NAME = {'dark':.72, 'light':.36, '':.4}       # The tone of the finished name. '' is a ground that nobody knows: it can be read on both.
 
@@ -33,10 +29,6 @@ def ease(t): t = max(0,min(1,t)); return 4*t**3 if t < .5 else 1-(2-2*t)**3/2
 def out(t): t = max(0,min(1,t)); return 1-(1-t)**3
 def settle(t, more=1.1): t = max(0,min(1,t)); return 1+(more+1)*(t-1)**3+more*(t-1)**2     # A little too far, then back.
 def bump(t): return max(0,1-abs(t))
-def ramp(stops, place):
-    for (a,one),(b,two) in zip(stops,stops[1:]):
-        if place <= b: share = max(0,(place-a)/(b-a)); return tuple(int(x+(y-x)*share+.5) for x, y in zip(one,two))
-    return stops[-1][1]
 
 
 class Palette:
@@ -70,10 +62,7 @@ class Palette:
         if found: return found
         colours = [self.colours[letter] for letter in key]
         if self.depth == 0 or not self.unicode:         # Only the light can be shown.
-            light = sum(.3*red+.6*green+.1*blue for red,green,blue in colours)/16
-            ground = sum(share*value for share, value in zip((.3,.6,.1),self.colours[self.ground])); share = abs(light-ground)/(225-ground if self.theme == 'dark' else ground-60)
-            signs = ' ░▒▓█' if self.unicode else ' .:-=+*#@'
-            found = signs[min(len(signs)-1,int(share*len(signs)*1.15+.35))], '', ''
+            behind = lightness(*self.colours[self.ground]); found = light_sign(sum(lightness(*colour) for colour in colours)/16,behind,self.theme == 'dark',self.unicode), '', ''
         elif len(set(key)) == 1: found = ' ', '', self.code(colours[0],10)
         else:
             best = None; ground = self.ground; whole = [sum(part) for part in zip(*colours)]
@@ -96,12 +85,6 @@ class Palette:
         self.known[key] = found; return found
 
 
-# With few colours: the code and the tone of the ramps that it stands for. Chosen by hand, because the nearest numbers fall into greys and browns.
-# The 16 colours are different in every terminal; on a light ground black, cyan and light cyan are the three sides of a block.
-NEAR = {(8,'dark'): '234,19,36,43 236,26,46,60 236,30,60,72 237,44,76,92 23,24,66,64 23,34,95,90 30,46,134,123 36,64,168,151 79,114,209,189 158,165,228,214 195,225,248,242 137,135,112,78 179,214,172,110 222,246,205,140 131,150,65,62 167,217,83,79',
-        (8,'light'): '254,232,232,224 252,212,216,207 250,188,199,193 23,18,78,72 30,36,112,102 36,55,145,131 79,86,186,166 158,165,222,208 223,230,200,155 179,210,150,70 167,196,62,58',
-        (4,'dark'): '30,8,14,16 90,70,84,88 36,30,130,125 96,125,220,200 97,240,248,246 33,190,140,70 93,250,215,140 31,205,70,66',
-        (4,'light'): '37,206,211,204 30,20,80,73 36,32,112,102 96,75,175,155 97,190,236,224 33,220,172,100 31,196,62,58'}
 
 
 class View:
@@ -173,10 +156,6 @@ class Canvas:
 
 
 # ------------------------------------------------------------------------------------------------ The name
-LETTERFORMS = {'L':('X...','X...','X...','X...','X...','X...','XXXX'), 'a':('....','....','.XXX','X..X','X..X','X..X','.XXX'),
-               'tt':('.......','.X..X..','XXXXXXX','.X..X..','.X..X..','.X..X..','.XX.XX.'), 'o':('....','....','.XX.','X..X','X..X','X..X','.XX.'),
-               'r':('...','...','.XX','X..','X..','X..','X..')}
-MARK = ('X.X.X...','X.X.X...','X.X.XXXX','X.X.....','X.XXXXXX','X.......','XXXXXXXX')
 DIGITS = dict(zip('0123456789',(line.split() for line in (
     'XXXX X..X X..X X..X X..X X..X XXXX','.XX. ..X. ..X. ..X. ..X. ..X. .XXX','XXXX ...X ...X XXXX X... X... XXXX','XXXX ...X ...X .XXX ...X ...X XXXX',
     'X..X X..X X..X XXXX ...X ...X ...X','XXXX X... X... XXXX ...X ...X XXXX','XXXX X... X... XXXX X..X X..X XXXX','XXXX ...X ...X ..X. ..X. ..X. ..X.',

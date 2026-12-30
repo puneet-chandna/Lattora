@@ -19,7 +19,7 @@ from lattora_names import DAMAGED, spoken, titled
 from lattora_page import Log, Page
 from lattora_picture import Placement, towers
 import lattora_placement
-from lattora_run_text import bar, checked, comparison, headline, method, plan, trouble, trouble_text, working
+from lattora_run_text import bar, checked, comparison, headline, lengths, method, plan, trouble, trouble_text, working
 import lattora_runs as runs
 from lattora_widgets import Curve, Keys, Lattice, Progress
 
@@ -268,19 +268,19 @@ class Run(Page):
         scene, width = self.scene, max(20, self.query_one('#w-side').size.width or 36)
         self.query_one('#w-side').display = True
         title, rows, lost = comparison(scene, self.key)
-        most, chosen = max((row[1] for row in rows), default=1), self.key[-1] if self.key else None
-        slim = self.has_class('slim')
+        chosen, slim = self.key[-1] if self.key else None, self.has_class('slim')
         text = [Text(title, c['muted'])] + ([] if slim else [Text('')])
-        tight = len(rows) > 5 or self.has_class('low') or self.has_class('slim')
-        for name, energy, amount, more, note in rows:
+        tight = len(rows) > 5 or self.has_class('low') or slim
+        room = width - 26 - (11 if width > 60 else 0) if tight else width - 2          # Next to the picture there is no room for a thin bar and its number.
+        sizes = lengths([row[1] for row in rows], room, 2 if tight else 8)
+        for (name, _, amount, more, note), size in zip(rows, sizes):
             tone = c['text'] if name == chosen else c['muted']
             mark = ('▌' if name == chosen else ' ', c['high'])
             if tight:
-                sizes = f'{amount:>11}' if width > 60 else ''        # Next to the picture there is no room for a bar and its number.
-                text.append(Text.assemble(mark, (f'{name:<17}', tone), bar(energy / most, width - 26 - len(sizes), c, name == chosen, thin=True), (f'{sizes}{more:>8}', tone)))
+                text.append(Text.assemble(mark, (f'{name:<17}', tone), bar(size, room, c, name == chosen, thin=True), ((f'{amount:>11}' if width > 60 else '') + f'{more:>8}', tone)))
             else:
                 text += [Text.assemble(mark, (f'{name:<{width - 21}}', f'bold {tone}' if name == chosen else tone), (f'{amount:>11}', c['warm'] if name == chosen else tone), (f'{more:>8}', tone)),
-                         Text.assemble(mark, bar(energy / most, width - 2, c, name == chosen)), Text.assemble(mark, (note, c['muted'])), Text('')]
+                         Text.assemble(mark, bar(size, room, c, name == chosen)), Text.assemble(mark, (note, c['muted'])), Text('')]
         for name, sets in lost:
             text.append(Text(f' {name}: no placement' + (f' for {spoken(sets, "workload")}' if sets else ''), c['muted']))
         text += [Text('')] if tight and not slim else []

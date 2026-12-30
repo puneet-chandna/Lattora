@@ -87,7 +87,7 @@ class Lattice(Drawn):
 
     def paint_day(self, width, height, now):
         (rows, horizon), c = self.day, self.c
-        canvas = picture.Canvas(width - 4, height - 1, c['ground'])
+        canvas = picture.Canvas(width - 4, height - 1, c)
         picture.day(canvas, c, rows, horizon)
         share, pitch = min(1, (now - self.swept) / .6), canvas.height // len(rows)
         pitch -= pitch % 4 if pitch > 4 else 0
@@ -129,7 +129,7 @@ class Curve(Drawn):
     values, total = (), 1
 
     def paint(self, width, height):
-        canvas = picture.Canvas(width, height, self.c['ground'])
+        canvas = picture.Canvas(width, height, self.c)
         picture.curve(canvas, self.c, self.values, self.total)
         return canvas.lines()
 
@@ -150,8 +150,7 @@ class Mark(Drawn):
         c = self.c
         if not self.app.unicode:
             return [[], [('Lattora', c['text'], c['ground'], True)]]
-        return [[(mark, c['high'], c['ground'], False), ('   ', c['text'], c['ground'], False), (word, c['text'], c['ground'], False)]
-                for mark, word in zip(palette.MARK, palette.name())]
+        return [[(f'{mark:<11}', c['high'], c['ground'], False), (word, c['text'], c['ground'], False)] for mark, word in zip(palette.MARK_ROWS, palette.NAME_ROWS)]
 
 
 class Choices(Drawn, can_focus=True):

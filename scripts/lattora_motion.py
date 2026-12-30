@@ -9,6 +9,7 @@ import signal
 import time
 from pathlib import Path
 
+from lattora_palette import ground
 import lattora_scene as scene
 import lattora_screen as screen
 from lattora_screen import ACCENT, MUTED, Terminal, clip_cells, seconds, size, version_tuple
@@ -20,13 +21,6 @@ SLOW = .15              # Seconds of work for one picture. A computer that needs
 
 
 def wanted(env): return env.get('LATTORA_MOTION','').lower() not in ('off','0','no','none')
-
-
-def ground(env):
-    """'light' or 'dark' if somebody says so, else '': then the colours can be read on both."""
-    if env.get('LATTORA_THEME') in ('light','dark'): return env['LATTORA_THEME']
-    last = env.get('COLORFGBG','').split(';')[-1]
-    return 'light' if last in ('7','15') else 'dark' if last else ''
 
 
 def hand_over(env):

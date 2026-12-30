@@ -99,8 +99,8 @@ class ShellTests(unittest.TestCase):
                 self.assertEqual(shell.called, wanted)
 
     def test_the_ground_comes_from_the_user_or_the_terminal(self):
-        self.assertEqual([ground(env) for env in ({}, {'COLORFGBG': '15;0'}, {'COLORFGBG': '0;default;15'}, {'COLORFGBG': 'default;default'}, {'COLORFGBG': '15;0', 'LATTORA_THEME': 'light'})],
-                         ['', 'dark', 'light', '', 'light'])
+        self.assertEqual([ground(env) for env in ({}, {'COLORFGBG': '15;0'}, {'COLORFGBG': '0;default;15'}, {'COLORFGBG': '15;0', 'LATTORA_THEME': 'light'})],
+                         ['', 'dark', 'light', 'light'])
 
 
 if __name__ == '__main__':

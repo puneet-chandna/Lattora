@@ -14,11 +14,10 @@ import cloudsim
 from lattora_cases import Scene
 from lattora_follow import Following
 from lattora_names import at_home, DAMAGED, TITLES
-from lattora_palette import COLOURS, EITHER, ground, mix, plain, shown
+from lattora_palette import COLOURS, EITHER, abilities, ground, mix, number, plain
 import lattora_picture as picture
-from lattora_run_text import bar, checked, comparison, headline, method, trouble, trouble_text, working
+from lattora_run_text import bar, checked, comparison, headline, lengths, method, trouble, trouble_text, working
 import lattora_runs as runs
-import lattora_splash as splash
 import research_runner as shared
 
 THEMES = {'dark': 'cloudsim', 'light': 'cloudsim-paper'}
@@ -28,26 +27,19 @@ BLOCKS = '█▀▄▌▐▘▝▖▗▛▜▙▟▚▞ '
 OTHER = str.maketrans(BLOCKS, ' ▄▀▐▌▟▙▜▛▗▖▝▘▞▚█')
 
 
-def sign(colour, c):
-    """Without colours a VM is full, power is dense and an empty host is light."""
-    red, green, blue = (int(colour[at:at + 2], 16) for at in (1, 3, 5))
-    return ' ' if colour == c['ground'] else '█' if green > red + 24 else '▓' if red > blue + 24 else '░'
-
-
 class Shell(shared.Dashboard):
     """What the runner reports goes to its log as always. The terminal gets a line that this class makes from the files of the run."""
     def __init__(self, options, out):
         super().__init__(open(os.devnull, 'w'), plain=True, heap_mib=options.heap_mib)
         self.out, self.options, self.now, self.last, self.lines, self.drawn_width = out, options, None, 0, [], 0
         self.screen = Console(file=out, highlight=False, no_color='NO_COLOR' in os.environ)
-        self.theme, self.unicode = THEMES.get(ground(os.environ)), splash.unicode(out)
-        depth = {'256': 256, 'standard': 16}.get(self.screen.color_system)
-        if depth == 16:         # These terminals choose their colours for their ground.
-            self.theme = self.theme or 'cloudsim'
-        fit = (lambda colour: colour and shown(colour, depth, self.theme or 'cloudsim')) if depth else (lambda colour: colour)
-        c = COLOURS.get(self.theme)
-        c = {**c, 'faint': mix(c['ground'], c['warm'], .45), 'text': None, **({'muted': c['dim']} if depth == 16 else {})} if c else EITHER
-        self.fit, self.true, self.c = fit, c, {name: fit(colour) or 'default' for name, colour in c.items()}
+        depth, self.unicode = abilities(out, os.environ)
+        theme = THEMES.get(ground(os.environ)) or ('cloudsim' if depth < 24 else None)      # With few colours a terminal chooses the tones for its ground itself.
+        c = COLOURS.get(theme)
+        c = {**c, 'faint': mix(c['ground'], c['warm'], .45), 'text': None, **({'muted': c['dim']} if depth == 4 else {})} if c else EITHER
+        self.fit = lambda colour: colour and (f'color({number(colour, depth, theme)})' if depth in (4, 8) else colour)
+        self.true, self.c = c, {name: self.fit(colour) or 'default' for name, colour in c.items()}
+        self.signs = 'halves' if self.unicode and depth else 'shades' if self.unicode else 'colours' if depth else 'letters'
 
     @property
     def width(self):
@@ -114,11 +106,11 @@ class Shell(shared.Dashboard):
 
     def picture(self, scene, key):
         """The placement, or the day, in a few lines without the ground of the app."""
-        c = {**self.true, 'ground': '#000000', 'ink': '#0d171b', 'text': self.true['text'] or '#000001'}
+        c = {**self.true, 'signs': self.signs, 'ground': '#000000', 'ink': '#0d171b', 'text': self.true['text'] or '#000001'}
         count = len(scene.day.hosts) if scene.day else len(scene.cases[key].hosts)
         rows = min(12, max(4, count)) if scene.day else 7 if count <= 40 else 9
         if scene.day:
-            canvas = picture.Canvas(self.width - 4, rows, c['ground'])
+            canvas = picture.Canvas(self.width - 4, rows, c)
             picture.day(canvas, c, scene.day.rows[key], scene.day.horizon, gap=4)
         else:
             case, drawn = scene.cases[key], picture.Picture()
@@ -128,8 +120,8 @@ class Shell(shared.Dashboard):
         for line in canvas.lines():
             found = Text('  ')
             for text, colour, back, bold in line:
-                if self.screen.no_color:
-                    found.append(text if text.strip(BLOCKS + '▁▂▃▅▆▇') else sign(back if not text.strip() else colour, c) * len(text))
+                if self.signs in ('shades', 'letters'):
+                    found.append(text)
                     continue
                 if back == c['ground'] and colour == c['ground']:
                     text, colour, back = ' ' * len(text), None, None
@@ -163,11 +155,11 @@ class Shell(shared.Dashboard):
             self.say(*self.picture(scene, key), '')
         heading, rows, lost = comparison(scene, key)
         self.say(Text(title, 'bold'), Text(facts, c['muted']), '')
-        most, room = max((row[1] for row in rows), default=1), max(10, self.width - 65)
+        room = max(10, self.width - 65)
         self.say(Text(heading, c['muted']))
-        for name_, energy, amount, more, note in rows:
+        for (name_, _, amount, more, note), size in zip(rows, lengths([row[1] for row in rows], room, 2)):
             chosen = bool(key) and name_ == key[-1]
-            self.say(Text.assemble((f'{name_:<17}', 'bold' if chosen else ''), bar(energy / most, room, c, chosen, thin=True), (f'{amount:>12}', c['warm'] if chosen else ''), f'{more:>8}', (f'   {note}' if self.width >= 90 else '', c['muted']), no_wrap=True, overflow='crop'))
+            self.say(Text.assemble((f'{name_:<17}', 'bold' if chosen else ''), bar(size, room, c, chosen, thin=True), (f'{amount:>12}', c['warm'] if chosen else ''), f'{more:>8}', (f'   {note}' if self.width >= 90 else '', c['muted']), no_wrap=True, overflow='crop'))
         self.say(*(Text(f'{name_:<17}no placement', c['muted']) for name_, _ in lost), '')
         first, *others = checked(scene)
         self.say(*([method(scene, key)] if key else []), Text.assemble(('✓ ', c['high']), first + '. ', (' '.join(others), c['muted'])), '',

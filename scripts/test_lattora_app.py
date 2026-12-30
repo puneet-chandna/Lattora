@@ -20,7 +20,7 @@ from lattora_jobs import Jobs
 from lattora_json import Failure
 from lattora_page import Job, Log, Reading
 from lattora_pages import Home, New, Runs
-from lattora_palette import MARK
+from lattora_palette import MARK_ROWS
 from lattora_run_page import Run
 from lattora_settings import Settings
 import lattora_splash as splash
@@ -73,7 +73,7 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 splash.show('cloudsim', out)
                 self.assertTrue(splash.shown)
                 splash.hide(out)
-            y, x = map(int, re.search(r'\x1b\[(\d+);(\d+)H[^█]*' + MARK[0], out.getvalue()).groups())
+            y, x = map(int, re.search(r'\x1b\[(\d+);(\d+)H[^▄]*' + MARK_ROWS[0], out.getvalue()).groups())
             self.assertTrue(out.getvalue().endswith(splash.LEAVE))
             app = Workbench(self.root/'results')
             async with app.run_test(size=size) as pilot:

@@ -13,9 +13,9 @@ import lattora_commands as commands
 from lattora_follow import Following, Table
 from lattora_json import CODES, Failure
 from lattora_names import GROUPS, TITLES, presets_table, results_table, titled
-from lattora_palette import COLOURS, SIXTEEN, STANDARD, fit, mix, plain, shown
+from lattora_palette import COLOURS, LETTERFORMS, MARK, MARK_ROWS, NAME_ROWS, VMS, mix, number, plain
 import lattora_picture as picture
-from lattora_run_text import method, shortage, trouble, trouble_text
+from lattora_run_text import bar, lengths, method, shortage, trouble, trouble_text
 import stress_runner as stress
 
 C = {**COLOURS['cloudsim'], 'faint': '#000000'}
@@ -70,10 +70,6 @@ class PictureTests(unittest.TestCase):
             self.assertEqual(len(rows), size[1])
             self.assertEqual({sum(len(part[0]) for part in row) for row in rows}, {size[0]})
 
-    def test_an_old_terminal_gets_grey_and_not_red_for_a_dark_brown(self):
-        red, green, blue = (int(fit('#2a1f1b')[at:at + 2], 16) for at in (1, 3, 5))
-        self.assertTrue(red == green == blue)
-
 
 class PipeTests(unittest.TestCase):
     """Programs read these lines, so a pipe gets what version 2.9.0 wrote, to the byte."""
@@ -113,12 +109,29 @@ class TerminalTests(unittest.TestCase):
     def test_every_tone_keeps_its_meaning_with_few_colours(self):
         for theme, c in COLOURS.items():
             faint = mix(c['ground'], c['warm'], .45)
-            for depth in (16, 256):
-                seen = {name: shown(c[name], depth, theme) for name in ('ground', 'text', 'muted', 'low', 'high', 'warm', 'error')} | {'faint': shown(faint, depth, theme)}
+            for depth in (4, 8):
+                seen = {name: number(c[name], depth, theme) for name in ('ground', 'text', 'muted', 'low', 'high', 'warm', 'error')} | {'faint': number(faint, depth, theme)}
                 self.assertEqual(len(set(seen.values())), len(seen), (theme, depth, seen))
-            blends = {shown(mix(c['low'], c['high'], step / 16), 16, theme) for step in range(17)}
-            self.assertEqual(blends, {STANDARD[SIXTEEN[theme]['low']], STANDARD[SIXTEEN[theme]['high']]})
-            self.assertGreaterEqual(len({shown(mix(c['low'], c['high'], step / 16), 256, theme) for step in range(17)}), 4)
+                self.assertTrue(all(0 <= found < (16 if depth == 4 else 256) for found in seen.values()))
+                blends = {number(mix(c['low'], c['high'], step / 16), depth, theme) for step in range(17)}
+                self.assertEqual(blends, set(VMS[depth, 'light' if theme.endswith('paper') else 'dark']))
+
+    def test_a_picture_without_half_cells_has_whole_ones_or_only_its_light(self):
+        for signs, wanted in (('colours', ' '), ('shades', ' ░▒▓█'), ('letters', ' .:-=+*#@')):
+            drawn = picture.Picture()
+            drawn.show(placement([0, 0, 1, 1]), 60, 14, 0, False)
+            rows = list(drawn.draw({**C, 'signs': signs}, 1).lines())
+            self.assertEqual({sum(len(part[0]) for part in row) for row in rows}, {60})
+            texts = set(''.join(part[0] for row in rows for part in row)) - set('0123456789 Woff')
+            self.assertLessEqual(texts, set(wanted))
+            if signs != 'colours':
+                self.assertGreaterEqual(len(texts), 2)
+
+    def test_the_name_and_the_mark_come_from_the_letters_of_the_installation(self):
+        for forms, rows in (([MARK], MARK_ROWS), ([LETTERFORMS[letter] for letter in ('L', 'a', 'tt', 'o', 'r', 'a')], NAME_ROWS)):
+            points = sum(row.count('X') for form in forms for row in form)
+            self.assertEqual(points, sum({'█': 2, '▀': 1, '▄': 1}.get(sign, 0) for row in rows for sign in row))
+            self.assertEqual(len(rows), 4)
 
     def test_without_utf_8_every_sign_has_one_as_wide(self):
         text = ''.join(sign for name in ('picture', 'widgets', 'palette', 'page', 'pages', 'run_page', 'run_text', 'settings', 'computer', 'details', 'workbench', 'names')
@@ -173,6 +186,19 @@ class TextTests(unittest.TestCase):
         self.assertEqual(method(scene(None), ('s', 0, 'GA')), 'GA: a search, 130 tries.')
         self.assertEqual(method(scene(None), ('s', 0, 'FirstFit')), 'FirstFit: a rule, takes the first host with room.')
         self.assertEqual(method(scene(None), ('s', 0, 'Mine')), 'Mine: an algorithm, 130 tries.')
+
+    def test_bars_show_every_difference_that_counts(self):
+        for width in (8, 20, 35, 100):
+            for parts in (2, 8):
+                near = lengths([95.2, 100.2, 142.6, 259.7], width, parts)
+                self.assertEqual(sorted(set(near)), near)
+                self.assertEqual(near[-1], width * parts)
+                self.assertLessEqual(max(abs(length - amount / 259.7 * width * parts) for length, amount in zip(near, (95.2, 100.2, 142.6, 259.7))), 2)
+                self.assertEqual(*lengths([100, 100.0001], width, parts))
+                self.assertEqual(lengths([], width, parts), [])
+        for length in range(1, 80):
+            self.assertEqual(bar(length, 10, C, True).cell_len, 10)
+            self.assertEqual(bar(min(length, 20), 10, C, True, thin=True).cell_len, 10)
 
     def test_a_search_that_lost_to_a_simple_rule_is_never_excused(self):
         def said(gain, order): return method(SimpleNamespace(day=None, improved={('s', 0, 'GA'): (9, gain)}, tries_of=lambda key: 130, ranking=lambda workload: order), ('s', 0, 'GA'))

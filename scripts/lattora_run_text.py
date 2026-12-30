@@ -244,10 +244,18 @@ def headline(scene, key=None, short=False):
                                        f'{energy:,.1f} kJ simulated' if energy else '') if part))
 
 
-def bar(share, width, c, chosen, thin=False):
-    """A bar from zero, to an eighth of a character. A thin one leaves a gap to the next line."""
-    if thin:
-        return Text('▆' * max(1, round(share * width)) + ' ' * (width - max(1, round(share * width))), c['warm'] if chosen else c['faint'])
-    eighths = max(1, round(share * width * 8))
-    text = '█' * (eighths // 8) + ' ▏▎▍▌▋▊▉'[eighths % 8].strip()
+def lengths(amounts, width, parts):
+    """The length of each bar in parts of a cell. Bars that are one percent or more apart never look equal, although a part is wider than that in a small window."""
+    most = max(amounts, default=1)
+    found = [max(1, round(amount / most * width * parts)) for amount in amounts]
+    order = sorted(range(len(amounts)), key=lambda place: amounts[place])
+    for less, more in reversed(list(zip(order, order[1:]))):
+        if amounts[more] >= 1.01 * amounts[less] and found[less] >= found[more] > 1:
+            found[less] = found[more] - 1
+    return found
+
+
+def bar(length, width, c, chosen, thin=False):
+    """A bar from zero. A thin one leaves air above it and has half cells, a thick one has eighths."""
+    text = '▄' * (length // 2) + '▖' * (length % 2) if thin else '█' * (length // 8) + ' ▏▎▍▌▋▊▉'[length % 8].strip()
     return Text(text + ' ' * (width - len(text)), c['warm'] if chosen else c['faint'])
