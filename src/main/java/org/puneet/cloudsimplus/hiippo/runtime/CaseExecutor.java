@@ -54,10 +54,10 @@ final class CaseExecutor<T> implements AutoCloseable {
             while(true) try { return futures.get(index).get(1,TimeUnit.SECONDS); }
             catch(TimeoutException waiting) { progress.publish(); }
         }
-        catch(ExecutionException e) { return rethrow(e.getCause()); }
+        catch(ExecutionException e) { throw exception(e.getCause()); }
         catch(CancellationException e) {
             var failed=failure.get();
-            if(failed!=null && failed.index()==index) return rethrow(failed.cause());
+            if(failed!=null && failed.index()==index) throw exception(failed.cause());
             throw new Cancelled("Case cancelled after case "+(failed==null?"window":failed.index())+" failed"+
                 (failed==null?"":": "+failed.cause()),failed==null?null:failed.cause());
         }
@@ -69,13 +69,12 @@ final class CaseExecutor<T> implements AutoCloseable {
     }
     /** Why the run ends: for a case that was only cancelled, the failure of the other case. */
     static Exception reason(Exception e) {
-        return e instanceof Cancelled && e.getCause() instanceof Exception cause?cause:e;
+        return e instanceof Cancelled && e.getCause()!=null?exception(e.getCause()):e;
     }
     /** Keeps a second failure with the first one. The same object can come back from the writer, and Java refuses to attach it to itself. */
     static void suppress(Exception first,Exception second) { if(second!=first) first.addSuppressed(second); }
-    private T rethrow(Throwable cause) throws Exception {
-        if(cause instanceof Exception e) throw e;
-        throw new IllegalStateException("Case worker failed: "+cause,cause);
+    private static Exception exception(Throwable cause) {
+        return cause instanceof Exception e?e:new IllegalStateException("Case worker failed: "+cause,cause);
     }
     @Override public void close() {
         for(var future:futures) future.cancel(true);
