@@ -15,7 +15,9 @@ Frozen Research results are the same as in 2.1.0.
 
 **Fixed**
 
-- Files of an update that was killed are now removed by the next one.
+- If an update or installation was killed, the next `lattora update` removes the download and the half-installed version it left, also when there is nothing new. `lattora update --check` removes nothing.
+- An installation or update that is stopped in the middle can no longer leave a first version without its command or a half-written shell configuration.
+- `lattora update | head -1` now finishes the update without an error.
 
 ## 2.9.0 (2026-12-30)
 

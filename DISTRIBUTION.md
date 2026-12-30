@@ -135,9 +135,12 @@ activation record containing the version and rollback history. Replacing the
 `current` symlink commits both together, so an abruptly killed operation cannot
 activate a version without its rollback history. Management operations share a
 filesystem lock. Updates retain every installed version; an update moves the
-unpacked files into place and checks them again there. The next update removes
-what a killed one left. App sessions hold a shared session lock so uninstall
-cannot remove a running release. Rollback verifies the previously active version
+unpacked files into place and checks them again there. A killed update or
+installation can leave a download folder (`.download-*`) or a staging folder
+(`versions/.staging-*`). The next `lattora update` removes these folders and
+nothing else, also when there is no new version; `lattora update --check` does
+not. App sessions hold a shared session lock so uninstall cannot remove a running
+release. Rollback verifies the previously active version
 before activation. Integrity failures reject experiments before Java execution.
 Release verification records never claim local tests ran in an installed
 experiment.
