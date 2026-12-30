@@ -143,7 +143,7 @@ class Terminal(Steps):
     def __init__(self, kind, active, retry, new, stream, env):
         self.kind, self.active, self.retry, self.stream = kind, active, sanitize(retry), stream
         self.before = active(); self.new = new; self.notes = (); self.extra = []; self.next = []
-        self.change = True; self.erased = False
+        self.change = self.headed = True; self.erased = False
         self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = self.woken = False
         encoding = (stream.encoding or 'ascii').lower()
         plain = 'utf' not in encoding or (env.get('LC_ALL') or env.get('LANG')) in ('C','POSIX') or env.get('TERM') == 'linux'
@@ -226,7 +226,7 @@ class Terminal(Steps):
         same = rows == len(self.cells)
         if texts != self.drawn or not same:
             # Without wrapping, if the size is just changing.
-            out = ['\x1b[?7l\r'+(f'\x1b[{rows}A' if rows else '')+('' if same else '\x1b[J')]
+            out = ['\x1b[?7l\x1b[0m\r'+(f'\x1b[{rows}A' if rows else '')+('' if same else '\x1b[J')]
             for index, text in enumerate(texts):
                 out.append(('' if same and index < len(self.drawn) and self.drawn[index] == text else text+'\x1b[K')+'\r\n')
             self.write(''.join(out)+'\x1b[J\x1b[?7h')
@@ -239,7 +239,7 @@ class Terminal(Steps):
         if self.new and self.before and self.new != self.before:
             head += [('  '+self.before+' '+self.signs['to']+' ',MUTED,False),*self.light(self.new,now)]
         elif self.new or self.before: head += [('  ',None,False),*self.light(self.new or self.before,now)]
-        found = [[],head,[]]
+        found = [[],head,[]] if self.headed else []
         for step in self.steps:
             if work := step.work:       # Ease to the real value, and quickly to the end.
                 share = 1 if step.ended else work[2]+(work[3]-work[2])*min(1,work[0]/(work[1] or 1))

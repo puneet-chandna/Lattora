@@ -39,6 +39,7 @@ def shown(written, width, height):
                 column = 0
             column = min(column,width-1); rows[row] += [' ']*(column+1-len(rows[row])); rows[row][column] = char; column += 1
         elif end == 'A': row = max(0,row-int(code))
+        elif end == 'G': column = int(code)-1
         elif end in 'KJ':
             del rows[row][column:]
             if end == 'J': rows[row+1:] = [[] for _ in rows[row+1:]]

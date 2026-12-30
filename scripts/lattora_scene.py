@@ -20,7 +20,7 @@ DARK = {'floor':((0,INK),(.5,(19,43,52)),(1,(43,82,92))), 'block':((0,(22,62,61)
 LIGHT = {'floor':((0,PAPER),(.5,(222,224,214)),(1,(184,196,190))), 'block':((0,(16,74,68)),(.36,(38,122,111)),(.72,(84,184,164)),(1,(190,236,224))),
          'warm':((0,PAPER),(.85,(214,150,62)),(1,(190,120,40))), 'red':((0,PAPER),(1,(196,62,58)))}
 SHADES = {'floor':16, 'block':46, 'warm':20, 'red':9}
-NAME = {'dark':.72, 'light':.36}        # The tone of the finished name.
+NAME = {'dark':.72, 'light':.36, '':.4}       # The tone of the finished name. '' is a ground that nobody knows: it can be read on both.
 
 # The parts of a cell: a sign and the samples that its ink covers, row by row. The other sign covers the rest.
 SIGNS = [('▀','▄',0x00ff),('▌','▐',0x3333),('▘','▟',0x0033),('▝','▙',0x00cc),('▖','▜',0x3300),('▗','▛',0xcc00),('▚','▞',0xcc33),
@@ -42,6 +42,7 @@ def ramp(stops, place):
 class Palette:
     """The letters of all colours, and how a terminal writes a cell."""
     def __init__(self, depth=24, theme='dark', unicode=True):
+        self.name = NAME[theme]; theme = theme or 'dark'
         self.depth, self.theme, self.unicode = depth, theme, unicode; self.fine = int(depth > 4 and unicode); self.near = [tuple(map(int,item.split(','))) for item in NEAR[8 if depth == 8 else 4,theme].split()]
         self.colours = {}; self.first = {}; place = 0
         for name, stops in (LIGHT if theme == 'light' else DARK).items():
@@ -255,7 +256,7 @@ class Hall:
                 shown.append((x+(gx-x)*share,y+(-.5-y)*share,z+(gz-z)*share+lift,block,share))
         else:
             shown = [(*place,number,0) for number, place in enumerate(self.places)]
-        shown.sort(key=lambda item: -view.far(*item[:3])); final = NAME[palette.theme]; light = None
+        shown.sort(key=lambda item: -view.far(*item[:3])); final = palette.name; light = None
         joined = ended-self.OFF-self.TURN
         if joined > 0: light = joined/self.LIGHT*52-26
         for x, y, z, number, share in shown:
@@ -334,7 +335,7 @@ class Counter:
         for number in reversed(range(len(widths))):
             self.wheel(now,view,number,starts[number],widths[number],scale,ox,oy)
             if number:          # The points stand on the frame and do not turn.
-                cube = view.box(0,0,0,1,1,1); x = starts[number]-1.5; px, py = view.at(x,-half-.2,-half+1); tone = self.alive(x,now) if self.old or flat else 0
+                cube = view.box(0,0,0,1,1,1); x = starts[number]-1.5; px, py = view.at(x,-half-.2,-half+1); tone = self.alive(x,now)*(1-flat)+palette.name*flat
                 for face, more in (('top',.2),('under',-.2),('side',-.25),('front',0)):
                     if face in cube: canvas.fill(cube[face],ox+round(px),oy+round(py),palette('block',tone+more))
         return canvas
@@ -370,7 +371,7 @@ class Counter:
                         index = self.number.get((number,column,row),0); came = self.landed[index]+self.FALL if index < len(self.landed) else None; tone = None
                         if came is not None and now >= came-self.FALL:
                             fallen = min(1,(now-came+self.FALL)/self.FALL); known = max(0,min(1,(self.checked*(sum(self.widths)+10)-place)/6)); past = now-came
-                            ready = self.opened*(len(self.slots)+24)-index; armed = (.26 if lit else .14)*bump(((now-self.armed)%2/2*(sum(self.widths)+20)-8-place-row*.5)/7) if self.armed else 0
+                            ready = self.opened*(len(self.slots)+24)-index; armed = (.26 if lit else .14)*bump(((now-self.armed)%2/2*(sum(self.widths)+20)-8-place-row*.5)/7) if self.armed and not self.turned else 0
                             tone = .22+.05*odd+.08*max(0,min(1,ready/12))+.14*bump((ready-12)/14)*(0 < self.opened < 1)+armed+(.44 if lit else -.17)*known+(.35*max(0,1-past/.25) if past >= 0 else 0)+(.4*bump(known*2-1) if 0 < known < 1 else 0)
                             if self.lost: gone = out((now-self.lost-.03*(self.SIDE-row))/.45); tone = None if gone > .95 else tone*(1-gone)
                         if tone is None or fallen < 1:

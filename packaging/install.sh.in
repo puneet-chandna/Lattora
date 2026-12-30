@@ -40,93 +40,139 @@ meter=--show-error
 if [[ -t 2 && "${TERM:-dumb}" != dumb ]]; then meter=--progress-bar; fi
 say() { if [[ "$meter" == --progress-bar ]]; then printf '%s\n' "$1" >&2; fi; }
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/lattora-install.XXXXXXXX")"
-# On a terminal with enough room the download is a picture. It only watches: the work below is the same with and without it.
-painter=''
-painted() {
+megabytes=$(((size + 500000) / 1000000))
+# On a terminal with enough room the download is a picture. It only watches: the work is the same without it, and goes on if the picture ends.
+painter=''; loader=''
+picture() {
+  LC_ALL=C exec awk $interactive -v columns="$((columns - 1))" -v lines="$((lines - 5 < 34 ? lines - 5 : 34))" -v size="$size" -v version="$version" \
+    -v depth="$depth" -v light="$light" -v back="$1" -v clock="$2" '
+@SCENE@
+'
+}
+can_paint() {
   [[ -t 1 && "$meter" == --progress-bar && -z "${NO_COLOR:-}" ]] || return 1
   case "${LATTORA_MOTION:-}" in off|0|no|none) return 1 ;; esac
-  [[ "$(locale charmap 2>/dev/null)" == UTF-8 && "$TERM" != linux ]] || return 1
-  window="$(stty size <&2 2>/dev/null)" || return 1
+  [[ "$(locale charmap)" == UTF-8 && "$TERM" != linux ]] || return 1
+  window="$(stty size <&3)" || return 1
   lines="${window% *}"; columns="${window#* }"
   [[ "$lines" -ge 17 && "$columns" -ge 57 ]] || return 1
-  [[ "$(awk 'BEGIN {print int(sin(0)^2)}' 2>/dev/null)" == 0 ]] && mkfifo "$scratch/back"
+  depth=4; case "$TERM" in *256*) depth=8 ;; esac
+  case "${COLORTERM:-}" in truecolor|24bit) depth=24 ;; esac
+  light=0; case "${LATTORA_THEME:-${COLORFGBG:-}}" in light|*\;7|*\;15) light=1 ;; esac
+  interactive=''; if awk -W version < /dev/null 2>&1 | grep -q '^mawk'; then interactive='-W interactive'; fi
+  mkfifo "$scratch/back" && : > "$scratch/phase" && : > "$scratch/bundle.tar.gz" || return 1
+  # Not every awk can do it, so one picture that nobody sees comes first.
+  echo '0 0 0 Downloading 0 0x0' | picture /dev/null /dev/null > /dev/null
 }
 # One line for each frame. The next one waits until this one is drawn, so a slow terminal is never behind.
 frames() {
-  local number=0 bytes=0 phase='Downloading' part now all='' share=0 view=''
+  local number=0 bytes=0 phase='Downloading' part now all='' share=0 view='0 0' woken=''
   exec 4<>"$scratch/back"
-  while :; do
+  trap 'woken=1' CONT
+  while [[ -p "$scratch/back" ]]; do
     part=''; read -r part < "$scratch/phase" || true
     if [[ -n "$part" ]]; then phase="$part"; fi
     if ((number % 3 == 0)); then
-      if [[ "$phase" == Downloading ]]; then bytes="$(wc -c < "$scratch/bundle.tar.gz" 2>/dev/null || echo 0)"
+      if [[ "$phase" == Downloading ]]; then bytes="$(wc -c < "$scratch/bundle.tar.gz" || echo 0)"
       elif [[ "$phase" == Unpacking && -f "$scratch/done" ]]; then
         all="${all:-$(wc -l < "$scratch/entries")}"; share="$(wc -l < "$scratch/done")"; share="$((100 * share / (all + 1)))"
       fi
     fi
-    if ((number % 15 == 0)); then view="$(stty size <&2 2>/dev/null)" || view=''; fi
+    if ((number % 15 == 0)); then view="$(stty size <&3)" || view='0 0'; fi
     number=$((number + 1)); now="${EPOCHREALTIME:-0}"
-    printf '%s %s %s %s %se-2 %s\n' "$SECONDS" "${now/,/.}" $bytes "$phase" "$share" "${view/ /x}" >&5
-    read -r -t 1 part <&4 || true
+    printf '%s %s %s %s %se-2 %s %s\n' "$SECONDS" "${now/,/.}" $bytes "$phase" "$share" "${view/ /x}" "$woken" >&5 || return 0
+    woken=''; read -r -t 1 part <&4 || true
     if [[ "$phase" == end ]]; then break; fi
     sleep .024
   done
 }
-phase() { if [[ -n "$painter" ]]; then echo "$1" > "$scratch/phase"; fi; }
-# Everything has landed and stands still, and the cursor is below the picture.
-finish_picture() { if [[ -n "$painter" ]]; then phase "${1:-end}"; if [[ "${1:-end}" == failed ]]; then sleep 1; phase end; fi; wait "$painter" || true; painter=''; fi; }
+painting() { [[ -n "$painter" ]] && kill -0 "$painter" 2>/dev/null; }
+restore() { printf '\033[0m\033[?7h\033[?25h\033[?2026l\n' || true; }
+phase() {
+  if painting; then { echo "$1" > "$scratch/phase"; } 2>/dev/null || true
+  elif [[ -n "$painter" ]]; then painter=''; meter=--progress-bar; restore; fi       # It ended by itself: from now on there are lines.
+}
+kill_picture() {
+  kill -KILL "$painter" 2>/dev/null || true; painter=''
+  { echo >&4; } 4<>"$scratch/back" 2>/dev/null || true       # So its frames end now too.
+}
+# The last picture stands still, and the cursor is below it. It gets three seconds for that.
+end_picture() {
+  local turn=0
+  phase "$1"
+  if [[ "$1" == failed ]]; then sleep 1; phase end; fi
+  while painting && ((turn < 60)); do sleep .05; turn=$((turn + 1)); done
+  if painting; then kill_picture; restore; fi
+  painter=''
+}
+refuse() {
+  if [[ -z "$painter" ]]; then printf '%s\n' "$2" >&2; exit 1; fi
+  end_picture failed
+  printf '  \033[1;31m✗ %s\033[0m\n    %s\n\n  Nothing was installed. Try again with the same command.\n\n' "$1" "${2% Nothing was installed.}" >&2; exit 1
+}
 leave() {
-  code=$?
-  # Only if the picture still moves, so somebody ended the installation: the terminal gets its cursor back.
-  if [[ -n "$painter" ]] && kill "$painter" 2>/dev/null; then wait "$painter" 2>/dev/null || true; printf '\033[0m\033[?7h\033[?25h\033[?2026l\n' || true; fi
-  rm -rf -- "$scratch"; exit "$code"
+  code=${1:-$?}
+  set +e; trap - EXIT; trap '' INT TERM HUP          # A second signal must not end the clean-up.
+  local open="$painter"
+  if [[ -n "$loader" ]]; then kill "$loader" 2>/dev/null || true; fi
+  if painting; then kill_picture; fi
+  rm -rf -- "$scratch"
+  trap - INT TERM HUP
+  if [[ -n "$open" ]]; then restore; fi         # Last, because the terminal may stand still.
+  exit "$code"
 }
 trap leave EXIT
-if painted; then
-  meter=--show-error; depth=4; light=0
-  case "$TERM" in *256*) depth=8 ;; esac
-  case "${COLORTERM:-}" in truecolor|24bit) depth=24 ;; esac
-  case "${LATTORA_THEME:-${COLORFGBG:-}}" in light|*\;7|*\;15) light=1 ;; esac
-  : > "$scratch/phase"; : > "$scratch/bundle.tar.gz"
-  high=$((lines - 5 < 34 ? lines - 5 : 34)); wide=$((columns - 1)); options=''
-  if awk -W version < /dev/null 2>&1 | grep -q '^mawk'; then options='-W interactive'; fi
-  LC_ALL=C awk $options -v columns="$wide" -v lines="$high" -v size="$size" -v version="$version" -v depth="$depth" -v light="$light" \
-    -v back="$scratch/back" -v clock="$scratch/clock" '
-@SCENE@
-' < <(exec 5>&1 1>&2; frames < /dev/null) &
-  painter=$!
+if can_paint 3>&1 2>/dev/null; then
+  picture "$scratch/back" "$scratch/clock" < <(exec 5>&1 1>&2 3>&2 2>/dev/null; frames < /dev/null) 2>/dev/null &
+  painter=$!; disown "$painter"; meter=--show-error       # So Bash says nothing if it is killed.
+  # With a picture there are more processes, and there Bash 5.3 can hang in its own way to end, or forget the trap for EXIT.
+  trap 'leave 130' INT; trap 'leave 143' TERM; trap 'leave 129' HUP
 fi
-say "Downloading Lattora $version for $target, $(((size + 500000) / 1000000)) MB"
-if [[ -z "$painter" ]]; then
-  curl -fL "$meter" --retry 2 --connect-timeout 20 "https://github.com/$repository/releases/download/v$version/$asset" -o "$scratch/bundle.tar.gz"
-elif ! curl -fsSL --retry 2 --connect-timeout 20 "https://github.com/$repository/releases/download/v$version/$asset" -o "$scratch/bundle.tar.gz" 2> "$scratch/why"; then
-  finish_picture failed
-  why="$(tail -n 1 "$scratch/why" | sed 's/^curl: ([0-9]*) //')"; came=$((($(wc -c < "$scratch/bundle.tar.gz") + 500000) / 1000000))
-  if ((came > 0)); then why="The download stopped after $came of $(((size + 500000) / 1000000)) MB."; fi
-  printf '  \033[1;31m✗ Download\033[0m\n    %s\n\n  Nothing was installed. Try again with the same command.\n\n' "$why" >&2; exit 1
+say "Downloading Lattora $version for $target, $megabytes MB"
+address="https://github.com/$repository/releases/download/v$version/$asset"
+if [[ -z "$painter" ]]; then curl -fL "$meter" --retry 2 --connect-timeout 20 "$address" -o "$scratch/bundle.tar.gz"
+else
+  # Beside the script, so a signal ends both at once.
+  curl -fsSL --retry 2 --connect-timeout 20 "$address" -o "$scratch/bundle.tar.gz" 2> "$scratch/why" < /dev/null &
+  loader=$!; code=0; wait "$loader" || code=$?; loader=''
+  if ((code)); then
+    why="$(tail -n 1 "$scratch/why" | sed 's/^curl: ([0-9]*) //')"; came=$((($(wc -c < "$scratch/bundle.tar.gz") + 500000) / 1000000))
+    if ((code == 23)); then why='The download could not be written. Is the disk full?'
+    elif ((came > 0)); then why="The download stopped after $came of $megabytes MB."; fi
+    refuse Download "${why:-The download failed.}"
+  fi
 fi
-say 'Checking and unpacking the download'; phase Checking_the_download
+phase Checking_the_download; say 'Checking and unpacking the download'
 if command -v sha256sum >/dev/null 2>&1; then
   actual="$(sha256sum "$scratch/bundle.tar.gz")"; actual="${actual%% *}"
 elif command -v shasum >/dev/null 2>&1; then
   actual="$(shasum -a 256 "$scratch/bundle.tar.gz")"; actual="${actual%% *}"
 else
-  echo 'Install sha256sum or shasum to verify downloads.' >&2; exit 1
+  refuse 'Check the download' 'Install sha256sum or shasum to verify downloads.'
 fi
-[[ "$actual" == "$checksum" ]] || { echo 'Download checksum mismatch. Nothing was installed.' >&2; exit 1; }
-[[ "$(wc -c < "$scratch/bundle.tar.gz" | tr -d ' ')" == "$size" ]] || { echo 'Download size mismatch.' >&2; exit 1; }
-tar -tzf "$scratch/bundle.tar.gz" > "$scratch/entries"
+[[ "$actual" == "$checksum" ]] || refuse 'Check the download' 'Download checksum mismatch. Nothing was installed.'
+[[ "$(wc -c < "$scratch/bundle.tar.gz" | tr -d ' ')" == "$size" ]] || refuse 'Check the download' 'Download size mismatch.'
+why="$(tar -tzf "$scratch/bundle.tar.gz" 2>&1 > "$scratch/entries")" || refuse 'Check the download' "$why"
 root="${asset%.tar.gz}"
-awk -v root="$root" '(/^\// || /(^|\/)\.\.($|\/)/ || /\r/ || ($0 != root && $0 != root "/" && index($0, root "/") != 1)) {bad=1} END {exit bad}' "$scratch/entries" || { echo 'Unsafe archive paths.' >&2; exit 1; }
-tar -tvzf "$scratch/bundle.tar.gz" > "$scratch/types"
-awk 'substr($0,1,1) != "-" && substr($0,1,1) != "d" {bad=1} END {exit bad}' "$scratch/types" || { echo 'Archive links or special files are not allowed.' >&2; exit 1; }
-mkdir "$scratch/extracted"
+awk -v root="$root" '(/^\// || /(^|\/)\.\.($|\/)/ || /\r/ || ($0 != root && $0 != root "/" && index($0, root "/") != 1)) {bad=1} END {exit bad}' "$scratch/entries" || refuse 'Check the download' 'Unsafe archive paths.'
+why="$(tar -tvzf "$scratch/bundle.tar.gz" 2>&1 > "$scratch/types")" || refuse 'Check the download' "$why"
+awk 'substr($0,1,1) != "-" && substr($0,1,1) != "d" {bad=1} END {exit bad}' "$scratch/types" || refuse 'Check the download' 'Archive links or special files are not allowed.'
+phase Unpacking
+why="$(mkdir "$scratch/extracted" 2>&1)" || refuse Unpack "$why"
 if [[ -z "$painter" ]]; then tar -xzf "$scratch/bundle.tar.gz" -C "$scratch/extracted"
-else
-  : > "$scratch/done"; phase Unpacking
-  tar -xvzf "$scratch/bundle.tar.gz" -C "$scratch/extracted" > "$scratch/done" 2>&1 || { finish_picture failed; tail -n 3 "$scratch/done" >&2; exit 1; }
-  # The program goes on with this picture. Until it is ready the picture moves on: it writes "end" to the file with the phase.
-  phase Unpacked
-  export LATTORA_SCENE="$columns $lines $high $(((size + 500000) / 1000000)) $scratch"
+elif ! tar -xvzf "$scratch/bundle.tar.gz" -C "$scratch/extracted" > "$scratch/done" 2>&1; then
+  why="$(tail -n 1 "$scratch/done")"; refuse Unpack "${why:-The download could not be unpacked. Is the disk full?}"
 fi
-"$scratch/extracted/$root/bin/lattora" _install "$@"
+phase Unpacked
+trap : INT            # The program decides what Ctrl+C means.
+install=("$scratch/extracted/$root/bin/lattora" _install "$@")
+if [[ -z "$painter" ]]; then "${install[@]}"; exit; fi
+# The program goes on with this picture, which moves until then: the program writes "end" to the file with the phase.
+export LATTORA_SCENE="$columns $lines $((lines - 5 < 34 ? lines - 5 : 34)) $megabytes $painter $scratch"
+# What it says beside its screen would get lost in the picture, so it comes at the end.
+errors="$scratch/errors"; { : > "$errors"; } 2>/dev/null || errors=/dev/stderr
+code=0; "${install[@]}" 2> "$errors" || code=$?
+if painting; then end_picture end; fi
+painter=''
+if [[ -f "$errors" ]]; then cat "$errors" >&2; fi
+exit "$code"

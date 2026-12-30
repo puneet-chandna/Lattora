@@ -175,7 +175,10 @@ BEGIN {
   # Time: the fine clock of a new Bash, or the seconds of an old one divided by the frames in them.
   if ($2 > 0) { if (!started) started = $2; now = $2-started }
   else { if ($1 != second) { if (counted++ > 1) step = .5*step+.5/frames; second = $1; frames = 0 } frames++; now += step }
-  if ($6 != "" && $6 != window) { if (window != "") { split($6, n_, "x"); columns = n_[2]-1; lines = n_[1]-5; if (lines > 34) lines = 34; printf "\033[%dA\033[J", drawn+1; setup(); room_for_it(); whole = 1 } window = $6 }
+  if ($6 != "0x0" && $6 != window || $7) {        # Another window, or the program goes on after Ctrl+Z: then the picture comes again below.
+    if (window != "") { if (!$7) printf "\033[%dA\033[J", drawn+1; split($6, seen_, "x"); if (seen_[1]) { columns = seen_[2]-1; lines = seen_[1]-5; if (lines > 34) lines = 34 }
+      setup(); room_for_it(); whole = 1 }
+    window = $6 }
   if (columns < 55 || lines < 12) { print "." > back; fflush(back); next }
   bytes = $3; phase = $4; share = $5+0; gsub("_", " ", phase)
   if (phase != "Downloading" && phase != "failed" && !lost) bytes = size
