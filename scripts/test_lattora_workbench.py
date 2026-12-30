@@ -124,8 +124,9 @@ class FollowingTests(unittest.TestCase):
 class TextTests(unittest.TestCase):
     def test_a_search_that_still_improved_at_its_end_is_called_too_short(self):
         def scene(last, gain=0): return SimpleNamespace(day=None, improved={('s', 0, 'GA'): (last, gain)} if last else {}, tries_of=lambda key: 1 if key[2] == 'FirstFit' else 130)
-        self.assertIn('130 tries. It still got better at try 123: too short to show what GA can do', method(scene(123, .05), ('s', 0, 'GA')))
+        self.assertIn('130 tries. The second half still saved 5.0 %: too short to show what GA can do.', method(scene(123, .05), ('s', 0, 'GA')))
         self.assertTrue(method(scene(77), ('s', 0, 'GA')).endswith('Nothing better after try 77.'))
+        self.assertTrue(method(scene(123, .0001), ('s', 0, 'GA')).endswith('The second half saved less than 0.1 %.'))
         self.assertEqual(method(scene(None), ('s', 0, 'GA')), 'GA: a search, 130 tries.')
         self.assertEqual(method(scene(None), ('s', 0, 'FirstFit')), 'FirstFit: a rule, takes the first host with room.')
         self.assertEqual(method(scene(None), ('s', 0, 'Mine')), 'Mine: an algorithm, 130 tries.')

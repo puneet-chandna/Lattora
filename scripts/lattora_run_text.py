@@ -11,7 +11,7 @@ from lattora_json import CODES
 from lattora_names import METHODS, PLANNERS, lasted, spoken
 import lattora_runs as runs
 
-LATE = .01      # A search whose last fifth of tries still saved so much was stopped, not finished.
+LATE = .01      # A search whose second half still saved so much was stopped, not finished.
 
 
 def plan(options, resolved):
@@ -44,7 +44,9 @@ def method(scene, key):
     if key not in scene.improved:
         return text
     last, gain = scene.improved[key]
-    return text + (f' It still got better at try {last:,}: too short to show what {name} can do.' if gain >= LATE else f' Nothing better after try {last:,}.')
+    if gain >= LATE:
+        return text + f' The second half still saved {100 * gain:.1f} %: too short to show what {name} can do.'
+    return text + (f' Nothing better after try {last:,}.' if last <= tries / 2 or not gain else f' The second half saved {"only " + format(100 * gain, ".1f") if gain >= .001 else "less than 0.1"} %.')
 
 
 # A run that failed

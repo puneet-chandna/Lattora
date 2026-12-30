@@ -311,6 +311,9 @@ class Run(Page):
         replay = scene.result['claims'].get('replay')
         text += [Text.assemble(('✓ ', c['high']), ('Checked by a second program', c['text'])), Text(('  Every plan was made again.' if scene.day else '  Every search was repeated.') if replay == 'full' else '  The recorded rows were checked.' if replay == 'partial' else '  The recorded numbers agree.', c['muted']),
                  Text('  A simulation of these VMs only.', c['muted'])][:1 if slim and len(rows) > 6 else 3]
+        room = self.query_one('#w-side').size.height
+        while not slim and room and len(text) > room and (gaps := [index for index, line in enumerate(text) if not line.plain]):
+            del text[gaps[-1]]          # Air goes before words.
         self.query_one('#w-side-title').update('')
         self.query_one('#w-side-title').display = False
         self.query_one('#w-side-text').update(Text('\n').join(text))

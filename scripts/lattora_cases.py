@@ -151,7 +151,7 @@ def read_places(path):
 
 
 def last_improvements(path):
-    """For each case: the number of the try that gave the final placement, and the share by which the last fifth of the tries made it better."""
+    """For each case: the number of the try that gave the final placement, and the share by which the second half of the tries made it better."""
     better, tries = {}, {}
     with path.open(encoding='utf-8', newline='') as file:
         for row in csv.DictReader(file):
@@ -162,7 +162,7 @@ def last_improvements(path):
                 better.setdefault(key, []).append((tries[key], float(value)))
     found = {}
     for key, steps in better.items():
-        before = [value for number, value in steps if number <= .8 * tries[key]] or [steps[0][1]]
+        before = [value for number, value in steps if number <= tries[key] / 2] or [steps[0][1]]
         found[key] = steps[-1][0], 1 - steps[-1][1] / before[-1] if before[-1] else 0
     return found
 
