@@ -102,13 +102,19 @@ class StateTest(RunFolder):
         self.unfinished()
         holder, child = self.hold()
         self.assertEqual('running', self.read()['state'])
+        self.assertFalse(runs.abandoned(self.read()))
+        self.assertEqual('RUN_NOT_COMPLETE', runs.problem(self.read()).code)
         holder.kill()
         holder.wait()
         self.assertEqual('running', self.read()['state'], 'the child still works')
-        self.assertEqual('RUN_NOT_COMPLETE', runs.problem(self.read()).code)
+        self.assertTrue(runs.abandoned(self.read()))
+        problem = runs.problem(self.read())
+        self.assertEqual('RUN_LOST', problem.code)
+        self.assertIn(f'process {child} ', problem.message)
+        self.assertIn(f'kill {child}', problem.fix)
         self.end(child)
         self.until(lambda: self.read()['state'] == 'lost')
-        self.assertEqual('RUN_LOST', runs.problem(self.read()).code)
+        self.assertNotIn(str(child), runs.problem(self.read()).message + runs.problem(self.read()).fix)
 
     def test_a_normal_end_and_a_cancel_free_the_lock_at_once(self):
         for seconds, stop in ((1, lambda holder: None), (60, lambda holder: holder.send_signal(signal.SIGTERM))):
@@ -361,15 +367,30 @@ class StaticResultTest(unittest.TestCase):
 class LogTest(RunFolder):
     def test_the_data_in_a_progress_line_is_left_out(self):
         (self.folder/'console.log').write_text("[production] {'done': 1, 'detail': 'it\\'s case 1', 'extra_lines': ['x']}\n[odd] {'broken\n[none] {'done': 1}\n")
-        self.assertEqual(["[production] it's case 1", "[odd] {'broken", "[none] {'done': 1}"], runs.log(self.read(), 'FAILED')[1])
+        self.assertEqual(["[production] it's case 1", "[odd] {'broken", "[none] {'done': 1}"], runs.log(self.read(), 'FAILED')[2])
 
     def test_repeated_progress_is_one_line_and_the_list_is_short(self):
         (self.folder/'console.log').write_text('start\n' + ''.join(f'done {number}/900\n' for number in range(900)) + '\x1b[31mend\n')
-        name, lines = runs.log(self.read(), 'FAILED')
-        self.assertEqual((str(self.folder/'console.log'), ['start', 'done 899/900']), (name, lines[:2]))
+        part, name, lines, total = runs.log(self.read(), 'FAILED')
+        self.assertEqual(('console', str(self.folder/'console.log'), ['start', 'done 899/900'], 3), (part, name, lines[:2], total))
         self.assertNotIn('\x1b', ''.join(lines))
         (self.folder/'console.log').write_text(''.join(f'{chr(97 + number % 26) * (number + 1)}\n' for number in range(90)))
-        self.assertEqual(runs.SHOWN, len(runs.log(self.read(), 'FAILED')[1]))
+        shown, total = runs.log(self.read(), 'FAILED')[2:]
+        self.assertEqual((runs.SHOWN, 90), (len(shown), total))
+
+    def test_a_working_run_shows_the_step_that_works_now(self):
+        """The log of an earlier step says nothing about this one."""
+        for number, (name, text) in enumerate((('calibration-50/java.log', 'pilot'), ('production/java.log', ''), ('console.log', 'now'))):
+            path = self.folder/name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+            os.utime(path, (number, number))
+        data = {**self.read(), 'state': 'running', 'status': 'production'}
+        self.assertEqual(('console', ['now']), runs.log(data)[::2])
+        self.assertEqual(('engine', ['pilot']), runs.log(data, part='engine')[::2])
+        self.assertEqual(('build', None, [], 0), runs.log(data, part='build'))
+        (self.folder/'production/java.log').write_text('case 1')
+        self.assertEqual(('engine', ['case 1']), runs.log(data)[::2])
 
 
 if __name__ == '__main__':

@@ -20,13 +20,13 @@ import placement_comparison
 import run_report
 import scenario_inventory
 
-COMMANDS = 'run results status explain presets validate compare report inventory agent doctor update rollback uninstall completion'
-WITHOUT_SKILL = ('--version','-v','version','completion','update','rollback','uninstall','_install','_health','_skill')
+COMMANDS = 'run start wait logs cancel results status explain presets validate compare report inventory agent doctor update rollback uninstall completion'
+WITHOUT_SKILL = ('--version','-v','version','completion','update','rollback','uninstall','_install','_health','_skill','_start')
 PROFILES = 'smoke explore research stress scenario dynamic'
 
 
 def completion(shell):
-    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --json --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay --baseline --overwrite'
+    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --json --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay --baseline --overwrite --timeout --lines --part'
     if shell == 'bash':
         return '_lattora() { COMPREPLY=( $(compgen -W "'+words+'" -- "${COMP_WORDS[COMP_CWORD]}") ); }\ncomplete -F _lattora lattora'
     if shell == 'zsh':
@@ -53,12 +53,17 @@ def health(ctx):
 def show_help(command):
     """Help of the commands whose options are read elsewhere, before anything is checked or started."""
     parser = argparse.ArgumentParser(prog='lattora '+command,allow_abbrev=False,description={
+        'start':'Start an experiment that goes on after this command and its terminal have ended. The answer comes as soon as the run works. '
+                'It takes the options of "lattora run"; see lattora run --help. Then use lattora wait, status, logs and cancel.',
         'validate':'Check a finished run again with the independent validators. The run is never changed.',
         'doctor':'Check the installation, Java 21 and the free memory. No experiment is run.',
         'rollback':'Activate the previously installed version. Results and settings are kept.'}[command])
     if command == 'validate':
         parser.add_argument('directory',help='finished experiment, or a run directory in it')
         parser.add_argument('--replay',action='store_true',help='repeat every search of a scenario or dynamic run, whatever its size')
+    if command == 'start':
+        parser.add_argument('--profile',required=True,choices=PROFILES.split())
+        parser.add_argument('--yes',action='store_true',help='start a big run (research, 10,000 or more VMs, or much disk) that the user agreed to')
     if command == 'doctor': parser.add_argument('--heap-mib',help='Java heap that must fit in the free memory (default: 1024, minimum: 512)')
     if command != 'rollback': parser.add_argument('--output-dir',help='parent for the new folder with the logs')
     if command != 'rollback': parser.add_argument('--json',action='store_true',help=commands.JSON_HELP)
@@ -101,7 +106,7 @@ def _main(arguments, as_json):
               'Commands about runs accept --json for one JSON object (beta: fields may still change).\n'+
               'Engine: CloudSim Plus 8.5.7. Simulated experiments; no real datacenter saving is claimed.')
         return 0
-    if arguments and arguments[0] in ('validate','doctor','rollback') and {'--help','-h'} & set(arguments[1:]):
+    if arguments and arguments[0] in ('start','validate','doctor','rollback') and {'--help','-h'} & set(arguments[1:]):
         show_help(arguments[0]); return 0
     if arguments and arguments[0] == 'completion':
         parser = argparse.ArgumentParser(prog='lattora completion',allow_abbrev=False)
@@ -146,6 +151,7 @@ def _main(arguments, as_json):
                 print('Lattora '+ctx.version+' ('+('installed' if ctx.bundled else 'source')+')')
                 print('Application: '+str(ctx.root)+'\nSettings: '+str(ctx.config)+'\nResults: '+str(ctx.results)+'\nCache: '+str(ctx.cache))
                 if ctx.bundled: health(ctx)
+        if arguments and arguments[0] == '_start': return commands.background(arguments[1:])
         if arguments and (arguments[0] in commands.READERS or as_json and not wants_help):
             return commands.main(arguments[0],arguments[1:],as_json)
         if arguments and arguments[0] == 'doctor':

@@ -6,6 +6,6 @@ Lattora simulates the placement of VMs on hosts and checks every result with a s
 
 1. Run `lattora agent` first. It is the guide for the installed version.
    If the command is not found, try `~/.local/bin/lattora`. If `lattora agent` is unknown, use `lattora --help`.
-2. In a sandbox, add `--output-dir ./lattora-results` to commands that write.
+2. In a sandbox, add `--output-dir ./lattora-results` to commands that write, and do not use `lattora start`: the sandbox can end its run.
 3. Ask the user before a big run (`--yes`), `lattora update`, `lattora rollback` or `lattora uninstall`.
 4. Every result is simulated. Never say that it proves savings in a real datacenter, and say only what `claims` in the output allows.

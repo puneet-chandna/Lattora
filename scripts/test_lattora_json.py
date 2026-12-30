@@ -45,7 +45,7 @@ class Call(unittest.TestCase):
         self.assertTrue(output.endswith('\n'))
         found = json.loads(output, parse_constant=self.fail)
         self.assertEqual({'schema_version', 'kind', 'ok', 'warnings', 'next', 'data' if found['ok'] else 'error'}, found.keys())
-        self.assertEqual(code == 0, found['ok'])
+        self.assertEqual(code == 0 or found['kind'] == 'status' and code == commands.STILL_WORKS, found['ok'])
         self.assertLess(len(output.encode()), 20 * 1024 if found['ok'] else 8 * 1024)
         if not found['ok']:
             self.assertEqual({'code', 'message', 'field', 'value', 'allowed', 'fix', 'retry', 'run'}, found['error'].keys())

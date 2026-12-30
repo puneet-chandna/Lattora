@@ -3,11 +3,14 @@
 Reading commands write nothing, so they work in a read-only sandbox.
 """
 import argparse
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, suppress
 import difflib
+import json
 import os
 from pathlib import Path
 import shutil
+import signal
+import subprocess
 import sys
 import time
 
@@ -15,7 +18,7 @@ import cloudsim
 import dynamic_runner as dynamic
 import lattora_agent as skill
 import lattora_context as context
-from lattora_json import CODES, Answer, Failure, clip, command, parsed, show
+from lattora_json import CODES, Answer, Failure, clip, command, failure, parsed, show
 import lattora_runs as runs
 import placement_comparison
 import research_runner as shared
@@ -23,6 +26,9 @@ import run_report
 import scenario_runner as scenario
 import stress_runner as stress
 
+PROGRAM = Path(__file__).with_name('lattora.py')
+STILL_WORKS = 3       # The exit code of `wait` and `cancel` when the run has not ended yet.
+STOP_SECONDS = 15
 BIG_VMS = 10000
 BIG_DISK_MIB = 1024
 JSON_HELP = 'one JSON object on stdout, messages on stderr (beta: fields may still change)'
@@ -68,11 +74,11 @@ class Progress:
         pass
 
 
-def execute(options):
+def execute(options, dashboard=None):
     """Run one experiment or check with progress on stderr; return its metadata."""
     ended = []
     with redirect_stdout(sys.stderr):
-        cloudsim.execute(options, dashboard=Progress(options.action == 'profile'), on_complete=ended.append)
+        cloudsim.execute(options, dashboard=dashboard or Progress(options.action == 'profile'), on_complete=ended.append)
     if not ended:
         raise RuntimeError('The runner ended without a result')
     return ended[0]
@@ -89,6 +95,14 @@ def run(arguments):
         again = [argument for argument in arguments if argument not in ('--dry-run', '--yes')]
         following = command('run', *again) if context.writable(options.output_dir) else context.ReadOnlyFolder(options.output_dir).command(['run', *again])
         return Answer('run.plan', plan['data'], '', plan['warnings'], [following] if following else [])
+    allow('run', arguments, options, plan, reasons)
+    data = execute(options)
+    data = {**data, 'state': runs.ENDED.get(data['status'], 'failed')}
+    return ended(data, Path(data.get('output_directory') or '').name, *where(options))
+
+
+def allow(name, arguments, options, plan, reasons):
+    """Stop a run before its start if it cannot work, or if the user must agree first."""
     if not context.writable(options.output_dir):
         raise context.ReadOnlyFolder(options.output_dir)
     needs = plan['data']['needs']
@@ -97,13 +111,15 @@ def run(arguments):
                       value=needs['disk_free_mib'], allowed=f'{needs["disk_mib"]} MiB or more')
     if reasons and not options.yes:
         raise Failure('CONFIRMATION_NEEDED', 'This is a big run: ' + '; '.join(reasons) + '.',
-                      fix='Ask the user first. After a yes, run: ' + command('run', *arguments, '--yes'))
-    data = execute(options)
-    data = {**data, 'state': runs.ENDED.get(data['status'], 'failed')}
+                      fix='Ask the user first. After a yes, run: ' + command(name, *arguments, '--yes'))
+
+
+def ended(data, *run):
+    """The answer about a run that has ended: its result, or its Failure. `run` names it in the next command."""
     problem = runs.problem(data)
     if problem:
         raise Failure(problem.code, problem.message, fix=problem.fix, run=problem.run, exit=problem.exit,
-                      next=[command('explain', problem.run, *where(options), '--json')] if problem.run else [], **problem.details)
+                      next=[command('explain', *run, '--json')] if problem.run else [], **problem.details)
     return result_answer('run.result', data, runs.result(data))
 
 
@@ -172,7 +188,7 @@ def result_answer(kind, data, found, text=''):
     if data['state'] == 'complete':
         following = [command(name, directory, '--json') for name in {'scenario': ('compare', 'report'), 'dynamic': ('report',)}.get(data['profile'], ())]
     elif data['state'] in runs.WORKING:
-        following = [command('status', directory, '--json')]
+        following = [command('wait', directory, '--json')]
     else:
         following = [command('explain', directory, '--json')]
     warnings = ['Made with --skip-build or from changed source: not clean evidence.'] if data.get('diagnostic') else []
@@ -254,20 +270,26 @@ def status(arguments, parse):
         chosen += [data for data in everything if data['state'] not in runs.WORKING][:1]
     found, lines = [], []
     for data in chosen:
-        row = runs.row(data)
-        del row['algorithms']
-        if data['state'] in runs.WORKING:
-            row.update(runs.progress(data))
-        else:
-            row.update(exit_code=data.get('exit_code'), elapsed_s=runs.seconds(data))
+        row, line = status_row(data)
         found.append(row)
-        cases = f', {row["done"]} of {row["total"]} cases' if row.get('done') is not None else ''
-        lines.append(f'{row["id"]}: {row["state"]}{cases}' + ('' if row['elapsed_s'] is None else f', {row["elapsed_s"]:.0f} s'))
+        lines.append(line)
     working = [data['output_directory'] for data in chosen if data['state'] in runs.WORKING]
-    following = [command('status', path, '--json') for path in working] or [
+    following = [command('wait', path, '--json') for path in working] or [
         command(*(('results', 'show') if data['state'] == 'complete' else ('explain',)), data['output_directory'], '--json') for data in chosen]
     return Answer('status', {'runs': found, 'working': len(working)}, '\n'.join(lines) or 'No runs in ' + ' and '.join(map(str, runs.folders(options.output_dir))),
                   next=following[:3])
+
+
+def status_row(data):
+    """(what one run does now or how it ended, the same as a line of text)."""
+    row = runs.row(data)
+    del row['algorithms']
+    if data['state'] in runs.WORKING:
+        row.update(runs.progress(data))
+    else:
+        row.update(exit_code=data.get('exit_code'), elapsed_s=runs.seconds(data))
+    cases = f', {row["done"]} of {row["total"]} cases' if row.get('done') is not None else ''
+    return row, f'{row["id"]}: {row["state"]}{cases}' + ('' if row['elapsed_s'] is None else f', {row["elapsed_s"]:.0f} s')
 
 
 def explain(arguments, parse):
@@ -286,11 +308,178 @@ def explain(arguments, parse):
                       '\n'.join([f'{name}: complete, check: PASS', 'You may say:', *('- ' + line for line in claims['say']),
                                  'Do not say:', *('- ' + line for line in claims['do_not_say'])]),
                       next=[command('results', 'show', data['output_directory'], '--json')])
-    file, lines = runs.log(data, problem.code)
+    _, file, lines, _ = runs.log(data, problem.code)
     again = runs.repeat(data)[0] if CODES[problem.code].retry else None
     return Answer('explain.run', {'run': name, 'state': data['state'], 'error': problem.facts(), 'claims': runs.claims(data), 'log_file': file, 'log': lines},
                   '\n'.join([f'{name}: {data["state"]}', f'{problem.code}: {problem.message}', problem.fix, '', *(['Log: ' + file] if file else []), *lines]),
                   next=[again] if again else [])
+
+
+# Runs in the background
+
+class Started(Progress):
+    """Says nothing but where the run is, as soon as the runner has its folder and holds its locks. Later output goes to console.log."""
+    def poll(self, control):
+        if self.console and not self.named:
+            self.named = True
+            print(json.dumps({'directory': str(Path(self.console.name).parent)}), file=sys.stderr, flush=True)
+            for number in (1, 2):
+                os.dup2(self.console.fileno(), number)
+
+    def say(self, text):
+        pass
+
+
+def start(arguments, _):
+    given = [argument for argument in arguments if argument != '--json']
+    if not any(argument.split('=')[0] == '--profile' for argument in given):
+        raise Failure('USAGE', 'Select --profile smoke|explore|research|stress|scenario|dynamic; the options are those of lattora run --help.')
+    options = parsed(cloudsim.parse_args, ['--json', *given])       # Only with --json it accepts --yes.
+    if options.dry_run:
+        raise Failure('USAGE', '--dry-run starts nothing, so it has no use here.', fix='Run: ' + command('run', *given, '--json'))
+    allow('start', arguments, options, *planned(options))
+    shared.require_memory(options.heap_mib)
+    others = {data['output_directory'] for place in (None, options.output_dir) for data in runs.every(place) if data['state'] in runs.WORKING}
+    data = runs.read(launch([argument for argument in given if argument != '--yes']))
+    if data['state'] not in (*runs.WORKING, 'complete', 'unknown'):
+        ended(data, data['output_directory'])
+    row = {key: value for key, value in runs.row(data).items() if key in ('id', 'profile', 'name', 'state', 'directory')}
+    warnings = [f'{len(others)} other runs work now, and each run needs about 3 GiB of memory.'] if others else []
+    if data['state'] == 'unknown':
+        warnings.append('This file system has no locks, so nobody can see if the run still works. Use "lattora run" here.')
+    following = command('wait', row['directory'], '--json')
+    return Answer('run.started', {'run': row, 'other_runs': len(others)},
+                  f'Started {row["id"]}. It goes on without this terminal.\nFolder: {row["directory"]}\nWait for it: {following.removesuffix(" --json")}', warnings, [following])
+
+
+def launch(arguments):
+    """Start a runner in its own session, so that it outlives this command, its terminal and the agent. Return the folder of the run."""
+    process = subprocess.Popen([sys.executable, '-B', str(PROGRAM), '_start', *arguments],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    said = []
+    try:
+        with process.stdout as output:
+            for line in output:
+                try:
+                    found = json.loads(line)
+                except ValueError:
+                    said.append(line.decode(errors='replace'))
+                    continue
+                if 'directory' in found:
+                    return Path(found['directory'])
+                process.wait()
+                raise Failure(**found)
+        raise Failure('FAILED', f'The runner ended with exit code {process.wait()} before the run had a folder: ' + ' '.join(said[-3:]))
+    except KeyboardInterrupt:       # Nobody would know of a run that goes on now.
+        with suppress(OSError):
+            os.killpg(process.pid, signal.SIGTERM)
+        raise
+
+
+def background(arguments):
+    """The process that `launch` starts: run the experiment, and report an error on stdout if there is no folder yet."""
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    dashboard = Started(True)
+    try:
+        data = execute(parsed(cloudsim.parse_args, arguments), dashboard)
+        if not dashboard.named:
+            ended({**data, 'state': runs.ENDED.get(data['status'], 'failed')}, data.get('output_directory'))
+        return data['exit_code']
+    except Exception as error:
+        if dashboard.named:
+            raise
+        problem = failure(error, ['start', *arguments])
+    found = {**problem.facts(), 'exit': problem.exit, 'next': problem.next}
+    del found['retry']
+    print(json.dumps(found), flush=True)
+    return problem.exit
+
+
+def seconds(text):
+    if not text.isascii() or not text.isdigit():
+        raise argparse.ArgumentTypeError('must be a whole number of seconds')
+    return int(text)
+
+
+def wait(arguments, parse):
+    parser = reader('wait', f'Wait until a run ends, then show its result and return its exit code. Exit code {STILL_WORKS}: the time is over and the run still works.',
+                    {'help': NAMES})
+    parser.add_argument('--timeout', type=seconds, default=100, metavar='SECONDS', help='how long (default: 100)')
+    options = parse(parser, arguments)
+    data = runs.follow(runs.find(options.run, options.output_dir), options.timeout)
+    if runs.works(data):
+        return still_works(data)
+    try:
+        answer = ended(data, data['output_directory'])
+    except Failure as error:
+        if error.exit == STILL_WORKS:       # Java ends with 3 when its heap is full. A script would wait for ever.
+            error.exit = 1
+        raise
+    again, why = runs.repeat(data)
+    return answer._replace(text=show_text(data, {**answer.data, 'repeat': again, 'no_repeat_because': why}))
+
+
+def still_works(data, text='', **more):
+    row, line = status_row(data)
+    return Answer('status', {'runs': [row], 'working': 1, **more}, text + line, next=[command('wait', row['directory'], '--json')], exit=STILL_WORKS)
+
+
+def logs(arguments, parse):
+    parser = reader('logs', 'Show the last lines of the log of a run. Repeated progress lines are shown once.', {'help': NAMES})
+    parser.add_argument('--lines', type=stress.positive, default=40, metavar='N', help='how many (default: 40)')
+    parser.add_argument('--part', choices=runs.PARTS, help='default: the step that failed or works now')
+    options = parse(parser, arguments)
+    data = runs.find(options.run, options.output_dir)
+    problem = runs.problem(data)
+    part, file, lines, total = runs.log(data, problem and problem.code, options.lines, options.part)
+    return Answer('logs', {'run': Path(data['output_directory']).name, 'state': data['state'], 'part': part, 'file': file, 'lines': lines, 'lines_total': total},
+                  '\n'.join([file, *lines] if file else [f'This run has no text in its {part} log.']))
+
+
+def cancel(arguments, parse):
+    options = parse(reader('cancel', 'Stop a run as Ctrl+C does. Its partial files stay.', {'help': 'folder name, its last part or a path'}), arguments)
+    if options.run == 'latest':
+        raise Failure('USAGE', 'The latest run can be the run of somebody else, so name the run.', fix='Look for it with "lattora status --json".',
+                      next=[command('status', *(['--output-dir', options.output_dir] if options.output_dir else []), '--json')])
+    data = runs.find(options.run, options.output_dir)
+    folder, problem = Path(data['output_directory']), runs.problem(data)
+    if data['state'] in runs.ENDED.values():
+        return cancelled(data, False)
+    if not runs.here(data):
+        raise Failure('NOT_SUPPORTED', f'This run was made on the computer {data["host"]}, so only that computer can stop it.', fix='Run the command there.',
+                      run=folder.name)
+    if problem.code != 'RUN_LOST':
+        if runs.locked(folder, 'runner.lock') is None:
+            raise Failure('NOT_SUPPORTED', 'This run cannot be asked to stop, because an older version of Lattora made it or its file system has no locks.',
+                          fix='Press Ctrl+C where it works.', run=folder.name)
+        data = ask_to_stop(data)
+        if runs.works(data):
+            return still_works(data, 'The run was asked to stop, but it has not ended yet.\n', changed=False)
+    if data['state'] not in runs.ENDED.values():
+        ended(data, folder)
+    return cancelled(data, data['state'] == 'cancelled')
+
+
+def ask_to_stop(data):
+    """Leave a request that the runner finds in its loop, and give it time to stop Java."""
+    request = Path(data['output_directory'])/shared.CANCEL
+    try:
+        request.touch()
+    except OSError as error:
+        if error.errno not in context.READ_ONLY:
+            raise
+        raise Failure('DATA_FOLDER_READ_ONLY', f'The run cannot be asked to stop, because its folder {request.parent} is read-only here.',
+                      fix='Run the command where the folder can be written, for example outside the sandbox.', run=request.parent.name) from error
+    data = runs.follow(data, STOP_SECONDS)
+    if not runs.works(data):
+        request.unlink(missing_ok=True)
+    return data
+
+
+def cancelled(data, changed):
+    row, line = status_row(data)
+    return Answer('cancel', {'run': {key: row[key] for key in ('id', 'state', 'exit_code', 'directory')}, 'changed': changed},
+                  line + ('' if changed else '\nIt had already ended, so nothing was changed.'), next=[command('results', 'show', row['directory'], '--json')])
 
 
 # presets
@@ -392,10 +581,14 @@ def doctor(arguments):
 
 # What an agent reads
 
-READERS = ('results', 'status', 'explain', 'presets', 'agent')      # These have one implementation for text and JSON.
+READERS = ('start', 'wait', 'logs', 'cancel', 'results', 'status', 'explain', 'presets', 'agent')      # These have one implementation for text and JSON.
 COMMANDS = (    # (command, what it does, does it have --json)
     ('lattora', 'Open the terminal workbench', False),
     ('lattora run --profile PROFILE', 'smoke | explore | research | stress | scenario | dynamic', True),
+    ('lattora start --profile PROFILE', 'The same, but in the background: it goes on after the terminal closes', True),
+    ('lattora wait RUN', 'Wait for the result of a run, 100 seconds or --timeout SECONDS', True),
+    ('lattora logs RUN', 'Show the last lines of the log of a run', True),
+    ('lattora cancel RUN', 'Stop a run', True),
     ('lattora results', 'List runs; "lattora results show RUN" shows one', True),
     ('lattora status [RUN]', 'Show what works now, and the last run that ended', True),
     ('lattora explain RUN|CODE', 'Say why a run failed, or what an error code means', True),
@@ -463,7 +656,7 @@ def main(name, arguments, as_json):
     """Answer one command. The caller turns every error into text or JSON."""
     if name in READERS:
         parse = lambda parser, given: parsed(parser.parse_args, given) if as_json else parser.parse_args(given)
-        answer = {'results': results, 'status': status, 'explain': explain, 'presets': presets, 'agent': agent}[name](arguments, parse)
+        answer = {'start': start, 'wait': wait, 'logs': logs, 'cancel': cancel, 'results': results, 'status': status, 'explain': explain, 'presets': presets, 'agent': agent}[name](arguments, parse)
     else:
         answer = {'run': run, 'validate': validate, 'compare': compare, 'report': report, 'doctor': doctor}[name](
             arguments if name == 'run' else [argument for argument in arguments if argument != '--json'])

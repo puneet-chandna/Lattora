@@ -26,6 +26,7 @@ from contextlib import ExitStack
 
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024**2
+CANCEL = 'cancel-requested'
 FROZEN_PROFILES = {'smoke':4, 'explore':40, 'research':450}
 
 
@@ -267,25 +268,34 @@ class ProcessControl:
         self.signum = None
         self.handlers = {}
         self.warning = None
-        self.lock = None
+        self.lock = self.alive = self.request = None
 
     def own(self,outer,metadata):
-        """Work in this folder and hold its lock until the end. The system frees the lock when the runner and its child have both ended,
-        so others can see that a run was killed. This only works on the same computer, so its name is recorded."""
+        """Work in this folder and hold its locks until the end. The system frees `runner.lock` when the runner has ended, and `run.lock`
+        when its child has ended too, so others can see that a run was killed. This only works on the same computer, so its name is recorded."""
         self.root = outer
+        self.request = outer/CANCEL
         metadata['host'] = platform.node()
         try:
+            self.alive = (outer/'runner.lock').open('ab')
+            fcntl.flock(self.alive,fcntl.LOCK_EX|fcntl.LOCK_NB)
             self.lock = (outer/'run.lock').open('ab')
             fcntl.flock(self.lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except OSError:  # Not every file system has locks. Without the file the run counts as made by an older version.
-            self.release(); (outer/'run.lock').unlink(missing_ok=True)
+        except OSError:  # Not every file system has locks. Without the files the run counts as made by an older version.
+            self.release()
+            for name in ('run.lock','runner.lock'): (outer/name).unlink(missing_ok=True)
 
     def release(self):
-        if self.lock:
-            try: fcntl.flock(self.lock,fcntl.LOCK_UN)  # Also for a process that still has the file open.
+        for lock in filter(None,(self.lock,self.alive)):  # In this order, so that a normal end never looks like a dead runner.
+            try: fcntl.flock(lock,fcntl.LOCK_UN)  # Also for a process that still has the file open.
             except OSError: pass
-            self.lock.close()
-        self.lock = None
+            lock.close()
+        self.lock = self.alive = None
+
+    def note(self,pid):
+        """Name the child in run.lock, for the help with a run whose runner was killed."""
+        try: os.ftruncate(self.lock.fileno(),0); os.write(self.lock.fileno(),b'%d\n' % pid)
+        except OSError: pass
 
     def present(self,method,*args,**kwargs):
         try:
@@ -309,6 +319,8 @@ class ProcessControl:
     def on_signal(self,number,frame): self.signum = number
 
     def check(self,deadline=None):
+        # `lattora cancel` asks with a file, and the run then ends as with Ctrl+C.
+        if self.signum is None and self.request and os.path.exists(self.request): self.signum = signal.SIGINT
         if self.signum is not None: raise Interrupted(self.signum)
         if deadline is not None and time.monotonic()>=deadline:
             raise DeadlineExceeded('Shared experiment deadline exceeded')
@@ -361,6 +373,7 @@ class ProcessControl:
             observed = 0
             peak = None
             try:
+                if files_kept: self.note(child.pid)
                 while True:
                     self.present('poll',self)
                     self.check(deadline)

@@ -75,18 +75,18 @@ def sandbox(command, env, home, logs, work):
     require(command.is_file(),'Uninstall changed a read-only installation')
 
 
-def ask(command, arguments, env, cwd, logs, *, error=None):
+def ask(command, arguments, env, cwd, logs, *, error=None, code=0):
     """One command with --json: exactly one object on stdout, and the exit code fits it."""
     process=subprocess.run([str(command),*map(str,arguments),'--json'],env=env,cwd=cwd,capture_output=True,text=True,timeout=600)
     with (logs/'json.log').open('a') as log: log.write(f'{arguments}: {process.returncode}\n{process.stdout}{process.stderr}\n')
     require(process.stdout.count('\n')==1,f'Not one line of JSON: {arguments}')
     found=json.loads(process.stdout)
-    require(found['ok']==(process.returncode==0) and found.get('error',{}).get('code')==error,f'Unexpected answer: {arguments}; see {logs}/json.log')
+    require(found['ok']==(process.returncode==code) and found.get('error',{}).get('code')==error,f'Unexpected answer: {arguments}; see {logs}/json.log')
     return found
 
 
 def agent_session(command, env, cwd, logs):
-    """What an AI agent does: read the guide, plan, run, read, explain. Then a runner is killed."""
+    """What an AI agent does: read the guide, plan, run, read, explain, run in the background. Then a runner is killed."""
     place=['--output-dir','agent results']
     run([command,'agent'],env,cwd,logs/'agent-guide.log')
     require('lattora' in ask(command,['agent'],env,cwd,logs)['data']['guide'],'No guide')
@@ -104,21 +104,37 @@ def agent_session(command, env, cwd, logs):
     ask(command,['run','--profile','scenario','--preset','known-answer-infeasible',*place],env,cwd,logs,error='INFEASIBLE')
     ask(command,['run','--profile','research'],env,cwd,logs,error='CONFIRMATION_NEEDED')
     ask(command,['results','show','no-such-run'],env,cwd,logs,error='RUN_NOT_FOUND')
+    background_session(command,env,cwd,logs,place)
     killed_runner(command,env,cwd,logs,place)
 
 
+LONG=['--profile','stress','--vms','500','--hosts','100','--population','30','--iterations','40','--replications','2']
+
+
+def background_session(command, env, cwd, logs, place):
+    """A run goes on after `start` has answered. One is stopped, and one gives its result."""
+    directory=ask(command,['start',*LONG,*place],env,cwd,logs)['data']['run']['directory']
+    require([run['directory'] for run in ask(command,['status',directory],env,cwd,logs)['data']['runs']]==[directory],'The started run was not shown')
+    require(ask(command,['wait',directory,'--timeout','1'],env,cwd,logs,code=3)['data']['working']==1,'The started run does not work')
+    stopped=ask(command,['cancel',directory],env,cwd,logs)['data']
+    require(stopped['changed'] and stopped['run']['state']=='cancelled','The run was not stopped')
+    require(ask(command,['status',*place],env,cwd,logs)['data']['working']==0,'A stopped run still works')
+    directory=ask(command,['start','--profile','scenario','--preset','resource-pressure',*place],env,cwd,logs)['data']['run']['directory']
+    require(ask(command,['wait',directory,'--timeout','300'],env,cwd,logs)['data']['run']['validation']=='PASS','The started run has no result')
+
+
 def killed_runner(command, env, cwd, logs, place):
-    """The system frees the lock when a killed runner and its Java process have ended, so the run is not shown as working for ever."""
-    process=subprocess.Popen([str(command),'run','--profile','stress','--vms','500','--hosts','100','--population','30','--iterations','40',
-                              '--replications','2',*place,'--json'],env=env,cwd=cwd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    """The system frees the locks of a killed runner and its Java process, so the run is not shown as working for ever."""
+    process=subprocess.Popen([str(command),'run',*LONG,*place,'--json'],env=env,cwd=cwd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
         deadline=time.monotonic()+60
         while not ask(command,['status',*place],env,cwd,logs)['data']['working']:
             require(process.poll() is None and time.monotonic()<deadline,'The working run was not shown')
     finally: process.kill(); process.wait()
+    require(ask(command,['explain','latest',*place],env,cwd,logs)['data']['error']['code']=='RUN_LOST','A killed runner is not named')
     deadline=time.monotonic()+300
-    while (code:=ask(command,['explain','latest',*place],env,cwd,logs)['data']['error']['code'])!='RUN_LOST':
-        require(code=='RUN_NOT_COMPLETE' and time.monotonic()<deadline,'A killed runner is not lost')
+    while ask(command,['status',*place],env,cwd,logs)['data']['working']:
+        require(time.monotonic()<deadline,'The run of a killed runner is not lost')
         time.sleep(1)
 
 
@@ -344,7 +360,7 @@ def accept(archive, report):
                 run([command,'validate',outputs[0],'--plain'],env,cwd,logs/(profile+'-independent.log'))
                 evidence['checks'].append(profile+' offline execution and independent validation')
             agent_session(command,env,cwd,logs)
-            evidence['checks'].append('JSON output of a whole agent session, and a killed runner')
+            evidence['checks'].append('JSON output of a whole agent session, a run in the background, and a killed runner')
             # A small dynamic run on a supplied trace; its path is relative to the configuration, not to the caller.
             workload=cwd/'dynamic workload'; workload.mkdir()
             (workload/'vms.csv').write_text('vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib\n'

@@ -324,6 +324,35 @@ invalid values are rejected. Scenario and optimizer settings remain frozen;
 `output.dir` is not a configuration key. Stress uses `--seed` and its own
 explicit flags instead of `--config`.
 
+## Long runs in the background
+
+`lattora start` takes the options of `lattora run` and answers as soon as the run works.
+The run goes on after the command, the terminal and an SSH session have ended.
+
+```sh
+lattora start --profile stress --preset medium
+lattora status
+lattora wait RUN
+lattora logs RUN
+lattora cancel RUN
+```
+
+`RUN` is the folder name, its last part or a path; all but `cancel` also know `latest`.
+
+- `start` makes the checks of `run --json` first, so a big run also needs `--yes`.
+- `wait` shows the result and returns the exit code of the run (1 if that is 3). After 100 seconds, or
+  `--timeout SECONDS`, it returns **3**: the run still works. A script can ask again:
+  `until lattora wait RUN; do [ $? -eq 3 ] || break; done`
+- `logs` shows the log of the step that failed or works now. `--part` chooses `console`,
+  `engine`, `validation` or `build`, and `--lines N` shows more.
+- `cancel` stops a run as Ctrl+C does and keeps its partial files. It waits up to 15 seconds
+  and returns 3 if the run has not ended by then. It works for every run of this version on the
+  same computer, also for one of the terminal workbench. A run that has already ended is not changed.
+- If the runner itself was killed, its Java process can go on alone. `wait` and `cancel` then
+  say `RUN_LOST` and name the process. Lattora never ends that process by itself.
+
+A sandbox can end all processes of a command when the command ends. Use `lattora run` there.
+
 ## Use an AI agent
 
 Agents such as Claude Code and Codex can plan, run and read experiments. Ask for
@@ -331,8 +360,8 @@ what you want, for example "Use lattora: does moving VMs save energy if empty
 hosts switch off?". The agent reads `lattora agent`, a short guide of the
 installed version.
 
-`run`, `results`, `status`, `explain`, `presets`, `validate`, `compare`, `report`
-and `doctor` accept `--json`. They print one JSON object on stdout and messages on
+`run`, `start`, `wait`, `logs`, `cancel`, `results`, `status`, `explain`, `presets`,
+`validate`, `compare`, `report` and `doctor` accept `--json`. They print one JSON object on stdout and messages on
 stderr. The JSON format is **beta**: fields may still change. It is plain ASCII: a byte
 of a path that is not UTF-8 is an escape from `\udc80` to `\udcff`, which `os.fsencode`
 in Python turns back into the byte. A command that is stopped in its first half second,

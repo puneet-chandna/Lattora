@@ -6,6 +6,7 @@ calculation.
 """
 from argparse import Namespace
 import ast
+from collections import deque
 import csv
 from datetime import datetime, timezone
 import fcntl
@@ -29,6 +30,7 @@ import stress_runner as stress
 ENDED = {'complete': 'complete', 'failed': 'failed', 'timeout': 'time_limit', 'interrupted': 'cancelled'}
 STATES = (*ENDED.values(), 'preparing', 'running', 'validating', 'lost', 'unknown')
 WORKING = ('preparing', 'running', 'validating')
+PARTS = ('console', 'engine', 'validation', 'build')
 MAX_BYTES = 16 * 1024 ** 2
 SHOWN = 20
 CAUTIONS = {'UNEQUAL_WORK': report_stats.REASONS['UNEQUAL_WORK'],
@@ -63,10 +65,10 @@ def metadata(folder):
     return {**data, 'output_directory': str(folder), 'damaged': bool(damaged)}
 
 
-def locked(folder):
-    """Does a runner or its Java process hold the lock? None if there is no lock to look at."""
+def locked(folder, name='run.lock'):
+    """Does a runner or its Java process hold the lock? None if there is no lock to look at. Only the runner itself holds `runner.lock`."""
     try:
-        with (folder/'run.lock').open('rb') as file:
+        with (folder/name).open('rb') as file:
             fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
         return False
     except BlockingIOError:
@@ -85,8 +87,7 @@ def read(folder):
         if not held:
             data = metadata(folder) or data     # The runner may have finished between the two looks.
         if data.get('exit_code') is None:
-            known = held is not None and data.get('host', platform.node()) == platform.node()
-            return {**data, 'state': working_state(data) if held else 'lost' if known else 'unknown'}
+            return {**data, 'state': working_state(data) if held else 'lost' if held is not None and here(data) else 'unknown'}
     return {**data, 'state': ENDED.get(data.get('status'), 'failed')}
 
 
@@ -100,6 +101,44 @@ def every(output_dir=None):
     """All runs, newest first."""
     found = (read(path) for parent in folders(output_dir) if parent.is_dir() for path in parent.iterdir() if path.is_dir() and not path.is_symlink())
     return sorted((data for data in found if data), key=lambda data: str(data.get('started_at')), reverse=True)
+
+
+def here(data):
+    """Was the run made on this computer? Its locks and process IDs say nothing on another one."""
+    return data.get('host', platform.node()) == platform.node()
+
+
+def abandoned(data):
+    """Was the runner killed while the process that it started still works? The runner frees run.lock first, so a normal end never looks like this."""
+    folder = Path(data['output_directory'])
+    return here(data) and locked(folder, 'runner.lock') is False and locked(folder) is True
+
+
+def works(data):
+    """Can the run still give a result?"""
+    return data['state'] in WORKING and not abandoned(data)
+
+
+def child(data):
+    """The process that the runner of an abandoned run started, or None if that is not sure. It leads its own process group, and the
+    system gives its number to no other process while that group exists."""
+    try:
+        pid = int((Path(data['output_directory'])/'run.lock').read_text())
+        os.killpg(pid, 0)
+        return pid
+    except (OSError, ValueError):
+        return None
+
+
+def follow(data, limit):
+    """Look at a run until it ends, its runner is dead or `limit` seconds are over."""
+    folder, end = Path(data['output_directory']), time.monotonic() + limit
+    while works(data) and (left := end - time.monotonic()) > 0:
+        time.sleep(min(left, .5))
+        data = read(folder)
+        if data is None:
+            raise Failure('RUN_NOT_FOUND', f'The folder {folder} is gone.')
+    return data
 
 
 def around(path):
@@ -357,6 +396,12 @@ def problem(data):
     name = folder and Path(folder).name
     if state == 'complete':
         return None
+    if state in WORKING and abandoned(data):
+        pid = child(data)
+        return Failure('RUN_LOST', f'The runner died during "{data.get("status")}", but {f"process {pid}" if pid else "a process"} that it started '
+                       'still works. This run can never give a result.', run=name,
+                       fix='Wait until that process has ended' + (f', or end it: if "ps -ww -o command= -p {pid}" names this run, use "kill {pid}"' if pid else '')
+                       + '. Then run the same command again.')
     if state in WORKING or state == 'unknown':
         return Failure('RUN_NOT_COMPLETE', 'The run still works.' if state in WORKING else
                        'The run has no end. An older version or another computer made it, so this computer cannot tell if it still works.',
@@ -387,25 +432,36 @@ def short(line):
         return line
 
 
-def log(data, code, limit=SHOWN):
-    """(file, its last useful lines) of the step that failed. Repeated progress lines count once."""
-    folder = Path(data['output_directory'])
-    names = {'VALIDATION_FAILED': ['validation.log'], 'BUILD_FAILED': ['python-tests.log', 'build.log', 'maven-version.log'],
-             'ENGINE_FAILED': ['java.log', data['profile'] + '.log'], 'INFEASIBLE': ['java.log']}.get(code, [])
-    found = [path for name in names for path in folder.rglob(name) if path.stat().st_size]
-    path = max(found, key=lambda path: path.stat().st_mtime, default=folder/'console.log')
-    if not path.is_file():
-        return None, []
-    with path.open('rb') as file:
-        file.seek(max(0, path.stat().st_size - 64 * 1024))
-        lines = file.read().decode('utf-8', errors='replace').splitlines()
-    useful, last = [], None
-    for line in lines:
-        shape = re.sub(r'\d+', '', line)
-        if line.strip():
+def logs(data, part):
+    """The logs of one part of a run, oldest first: a stress run has one for each calibration, too."""
+    names = {'console': ['console.log'], 'engine': ['java.log', data['profile'] + '.log'], 'validation': ['validation.log'],
+             'build': ['python-tests.log', 'build.log', 'maven-version.log']}[part]
+    found = [path for name in names for path in Path(data['output_directory']).rglob(name) if path.is_file()]
+    return sorted(found, key=lambda path: path.stat().st_mtime)
+
+
+def last_lines(path, limit):
+    """(the last useful lines, how many there are). Repeated progress lines count once."""
+    useful, last, total = deque(maxlen=limit), None, 0
+    with path.open(encoding='utf-8', errors='replace') as file:
+        for line in filter(str.strip, file):
+            shape = re.sub(r'\d+', '', line)
             if shape == last:
                 useful.pop()
-            useful.append(shared.sanitize(short(line))[:300])
+            else:
+                total += 1
+            useful.append(shared.sanitize(short(line.rstrip()))[:300])
             last = shape
-    return str(path), useful[-limit:]
+    return list(useful), total
 
+
+def log(data, code=None, limit=SHOWN, part=None):
+    """(part, file, its last useful lines, how many there are): the given part, or that of the step that failed or works now."""
+    has_text = lambda path: path.stat().st_size > 0
+    if part:
+        path = next(filter(has_text, reversed(logs(data, part))), None)
+        return (part, str(path), *last_lines(path, limit)) if path else (part, None, [], 0)
+    part = {'VALIDATION_FAILED': 'validation', 'BUILD_FAILED': 'build', 'ENGINE_FAILED': 'engine', 'INFEASIBLE': 'engine'}.get(code) or (
+        'build' if data['state'] in WORKING and data.get('status') == 'build' else {'running': 'engine', 'validating': 'validation'}.get(data['state'], 'console'))
+    found = logs(data, part)[-1:]
+    return log(data, limit=limit, part=part if any(map(has_text, found)) else 'console')     # This step has printed nothing.
