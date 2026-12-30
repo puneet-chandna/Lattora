@@ -9,6 +9,7 @@ import unittest
 from lattora_json import command
 import lattora_placement as placement
 import lattora_runs as runs
+import placement_file
 import research_runner as shared
 import scenario_runner as scenario
 import scenario_validator
@@ -313,6 +314,28 @@ class PlacementTest(test_lattora_json.Call):
             message = self.refused('USAGE', 'placement', self.folder, '--output=' + output)['error']['message']
             self.assertIn('file', message)
             self.assertNotIn('directory', message)
+
+    def test_names_of_hosts(self):
+        hosts = [{'count': 3, **SMALL, 'names': ['esx-c', 'esx a.example.net', 'esx-b']}, {'count': 1, **LARGE, 'names': ['7']}]
+        self.make(config([{'label': 'db'}, {'label': 'web', 'count': 2}], ['FirstFit', 'Given'], hosts, placement={'file': 'now.csv'}), {(0, 'FirstFit'): [1, 1, 3], (0, 'Given'): [0, 1, 1]})
+        data = self.shown('--algorithm', 'FirstFit')
+        self.assertEqual([(1, 'esx a.example.net', 'hosts.0'), (3, '7', 'hosts.1')], [(host['id'], host['name'], host['class']) for host in data['hosts']])
+        self.assertEqual('esx-c, esx-b', data['empty_hosts'])
+        text = self.call('placement', self.folder, '--algorithm', 'FirstFit')[1]
+        self.assertIn('Empty hosts: esx-c, esx-b\n', text)
+        self.assertRegex(text, r'(?m)^esx a\.example\.net  +hosts\.0 .*\n +db, web-1\n7  +hosts\.1 .*\n +web-2$')
+        # What it writes is a placement for the same hosts.
+        output = self.folder_for_files()/'now.csv'
+        self.frame('placement', self.folder, '--algorithm', 'FirstFit', '--output', output)
+        written = output.read_text()
+        self.assertEqual(['vm_id,vm,host_id,host,host_class,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib', '0,db,1,esx a.example.net,hosts.0,2,1000,2048,100,1000'], written.splitlines()[:2])
+        resolved = runs.recorded_config(runs.read(self.folder))
+        inputs = scenario.generated_spec(resolved, 0)['inputs']
+        self.assertEqual([1, 1, 3], placement_file.parse(written.encode(), resolved, inputs))
+        self.assertEqual([1, 1, 3], placement_file.parse(''.join(','.join(row.split(',')[1:4:2]) + '\n' for row in written.splitlines()).encode(), resolved, inputs))
+        names = [f'esx{number}' for number in range(60)]
+        self.make(config(2, ['FirstFit'], [{'count': 60, **LARGE, 'names': names}]), {(0, 'FirstFit'): [0, 0]})
+        self.assertEqual(', '.join(names[1:runs.SHOWN + 1]) + ', ...', self.shown()['empty_hosts'])
 
     def test_a_cut_list_of_empty_hosts(self):
         used = 2 * runs.SHOWN
