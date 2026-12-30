@@ -12,7 +12,9 @@ Frozen Research results are the same as in 2.1.0.
 - `lattora config schema scenario` and `lattora config schema dynamic` list every key with its unit, limits and meaning.
 - `lattora inventory` can now replace a file, change values with `--set`, write to a pipe and answer with `--json`.
 - `lattora compare` now also works for dynamic runs.
+- The JSON result of a dynamic run says how many hosts were in use at most, so you can see if fewer servers would do.
 - `lattora run --dry-run --json` says how long the same experiment took before on your computer.
+- [Measured sizes and times](docs/measured-limits.md): up to 20,000 VMs in static and 100,000 VMs in dynamic runs. A short `HO` search was as good as one of almost 8 hours.
 
 ## 2.7.0 (2026-12-30)
 
