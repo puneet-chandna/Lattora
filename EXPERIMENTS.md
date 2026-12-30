@@ -41,6 +41,10 @@ these are 100/20, 500/100 and 10000/2000 VMs/hosts, followed by the full Large
 campaign. It does not run the full intermediate presets. Calibrations run
 serially so their resource measurements remain comparable.
 
+[Measured sizes and times](docs/measured-limits.md) go up to 10,000 VMs in static and 100,000 VMs in
+dynamic runs. Start with a small search: with 10,000 VMs, 10 iterations took `HO` 6 minutes and gave
+practically the same placement as a search of almost 8 hours.
+
 ## Configured static scenarios
 
 The `scenario` profile runs a static campaign over a versioned JSON document instead of
