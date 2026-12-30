@@ -125,10 +125,14 @@ class Run(Page):
         active = now.now.get('current_case') or {}
         self.draw_search(now, c)
         if not self.drawn:
-            self.query_one('#w-caption').update(Text(f'{active["algorithm"]} has tried {spoken(now.tried, "placement")}. Its best one appears here when it is finished.' if now.tried else '', c['muted']))
+            self.query_one('#w-caption').update(Text(f'{active.get("algorithm", "The algorithm")} has tried {spoken(now.tried, "placement")}. Its best one appears here when it is finished.' if now.tried else '', c['muted']))
         newest = next((key for key in reversed(now.cases) if key in now.power), None)
         if newest and newest != self.drawn and time.monotonic() >= self.calm and not now.group.startswith('calibration') and (case := now.case(newest)):
-            self.query_one(Lattice).show(case.placement(case.resources()[0]), 'move' if self.drawn and self.drawn[:2] == newest[:2] else 'fall')
+            try:
+                placed = case.placement(case.resources()[0])
+            except DAMAGED:
+                return
+            self.query_one(Lattice).show(placed, 'move' if self.drawn and self.drawn[:2] == newest[:2] else 'fall')
             self.drawn, self.shown, self.calm = newest, newest[:2], time.monotonic() + 2.2       # Time to see one placement before the next.
             self.query_one('#w-caption').update(Text.assemble((called(case.algorithm), f'bold {c["text"]}'), (f' uses {case.used:,} of {len(case.hosts):,} hosts', c['text']), (f'   {now.power[newest]:,.0f} W', c['warm'])))
 

@@ -2,6 +2,7 @@
 
 It has the words and the pictures of the app. A pipe, a file, --plain and --json never come here.
 """
+from contextlib import suppress
 import os
 import shutil
 import signal
@@ -14,7 +15,7 @@ from rich.text import Text
 import cloudsim
 from lattora_cases import Scene
 from lattora_follow import Following
-from lattora_names import at_home, called, DAMAGED, TITLES
+from lattora_names import at_home, called, TITLES
 from lattora_palette import COLOURS, EITHER, abilities, ground, mix, number, plain
 import lattora_picture as picture
 from lattora_screen import Terminal
@@ -34,7 +35,7 @@ class Shell(shared.Dashboard):
     def __init__(self, options, out):
         super().__init__(open(os.devnull, 'w'), plain=True, heap_mib=options.heap_mib)
         self.out, self.options, self.now, self.last, self.lines, self.drawn_width = out, options, None, 0, [], 0
-        self.woken = self.asked = False
+        self.woken = self.asked = self.broken = self.noted = self.closed = False
         self.screen = Console(file=out, highlight=False, no_color='NO_COLOR' in os.environ)
         depth, self.unicode = abilities(out, os.environ)
         paper = cloudsim.theme() == 'cloudsim-paper'          # Somebody who has chosen it has a light terminal.
@@ -72,16 +73,43 @@ class Shell(shared.Dashboard):
         self.poll()
 
     def poll(self, control=None):
+        self.note()
         if time.monotonic() - self.last < STEP:
             return
         self.last = time.monotonic()
+        self.safely(self.follow)
+        if self.asked:
+            self.suspend()
+
+    def safely(self, work, *values):
+        """The run counts, not its picture: if the terminal has gone away, or something cannot be drawn, the log gets one line and the run goes on without a picture."""
+        if self.broken:
+            return
+        try:
+            work(*values)
+        except (shared.Interrupted, shared.DeadlineExceeded):
+            raise
+        except Exception as error:
+            self.broken, self.warning = True, f'UI_WARNING: the picture of the run was given up: {shared.sanitize(error)}'
+            with suppress(OSError, ValueError):
+                self.clear()
+                self.say('The run goes on, but its picture cannot be drawn. The result comes at the end.')
+        self.note()
+
+    def note(self):
+        """The log gets the reason once, as soon as there is a log."""
+        if self.broken and self.console and not self.noted:
+            self.noted = True
+            with suppress(OSError, ValueError):
+                self.console.write(self.warning + '\n')
+                self.console.flush()
+
+    def follow(self):
         if self.now is None and self.console:
             self.now = Following(os.path.dirname(self.console.name), self.options.profile)
         if self.now:
             self.now.look()
         self.draw()
-        if self.asked:
-            self.suspend()
 
     def draw(self):
         c, width = self.c, self.width
@@ -124,10 +152,26 @@ class Shell(shared.Dashboard):
         if self.asked:
             signal.raise_signal(signal.SIGTSTP)
 
-    def close(self):
+    def clear(self):
         self.out.write(('' if self.woken else self.above()) + '\x1b[0m\x1b[?25h')
         self.out.flush()
         self.lines = []
+
+    def close(self):
+        """Also after an error: whatever still can be written puts the terminal in order. The runner calls this, and `run` once more."""
+        self.note()
+        if not self.closed:
+            self.closed = True
+            with suppress(Exception):
+                self.clear()
+
+    def silence(self):
+        """Python writes what is left when it ends, and would end with an error of its own if the terminal is gone."""
+        try:
+            self.out.flush()
+        except (OSError, ValueError):
+            with suppress(OSError, ValueError):
+                os.dup2(os.open(os.devnull, os.O_WRONLY), self.out.fileno())
 
     # At the end
 
@@ -195,22 +239,24 @@ class Shell(shared.Dashboard):
 
 def run(options):
     shell, ended = Shell(options, sys.stdout), []
-    shell.say(shell.name(), '')
+    shell.safely(shell.say, shell.name(), '')
     shell.hold()
     try:
-        shell.draw()
+        shell.safely(shell.draw)
         code = cloudsim.execute(options, dashboard=shell, on_complete=ended.append)
     finally:
         shell.close()
         shell.release()
+    # The code of the run counts, never that of its picture.
     folder = ended and ended[0].get('output_directory')
-    data = runs.read(cloudsim.Path(folder)) if folder else None
     try:
-        if data:
+        if data := runs.read(cloudsim.Path(folder)) if folder else None:
             shell.result(data)
         elif ended:
             problem = runs.problem({'exit_code': code, 'error': '', **ended[0], 'state': runs.ENDED.get(ended[0].get('status'), 'failed')})
             shell.say(Text(trouble(problem).title, f'bold {shell.c["error"]}'), problem.message, '', Text.assemble(('What helps  ', shell.c['muted']), problem.fix))
-    except DAMAGED as error:        # The run is what counts, not its picture.
-        shell.say(f'The result cannot be shown here ({error}). Its files are in {at_home(folder)}.')
+    except Exception as error:
+        with suppress(OSError, ValueError):
+            shell.say(f'The result cannot be shown here ({shared.sanitize(error)}). Its files are in {at_home(folder)}.')
+    shell.silence()
     return code

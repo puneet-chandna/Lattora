@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import shlex
 import shutil
 import signal
@@ -165,6 +167,25 @@ class BackgroundTest(unittest.TestCase):
         self.assertTrue(self.lives(child))
         self.assertEqual((3, 'running'), (lambda code, found: (code, found['data']['runs'][0]['state']))(*self.ask('wait', folder, '--timeout', '0')))
         self.assertEqual(0, self.ask('cancel', folder)[0])
+
+    def test_a_run_goes_on_when_its_terminal_is_gone(self):
+        """`lattora run` with nohup, whose window somebody closes: the run ends well, and its exit code says so."""
+        master, slave = pty.openpty()
+        process = subprocess.Popen([sys.executable, '-B', self.program, 'run', *map(str, self.dynamic), '--output-dir', self.output], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                                   env={**os.environ, 'BROKEN': 'wait', 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8'}, preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        self.addCleanup(lambda: (process.kill(), process.wait(20)))
+        os.close(slave)
+        text = b''
+        while b'ctrl+c stops it' not in text:
+            self.assertTrue(select.select([master], [], [], 30)[0], text)
+            text += os.read(master, 65536)
+        folder = self.until(lambda: next(self.output.glob('dynamic-*/runner.json'), None)).parent
+        os.close(master)
+        (self.base/'go').touch()
+        self.assertEqual(process.wait(60), 0)
+        record = json.loads((folder/'runner.json').read_text())
+        self.assertEqual((record['status'], record['exit_code'], record['validation']), ('complete', 0, 'PASS'))
+        self.assertEqual((folder/'console.log').read_text().count('UI_WARNING'), 1)
 
     def test_two_wait_and_two_cancel(self):
         folder, _ = self.start(HANG='production')

@@ -68,7 +68,7 @@ def working(now, elapsed):
         elif name.startswith('calibration'):
             title = f'A small trial first, with {name.partition("-")[2]} VMs'
         if active.get('horizon_ms'):
-            facts.insert(0, f'{active["time_ms"] / 3600000:.1f} of {active["horizon_ms"] / 3600000:g} simulated hours')
+            facts.insert(0, f'{active.get("time_ms", 0) / 3600000:.1f} of {active["horizon_ms"] / 3600000:g} simulated hours')
         if now.expected and now.evaluations:
             facts.insert(0, f'{now.evaluations:,} of {now.expected:,} placements tried')
         if now.total:

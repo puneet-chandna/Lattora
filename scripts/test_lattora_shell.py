@@ -36,16 +36,21 @@ class ShellTests(unittest.TestCase):
         self.folder = fixture.run_with('complete', '--config', str(fixture.write()))[2]
         self.options = Namespace(profile='dynamic', preset=None, changes=[], heap_mib=1024, dynamic_options=Namespace(resolved={'name': 'my-day'}))
 
-    def shown(self, columns=100, code=0, theme='', **env):
-        """(what the terminal gets, the exit code) of a run that ends with the record in the folder."""
-        out = Terminal()
+    def shown(self, columns=100, code=0, theme='', out=None, during=lambda dashboard: None, **env):
+        """(what the terminal gets, the exit code) of a run that ends with the record in the folder. `during` is called while it works."""
+        out = out or Terminal()
 
         def execute(options, dashboard, on_complete):
             dashboard.console = (self.folder/'console.log').open('a')
             self.addCleanup(dashboard.console.close)
             dashboard.render('preflight', {'detail': 'x'}, force=True)
+            for _ in range(3):
+                dashboard.last = 0
+                dashboard.poll(None)
+            during(dashboard)
             dashboard.last = 0
             dashboard.poll(None)
+            dashboard.close()
             on_complete({'output_directory': str(self.folder)})
             return code
         with patch.dict(os.environ, {'TERM': 'xterm-256color', 'COLORTERM': 'truecolor', 'LANG': 'C.UTF-8', 'LC_ALL': '', 'COLORFGBG': '', **env}), \
@@ -70,6 +75,43 @@ class ShellTests(unittest.TestCase):
         self.assertNotIn('ctrl+c stops it', last)
         self.assertRegex(moving, r'\x1b\[3F\x1b\[J\x1b\[0m$')
         self.assertEqual(moving.count('\x1b[?25l'), moving.count('\x1b[?2026l'))
+
+    def test_a_terminal_that_goes_away_at_any_moment_never_changes_the_exit_code(self):
+        class Gone(Terminal):
+            """It gives an error from this flush on, as a terminal does when its window is closed."""
+            def __init__(self, left):
+                super().__init__()
+                self.left = left
+
+            def flush(self):
+                self.left -= 1
+                if self.left < 0:
+                    raise OSError(5, 'Input/output error')
+        for left in (*range(8), 20, 40):
+            for code in (0, 1):
+                log = self.folder/'console.log'
+                log.write_text('')
+                self.assertEqual(self.shown(out=Gone(left), code=code)[1], code, left)
+                self.assertLessEqual(log.read_text().count('UI_WARNING'), 1)
+                if left < 4:
+                    self.assertIn('the picture of the run was given up: [Errno 5]', log.read_text())
+
+    def test_what_cannot_be_drawn_is_told_once_and_the_result_still_comes(self):
+        def during(dashboard):
+            dashboard.now.look = lambda: [][0]
+        text, code = self.shown(during=during)
+        self.assertEqual(code, 0)
+        self.assertEqual(text.count('The run goes on, but its picture cannot be drawn.'), 1)
+        self.assertIn('Checked by a second program', text)
+        self.assertEqual((self.folder/'console.log').read_text().count('UI_WARNING'), 1)
+
+    def test_ctrl_c_and_the_time_limit_are_no_errors_of_the_picture(self):
+        shell = lattora_shell.Shell(self.options, Terminal())
+        for error in (lattora_shell.shared.Interrupted(2), lattora_shell.shared.DeadlineExceeded('x')):
+            def end(): raise error
+            with self.assertRaises(type(error)):
+                shell.safely(end)
+            self.assertFalse(shell.broken)
 
     def moving(self, usual=signal.SIG_DFL):
         """A run that draws for ever, in a group of its own. (process, what the terminal got, a wait for a part of it, the terminal)"""

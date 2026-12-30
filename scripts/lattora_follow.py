@@ -4,9 +4,25 @@ import json
 from pathlib import Path
 
 from lattora_cases import CASE, Case
+from lattora_names import DAMAGED
 from placement_file import host_names, vm_names
 
 TAIL = 1 << 20
+COUNTS = ('evaluation', 'computing_evaluation', 'population', 'iterations', 'time_ms', 'horizon_ms')
+
+
+def whole(data, names):
+    """The numbers of a record under these names. Anything else under them does not count."""
+    return {name: data[name] for name in names if isinstance(data.get(name), (int, float)) and not isinstance(data[name], bool)}
+
+
+def told(path):
+    """What a progress file says, with only what can be shown."""
+    data = json.loads(path.read_text(encoding='utf-8'))
+    active = data.get('current_case')
+    active = active if isinstance(active, dict) else {}
+    return {**whole(data, ('successful_cases', 'completed_cases', 'expected_cases', 'expected_evaluations', 'completed_evaluations')),
+            'current_case': {**{name: active[name] for name in ('algorithm', 'replanner') if isinstance(active.get(name), str)}, **whole(active, COUNTS)}}
 
 
 class Table:
@@ -40,10 +56,14 @@ class Following:
         self.config, self.power, self.current, self.group = None, {}, None, None
 
     def look(self):
+        """A record that is damaged, or that is written at this moment, changes nothing."""
         try:
-            data = json.loads((self.folder/'runner.json').read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            return
+            self.read()
+        except DAMAGED:
+            pass
+
+    def read(self):
+        data = json.loads((self.folder/'runner.json').read_text(encoding='utf-8'))
         self.stage, self.config = str(data.get('status')), data.get('resolved_config')
         parts = sorted(self.folder.glob('*/artifacts/*/progress.json') if self.profile in ('stress', 'scenario', 'dynamic') else self.folder.glob('*/run-*/raw'), key=lambda path: path.stat().st_ctime)
         if not parts:
@@ -55,10 +75,10 @@ class Following:
             names = ('evaluations', 'placements', 'cases') if self.profile in ('stress', 'scenario') else ('optimizer_trace', 'placements', 'main_results')
             self.tables = {kind: Table(self.part/f'raw/{name}.csv') for kind, name in zip(('evaluations', 'placements', 'cases'), names)}
         try:
-            self.now = json.loads((self.part/'progress.json').read_text(encoding='utf-8'))
+            self.now = told(self.part/'progress.json')
             self.done = self.now.get('successful_cases', self.now.get('completed_cases', 0))
             self.total, self.expected = self.now.get('expected_cases'), self.now.get('expected_evaluations')
-        except (OSError, ValueError):
+        except DAMAGED:
             pass
         if self.profile == 'dynamic':
             return
@@ -72,11 +92,11 @@ class Following:
                 if not found or float(value) < found[-1][1]:
                     found.append((int(row['evaluation']), float(value)))
                 self.at[key] = int(row['evaluation'])
-        # The rows of a case come when it is finished; its count comes while it is searching.
+        # A search first computes its tries and then publishes them, so of the active case only those count here that are not published yet.
         active = self.now.get('current_case') or {}
         self.tried = active.get('evaluation') or active.get('computing_evaluation') or 0
         published = self.now.get('completed_evaluations') or 0
-        self.evaluations = max(self.told, self.evaluations, published + (active.get('computing_evaluation') or 0))
+        self.evaluations = max(self.told, self.evaluations, published + max(0, (active.get('computing_evaluation') or 0) - (active.get('evaluation') or 0)))
         for key, rows in groupby(self.tables['placements'].rows(), CASE):
             key = key[0], int(key[1]), key[2]
             self.cases.setdefault(key, []).extend(int(row['host_id']) for row in rows)
@@ -91,10 +111,9 @@ class Following:
         path = self.part/f'scenarios/replication-{key[1]}.json'
         try:
             inputs = json.loads(path.read_text(encoding='utf-8'))['inputs'] if path.is_file() else None
-        except (OSError, ValueError):
+            places, config = self.cases[key], self.config
+            if inputs and len(places) != len(inputs['vms']):
+                return None
+            return Case(key, places, inputs, (config or {}).get('unused_hosts', 'off'), vm_names(config, len(places)) if config else [f'vm-{vm}' for vm in range(len(places))], None, host_names(config) if config else None)
+        except DAMAGED:
             return None
-        places = self.cases[key]
-        if inputs and len(places) != len(inputs['vms']):
-            return None
-        config = self.config
-        return Case(key, places, inputs, (config or {}).get('unused_hosts', 'off'), vm_names(config, len(places)) if config else [f'vm-{vm}' for vm in range(len(places))], None, host_names(config) if config else None)

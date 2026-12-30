@@ -15,7 +15,7 @@ from lattora_json import CODES, Failure
 from lattora_names import GROUPS, TITLES, presets_table, results_table, titled
 from lattora_palette import COLOURS, LETTERFORMS, MARK, MARK_ROWS, NAME_ROWS, VMS, mix, number, plain, theme_for
 import lattora_picture as picture
-from lattora_run_text import bar, lengths, method, shortage, trouble, trouble_text
+from lattora_run_text import bar, lengths, method, shortage, trouble, trouble_text, working
 import stress_runner as stress
 
 C = {**COLOURS['cloudsim'], 'faint': '#000000'}
@@ -174,6 +174,32 @@ class FollowingTests(unittest.TestCase):
             now.look()
             now.look()
             self.assertEqual(now.evaluations, 50)
+
+    def test_a_replay_is_not_counted_twice(self):
+        with TemporaryDirectory() as folder:
+            part = Path(folder)/'production/artifacts/stress-1'
+            part.mkdir(parents=True)
+            (Path(folder)/'runner.json').write_text('{"status": "production"}')
+            now = Following(folder, 'stress')
+            # The engine has computed 500 tries and now publishes them, one after the other.
+            for published in (0, 90, 499, 500):
+                (part/'progress.json').write_text(json.dumps({'expected_evaluations': 1000, 'completed_evaluations': 500 + published, 'current_case': {'algorithm': 'GA', 'evaluation': published, 'computing_evaluation': 500}}))
+                now.look()
+                self.assertEqual(now.evaluations, 1000)
+
+    def test_a_damaged_record_of_a_working_run_changes_nothing(self):
+        with TemporaryDirectory() as folder:
+            part = Path(folder)/'production/artifacts/stress-1'
+            part.mkdir(parents=True)
+            (Path(folder)/'runner.json').write_text('{"status": "production"}')
+            now = Following(folder, 'stress')
+            for text in ('[]', '7', 'null', '{"current_case": []}', '{"current_case": {"algorithm": 5, "horizon_ms": "x", "evaluation": [1]}}', '{"successful_cases": "x", "expected_cases": {}, "completed_evaluations": null}', '\x00', ''):
+                (part/'progress.json').write_text(text)
+                now.look()
+                self.assertTrue(working(now, 1)[0], text)
+            for text in ('[]', '7', '"x"', ''):
+                (Path(folder)/'runner.json').write_text(text)
+                now.look()
 
     def test_the_engine_says_what_is_missing(self):
         kind, need, there = shortage('replication 0 total ram_mib demand 8192 exceeds total host ram_mib capacity 4096')
