@@ -3,6 +3,7 @@
 import argparse
 import csv
 from copy import deepcopy
+import fcntl
 import hashlib
 import json
 import os
@@ -263,6 +264,20 @@ class ProcessControl:
         self.signum = None
         self.handlers = {}
         self.warning = None
+        self.lock = None
+
+    def own(self,outer):
+        """Work in this folder and hold its lock until the end. The system frees the lock of a killed runner, so others can see that."""
+        self.root = outer
+        try:
+            self.lock = (outer/'run.lock').open('ab')
+            fcntl.flock(self.lock,fcntl.LOCK_EX)
+        except OSError:  # Not every file system has locks. Without the file the run counts as made by an older version.
+            self.release(); (outer/'run.lock').unlink(missing_ok=True)
+
+    def release(self):
+        if self.lock: self.lock.close()
+        self.lock = None
 
     def present(self,method,*args,**kwargs):
         try:
@@ -461,6 +476,7 @@ def finish(control, metadata, code, outer=None, console=None, on_complete=None):
                 metadata.update(status='failed',exit_code=code,error=f'Completion presentation failed: {sanitize(error)}')
                 if outer: save_metadata(outer,metadata)
     finally:
+        control.release()
         if console:
             console.close()
             if getattr(control.dashboard,'console',None) is console: control.dashboard.console = None
@@ -496,7 +512,7 @@ def main(argv=None, *, profile='research', dashboard=None, on_complete=None, inv
         args.output_dir = args.output_dir.resolve()
         args.output_dir.mkdir(parents=True,exist_ok=True)
         outer = Path(tempfile.mkdtemp(prefix=profile+'-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-',dir=args.output_dir))
-        control.root = outer
+        control.own(outer)
         console = (outer/'console.log').open('a'); dashboard.console = console
         metadata['output_directory'] = str(outer)
         save_metadata(outer,metadata)

@@ -343,7 +343,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
     try:
         args.output_dir=args.output_dir.resolve(); args.output_dir.mkdir(parents=True,exist_ok=True)
         outer=Path(tempfile.mkdtemp(prefix='stress-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-',dir=args.output_dir))
-        control.root=outer; console=(outer/'console.log').open('a'); dashboard.console=console
+        control.own(outer); console=(outer/'console.log').open('a'); dashboard.console=console
         metadata['output_directory']=str(outer); shared.save_metadata(outer,metadata)
         if menu_choices is None:
             if supplied_dashboard:

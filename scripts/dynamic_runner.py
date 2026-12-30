@@ -19,6 +19,7 @@ import time
 
 import dynamic_model as model
 import dynamic_validator as validator
+from report_stats import MAX_WORK_DIFFERENCE_PERCENT
 import research_runner as shared
 import scenario_runner as scenario
 
@@ -232,17 +233,38 @@ def work_note(work, base):
     return f', {amount}{"more" if work > base else "less"} work done'
 
 
-def comparisons(cases, outcomes):
-    """One sentence per replication and re-planner against `None`; a saving only if every VM ended the same way."""
+def pairs(cases, outcomes):
+    """(case, the case of `None` in the same replication, did every VM end the same way?) for every other case.
+
+    Only here and in `overall` is it decided whether two energies may be compared.
+    """
     base = {case['replication']: case for case in cases if case['replanner'] == 'None'}
-    lines = []
     for case in cases:
         replication, name = case['replication'], case['replanner']
-        if name == 'None':
-            continue
-        other = base[replication]
-        start = f'Replication {replication}, {name} against None: '
-        if outcomes[replication, name] != outcomes[replication, 'None']:
+        if name != 'None':
+            yield case, base[replication], outcomes[replication, name] == outcomes[replication, 'None']
+
+
+def overall(cases, outcomes):
+    """Per re-planner: replications, those in which every VM ended as under `None`, and (energy, work) of both, summed over the latter."""
+    found = {}
+    for case, other, same in pairs(cases, outcomes):
+        row = found.setdefault(case['replanner'], {'replications': 0, 'same': 0, 'own': [0, 0], 'none': [0, 0]})
+        row['replications'] += 1
+        if same:
+            row['same'] += 1
+            for key, source in (('own', case), ('none', other)):
+                row[key][0] += int(source['energy_mj'])
+                row[key][1] += int(source['work_done_mips_ms'])
+    return found
+
+
+def comparisons(cases, outcomes):
+    """One sentence per replication and re-planner against `None`; a saving only if every VM ended the same way."""
+    lines = []
+    for case, other, same in pairs(cases, outcomes):
+        start = f'Replication {case["replication"]}, {case["replanner"]} against None: '
+        if not same:
             counts = ' and '.join('/'.join(row[key] for key in ('finished', 'rejected', 'unfinished')) for row in (case, other))
             lines.append(start + f'the work differs (finished/rejected/unfinished VMs: {counts}, or not the same ones), '
                                  'so no saving is given.')
@@ -254,19 +276,44 @@ def comparisons(cases, outcomes):
 
 def summary(cases, outcomes):
     """One sentence per re-planner over all replications in which every VM ended as under `None`."""
-    values = {(case['replication'], case['replanner']): (int(case['energy_mj']), int(case['work_done_mips_ms'])) for case in cases}
-    replications = list(dict.fromkeys(replication for replication, _ in values))
-    if len(replications) == 1:
-        return []
     lines = []
-    for name in dict.fromkeys(name for _, name in values if name != 'None'):
-        equal = [at for at in replications if outcomes[at, name] == outcomes[at, 'None']]
-        where = f'all {len(equal)} replications' if len(equal) == len(replications) else \
-            f'the {len(equal)} of {len(replications)} replications with the same outcome for every VM'
-        (energy, work), (base, base_work) = (map(sum, zip(*(values[at, who] for at in equal))) if equal else (0, 0) for who in (name, 'None'))
-        lines.append(f'{name} against None, {where}: {share(energy, base)}{work_note(work, base_work)}.' if equal else
+    for name, row in overall(cases, outcomes).items():
+        same, count = row['same'], row['replications']
+        if count == 1:
+            continue
+        where = f'all {same} replications' if same == count else f'the {same} of {count} replications with the same outcome for every VM'
+        (energy, work), (base, base_work) = row['own'], row['none']
+        lines.append(f'{name} against None, {where}: {share(energy, base)}{work_note(work, base_work)}.' if same else
                      f'{name} against None, no saving: the work differs in every replication.')
     return lines
+
+
+def caution(same, differences):
+    """Why a saving must not be used alone, by the rules and names of `lattora report`; None if nothing speaks against it."""
+    if not all(same):
+        return 'UNEQUAL_WORK'
+    known = [abs(value) for value in differences if value is not None]
+    return 'UNEQUAL_PROGRESS' if known and sum(known) / len(known) > MAX_WORK_DIFFERENCE_PERCENT else None
+
+
+def comparison_facts(cases, outcomes):
+    """The numbers behind the sentences: (over all replications, per replication). Where a sentence gives no saving, it is None."""
+    def facts(same, own, none):
+        (energy, work), (base, base_work) = own, none
+        return {'saving_kj': (base - energy) / 1e6 if same else None,
+                'saving_percent': 100 * (base - energy) / base if same and base else None,
+                'work_done_difference_percent': 100 * (work - base_work) / base_work if base_work else None}
+    each, total = [], []
+    for case, other, same in pairs(cases, outcomes):
+        numbers = facts(same, *((int(row['energy_mj']), int(row['work_done_mips_ms'])) for row in (case, other)))
+        each.append({'replication': int(case['replication']), 'algorithm': case['replanner'], 'against': 'None', 'same_outcome': same,
+                     **numbers, 'caution': caution([same], [numbers['work_done_difference_percent']])})
+    for name, row in overall(cases, outcomes).items():
+        own = [pair for pair in each if pair['algorithm'] == name]
+        total.append({'algorithm': name, 'against': 'None', 'replications': row['replications'], 'replications_with_same_outcome': row['same'],
+                      **facts(row['same'], row['own'], row['none']),
+                      'caution': caution([pair['same_outcome'] for pair in own], [pair['work_done_difference_percent'] for pair in own])})
+    return total, each
 
 
 def results(run):
@@ -320,7 +367,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
         args.output_dir.mkdir(parents=True, exist_ok=True)
         outer = Path(tempfile.mkdtemp(prefix='dynamic-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-',
                                       dir=args.output_dir))
-        control.root = outer
+        control.own(outer)
         console = (outer/'console.log').open('a')
         dashboard.console = console
         request = args.config_path
