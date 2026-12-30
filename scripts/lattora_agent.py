@@ -1,10 +1,11 @@
 """What an AI agent reads about Lattora: the guide, and a short skill file for Claude Code and Codex.
 
-The installed app writes the skill by itself. It never touches a file that it did not write, that somebody changed or that is
-behind a symbolic link, and `lattora agent remove` is remembered. The app works without the skill, so automatic work is silent
+The installed app writes the skill by itself. It never touches a file that it did not write or that somebody changed, and
+`lattora agent remove` is remembered. Behind a symbolic link it writes only after `lattora agent install`. The app works without the skill, so automatic work is silent
 about every problem of the file system.
 """
 from contextlib import contextmanager
+import copy
 import fcntl
 import hashlib
 import json
@@ -16,6 +17,8 @@ GUIDE = Path(__file__).with_name('agent_guide.md')
 SKILL = Path(__file__).with_name('agent_skill.md')
 NAME = 'lattora-vm-placement'
 OPT_OUT = 'LATTORA_NO_AGENT_SKILL'
+# `files`: the hashes of every text that was written to a path. `linked`: the paths behind a link that the user asked for.
+EMPTY = {'schema': 1, 'enabled': True, 'files': {}, 'linked': [], 'told': {}}
 
 
 def places(env):
@@ -52,9 +55,9 @@ def load(ctx):
     """An unreadable state is None: then nobody knows what the user chose."""
     try:
         found = json.loads(state_file(ctx).read_text(encoding='utf-8'))
-        return found if found['schema'] == 1 and isinstance(found['files'], dict) and isinstance(found['told'], dict) and type(found['enabled']) is bool else None
+        return found if found['schema'] == 1 and all(type(found[key]) is type(value) for key, value in EMPTY.items()) else None
     except FileNotFoundError:
-        return {'schema': 1, 'enabled': True, 'files': {}, 'told': {}}
+        return copy.deepcopy(EMPTY)
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -75,20 +78,26 @@ def replace(path, content, before=None):
         temporary.unlink(missing_ok=True)
 
 
-def link(path):
-    """The first symbolic link from the agent's folder down to the file."""
-    return next((str(part) for part in (*list(path.parents)[2::-1], path) if part.is_symlink()), None)
+def link(path, follow=False):
+    """The first symbolic link from the agent's folder down to the file. `follow`: only the skill's own folder and file count."""
+    return next((part for part in (*(() if follow else (path.parents[2], path.parents[1])), path.parent, path) if part.is_symlink()), None)
 
 
 def digest(content):
     return hashlib.sha256(content).hexdigest()
 
 
-def look(path, known):
-    """`missing`, `ours` (unchanged) or `kept` (not ours, changed, or behind a link)."""
-    if link(path) or path.exists() and not path.is_file():
-        return 'kept'
-    return 'missing' if not path.exists() else 'ours' if digest(path.read_bytes()) in known.get(str(path), ()) else 'kept'
+def look(path, files, follow):
+    """(`missing`, `ours` or `kept`, why it is kept). A text that Lattora wrote to any place is ours: links can join two places."""
+    linked = link(path, follow)
+    if linked:
+        return 'kept', f'The skill file was not touched, because {linked} is a symbolic link: {path}' + (
+            '' if link(path, follow=True) else '. To write it there, run: lattora agent install')
+    if not path.exists():
+        return 'missing', None
+    if path.is_file() and any(digest(path.read_bytes()) in known for known in files.values()):
+        return 'ours', None
+    return 'kept', f'This skill file was changed or is not from Lattora, so it was not touched: {path}'
 
 
 def write(ctx, found, path, content):
@@ -108,51 +117,49 @@ def write(ctx, found, path, content):
 
 
 def install(ctx, *, asked):
-    """Write the skill of this version. Return [(agent, path, added | updated | current | kept | deleted)].
+    """Write the skill of this version. Return [(agent, path, added | updated | current | kept | deleted, why it is kept)].
 
-    Not `asked`: only if the user did not remove it, and a file that the user deleted stays deleted.
+    Not `asked`: only if the user did not remove it, a file that the user deleted stays deleted, and links are not followed.
     """
     content, done = SKILL.read_bytes(), []
     with state(ctx) as found:
         if asked:
-            found = {**(found or {'schema': 1, 'files': {}}), 'enabled': True, 'told': {}}
+            found = {**(found or copy.deepcopy(EMPTY)), 'enabled': True, 'told': {}}
             save(ctx, found)
         elif not found or not found['enabled']:
             return []
         for agent, path in places(ctx.env).items():
-            now = look(path, found['files'])
+            now, why = look(path, found['files'], follow=asked or str(path) in found['linked'])
+            if asked and now != 'kept' and link(path) and str(path) not in found['linked']:
+                found['linked'].append(str(path))
+                found['files'].setdefault(str(path), [])
+                save(ctx, found)
             if now == 'missing':
                 now = 'deleted' if not asked and str(path) in found['files'] else 'added'
             elif now == 'ours':
                 now = 'current' if path.read_bytes() == content else 'updated'
             if now in ('added', 'updated'):
                 write(ctx, found, path, content)
-            done.append((agent, path, now))
+            done.append((agent, path, now, why))
     return done
 
 
 def remove(ctx, *, remember):
-    """Delete the unchanged files that Lattora wrote. Return [(path, removed | kept)]. `remember` that the user wants none."""
+    """Delete the unchanged files that Lattora wrote. Return [(path, removed | kept, why)]. `remember` that the user wants none."""
     done = []
     with state(ctx) as found:
-        found = found or {'schema': 1, 'enabled': True, 'files': {}, 'told': {}}
+        found = found or EMPTY
         for path in map(Path, found['files']):
-            now = look(path, found['files'])
+            now, why = look(path, found['files'], follow=True)
             if now == 'ours':
                 path.unlink()
                 if not any(path.parent.iterdir()):
                     path.parent.rmdir()
                 now = 'removed'
             if now != 'missing':
-                done.append((path, now))
-        save(ctx, {'schema': 1, 'enabled': found['enabled'] and not remember, 'files': {}, 'told': {}})
+                done.append((path, now, why))
+        save(ctx, {**EMPTY, 'enabled': found['enabled'] and not remember})
     return done
-
-
-def kept(path):
-    linked = link(path)
-    return (f'The skill was not written, because {linked} is a symbolic link: {path}' if linked
-            else f'This skill file was changed or is not from Lattora, so it was not touched: {path}')
 
 
 def refresh(ctx):
@@ -161,9 +168,9 @@ def refresh(ctx):
         if ctx.env.get(OPT_OUT) or not places(ctx.env):
             return []
         done = install(ctx, asked=False)
-        added = [agent for agent, _, now in done if now == 'added']
+        added = [agent for agent, _, now, _ in done if now == 'added']
         lines = [f'Added the skill "{NAME}" for ' + ' and '.join(added) + '. Remove it with: lattora agent remove'] if added else []
-        news = {str(path): kept(path) for _, path, now in done if now == 'kept'}
+        news = {str(path): why for _, path, now, why in done if now == 'kept'}
         if news != load(ctx)['told']:
             with state(ctx) as found:
                 lines += [line for path, line in news.items() if found['told'].get(path) != line]
@@ -186,6 +193,6 @@ def after_install(ctx):
 def withdraw(ctx):
     """Take the skill away with the app, or for a version without `lattora agent`. The choice of the user stays."""
     try:
-        return [f'Removed: {path}' if now == 'removed' else kept(path) for path, now in remove(ctx, remember=False)] if state_file(ctx).exists() else []
+        return [why or f'Removed: {path}' for path, _, why in remove(ctx, remember=False)] if state_file(ctx).exists() else []
     except OSError as error:
         return [f'The skill for AI agents could not be removed: {error}']

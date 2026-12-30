@@ -34,7 +34,7 @@ class SkillTest(unittest.TestCase):
         return lattora_context.ExecutionContext(self.home/'app', bundled=True, env={'HOME': str(self.home), **env})
 
     def new_version(self, text='a newer skill\n'):
-        newer = self.home/'newer.md'
+        newer = self.home.parent/'newer.md'
         newer.write_text(text)
         change = patch.object(agent, 'SKILL', newer)
         change.start()
@@ -81,7 +81,7 @@ class SkillTest(unittest.TestCase):
         self.claude.parent.mkdir(parents=True)
         self.claude.write_text('not from Lattora')
         agent.refresh(self.ctx)
-        done = {name: now for name, _, now in agent.install(self.ctx, asked=True)}
+        done = {name: now for name, _, now, _ in agent.install(self.ctx, asked=True)}
         self.assertEqual({'Claude Code': 'kept', 'Codex': 'current'}, done)
         agent.remove(self.ctx, remember=True)
         self.assertEqual('not from Lattora', self.claude.read_text())
@@ -97,7 +97,7 @@ class SkillTest(unittest.TestCase):
 
     def test_removal_is_remembered_until_install(self):
         agent.refresh(self.ctx)
-        self.assertEqual({'removed'}, {now for _, now in agent.remove(self.ctx, remember=True)})
+        self.assertEqual({'removed'}, {now for _, now, _ in agent.remove(self.ctx, remember=True)})
         self.assertEqual([False, False], [path.parent.exists() for path in (self.claude, self.codex)])
         self.new_version()
         self.assertEqual([], agent.refresh(self.ctx))
@@ -109,24 +109,76 @@ class SkillTest(unittest.TestCase):
         agent.refresh(self.ctx)
         self.claude.write_text('changed')
         (self.codex.parent/'notes.md').write_text('mine')
-        self.assertEqual({(self.claude, 'kept'), (self.codex, 'removed')}, set(agent.remove(self.ctx, remember=True)))
+        self.assertEqual({(self.claude, 'kept'), (self.codex, 'removed')}, {(path, now) for path, now, _ in agent.remove(self.ctx, remember=True)})
         self.assertEqual((True, True), (self.claude.exists(), (self.codex.parent/'notes.md').exists()))
 
-    def test_symbolic_links_are_not_followed(self):
+    def linked(self, link):
+        """A home with only Claude Code, where `link` leads to the returned folder."""
         outside = self.home/'outside'
+        shutil.rmtree(self.home)
+        outside.mkdir(parents=True)
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(outside/'SKILL.md' if link == self.claude else outside)
+        return outside
+
+    def test_symbolic_links_are_not_followed_without_a_request(self):
         for link in (self.home/'.claude', self.home/'.claude/skills', self.claude.parent, self.claude):
             with self.subTest(link=link.name):
-                shutil.rmtree(self.home)
-                outside.mkdir(parents=True)
-                (self.home/'.claude').mkdir()
-                if link == self.home/'.claude':
-                    link.rmdir()
-                link.parent.mkdir(parents=True, exist_ok=True)
-                link.symlink_to(outside/'SKILL.md' if link == self.claude else outside)
+                outside = self.linked(link)
                 line, = agent.refresh(self.ctx)
                 self.assertIn(str(link), line)
+                self.assertEqual(link in (self.home/'.claude', self.home/'.claude/skills'), 'lattora agent install' in line)
                 self.assertEqual([], list(outside.iterdir()))
                 self.assertEqual([], agent.refresh(self.ctx))
+
+    def test_an_explicit_install_follows_links_above_the_folder_of_the_skill(self):
+        for link in (self.home/'.claude', self.home/'.claude/skills'):
+            with self.subTest(link=link.name):
+                self.linked(link)
+                self.new_version('first\n')
+                agent.refresh(self.ctx)
+                self.assertEqual(['added'], [now for _, _, now, _ in agent.install(self.ctx, asked=True)])
+                self.assertTrue(link.is_symlink())
+                self.new_version('second\n')
+                self.assertEqual([], agent.refresh(self.ctx))
+                self.assertEqual('second\n', self.claude.read_text(), 'an update keeps it up to date')
+                self.assertEqual(['removed'], [now for _, now, _ in agent.remove(self.ctx, remember=False)])
+                self.assertFalse(self.claude.parent.exists())
+                agent.refresh(self.ctx)
+                self.assertFalse(self.claude.exists(), 'after the removal it needs a new request')
+        for link in (self.claude.parent, self.claude):
+            with self.subTest(link=link.name):
+                outside = self.linked(link)
+                (_, _, now, why), = agent.install(self.ctx, asked=True)
+                self.assertEqual(('kept', []), (now, list(outside.iterdir())))
+                self.assertIn(str(link), why)
+
+    def test_a_folder_that_became_a_link_is_not_updated_but_can_be_removed(self):
+        agent.refresh(self.ctx)
+        (self.home/'.claude').rename(self.home/'dotfiles')
+        (self.home/'.claude').symlink_to(self.home/'dotfiles')
+        self.new_version()
+        agent.refresh(self.ctx)
+        self.assertNotEqual('a newer skill\n', self.claude.read_text())
+        agent.remove(self.ctx, remember=True)
+        self.assertFalse(self.claude.exists())
+
+    def test_two_agents_that_share_one_linked_folder(self):
+        shared = self.home/'dotfiles'
+        shared.mkdir()
+        for folder in (self.home/'.claude', self.home/'.agents'):
+            folder.mkdir(exist_ok=True)
+            (folder/'skills').symlink_to(shared)
+        self.assertEqual(['added', 'current'], [now for _, _, now, _ in agent.install(self.ctx, asked=True)])
+        self.new_version()
+        self.assertEqual([], agent.refresh(self.ctx))
+        self.assertEqual('a newer skill\n', self.codex.read_text())
+        self.codex.unlink()
+        agent.refresh(self.ctx)
+        self.assertFalse(self.codex.exists(), 'a deleted file stays deleted')
+        agent.install(self.ctx, asked=True)
+        agent.remove(self.ctx, remember=True)
+        self.assertEqual([], list(shared.iterdir()))
 
     def test_opting_out(self):
         silent = self.context(LATTORA_NO_AGENT_SKILL='1')
@@ -178,7 +230,7 @@ class GuideTest(unittest.TestCase):
         with_json = set(re.findall(r'`lattora ([a-z]+)[^`]* --json`', text))
         self.assertLessEqual(with_json, lattora_commands.WITH_JSON)
         self.assertEqual(lattora_commands.WITH_JSON, with_json)
-        codes = set(re.findall(r'`([A-Z]+(?:_[A-Z]+)+)`', text)) - {'UNEQUAL_PROGRESS'}
+        codes = set(re.findall(r'`([A-Z]+(?:_[A-Z]+)+)`', text)) - set(lattora_commands.runs.CAUTIONS)
         self.assertLessEqual(codes, set(lattora_commands.CODES))
 
     def test_the_help_lists_every_command(self):
@@ -262,7 +314,7 @@ class InstalledSkillTest(unittest.TestCase):
         self.assertEqual(agent.GUIDE.read_text(), self.call('agent').stdout)
         self.assertFalse(self.skill.exists(), 'reading the guide writes nothing')
         added = json.loads(self.call('agent', 'install', '--json').stdout)
-        self.assertEqual([{'agent': 'Claude Code', 'path': str(self.skill), 'result': 'added'}], added['data']['files'])
+        self.assertEqual([{'agent': 'Claude Code', 'path': str(self.skill), 'result': 'added', 'reason': None}], added['data']['files'])
         self.assertIn(str(self.skill), self.call('agent', 'remove').stdout)
         self.assertEqual('', self.call('results').stderr)
         self.assertFalse(self.skill.exists())

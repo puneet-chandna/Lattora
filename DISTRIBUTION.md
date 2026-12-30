@@ -109,8 +109,10 @@ for Codex. It says when to use Lattora and to run `lattora agent` first.
 
 - Updates and rollbacks keep the file equal to the active version. After an update
   by a version before this feature, the first command of the new version writes it.
-- A file that you changed or wrote yourself is never replaced or removed. Symbolic
-  links are not followed.
+- A file that you changed or wrote yourself is never replaced or removed.
+- If `~/.claude`, `~/.agents` or their `skills` folder is a symbolic link, the file is
+  not written by itself. Run `lattora agent install` once; then updates keep it too.
+  A link at the skill's own folder or file is never followed.
 - `lattora agent remove` deletes the unchanged files and remembers it;
   `lattora agent install` turns them on again. A file that you deleted stays deleted.
 - `--no-agent-skill`, or `LATTORA_NO_AGENT_SKILL=1` in the environment, installs without it.
