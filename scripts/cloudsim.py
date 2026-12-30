@@ -17,6 +17,7 @@ import research_runner as shared
 import stress_runner as stress
 import scenario_runner as scenario
 import dynamic_runner as dynamic
+import statistics_validator
 
 ROOT = Path(__file__).resolve().parents[1]
 FROZEN_SETTINGS = {'smoke': (10, 4, 1, 'Micro'),
@@ -94,7 +95,7 @@ def _properties(text):
 def read_frozen_config(path: Path | None) -> dict:
     properties = {}
     if path is not None:
-        if not path.is_file(): raise ValueError('Config must be an existing UTF-8 properties file')
+        if not path.is_file(): raise FileNotFoundError(f'Config must be an existing UTF-8 properties file: {path}')
         try: properties = _properties(path.read_text(encoding='utf-8'))
         except UnicodeError as error: raise ValueError('Config must contain valid UTF-8') from error
     unknown = properties.keys() - {'master.seed', 'log.level'}
@@ -272,7 +273,9 @@ def preview(options: argparse.Namespace) -> dict:
                                         workers=1 if phase=='stress_calibration' else execution['workers'])
                     for config, phase, name in blocks]
     else:
-        plan = {'expected_cases': shared.profile_total(options.profile),
+        cases = statistics_validator.matrix(options.profile)
+        # A search uses its whole budget. A simple rule has no population and tries one placement.
+        plan = {'expected_cases': len(cases), 'expected_evaluations': sum(1 if n is None else n+3*n*t for *_, n, t in cases),
                 'main_cases': 360 if options.profile == 'research' else shared.profile_total(options.profile),
                 'sensitivity_cases': 90 if options.profile == 'research' else 0}
         commands = [shared.java_command(java, options.heap_mib, retained/(options.profile+'.jar'),

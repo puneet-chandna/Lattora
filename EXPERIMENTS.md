@@ -333,7 +333,9 @@ installed version.
 
 `run`, `results`, `status`, `explain`, `presets`, `validate`, `compare`, `report`
 and `doctor` accept `--json`. They print one JSON object on stdout and messages on
-stderr. The JSON format is **beta**: fields may still change.
+stderr. The JSON format is **beta**: fields may still change. It is plain ASCII: a byte
+of a path that is not UTF-8 is an escape from `\udc80` to `\udcff`, which `os.fsencode`
+in Python turns back into the byte.
 
 ```sh
 lattora run --profile dynamic --preset day-hosts-off --dry-run --json

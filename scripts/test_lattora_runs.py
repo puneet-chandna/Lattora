@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import subprocess
@@ -228,7 +229,7 @@ class ResultTest(RunFolder):
         with patch.object(runs, 'build_result_summary', return_value={'error': None, 'algorithms': [1]}):
             found = runs.result(self.read())
         for pair in (*found['comparisons'], *found['overall']):
-            self.assertEqual((None, None, 'UNEQUAL_WORK'), (pair['saving_kj'], pair['saving_percent'], pair['caution']))
+            self.assertEqual((None, None, ['UNEQUAL_WORK']), (pair['saving_kj'], pair['saving_percent'], pair['cautions']))
         self.assertIn('UNEQUAL_WORK', found['cautions'])
         self.assertIn('no saving', ' '.join(found['claims']['say']))
 
@@ -244,10 +245,48 @@ class ResultTest(RunFolder):
         runs.result(self.read())
 
     def test_the_command_that_repeats_a_run_needs_the_same_input(self):
-        path = Path(self.read()['request_file'])
-        self.assertIn(' --config ', runs.repeat(self.read()))
-        with patch.object(Path, 'is_file', lambda self: self != path):
-            self.assertIsNone(runs.repeat(self.read()), 'the copy in the run needs the trace next to the original')
+        own = self.output.parent/'my input'
+        shutil.copytree(Path(self.read()['request_file']).parent, own)
+        path = own/'dynamic.json'
+        self.save(request_file=str(path))
+        self.assertIn(shlex.quote(str(path)), runs.repeat(self.read())[0])
+        for changed in (own/'traces/vms.csv', path):
+            text = changed.read_bytes()
+            for other in (text + b' ', None):
+                changed.unlink() if other is None else changed.write_bytes(other)
+                again, why = runs.repeat(self.read())
+                self.assertIsNone(again, changed.name)
+                self.assertIn(self.read()['run_directory'], why, 'where the copy is')
+            changed.write_bytes(text)
+        self.assertIsNone(runs.repeat(self.read())[1])
+
+    def test_a_preset_of_another_version_is_not_the_same_experiment(self):
+        name, document = 'day-hosts-off', dynamic.preset_config('day-hosts-off')
+        copy = Path(self.read()['run_directory'])/'config/requested.json'
+        copy.write_bytes(runs.scenario.request_bytes(document))
+        self.save(arguments=['--preset', name], request_file=None, config_sha256=shared.sha256(copy), resolved_config={})
+        self.assertIn('--preset ' + name, runs.repeat(self.read())[0])
+        with patch.dict(dynamic.PRESETS, {name: {**document, 'master_seed': 1}}):
+            self.assertIn(shlex.quote(str(copy)), runs.repeat(self.read())[0], 'the run kept its own configuration')
+            copy.unlink()
+            self.assertIsNone(runs.repeat(self.read())[0])
+
+    def test_a_properties_file_needs_the_recorded_seed_and_log_level(self):
+        path = self.output/'my.properties'
+        data = {'profile': 'smoke', 'arguments': ['--config', str(path)], 'invocation': {'effective_config': {'master.seed': '77', 'log.level': 'INFO'}}}
+        for text, same in (('master.seed=77\n', True), ('# a note\nlog.level = INFO\nmaster.seed: 77', True), ('master.seed=78\n', False),
+                           ('master.seed=77\nlog.level=DEBUG\n', False), ('nonsense', False), (None, False)):
+            path.unlink(missing_ok=True) if text is None else path.write_text(text)
+            again, why = runs.repeat(data)
+            self.assertEqual((same, not same), (bool(again), bool(why)), text)
+        self.assertIn('master.seed=77', why)
+
+    def test_a_number_that_is_not_finite_is_damage(self):
+        self.save(heap_mib=float('nan'))
+        self.assertEqual('complete', self.read()['state'])
+        with self.assertRaises(lattora_json.Failure) as caught:
+            runs.result(self.read())
+        self.assertEqual('VALIDATION_FAILED', caught.exception.code)
 
     def test_a_partial_replay_is_named(self):
         for text, expected in (('', 'none'), ('REPLAYED 4 searches', 'full'), ('REPEATED 6 of 6 cases with equal rows', 'full'),
@@ -261,12 +300,12 @@ class ResultTest(RunFolder):
 
     def test_a_saving_of_some_replications_says_how_many(self):
         same = {'algorithm': 'Drain', 'against': 'None', 'replications': 3, 'replications_with_same_outcome': 2, 'saving_kj': 1.0, 'saving_percent': 1.32,
-                'work_done_difference_percent': 0.0, 'caution': dynamic.caution([True, True, False], [0, 0, 0])}
+                'work_done_difference_percent': 0.0, 'work_done_mean_absolute_difference_percent': 10.0, 'cautions': ['PARTLY_EQUAL_WORK', 'UNEQUAL_PROGRESS']}
         with patch.object(dynamic, 'comparison_facts', return_value=([same], [])):
             found = runs.result(self.read())
         self.assertIn('in 2 of 3 replications', ' '.join(found['claims']['say']))
-        self.assertIn(found['overall'][0]['caution'], found['cautions'])
-        self.assertNotIn('UNEQUAL_WORK', found['cautions'])
+        self.assertIn('work_done_mean_absolute_difference_percent', ' '.join(found['claims']['say']))
+        self.assertEqual({'PARTLY_EQUAL_WORK', 'UNEQUAL_PROGRESS'}, found['cautions'].keys())
 
     def test_a_diagnostic_run_says_so(self):
         for diagnostic in (True, False):

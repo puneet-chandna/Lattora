@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -81,6 +82,7 @@ class ErrorTest(Call):
         path.write_text('{')
         self.refused('CONFIG_INVALID', 'run', '--profile', 'scenario', '--config', path)
         self.refused('CONFIG_UNREADABLE', 'run', '--profile', 'dynamic', '--config', folder/'missing.json')
+        self.refused('CONFIG_UNREADABLE', 'run', '--profile', 'smoke', '--config', folder/'missing.properties')
         self.assertEqual(['config.json'], os.listdir(folder))
 
     def test_the_text_of_an_error_gives_its_code(self):
@@ -131,6 +133,11 @@ class PlanTest(Call):
                 self.assertFalse(data['needs_care'], data)
                 self.assertGreater(data['work']['cases'], 0)
                 self.assertGreaterEqual(data['needs']['memory_mib'], 3072)
+
+    def test_the_evaluations_of_the_fixed_profiles(self):
+        # The first two are the counts of real runs. A simple rule needs one evaluation, a search its whole budget.
+        for profile, evaluations in (('smoke', 262), ('explore', 24420), ('research', 980280)):
+            self.assertEqual(evaluations, self.frame('run', '--profile', profile, '--dry-run')[1]['data']['work']['evaluations'])
 
     def test_a_big_run_needs_the_yes_of_the_user(self):
         big = ['run', '--profile', 'stress', '--preset', 'large']
@@ -246,6 +253,18 @@ class RunTest(Call, test_lattora_runs.RunFolder):
                             self.refused('FAILED', command, name, *place)
                             self.assertEqual(expected/self.folder.name, asked.pop())
 
+    def test_a_path_is_never_the_name_of_another_run(self):
+        library = self.output.parent/'library'
+        shutil.copytree(self.folder, library/self.folder.name)
+        os.chdir(self.enterContext(tempfile.TemporaryDirectory(dir=self.output.parent)))
+        self.addCleanup(os.chdir, context.ROOT)
+        with patch.object(context, 'get_context', return_value=Namespace(results=library, bundled=False)):
+            for name in ('/missing/' + self.folder.name, './' + self.folder.name, './latest', self.folder.name + '/'):
+                for command in (['validate'], ['compare'], ['report'], ['results', 'show'], ['explain'], ['status']):
+                    with self.subTest(command=command, name=name):
+                        self.refused('RUN_NOT_FOUND', *command, name)
+            self.assertTrue(self.frame('status', self.folder.name)[1]['ok'])
+
     def test_validate_report_and_compare(self):
         logs = ['--output-dir', self.output.parent/'logs']
         self.refused('NOT_SUPPORTED', 'compare', self.folder)
@@ -291,6 +310,30 @@ class InstalledJsonTest(Call):
         for arguments in (['results'], ['status'], ['presets'], ['agent'], ['explain', 'MEMORY_LOW']):
             self.assertEqual(0, self.frame(*arguments)[0])
         self.hashed.assert_not_called()
+
+
+class OneObjectTest(Call):
+    def test_help_is_an_object_too(self):
+        for arguments in (['--help'], ['run', '--help'], ['results', 'show', '-h'], ['doctor', '--help'], ['update', '--help'], ['inventory', '--help']):
+            code, found, _ = self.frame(*arguments)
+            self.assertEqual((0, 'help'), (code, found['kind']))
+            self.assertIn('lattora', found['data']['text'].lower())
+
+    def test_a_signal_gives_the_object_and_its_exit_code(self):
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            before = [signal.getsignal(each) for each in lattora_json.SIGNALS]
+            with patch.object(commands.run_report, 'make', side_effect=lambda *_, **__: signal.raise_signal(number)), \
+                 patch.object(commands, 'existing', return_value=Path('.')):
+                self.refused('CANCELLED', 'report', 'latest', exit=128 + number)
+            self.assertEqual(before, [signal.getsignal(each) for each in lattora_json.SIGNALS])
+
+    def test_a_path_that_is_not_utf_8_survives(self):
+        folder = os.fsencode(self.folder_for_files()) + b'/odd \xff'
+        output = io.TextIOWrapper(io.BytesIO(), encoding='ascii')
+        with redirect_stdout(output):
+            self.assertEqual(0, lattora.main(['results', '--json', '--output-dir', os.fsdecode(folder)]))
+        output.flush()
+        self.assertEqual([folder], [os.fsencode(path) for path in json.loads(output.buffer.getvalue())['data']['searched']])
 
 
 class PresetTest(Call):

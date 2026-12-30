@@ -15,6 +15,7 @@ import platform
 import re
 import time
 
+import cloudsim
 from cloudsim_results import PROFILES, build_result_summary
 import dynamic_runner as dynamic
 import lattora_context as context
@@ -29,7 +30,9 @@ STATES = (*ENDED.values(), 'preparing', 'running', 'validating', 'lost', 'unknow
 WORKING = ('preparing', 'running', 'validating')
 MAX_BYTES = 16 * 1024 ** 2
 SHOWN = 20
-CAUTIONS = {**{name: report_stats.REASONS[name] for name in ('UNEQUAL_WORK', 'UNEQUAL_PROGRESS')},
+CAUTIONS = {'UNEQUAL_WORK': report_stats.REASONS['UNEQUAL_WORK'],
+            'UNEQUAL_PROGRESS': report_stats.REASONS['UNEQUAL_PROGRESS'] + ' For one replication see work_done_difference_percent. In overall the '
+                                'signs can cancel out, so see work_done_mean_absolute_difference_percent.',
             'PARTLY_EQUAL_WORK': 'The saving covers only the replications in which every VM ended the same way under both. The others have no saving.'}
 
 
@@ -50,12 +53,13 @@ def metadata(folder):
     try:
         if path.is_symlink() or path.stat().st_size > MAX_BYTES:
             return None
-        data = json.loads(path.read_text(encoding='utf-8'))
+        damaged = []
+        data = json.loads(path.read_text(encoding='utf-8'), parse_constant=damaged.append)      # NaN and Infinity are no JSON.
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or data.get('action') not in (None, 'profile') or data.get('profile') not in PROFILES or data.get('status') == 'checked':
         return None
-    return {**data, 'output_directory': str(folder)}
+    return {**data, 'output_directory': str(folder), 'damaged': bool(damaged)}
 
 
 def locked(folder):
@@ -118,7 +122,7 @@ def find(name, output_dir=None):
         return found[0]
     if found:
         raise Failure('RUN_AMBIGUOUS', 'These runs have this name: ' + ', '.join(data['output_directory'] for data in found))
-    raise Failure('RUN_NOT_FOUND', f'No run "{name}" in ' + ' or '.join(map(str, searched)) + '.', value=name)
+    raise Failure('RUN_NOT_FOUND', f'There is no run at {name}.' if '/' in name else f'No run "{name}" in ' + ' or '.join(map(str, searched)) + '.', value=name)
 
 
 # What a run is and does
@@ -193,29 +197,41 @@ def workload(data):
 
 
 def repeat(data):
-    """The command that runs the same experiment again, or None if its input is gone or changed."""
+    """(the command that runs the same experiment again, None) or (None, why there is none)."""
     kept = []
     arguments = iter(data.get('arguments') or [])
     for argument in arguments:
-        if argument == '--config':
-            next(arguments)
-            path = request(data)
-            if path is None:
-                return None
-            kept += ['--config', path]
+        if argument == '--config' or argument == '--preset' and data['profile'] in cloudsim.CONFIGURED:
+            same, why = same_input(data, argument, next(arguments))
+            if why:
+                return None, why
+            kept += same
         elif argument != '--plain':
             kept.append(argument)
-    return command('run', '--profile', data['profile'], *kept, '--json')
+    return command('run', '--profile', data['profile'], *kept, '--json'), None
 
 
-def request(data):
-    """A configuration file with the recorded bytes: the original, or the copy in the run if it does not need another file."""
+def same_input(data, option, value):
+    """([option, value] that gives the recorded input, None) or (None, why there is none)."""
     if data['profile'] in shared.FROZEN_PROFILES:
-        path = data.get('config')
-        return path if path and Path(path).is_file() else None
-    copy = [] if 'trace' in (data.get('resolved_config') or {}) or not data.get('run_directory') else [Path(data['run_directory'])/'config/requested.json']
-    return next((str(path) for path in (Path(data.get('request_file') or ''), *copy)
-                 if path.is_file() and shared.sha256(path) == data.get('config_sha256')), None)
+        recorded = (data.get('invocation') or {}).get('effective_config') or {}
+        try:
+            found = cloudsim.read_frozen_config(Path(value))
+        except (OSError, ValueError):
+            found = {}
+        if found and all(recorded.get(key) == found[key] for key in found):
+            return [option, value], None
+        return None, f'{value} is gone or has changed. The run used ' + ' and '.join(f'{key}={recorded.get(key)}' for key in ('master.seed', 'log.level')) + '.'
+    same = lambda path, digest: path.is_file() and shared.sha256(path) == digest
+    presets = cloudsim.CONFIGURED[data['profile']]
+    if option == '--preset' and value in presets.PRESETS and scenario.request_digest(presets.preset_config(value)) == data.get('config_sha256'):
+        return [option, value], None
+    trace, run = ((data.get('resolved_config') or {}).get('trace') or {}).get('file'), data.get('run_directory')
+    # The copy in the run cannot be used with a trace, because its trace is in another folder.
+    for path in (Path(data.get('request_file') or value), *([Path(run)/'config/requested.json'] if run and not trace else [])):
+        if same(path, data.get('config_sha256')) and (not trace or same(path.parent/trace, data.get('trace_sha256'))):
+            return ['--config', str(path)], None
+    return None, 'The configuration or its list of VMs is gone or has changed.' + (f' The run kept what it used in {run}/config and {run}/traces.' if run and trace else '')
 
 
 # What a run found
@@ -256,9 +272,10 @@ def claims(data, pairs=(), overall=(), unplaced=False):
     if any(pair['saving_kj'] is None for pair in pairs):
         say.append('Where saving_kj is null the work differs, so there is no saving')
     say += [f'The overall saving of {pair["algorithm"]} only with: in {pair["replications_with_same_outcome"]} of {pair["replications"]} replications'
-            for pair in overall if pair['caution'] == 'PARTLY_EQUAL_WORK']
-    if any(pair['caution'] == 'UNEQUAL_PROGRESS' for pair in pairs):
-        say.append('With UNEQUAL_PROGRESS: name the saving only together with work_done_difference_percent')
+            for pair in overall if 'PARTLY_EQUAL_WORK' in pair['cautions']]
+    if any('UNEQUAL_PROGRESS' in pair['cautions'] for pair in (*pairs, *overall)):
+        say.append('With UNEQUAL_PROGRESS: name the saving only together with work_done_difference_percent, in overall with '
+                   'work_done_mean_absolute_difference_percent')
     return {'kind': 'research' if research else 'descriptive', 'validation': 'PASS', 'replay': replay, 'say': say, 'do_not_say': forbidden}
 
 
@@ -269,6 +286,8 @@ def result(data):
     found = {'run': run, 'workload': workload(data)}
     if data['state'] != 'complete':
         return {**found, 'claims': claims(data)}
+    if data.get('damaged'):
+        raise Failure('VALIDATION_FAILED', 'runner.json has a number that is not finite.', run=run['id'])
     summary = build_result_summary(data)
     if summary['error'] or not summary['algorithms']:
         raise Failure('VALIDATION_FAILED', summary['error'] or 'The run has no checked result.', run=run['id'])
@@ -307,7 +326,7 @@ def dynamic_result(data):
                      'sla_percent': {'min': number(100 * entry['violations'] / vms), 'max': number(100 * (entry['violations'] + entry['undecided']) / vms)},
                      'moves': entry['moves_done'], 'boots': entry['boots']})
     total, shown = ([{key: number(value) for key, value in pair.items()} for pair in pairs] for pairs in (total, each[:SHOWN]))
-    named = {pair['caution'] for pair in (*total, *each)}
+    named = {name for pair in (*total, *each) for name in pair['cautions']}
     return {'algorithms': rows, 'totals_are_over_replications': data['resolved_config']['replications'], 'overall': total, 'comparisons': shown,
             'comparisons_total': len(each), 'cautions': {name: text for name, text in CAUTIONS.items() if name in named}, 'claims': claims(data, each, total)}
 

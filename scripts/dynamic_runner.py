@@ -290,12 +290,20 @@ def summary(cases, outcomes):
     return lines
 
 
-def caution(same, differences):
-    """Why a saving must not be used alone, by the rules and names of `lattora report`; None if nothing speaks against it."""
-    if not all(same):
-        return 'PARTLY_EQUAL_WORK' if any(same) else 'UNEQUAL_WORK'
-    known = [abs(value) for value in differences if value is not None]
-    return 'UNEQUAL_PROGRESS' if known and sum(known) / len(known) > MAX_WORK_DIFFERENCE_PERCENT else None
+def cautions(pairs):
+    """Why a saving must not be used alone, by the rules and names of `lattora report`; empty if nothing speaks against it."""
+    same = [pair for pair in pairs if pair['same_outcome']]
+    if not same:
+        return ['UNEQUAL_WORK']
+    difference = mean_difference(same)
+    return (['PARTLY_EQUAL_WORK'] if len(same) < len(pairs) else []) + (
+        ['UNEQUAL_PROGRESS'] if difference is not None and difference > MAX_WORK_DIFFERENCE_PERCENT else [])
+
+
+def mean_difference(pairs):
+    """The mean difference of the work done, without the sign: +10 % and -10 % are 10 %, not 0 %."""
+    known = [abs(pair['work_done_difference_percent']) for pair in pairs if pair['work_done_difference_percent'] is not None]
+    return sum(known) / len(known) if known else None
 
 
 def comparison_facts(cases, outcomes):
@@ -307,14 +315,15 @@ def comparison_facts(cases, outcomes):
                 'work_done_difference_percent': 100 * (work - base_work) / base_work if base_work else None}
     each, total = [], []
     for case, other, same in pairs(cases, outcomes):
-        numbers = facts(same, *((int(row['energy_mj']), int(row['work_done_mips_ms'])) for row in (case, other)))
-        each.append({'replication': int(case['replication']), 'algorithm': case['replanner'], 'against': 'None', 'same_outcome': same,
-                     **numbers, 'caution': caution([same], [numbers['work_done_difference_percent']])})
+        pair = {'replication': int(case['replication']), 'algorithm': case['replanner'], 'against': 'None', 'same_outcome': same,
+                **facts(same, *((int(row['energy_mj']), int(row['work_done_mips_ms'])) for row in (case, other)))}
+        each.append({**pair, 'cautions': cautions([pair])})
     for name, row in overall(cases, outcomes).items():
         own = [pair for pair in each if pair['algorithm'] == name]
         total.append({'algorithm': name, 'against': 'None', 'replications': row['replications'], 'replications_with_same_outcome': row['same'],
                       **facts(row['same'], row['own'], row['none']),
-                      'caution': caution([pair['same_outcome'] for pair in own], [pair['work_done_difference_percent'] for pair in own])})
+                      'work_done_mean_absolute_difference_percent': mean_difference([pair for pair in own if pair['same_outcome']]),
+                      'cautions': cautions(own)})
     return total, each
 
 

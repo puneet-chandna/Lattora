@@ -157,8 +157,7 @@ def planned_work(options, preview):
         cases, evaluations, vms, hosts = (plan[key] for key in ('expected_cases', 'max_search_evaluations', 'vms', 'hosts'))
         rounds = max(plan['planning_rounds'].values())
     else:
-        cases, vms, hosts = plan['expected_cases'], None, None
-        evaluations = cases * int(preview['effective_config']['evaluation.budget'])
+        cases, evaluations, vms, hosts = plan['expected_cases'], plan['expected_evaluations'], None, None
     # Measured: under 200 bytes for each evaluation or move and under 100 for each VM of a case. Dynamic runs keep no evaluations.
     lines = rounds * cases * (1 + resolved.get('max_moves_per_round', 0)) if options.profile == 'dynamic' else evaluations
     work = {'cases': cases, 'vms': vms, 'hosts': hosts, 'evaluations': evaluations, 'disk_mib': 10 + (200 * lines + 100 * cases * (vms or 100)) // shared.MIB}
@@ -199,7 +198,8 @@ def results(arguments, parse):
     if arguments and arguments[0] == 'show':
         options = parse(reader('results show', 'Show one run: its numbers, what may be said about it, and its files.', {'help': NAMES}), arguments[1:])
         data = runs.find(options.run, options.output_dir)
-        found = {**runs.result(data), 'repeat': runs.repeat(data), 'files': runs.files(data)}
+        again, why = runs.repeat(data)
+        found = {**runs.result(data), 'repeat': again, 'no_repeat_because': why, 'files': runs.files(data)}
         problem = runs.problem(data)
         if problem:
             found['error'] = problem.facts()
@@ -239,7 +239,7 @@ def show_text(data, found):
         lines += ['', *table([('Algorithm', 'Workload', 'Cases', 'Mean energy kJ', 'SLA %', 'Mean time ms'), *(
             (row['name'], row['workload'], row['cases'], cell(row['energy_kj_mean'], 2), cell(row['sla_percent'], 2), cell(row['time_ms_mean'], 2))
             for row in found['algorithms'])]), '', *found['notes']]
-    lines += ['', 'Folder: ' + run['directory']] + (['Again: ' + found['repeat'].removesuffix(' --json')] if found['repeat'] else [])
+    lines += ['', 'Folder: ' + run['directory'], 'Again: ' + (found['repeat'] or found['no_repeat_because']).removesuffix(' --json')]
     return '\n'.join(lines)
 
 
@@ -286,7 +286,7 @@ def explain(arguments, parse):
                                  'Do not say:', *('- ' + line for line in claims['do_not_say'])]),
                       next=[command('results', 'show', data['output_directory'], '--json')])
     file, lines = runs.log(data, problem.code)
-    again = runs.repeat(data) if CODES[problem.code].retry else None
+    again = runs.repeat(data)[0] if CODES[problem.code].retry else None
     return Answer('explain.run', {'run': name, 'state': data['state'], 'error': problem.facts(), 'claims': runs.claims(data), 'log_file': file, 'log': lines},
                   '\n'.join([f'{name}: {data["state"]}', f'{problem.code}: {problem.message}', problem.fix, '', *(['Log: ' + file] if file else []), *lines]),
                   next=[again] if again else [])
@@ -339,8 +339,7 @@ def unknown_preset(name, known):
 
 def validate(arguments):
     options = parsed(cloudsim.parse_args, ['--validate', *arguments])
-    given = options.validate if options.validate.parent != Path.cwd() else Path(options.validate.name)
-    options.validate = existing(given, *where(options)[1:])
+    options.validate = existing(context.given_run(arguments[0]), *where(options)[1:]).resolve()
     data = execute(options)
     if data['exit_code']:
         raise runs.problem({**data, 'state': runs.ENDED.get(data['status'], 'failed')})
@@ -360,7 +359,7 @@ def compare(arguments):
     percent = lambda value: None if value is None else runs.number(100 * value)
     proven = sum(entry['status'] == 'PROVEN' for entry in result['references'])
     return Answer('compare', {
-        'run': str(options.directory), 'workloads': len(result['references']), 'proven_workloads': proven,
+        'run': str(options.directory), 'validation': 'PASS', 'workloads': len(result['references']), 'proven_workloads': proven,
         'algorithms': [{'name': row['algorithm'], 'cases': row['cases'], 'placed': row['placed'], 'proven_placed': row['proven_placed'], 'optimal': row['optimal'],
                         'mean_gap_percent': percent(row['mean_gap']), 'worst_gap_percent': percent(row['max_gap']), 'evaluations': row['evaluations_per_case'],
                         'time_ms_mean': runs.number(row['mean_allocation_wall_ns'] / 1e6)} for row in result['algorithms']],

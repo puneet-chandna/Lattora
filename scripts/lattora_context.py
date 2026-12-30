@@ -21,6 +21,11 @@ READ_ONLY = (errno.EROFS, errno.EACCES, errno.EPERM)
 DISK_FULL = (errno.ENOSPC, errno.EDQUOT)
 
 
+def given_run(text):
+    """The run that a user names. With a separator it is a path; without one it can also be the name of a run in the library."""
+    return Path(text).absolute() if os.sep in text else Path(text)
+
+
 class CodedError(ValueError):
     """An error with one of the codes of lattora_json, so that nobody has to guess it from the text."""
     def __init__(self, code, message):

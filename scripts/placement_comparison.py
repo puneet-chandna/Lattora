@@ -238,7 +238,7 @@ def positive(value):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog='lattora compare', description=__doc__, allow_abbrev=False)
-    parser.add_argument('directory', type=Path, help='completed scenario experiment or its run directory')
+    parser.add_argument('directory', type=lattora_context.given_run, help='completed scenario experiment or its run directory')
     parser.add_argument('--output-dir', type=Path, help='parent for the new comparison directory')
     parser.add_argument('--state-limit', type=positive, default=placement_reference.DEFAULT_STATE_LIMIT,
                         help='placement states explored per workload before its optimum is reported as unknown (default: %(default)s)')

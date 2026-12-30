@@ -6,7 +6,7 @@ Add `--json` to a command to get one JSON object on stdout; progress goes to std
 
 ## Usual order
 
-1. `lattora presets --json`: ready examples. `lattora presets NAME --json` also shows the full configuration: copy its `config` to a file and change it.
+1. `lattora presets --json`: ready examples. `lattora presets NAME --json` also shows the full configuration: copy its `config` to a file and change it. `stress` has no `--config`: give options such as `--vms 300` with or without a preset.
 2. `lattora run --profile PROFILE --preset NAME --dry-run --json`: checks the input and shows the size. It runs nothing. Use `--config FILE` in place of `--preset NAME` for your own file.
 3. The same command without `--dry-run`: runs, checks and returns the result.
 4. `lattora compare RUN --json` (scenario runs: distance to the proven optimum) or `lattora report RUN --json` (scenario and dynamic runs: HTML report, tables and charts).
@@ -29,7 +29,7 @@ In a scenario, `mips_per_pe` must be a multiple of 8 and `length_seconds` at mos
 
 ## Other commands
 
-- `lattora results --json`: all runs. `lattora results show RUN --json`: numbers, files and the command that repeats the run.
+- `lattora results --json`: the newest ten runs; `total` counts all, and `--limit 1000` shows more. `lattora results show RUN --json`: numbers, files and `repeat`, the command for the same experiment. It is `null` if the input has changed.
 - `lattora status --json`: what works now, and the last run that ended. Use it if you lost track of a run.
 - `lattora explain RUN --json`: why a run failed, with log lines. `lattora explain CODE`: what an error code means.
 - `lattora validate RUN --json`: checks a finished run again.
@@ -66,9 +66,9 @@ Each result has `claims` with `say` and `do_not_say`. Follow them.
 
 - Everything is simulated. Never claim savings for a real datacenter.
 - Use numbers only if `validation` is `PASS`.
-- Only `research` runs contain statistical decisions. For other runs, do not say "significant" or "better in general".
-- `saving_kj: null` means that the VMs did not end the same way, so there is no saving to report. With `caution: UNEQUAL_PROGRESS`, name the saving only together with `work_done_difference_percent`.
-- `overall` can cover only some replications. With `caution: PARTLY_EQUAL_WORK`, say "in N of M replications" (`replications_with_same_outcome` of `replications`).
+- The result of a run is descriptive, except for `research`: do not say "significant" or "better in general". A report of `lattora report` does make limited statistical decisions. Cite them only as the report words them.
+- `saving_kj: null` means that the VMs did not end the same way, so there is no saving to report. With `UNEQUAL_PROGRESS` in `cautions`, name the saving only together with `work_done_difference_percent`, in `overall` with `work_done_mean_absolute_difference_percent`.
+- `overall` can cover only some replications. With `PARTLY_EQUAL_WORK`, say "in N of M replications" (`replications_with_same_outcome` of `replications`).
 - `without_placement` above 0 means that an algorithm found no placement for that many workloads. Do not compare its mean energy with the mean of an algorithm that placed others: they are means over different workloads.
 - A diagnostic run (see `warnings`) was made with `--skip-build` or changed source. Say so with its numbers.
 - A gap or optimum that is `null` is unknown.
