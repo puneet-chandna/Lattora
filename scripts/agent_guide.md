@@ -30,10 +30,25 @@ lattora config new scenario --name web --host count=2,pes=16,mips_per_pe=3000,ra
 ```
 
 - `lattora config schema scenario --json` (or `dynamic`): every key with unit, limits and meaning.
-- `lattora config new dynamic --host ... --trace vms.csv --output FILE --json`: VMs with their times. Tell the user the values in `not_given`.
+- `lattora config new ... --output FILE --json` writes a file. `not_given`: the values that nobody chose. Tell the user.
 - `lattora inventory --vms vms.csv --hosts hosts.csv --output FILE --json`: a scenario from two CSV files.
 
-In a scenario, `mips_per_pe` of a VM is a multiple of 8 and `length_seconds` at most 1440 (24 minutes). For longer times use `dynamic`.
+A dynamic experiment needs a CSV file with this header, sorted by arrival, and three more keys per host:
+
+```sh
+cat > vms.csv <<'END'
+vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib
+0,0,3600000,4,2500,8192,1000,9000
+1,600000,7200000,2,2500,4096,1000,9000
+END
+lattora config new dynamic --trace vms.csv --host count=3,pes=16,mips_per_pe=2500,ram_mib=65536,bw_mbps=9000,storage_mib=500000,idle_w=100,max_w=250,migration_mib_per_s=1000,boot_ms=120000,boot_w=150 --set horizon_ms=86400000 --output - | lattora run --profile dynamic --config - --json
+```
+
+`--set KEY=null` removes a key that is not allowed, such as `hosts.0.boot_ms` and `hosts.0.boot_w` with `unused_hosts=idle`, or `replan_every_ms` with `replanners=["None"]`.
+
+`most_hosts_in_use` in a dynamic result: the most hosts in use at once. If empty hosts switch off, more hosts often change nothing.
+
+In a scenario, `mips_per_pe` of a VM is a multiple of 8 and `length_seconds` at most 1440 (24 minutes). Longer: `dynamic`.
 
 ## Other commands
 
