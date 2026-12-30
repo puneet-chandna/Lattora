@@ -21,7 +21,7 @@ RUN is a folder name, its last part, `latest` or a path. Prefer the path from `r
 | `dynamic` | VMs that arrive, finish and move. Does moving VMs save energy? |
 | `stress` | Many drawn VMs, for speed and size: `--vms`, `--hosts` |
 | `smoke`, `explore` | Quick fixed tests of the installation |
-| `research` | The fixed study with 450 cases. Takes hours. Ask first. |
+| `research` | The fixed study with 450 cases and statistical decisions. Ask first. |
 
 To use VM and host lists in CSV files: `lattora inventory --help`. It writes a scenario file.
 
@@ -36,8 +36,8 @@ To use VM and host lists in CSV files: `lattora inventory --help`. It writes a s
 
 ## Long and big runs
 
-- A run lasts from seconds to hours. Start a long one with the background tool of your agent, then look with `lattora status --json`. `--time-limit 30m` stops a scenario, dynamic or stress run after that time.
-- The first line on stderr names the run.
+- Most presets take seconds; big runs can take much longer. Start a long run with the background tool of your agent, then look with `lattora status --json`. `--time-limit 30m` stops a scenario, dynamic or stress run after that time.
+- A line at the start of stderr names the run.
 - Start one run at a time: each needs about 3 GiB of free memory. `MEMORY_LOW` means the user must close programs.
 - `CONFIRMATION_NEEDED` means the run is big (research, 10,000 or more VMs, or much disk). Tell the user the numbers, and add `--yes` only after they agree.
 
