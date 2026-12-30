@@ -114,10 +114,12 @@ class Shell(shared.Dashboard):
         def woken(*_):
             self.woken = True
         signal.signal(signal.SIGCONT, woken)
-        signal.signal(signal.SIGTSTP, self.ctrl_z)
+        self.usual = signal.getsignal(signal.SIGTSTP)
+        if self.usual != signal.SIG_IGN:                   # Somebody can have switched it off.
+            signal.signal(signal.SIGTSTP, self.ctrl_z)
 
     def release(self):
-        signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+        signal.signal(signal.SIGTSTP, self.usual)
         signal.signal(signal.SIGCONT, signal.SIG_DFL)
         if self.asked:
             signal.raise_signal(signal.SIGTSTP)
