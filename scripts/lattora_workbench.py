@@ -27,7 +27,7 @@ from lattora_json import Failure, failure, parsed
 from lattora_names import TITLES, titled
 from lattora_page import Job, Page, Reading
 from lattora_pages import Home, New, Runs
-from lattora_palette import COLOURS, abilities, mix, number, plain
+from lattora_palette import COLOURS, abilities, mix, number, plain, theme_for
 import lattora_picture as picture
 from lattora_run_page import Run
 from lattora_run_text import plan, trouble
@@ -112,8 +112,7 @@ class Workbench(Jobs, App):
             self.register_theme(Theme(name=name, primary=c['high'], secondary=c['muted'], accent=c['high'], foreground=c['text'], background=c['ground'],
                                       surface=c['raised'], panel=c['panel'], success=c['high'], warning=c['warm'], error=c['error'],
                                       dark=name != 'cloudsim-paper', variables={'text-muted': c['muted']}))
-        chosen = self.preferences.get('theme')
-        self.theme = chosen if chosen in COLOURS else 'cloudsim'
+        self.theme = theme_for(self.preferences.get('theme'), os.environ)
         depth, self.unicode = abilities(sys.__stderr__, os.environ)
         depth = 24 if self.no_color else depth          # Textual has made greys then.
         if depth < 24 or not self.unicode:

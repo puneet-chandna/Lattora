@@ -80,6 +80,13 @@ COLOURS = {
     'cloudsim-paper': dict(ground='#f6f3ec', panel='#d9ddd3', line='#b9c3b9', text='#22302f', muted='#62706d', dim='#7f8a84', low='#9ccabf', high='#267a6f',
                            bright='#0c3f39', warm='#a9661b', off='#eae6dc', ink='#f6f3ec', error='#a8352b', raised='#eae6db')}
 NAMES = {'cloudsim': 'Harbor', 'cloudsim-ember': 'Ember', 'cloudsim-paper': 'Paper'}
+
+
+def theme_for(chosen, env):
+    """The theme that the user has chosen, or else the one that fits the ground of the terminal."""
+    return chosen if chosen in list(COLOURS) else 'cloudsim-paper' if ground(env) == 'light' else 'cloudsim'
+
+
 # On a ground that nobody knows, as in a shell. None is the colour of the terminal itself.
 READABLE = {'accent': ((50, 160, 136), 36), 'good': ((79, 160, 67), 32), 'bad': ((217, 83, 79), 31), 'muted': ((125, 139, 143), 90)}
 EITHER = dict(ground=None, panel='#74848a', line='#74848a', text=None, muted='#7d8b8f', dim='#7d8b8f', low='#2f8f83', high='#32a088', bright='#2f8f83', warm='#d09a50', off='#56646a',

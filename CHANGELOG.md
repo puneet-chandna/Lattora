@@ -3,6 +3,30 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.13.0 (2026-12-31)
+
+**New: the app shows your servers**
+
+- `lattora` opens a new app. Every host is a block with its VMs inside, and the warm floor is its power. When you choose another algorithm, the VMs move to where it has put them. For a dynamic run you see when each host was busy during the day. See [the guide](docs/app.md).
+- **A run goes on when you close the app.** Before, it was stopped. The app finds it again, also after a crash, and `Ctrl+C` still stops it.
+- While a search works, you see how many placements it has tried and the best power so far.
+- One line says what an algorithm is, for example "a search, 130 tries". It also says if the search was too short to show what it can do, or if a simple rule was better.
+- Your own placement (`Given`) comes first, with its answer and the names of your hosts.
+- A run that failed says why, what helps, and shows it: how much memory the VMs need and how much the hosts have, or how far the run came.
+- The details of a run are in plain words. `m` shows the exact terms and everything that was recorded.
+- Experiments have plain names, such as "Pack 48 VMs onto unequal hosts". `lattora presets` and `lattora results` show them in a terminal next to the real names.
+
+**New: `lattora run` shows its result as a picture**
+
+- In a terminal you see one moving line, and at the end the placement, the comparison of the algorithms and the commands that can follow. A file, a pipe, `--plain` and `--json` get the same lines as before.
+
+**Changed**
+
+- Every command starts faster, because the package now brings its Python files compiled. `lattora --version` needs a fifth of the time. The first picture of the app is there after a tenth of a second.
+- The app works in terminals with 16, 256 or all colours, without colours, without UTF-8, on a light background, and from 60 × 18 up to very large windows. `LATTORA_MOTION=off` shows everything without movement. After `Ctrl+Z` and `fg`, the app and `lattora run` go on properly.
+- In the app, `F2` to `F5` open a new run, all runs, and this computer (`F4` and `F5`). `Ctrl+1` to `Ctrl+4` are gone.
+- The check of the computer no longer leaves a folder in your results. Folders that are there already stay.
+
 ## 2.12.0 (2026-12-31)
 
 **New: hosts that have promised more CPU cores than they have**

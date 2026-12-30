@@ -6,7 +6,7 @@ import os
 import shutil
 import sys
 
-from lattora_palette import COLOURS, MARK_ROWS, NAME_ROWS, abilities, number
+from lattora_palette import COLOURS, MARK_ROWS, NAME_ROWS, abilities, number, theme_for
 
 ENTER, LEAVE = '\x1b[?1049h', '\x1b[0m\x1b[?25h\x1b[?1049l'
 shown = False
@@ -28,7 +28,7 @@ def show(theme, out=None):
     depth, unicode = abilities(out, os.environ)
     if not unicode:
         return
-    theme = theme if theme in COLOURS else 'cloudsim'
+    theme = theme_for(theme, os.environ)
     c, (x, y) = COLOURS[theme], (3, 1) if rows >= 28 else (2, 0)
     left, right = painted(c['high'], 38, theme, depth), painted(c['text'], 38, theme, depth)
     lines = [f'\x1b[{y + row + 1};{x + 1}H{left}{mark:<8}{right}   {word}' for row, (mark, word) in enumerate(zip(MARK_ROWS, NAME_ROWS))]

@@ -30,15 +30,13 @@ download supports Linux x86-64, Linux ARM64 and native Apple Silicon macOS). No 
 settings are changed. The launcher uses the selected JDK for checks, Maven and
 simulation and keeps its default Maven downloads under `.cloudsim/maven`.
 
-Run, Results, Tools and Setup stay available during a job. Choose Smoke,
-Explore, Research or Static Stress; stress size, population, iterations,
-replications and seed are directly editable while frozen protocol settings remain read-only. Failed attempts keep
-their settings and logs. Ctrl+C opens cancellation, Ctrl+Q quits, and F1 shows
-keyboard help. F2–F5 switch between Run, Results, Tools and Setup. Small
-terminals scroll instead of hiding errors.
-The appearance selector offers Harbor, Ember and Paper palettes. A brief opening
-reveal leaves input available immediately; `TEXTUAL_ANIMATIONS=none` disables
-motion, and `NO_COLOR` is respected.
+The [app](docs/app.md) is the same as the installed one. In a checkout, its page "This computer" (`F5`)
+can also build Lattora, run all tests, install a JDK and use another one, and the settings of
+an experiment say if it builds first. A run that the app starts goes on without it; a build,
+the tests and a validation end with it.
+
+`scripts/lattora_palette.py` has the colours, the letters and the mark for everything that draws:
+the app, `lattora run`, and the pictures of the installation and the update.
 
 Automation uses `--profile smoke|explore|research|stress`, `--check`, `--build`,
 `--test` or `--validate DIRECTORY`. Add `--plain` for plain progress. Help,
@@ -60,7 +58,7 @@ From the source checkout:
 ```sh
 ./lattora.sh --setup
 ./lattora.sh --check --plain
-./lattora.sh                    # terminal workbench: Run, Results, Tools, Setup
+./lattora.sh                    # the app
 ```
 
 Setup installs the pinned UI and a checksum-verified ARM64 Temurin JDK 21 only

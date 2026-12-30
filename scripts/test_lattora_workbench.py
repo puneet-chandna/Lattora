@@ -13,7 +13,7 @@ import lattora_commands as commands
 from lattora_follow import Following, Table
 from lattora_json import CODES, Failure
 from lattora_names import GROUPS, TITLES, presets_table, results_table, titled
-from lattora_palette import COLOURS, LETTERFORMS, MARK, MARK_ROWS, NAME_ROWS, VMS, mix, number, plain
+from lattora_palette import COLOURS, LETTERFORMS, MARK, MARK_ROWS, NAME_ROWS, VMS, mix, number, plain, theme_for
 import lattora_picture as picture
 from lattora_run_text import bar, lengths, method, shortage, trouble, trouble_text
 import stress_runner as stress
@@ -126,6 +126,10 @@ class TerminalTests(unittest.TestCase):
             self.assertLessEqual(texts, set(wanted))
             if signs != 'colours':
                 self.assertGreaterEqual(len(texts), 2)
+
+    def test_a_light_terminal_gets_the_light_theme_unless_somebody_has_chosen(self):
+        light, dark = {'COLORFGBG': '0;15'}, {'COLORFGBG': '15;0'}
+        self.assertEqual([theme_for(*given) for given in ((None, light), (None, dark), ('', {}), ('cloudsim-ember', light), ([], light))], ['cloudsim-paper', 'cloudsim', 'cloudsim', 'cloudsim-ember', 'cloudsim-paper'])
 
     def test_the_name_and_the_mark_come_from_the_letters_of_the_installation(self):
         for forms, rows in (([MARK], MARK_ROWS), ([LETTERFORMS[letter] for letter in ('L', 'a', 'tt', 'o', 'r', 'a')], NAME_ROWS)):

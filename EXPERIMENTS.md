@@ -14,8 +14,8 @@ Pick the part that fits your question. You need only one of them to start:
 | Understand the numbers and files of a run | [What is measured](#what-is-measured) and [retained outputs](#retained-outputs) |
 
 The commands in this guide use the installed `lattora` app on Linux and native
-Apple Silicon macOS. Start with `lattora run --help`, or open `lattora` to review
-the run plan in the terminal. Source contributors can use the same profile flags
+Apple Silicon macOS. Start with `lattora run --help`, or open `lattora` and choose an
+experiment in the [app](docs/app.md). Source contributors can use the same profile flags
 with `./lattora.sh`; see the [development guide](DEVELOPMENT.md).
 
 ## Frozen profiles
@@ -365,7 +365,7 @@ Use `--output-dir DIRECTORY` to choose a parent for unique retained runs, or
 leave it unset to use the [central results library](README.md#reference).
 Explicit output and configuration paths are resolved from the invocation
 directory. Preview a profile without running it with `--dry-run`; add `--plain`
-for plain progress. Inspect all available options with `lattora run --help`.
+for plain lines. Inspect all available options with `lattora run --help`.
 
 The installed app also works in a sandbox that cannot write to your home folder,
 such as the one of an AI agent. The results library is read-only there, so add
@@ -416,7 +416,7 @@ lattora cancel RUN
   `engine`, `validation` or `build`, and `--lines N` shows more.
 - `cancel` stops a run as Ctrl+C does and keeps its partial files. It waits up to 15 seconds
   and returns 3 if the run has not ended by then. It works for every run of this version on the
-  same computer, also for one of the terminal workbench. A run that has already ended is not changed.
+  same computer, also for one that the app has started. A run that has already ended is not changed.
 - If the runner itself was killed, its Java process can go on alone. `wait` and `cancel` then
   say `RUN_LOST` and name the process. Lattora never ends that process by itself. A full disk also
   gives `RUN_LOST`, if the end of the run could not be written.

@@ -37,7 +37,8 @@ class Shell(shared.Dashboard):
         self.woken = self.asked = False
         self.screen = Console(file=out, highlight=False, no_color='NO_COLOR' in os.environ)
         depth, self.unicode = abilities(out, os.environ)
-        theme = THEMES.get(ground(os.environ)) or ('cloudsim' if depth < 24 else None)      # With few colours a terminal chooses the tones for its ground itself.
+        paper = cloudsim.theme() == 'cloudsim-paper'          # Somebody who has chosen it has a light terminal.
+        theme = THEMES.get(ground(os.environ) or paper and 'light') or ('cloudsim' if depth < 24 else None)      # With few colours a terminal chooses the tones for its ground itself.
         c = COLOURS.get(theme)
         c = {**c, 'faint': mix(c['ground'], c['warm'], .45), 'text': None, **({'muted': c['dim']} if depth == 4 else {})} if c else EITHER
         self.fit = lambda colour: colour and (f'color({number(colour, depth, theme)})' if depth in (4, 8) else colour)
