@@ -1,0 +1,276 @@
+"""A placement made outside Lattora: a CSV file with a row for every VM, as SCENARIOS.md describes it.
+
+Every error is a sentence for the person who exported the file. The engine (PlacementFile.java) reads the same file with its own
+code and gives the same sentences. The checker uses this reader on the copy that a run keeps.
+"""
+from collections import Counter
+import csv
+import hashlib
+from math import isclose
+import os
+import re
+import stat
+
+from algorithm_table import GIVEN
+
+MAX_BYTES = 32 << 20
+SIZES = {'pes': 'pes', 'mips_per_pe': 'mipsPerPe', 'ram_mib': 'ramMiB', 'bw_mbps': 'bwMbps', 'storage_mib': 'storageMiB'}
+COLUMNS = ('vm_id', 'vm', 'host_id', 'host', 'host_class', *SIZES)
+# How other tools call the names, also with a space. With `vm` and `host`, only upper and lower case is wrong.
+OTHER_NAMES = ('name', 'label', 'vm_name', 'host_name', 'hostname', 'vm', 'host')
+# What the VMs of a host share. mips_per_pe is a limit for each VM alone.
+SHARED = {'pes': 'CPU cores (pes)', 'ram_mib': 'MiB of memory (ram_mib)', 'bw_mbps': 'Mb/s of network (bw_mbps)',
+          'storage_mib': 'MiB of disk (storage_mib)'}
+
+
+def read(path, links=True):
+    """At most one byte more than allowed. Only a regular file: a pipe could wait forever and a device never ends."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | (0 if links else os.O_NOFOLLOW))
+    with open(descriptor, 'rb') as file:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError('not a regular file')
+        return file.read(MAX_BYTES + 1)
+
+
+def kept_digest(path):
+    """SHA-256 of the copy that a run keeps. OSError if that is no regular file or only a link. A file that is too large has another hash."""
+    return hashlib.sha256(read(path, links=False)).hexdigest()
+
+
+def vm_names(resolved, count):
+    """A name for each VM id. An entry with `label` web and `count` 3 gives web-1, web-2 and web-3; without a label it is vm-ID.
+    A name that is there twice also gets the id. No label can have a parenthesis, so every name is unique."""
+    entries = resolved['vms'] if isinstance(resolved['vms'], list) else [{'count': count}]
+    names = []
+    for entry in entries:
+        label = entry.get('label')
+        for number in range(1, entry['count'] + 1):
+            names.append(f'vm-{len(names)}' if label is None else label if entry['count'] == 1 else f'{label}-{number}')
+    often = Counter(names)
+    return [name if often[name] == 1 else f'{name} (id {index})' for index, name in enumerate(names)]
+
+
+def host_names(resolved):
+    """The name of each host by its id, or None: either all hosts have a name, or none."""
+    return [name for kind in resolved['hosts'] for name in kind['names']] if 'names' in resolved['hosts'][0] else None
+
+
+def parse(data, resolved, inputs):
+    """The host id of every VM, by VM id. A ValueError says what is wrong with the file, or why it does not fit the hosts."""
+    if len(data) > MAX_BYTES:
+        raise ValueError('placement must be at most 32 MiB')
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError as error:
+        raise ValueError('placement must be UTF-8 text; in Excel, save it as CSV UTF-8') from error
+    lines = [line.removesuffix('\r') for line in text.removeprefix('\ufeff').split('\n')]
+    vms, hosts = inputs['vms'], inputs['hosts']
+    names = vm_names(resolved, len(vms))
+    classes = [f'hosts.{index}' for index, kind in enumerate(resolved['hosts']) for _ in range(kind['count'])]
+    known = {}
+    for vm, name in enumerate(names):
+        # Also the name without the id that makes it unique.
+        for key in {name.strip(' \t'), name.removesuffix(f' (id {vm})').strip(' \t')}:
+            known.setdefault(key, []).append(vm)
+    shown = lambda vm: f'VM {vm} ({names[vm]})'
+    named = host_names(resolved)
+    titles, ids = named or [str(host) for host in range(len(hosts))], {name: host for host, name in enumerate(named or [])}
+    header = _header(lines[0], named)
+    place, seen = [None] * len(vms), {}
+    for row, line in enumerate(lines[1:], 2):
+        if not line.strip(' \t,"'):
+            continue
+        found = line.count(',') + 1
+        if found != len(header):
+            raise _error(row, f'{found} cell{"" if found == 1 else "s"}, but the header has {len(header)}')
+        cells = dict.fromkeys(COLUMNS, '') | dict(zip(header, _cells(line, row)))
+        vm = _vm(cells['vm_id'], cells['vm'], names, known, row)
+        if vm in seen:
+            raise _error(row, f'{shown(vm)} is already in row {seen[vm]}')
+        seen[vm] = row
+        host = place[vm] = _host(cells['host_id'], cells['host'], titles, ids, row)
+        if cells['host_class'] not in ('', classes[host]):
+            raise _error(row, f'host_class is {_clip(cells["host_class"])}, but host {titles[host]} is {classes[host]}')
+        for column, field in SIZES.items():
+            if cells[column]:
+                size = _whole(cells[column])
+                if size is None:
+                    raise _error(row, f'{column} must be a whole number')
+                if size != vms[vm][field]:
+                    raise _error(row, f'{column} is {size}, but {shown(vm)} has {vms[vm][field]}')
+    missing = [vm for vm, host in enumerate(place) if host is None]
+    if missing:
+        raise ValueError('placement has no host for ' + ('1 VM: ' if len(missing) == 1 else f'{len(missing)} VMs; the first is ') + shown(missing[0]))
+    _fits(place, vms, hosts, classes, shown, titles)
+    return place
+
+
+def _fits(place, vms, hosts, classes, shown, titles):
+    """The checker checks the same again for every placement of a run, but it does not name what is missing."""
+    used = {}
+    for vm, host in enumerate(place):
+        if vms[vm]['mipsPerPe'] > hosts[host]['mipsPerPe']:
+            raise ValueError(f'placement puts {shown(vm)} on host {titles[host]} ({classes[host]}), but the VM needs mips_per_pe '
+                             f'{vms[vm]["mipsPerPe"]} and the host has {hosts[host]["mipsPerPe"]}')
+        load = used.setdefault(host, dict.fromkeys(SHARED, 0))
+        for column in SHARED:
+            load[column] += vms[vm][SIZES[column]]
+    full = [(host, column) for host in sorted(used)
+            for column in [next((name for name in SHARED if used[host][name] > hosts[host][SIZES[name]]), None)] if column]
+    if full:
+        host, column = full[0]
+        raise ValueError(f'placement does not fit: the VMs on host {titles[host]} ({classes[host]}) need {used[host][column]} {SHARED[column]}, but the host '
+                         f'has {hosts[host][SIZES[column]]}. Hosts that are too full: {len(full)}. Lattora does not simulate overcommitted hosts')
+
+
+def _header(line, named):
+    if not line.strip(' \t,"'):
+        raise _error(1, 'the names of the columns are missing')
+    if ',' not in line and (';' in line or '\t' in line):
+        raise _error(1, 'the cells must be separated by commas')
+    header = _cells(line, 1)
+    for position, name in enumerate(header):
+        if not name:
+            raise _error(1, f'column {position + 1} has no name')
+        if name not in COLUMNS:
+            if name.isascii() and name.lower().replace(' ', '_') in OTHER_NAMES:
+                raise _error(1, f'unknown column: {name}; use vm for the name of a VM and host for the name of its host')
+            raise _error(1, f'unknown column: {_clip(name)}; rename or remove it. The columns are ' + ', '.join(COLUMNS))
+        if name in header[:position]:
+            raise _error(1, f'duplicate column: {name}')
+    if named and 'host' not in header:
+        raise _error(1, 'host is needed, because the hosts have names')
+    if 'host_id' not in header and 'host' not in header:
+        raise _error(1, 'host_id or host is needed')
+    if 'vm_id' not in header and 'vm' not in header:
+        raise _error(1, 'vm_id or vm is needed')
+    if 'host' in header and not named:
+        raise _error(1, 'host needs the names of the hosts, but the configuration has none. Add the column name to hosts.csv or names to hosts in the '
+                        'configuration, or use host_id')
+    return header
+
+
+def _cells(line, row):
+    """Double quotes may enclose a whole cell. No cell can hold a comma or a quote, so every comma separates two cells."""
+    cells = []
+    for cell in line.split(',', len(COLUMNS)):
+        cell = cell.strip(' \t')
+        if len(cell) > 1 and cell[0] == cell[-1] == '"':
+            cell = cell[1:-1].strip(' \t')
+        if '"' in cell:
+            raise _error(row, 'a quote is only allowed around a whole cell')
+        cells.append(cell)
+    return cells
+
+
+def _vm(number, name, names, known, row):
+    if not number:
+        if not name:
+            raise _error(row, 'vm_id or vm is needed')
+        found = known.get(name, [])
+        if not found:
+            raise _unknown(row, 'vm', name, 'VMs', known, names)
+        if len(found) > 1:
+            raise _error(row, f'vm {name} is the name of {len(found)} VMs; use vm_id')
+        return found[0]
+    vm = _whole(number)
+    if vm is None:
+        raise _error(row, 'vm_id must be a whole number')
+    if vm >= len(names):
+        raise _error(row, f'vm_id {vm} is unknown; ids go from 0 to {len(names) - 1}')
+    if name and vm not in known.get(name, []):
+        raise _error(row, f'vm_id {vm} is {names[vm]}, not {_clip(name)}')
+    return vm
+
+
+def _host(number, name, titles, ids, row):
+    if ids:
+        # Lattora groups equal hosts, so the number of a named host is often not its place in hosts.csv. It only checks the name.
+        if not name:
+            raise _error(row, 'host is needed, because the hosts have names')
+        if name not in ids:
+            raise _unknown(row, 'host', name, 'hosts', ids, titles)
+        if number and _whole(number) != ids[name]:
+            raise _error(row, f'host_id is {_clip(number)}, but host {name} has {ids[name]}. The numbers follow the order of the configuration, not of '
+                              'hosts.csv. You can leave out host_id')
+        return ids[name]
+    if not number:
+        raise _error(row, 'host_id or host is needed')
+    host = _whole(number)
+    if host is None:
+        raise _error(row, 'host_id must be a whole number: hosts are numbered from 0 in the order of the configuration. A name goes into the column host')
+    if host >= len(titles):
+        raise _error(row, f'host_id {host} is unknown; ids go from 0 to {len(titles) - 1}')
+    return host
+
+
+def _unknown(row, column, name, things, known, names):
+    # All names are ASCII. Other letters can have an ASCII letter as their lower case.
+    same = next((other for other in known if other.lower() == name.lower()), None) if name.isascii() else None
+    return _error(row, f'{column} {_clip(name)} is not in the list of {things}' + (
+        f'; the first is {names[0]}, the last {names[-1]}' if same is None else f', but {same} is. Upper and lower case must be the same'))
+
+
+def _whole(cell):
+    return int(cell) if re.fullmatch('[0-9]{1,18}', cell) else None
+
+
+def _clip(text):
+    """Text of the file in a message: one short line without control characters."""
+    safe = re.sub('[^ -~]', '?', text)
+    return safe[:80] + '...' if len(safe) > 80 else safe
+
+
+def shown_path(path):
+    """A path in a message: its last part, without control characters and marks that turn the text around."""
+    safe = re.sub('[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]', '?', path)
+    return '...' + safe[-120:] if len(safe) > 120 else safe
+
+
+def _error(row, message):
+    return ValueError(f'placement row {row}: {message}')
+
+
+# What a result says about it
+
+def compared(run, cases, objective, unused_hosts):
+    """The user's placement next to the best one of the run, by the objective that the run used. `cases` are the rows of its raw/cases.csv.
+    `better` is None if no placement is better. Its numbers belong to `algorithm`. The `equally_good` ones have the same objective value,
+    but can use other hosts and watts. Every replication has the same VMs, so all cases count."""
+    cases, used = list(cases), {}
+    with (run/'raw/placements.csv').open(encoding='utf-8', newline='') as file:
+        for row in csv.DictReader(file):
+            used.setdefault((row['replication'], row['algorithm']), set()).add(row['host_id'])
+    rows = [{'algorithm': case['algorithm'], 'hosts_in_use': len(used[case['replication'], case['algorithm']]),
+             'power_w': float(case['predicted_power_w']), 'objective_value': float(case['objective_score'])} for case in cases if case['status'] == 'RUN_OK']
+    own = next(row for row in rows if row['algorithm'] == GIVEN)
+    best = min(rows, key=lambda row: row['objective_value'])
+    # The same hosts in another order can differ in the last digits.
+    equal = [row for row in rows if isclose(row['objective_value'], best['objective_value'], rel_tol=2e-12)]
+    better = None if own in equal else {**equal[0], 'equally_good': [name for name in dict.fromkeys(row['algorithm'] for row in equal) if name != equal[0]['algorithm']]}
+    del own['algorithm']
+    return {**own, 'better': better, 'proven': False, 'text': verdict(own, better, objective, unused_hosts, alone=all(case['algorithm'] == GIVEN for case in cases))}
+
+
+def verdict(own, better, objective, unused_hosts, proven=False, alone=False):
+    """One paragraph for the person who asked, with what decides the numbers and what the answer leaves out.
+    `proven`: `better`, or their own placement if that is None, is the best possible one."""
+    def size(row, note=''):
+        return (f'{row["hosts_in_use"]:,} host{"" if row["hosts_in_use"] == 1 else "s"} and {row["power_w"]:,.1f} W'
+                + ('' if objective == 'power' else f' (objective {objective}: {row["objective_value"]:,.6g}{note})'))
+    text = f'Your placement (Given) uses {size(own, ", lower is better")}. '
+    if better is None:
+        text += ('It is the best possible one. This is proven.' if proven else 'This run has no other algorithm to compare it with.' if alone
+                 else 'No algorithm of this run found a better one, but that is no proof that none exists.')
+    else:
+        text += f'The best possible one uses {size(better)}' if proven else f'The best one that was found, by {better["algorithm"]}, uses {size(better)}'
+        if objective == 'power':
+            saved = f'{100 * (1 - better["power_w"] / own["power_w"]):.1f}'
+            text += f', which saves {"less than 0.1" if saved == "0.0" else saved} % of the power'
+        text += '. '
+        if better['equally_good']:
+            *others, last = better['equally_good']
+            text += f'{", ".join(others)} and {last} found equally good ones. ' if others else f'{last} found an equally good one. '
+        text += 'This is proven.' if proven else 'It is not proven that this is the best possible one.'
+    return text + (f' The watts are calculated with every VM at full CPU load and empty hosts {"left on" if unused_hosts == "idle" else "switched off"}. '
+                   'Moving the VMs and keeping a host free for a failure are not part of this answer.')

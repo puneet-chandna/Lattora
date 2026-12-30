@@ -7,7 +7,11 @@ integer scores, so a gap of zero means equality rather than closeness within a t
 from fractions import Fraction
 from math import gcd, lcm
 
-CONSTRUCTIVE = ('FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing')
+import algorithm_table
+
+CONSTRUCTIVE = algorithm_table.RULES
+# RuleStartHO starts from these, in this order; a new rule does not change that search.
+START_RULES = ('FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing')
 DEFAULT_STATE_LIMIT = 20_000
 # Larger instances are reported as unknown without searching; each explored state scans every host.
 MAX_REFERENCE_CELLS = 20_000
@@ -52,6 +56,10 @@ def constructive_placement(algorithm, inputs, objective, unused_idle=False):
         return (weights['power'] * (watts / normalizer)
                 + weights['utilization'] * ((used[index][1] + demand[1]) / capacity[index][1]))
 
+    # A rule without its own check here must fail, not pass for another one.
+    costs = {'BestFit': residual, 'Greedy': added_cost, 'GreedyDecreasing': added_cost}
+    if algorithm != 'FirstFit' and algorithm not in costs:
+        raise ValueError(f'No independent check for the rule {algorithm}')
     order = list(vms)
     if algorithm == 'GreedyDecreasing':
         order.sort(key=lambda vm: (-vm['pes'] * vm['mipsPerPe'], -vm['ramMiB'], vm['id']))
@@ -62,9 +70,8 @@ def constructive_placement(algorithm, inputs, objective, unused_idle=False):
         if algorithm == 'FirstFit':
             selected = next(choices, None)
         else:
-            cost = residual if algorithm == 'BestFit' else added_cost
             # min keeps the first of equal costs, which is the lowest host id.
-            selected = min(choices, key=lambda index: cost(demand, index), default=None)
+            selected = min(choices, key=lambda index: costs[algorithm](demand, index), default=None)
         if selected is None:
             return None
         used[selected] = [taken + need for taken, need in zip(used[selected], demand)]

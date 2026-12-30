@@ -2,12 +2,15 @@
 import hashlib
 import io
 import json
+import os
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from pathlib import Path
 import re
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import scenario_runner as runner
 
@@ -523,6 +526,12 @@ class ResolutionAndGeneration(unittest.TestCase):
         self.assertIn('algorithms', runner.preset_config('known-answer-tight'),
                       'presets already declare their algorithms')
 
+    def test_a_new_algorithm_does_not_change_the_presets_that_use_all_nine(self):
+        for name, digest in {'order-sensitive': '69079e355a9c4d396189b62879876faa2c60eb2e60314463024b3a3a66d88bb8',
+                             'provable-optimum': '63d6788c1aa6f67b42179a2a0809e984f5207de2aa093932cc1505da9daf224b'}.items():
+            with self.subTest(preset=name):
+                self.assertEqual(runner.request_digest(runner.preset_config(name)), digest)
+
     def test_presets_are_complete_and_private(self):
         self.assertEqual(list(runner.PRESETS),
                          ['known-answer-feasible', 'known-answer-tight', 'known-answer-tradeoff',
@@ -535,8 +544,9 @@ class ResolutionAndGeneration(unittest.TestCase):
                 self.assertEqual(config['name'], name)
                 self.assertIs(type(config['master_seed']), int)
                 self.assertIs(type(config['replications']), int)
-                expected_algorithms = {'known-answer-tradeoff': ['HO', 'GA'], 'order-sensitive': list(runner.ALGORITHMS),
-                                       'provable-optimum': list(runner.ALGORITHMS)}.get(name, list(runner.DEFAULT_ALGORITHMS))
+                nine = ['HO', 'GA', 'FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing', 'RandomSearch', 'RandomRepair', 'RuleStartHO']
+                expected_algorithms = {'known-answer-tradeoff': ['HO', 'GA'], 'order-sensitive': nine,
+                                       'provable-optimum': nine}.get(name, list(runner.DEFAULT_ALGORITHMS))
                 self.assertEqual(config['algorithms'], expected_algorithms)
                 self.assertEqual(config['optimizer'], {'population': 10, 'iterations': 4})
                 self.assertEqual(runner.validate_config(config)['name'], name)
@@ -736,7 +746,7 @@ class EffectiveAndPlannedWork(unittest.TestCase):
         self.assertEqual(runner.POWER_NORMALIZATION, 'sum_host_max_w')
         self.assertEqual(runner.UTILIZATION_NORMALIZATION, 'reserved_peak_fraction')
         self.assertEqual(runner.SLA_MODEL, 'unsupported_constant_full')
-        self.assertEqual(','.join(runner.ALGORITHMS), 'HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair,RuleStartHO')
+        self.assertEqual(','.join(runner.ALGORITHMS), 'HO,GA,FirstFit,BestFit,Greedy,GreedyDecreasing,RandomSearch,RandomRepair,RuleStartHO,Given')
         self.assertEqual(runner.DEFAULT_ALGORITHMS, ('HO', 'GA', 'FirstFit', 'BestFit'))
         self.assertEqual(runner.SEARCH_ALGORITHMS, ('HO', 'GA', 'RandomSearch', 'RandomRepair', 'RuleStartHO'))
         self.assertEqual(runner.LIMITS, {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_HOST_PES': 4000000, 'MAX_VMS': 100000,
@@ -826,6 +836,69 @@ class RetainedArtifacts(unittest.TestCase):
             runner.completed_run(parent, self.digest, resolved, self.recorded)
         self.assertEqual(runner.feasibilities(resolved)[0]['kind'], 'CONSTRUCTIBLE')
 
+    def test_the_copy_of_the_placement_is_the_one_that_was_checked(self):
+        document = {**runner.preset_config('known-answer-tight'), 'algorithms': ['FirstFit', 'Given'], 'placement': {'file': 'now.csv'}}
+        del document['optimizer']
+        with patch.object(runner, 'preset_config', return_value=document):
+            parent, run, resolved = self.fixture()
+        copy, digest = run/'config/placement.csv', hashlib.sha256(b'checked').hexdigest()
+        same = parent.parent/'same.csv'
+        same.write_bytes(b'checked')
+        # A pipe would block: nobody writes into it.
+        for make in (lambda: None, lambda: copy.symlink_to(same), lambda: (copy.unlink(), os.mkfifo(copy))):
+            make()
+            with self.assertRaisesRegex(ValueError, '^config/placement.csv is not a regular file$'):
+                runner.completed_run(parent, self.digest, resolved, self.recorded, digest)
+        copy.unlink()
+        copy.write_bytes(b'checked')
+        self.assertEqual(run, runner.completed_run(parent, self.digest, resolved, self.recorded, digest))
+        copy.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'another placement than the one that was checked'):
+            runner.completed_run(parent, self.digest, resolved, self.recorded, digest)
+
+    def test_the_copies_of_the_configuration_and_its_file_keep_their_names(self):
+        for file, content in (('trace.csv', b'1'), ('../data/trace.csv', b'2'), ('../../a/../trace.csv', b'3'), ('scenario-request.json', b'4')):
+            with self.subTest(file=file):
+                outer = Path(tempfile.mkdtemp(prefix='scenario-', dir=self.base))
+                copy = runner.write_request(outer, 'scenario-request.json', b'{}', file, content)
+                self.assertEqual((b'{}', content), (copy.read_bytes(), (copy.parent/file).read_bytes()))
+                self.assertTrue((copy.parent/file).resolve().is_relative_to(outer.resolve()/'input'))
+        outside = self.base/'own.csv'
+        outside.write_bytes(b'mine')
+        outer = Path(tempfile.mkdtemp(prefix='scenario-', dir=self.base))
+        self.assertEqual(outer/'scenario-request.json', runner.write_request(outer, 'scenario-request.json', b'{}', str(outside), b'other'))
+        self.assertEqual((b'mine', ['scenario-request.json']), (outside.read_bytes(), [path.name for path in outer.iterdir()]))
+
+    def test_the_engine_reads_the_checked_placement_and_not_the_path_in_the_configuration(self):
+        outside = self.base/'own.csv'
+        outside.write_bytes(b'changed later')
+        for file in ('now.csv', '../data/now.csv', 'link/../link', str(outside), 'scenario-request.json'):
+            with self.subTest(file=file):
+                outer = Path(tempfile.mkdtemp(prefix='scenario-', dir=self.base))
+                args = SimpleNamespace(resolved={'placement': {'file': file}}, request_data=b'{}', placement=b'checked')
+                request, placement = runner.write_inputs(outer, args)
+                self.assertEqual((b'{}', b'checked', b'changed later'), (request.read_bytes(), placement.read_bytes(), outside.read_bytes()))
+                self.assertEqual({outer/'input'}, {request.parent, placement.parent})
+        outer = Path(tempfile.mkdtemp(prefix='scenario-', dir=self.base))
+        self.assertEqual((outer/'scenario-request.json', None), runner.write_inputs(outer, SimpleNamespace(resolved={}, request_data=b'{}', placement=None)))
+
+    def test_the_last_line_of_a_run_says_what_the_placement_of_the_user_needs(self):
+        run = self.base/'run'
+        (run/'raw').mkdir(parents=True)
+        (run/'raw/placements.csv').write_text('replication,algorithm,vm_id,host_id\n0,FirstFit,0,0\n0,FirstFit,1,0\n0,Given,0,0\n0,Given,1,1\n')
+        (run/'raw/cases.csv').write_text('replication,algorithm,status,objective_score,predicted_power_w\n0,FirstFit,RUN_OK,0.5,150.0\n0,Given,RUN_OK,1.0,200.0\n')
+        objective = {'objective': {'kind': 'power'}}
+        def last_line(unused_hosts):
+            return runner.your_placement(run, {**objective, 'unused_hosts': unused_hosts, 'placement': {'file': 'now.csv'}})
+        text = ('Your placement (Given) uses 2 hosts and 200.0 W. The best one that was found, by FirstFit, uses 1 host and 150.0 W, which saves 25.0 % of the power. '
+                'It is not proven that this is the best possible one. The watts are calculated with every VM at full CPU load and empty hosts switched off. Moving the VMs and keeping a host free for a failure are not part of this answer.')
+        self.assertEqual([text], last_line('off'))
+        self.assertEqual([text.replace('switched off', 'left on')], last_line('idle'))
+        cases = run/'raw/cases.csv'
+        cases.write_text(cases.read_text().replace('150.0', '199.95'))
+        self.assertIn('which saves less than 0.1 % of the power', last_line('off')[0])
+        self.assertEqual([], runner.your_placement(run, objective))
+
     def test_rejects_a_directory_that_is_not_a_run(self):
         parent = self.base/'empty'
         parent.mkdir()
@@ -845,6 +918,26 @@ class ArgumentParsing(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='scenario args ')
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
+
+    def test_the_placement_file_lies_next_to_the_configuration(self):
+        document = {**runner.preset_config('known-answer-tight'), 'algorithms': ['Given'], 'placement': {'file': 'now.csv'}}
+        del document['optimizer']
+        path, now = self.base/'own.json', self.base/'now.csv'
+        path.write_text(json.dumps(document))
+        for content, code, message in ((None, 1, 'IO_ERROR: placement.file is missing or unreadable: now.csv'), (b'vm_id,host_id\n0,0\n', 2, 'placement has no host for 1 VM'),
+                                       (b'vm_id,host_id\n0,0\n1,0\n', 2, 'placement does not fit')):
+            if content is not None:
+                now.write_bytes(content)
+            error = io.StringIO()
+            with self.subTest(message), redirect_stderr(error), self.assertRaises(SystemExit) as stop:
+                runner.parse_args(['--config', str(path)])
+            self.assertEqual(code, stop.exception.code)
+            self.assertIn(message, error.getvalue())
+        now.write_bytes(b'vm_id,host_id\n0,1\n1,0\n')
+        args = runner.parse_args(['--config', str(path)])
+        self.assertEqual((now.read_bytes(), hashlib.sha256(now.read_bytes()).hexdigest()), (args.placement, args.placement_sha256))
+        args = runner.parse_args(['--preset', 'known-answer-tight'])
+        self.assertEqual((None, None), (args.placement, args.placement_sha256))
 
     def parse(self, argv):
         error = io.StringIO()
@@ -948,6 +1041,8 @@ class EngineCommand(unittest.TestCase):
         self.assertEqual(command[command.index('--output-dir') + 1], '/out/artifacts')
         self.assertNotIn('/out/artifacts/research', command)
         self.assertEqual(command[-2:], ['--config', '/cfg/request.json'])
+        self.assertEqual(['--config', '/cfg/request.json', '--placement', '/cfg/now.csv'], runner.java_command(
+            Path('java'), Path('/cfg/request.json'), Path('app.jar'), Path('out'), placement=Path('/cfg/now.csv'))[-4:])
         single = runner.java_command(Path('/jdk/bin/java'), Path('/cfg/request.json'), Path('/jars/scenario.jar'),
                                      Path('/out/artifacts'), 1)
         self.assertIn('-Xmx1024m', single)

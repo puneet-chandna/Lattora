@@ -2,13 +2,16 @@
 import csv
 import json
 import os
+from pathlib import Path
 import shlex
 import shutil
 import unittest
 
+import cloudsim
 from lattora_json import command
 import lattora_placement as placement
 import lattora_runs as runs
+import placement_file
 import research_runner as shared
 import scenario_runner as scenario
 import scenario_validator
@@ -60,6 +63,11 @@ class PlacementTest(test_lattora_json.Call):
         (run/'scenarios').mkdir()
         (run/'config').mkdir()
         (run/'config/resolved.json').write_text(json.dumps(resolved))
+        kept = {}
+        if 'placement' in resolved:
+            file = run/'config/placement.csv'
+            file.write_text('vm_id,host_id\n' + ''.join(f'{vm},{host}\n' for vm, host in enumerate(places[0, 'Given'])))
+            kept['placement_sha256'] = shared.sha256(file)
         for replication, spec in enumerate(specs):
             (run/f'scenarios/replication-{replication}.json').write_text(json.dumps(spec))
         missing = sum(place is None for place in places.values())
@@ -70,7 +78,7 @@ class PlacementTest(test_lattora_json.Call):
             'files': {path.relative_to(run).as_posix(): shared.sha256(path) for path in run.rglob('*') if path.is_file()}}))
         (self.folder/'runner.json').write_text(json.dumps({
             'profile': 'scenario', 'status': 'complete', 'exit_code': 0, 'validation': 'PASS', 'output_directory': str(self.folder), 'run_directory': str(run),
-            'artifact_sha256': '0' * 64, 'resolved_config': resolved, 'effective_config': {}, 'arguments': [], 'production': {}, 'execution': {},
+            'artifact_sha256': '0' * 64, 'resolved_config': resolved, **kept, 'effective_config': {}, 'arguments': [], 'production': {}, 'execution': {},
             'started_at': '2026-12-30T10:00:00+00:00', 'finished_at': '2026-12-30T10:00:01+00:00'}))
         return run
 
@@ -126,6 +134,99 @@ class PlacementTest(test_lattora_json.Call):
         self.assertIn('BestFit found one in replication 1:', found['fix'])
         used = {row['name']: row['hosts_in_use'] for row in self.frame('results', 'show', self.folder)[1]['data']['algorithms']}
         self.assertEqual({'FirstFit': {'min': 2, 'max': 2}, 'BestFit': {'min': 1, 'max': 1}, 'Greedy': {'min': 1, 'max': 1}}, used)
+
+    def test_the_placement_of_the_user_next_to_the_best_one(self):
+        own = {'algorithms': ['FirstFit', 'BestFit', 'Given'], 'placement': {'file': 'now.csv'}}
+        show = lambda: self.frame('results', 'show', self.folder)[1]['data']
+        # A small host in use needs 100 W, and 12.5 W for each VM: 2 of 8 cores at half the speed.
+        self.make(config([{}, {}], **own), {(0, 'FirstFit'): [0, 0], (0, 'BestFit'): [1, 1], (0, 'Given'): [0, 1]})
+        found = show()
+        text = ('Your placement (Given) uses 2 hosts and 225.0 W. The best one that was found, by FirstFit, uses 1 host and 125.0 W, which saves 44.4 % of the power. '
+                'BestFit found an equally good one. It is not proven that this is the best possible one. The watts are calculated with every VM at full CPU load and empty hosts switched off. Moving the VMs and keeping a host free for a failure are not part of this answer.')
+        self.assertEqual((text, text, False), (found['your_placement']['text'], found['notes'][0], found['your_placement']['proven']))
+        better = found['your_placement']['better']
+        self.assertEqual(('FirstFit', ['BestFit'], 1, 125.0), tuple(better[key] for key in ('algorithm', 'equally_good', 'hosts_in_use', 'power_w')))
+        self.assertEqual({'FirstFit': False, 'BestFit': False, 'Given': True}, {row['name']: row['time_ms_mean'] is None for row in found['algorithms']}, 'nobody knows its time')
+        self.assertIn('Given is faster', ' '.join(found['claims']['do_not_say']))
+        shown = self.call('results', 'show', self.folder)[1]
+        self.assertIn(text + '\n', shown)
+        self.assertIn('Which placement is the best possible: ' + command('compare', self.folder) + '\n', shown)
+        self.assertEqual(('Given', 2), tuple(self.shown('--algorithm', 'Given')[key] for key in ('algorithm', 'hosts_in_use')))
+        self.assertIn('Not the best of this run: FirstFit', self.call('placement', self.folder, '--algorithm', 'Given')[1])
+        # Two equal small hosts in another order: the same value.
+        run = self.make(config([{}, {}], **own), {(0, 'FirstFit'): [0, 0], (0, 'BestFit'): None, (0, 'Given'): [1, 1]})
+        self.assertIsNone(show()['your_placement']['better'])
+        placements = run/'raw/placements.csv'
+        placements.write_bytes(placements.read_bytes().replace(b'Given,1,1', b'Given,1,0'))
+        self.assertIn('raw/placements.csv', self.refused('VALIDATION_FAILED', 'results', 'show', self.folder)['error']['message'])
+        placements.unlink()
+        os.mkfifo(placements)
+        self.refused('VALIDATION_FAILED', 'results', 'show', self.folder)
+        # The file of the user that the run kept: changed, another one than the checked one, and a link.
+        for changed in ('file', 'record', 'file and record', 'link'):
+            kept = self.make(config([{}, {}], **own), {(0, 'FirstFit'): [0, 0], (0, 'BestFit'): None, (0, 'Given'): [0, 1]})/'config/placement.csv'
+            show()
+            if 'file' in changed:
+                kept.write_text('vm_id,host_id\n0,0\n1,0\n')
+            if 'record' in changed:
+                self.change(placement_sha256=shared.sha256(kept) if 'file' in changed else '0' * 64)
+            if changed == 'link':
+                kept.rename(self.folder/'elsewhere.csv')
+                kept.symlink_to(self.folder/'elsewhere.csv')
+            with self.subTest(changed):
+                self.assertIn('placement.csv' if changed != 'link' else 'symlink', self.refused('VALIDATION_FAILED', 'results', 'show', self.folder)['error']['message'])
+        # The same highest load on hosts that need other watts.
+        self.make(config([{}, {}], hosts=({'count': 2, **SMALL}, {'count': 2, **SMALL, 'idle_w': 40}), objective={'kind': 'utilization'}, **own),
+                  {(0, 'FirstFit'): [0, 1], (0, 'BestFit'): [2, 3], (0, 'Given'): [0, 0]})
+        self.assertEqual('Your placement (Given) uses 1 host and 125.0 W (objective utilization: 0.25, lower is better). The best one that was found, by FirstFit, uses 2 hosts and '
+                         '225.0 W (objective utilization: 0.125). BestFit found an equally good one. It is not proven that this is the best possible one. The watts are calculated with every VM at full CPU load and empty hosts switched off. Moving the VMs and keeping a host free for a failure are not part of this answer.', show()['your_placement']['text'])
+        # Nothing of this without Given.
+        self.make(config([{}]), {(0, 'FirstFit'): [0], (0, 'BestFit'): [0]})
+        found = show()
+        self.assertNotIn('your_placement', found)
+        self.assertNotIn('Given', json.dumps(found))
+        self.assertNotIn('best possible', self.call('results', 'show', self.folder)[1])
+
+    def test_a_run_is_repeated_with_the_copy_of_the_placement(self):
+        folder = self.folder_for_files()
+        (folder/'a').mkdir()
+        path, now = folder/'a/mine.json', folder/'now.csv'
+        document = config([{}, {}], ['FirstFit', 'Given'], placement={'file': '../now.csv'})
+        path.write_text(json.dumps(document))
+        self.make(document, {(0, 'FirstFit'): [0, 0], (0, 'Given'): [0, 1]})
+        self.change(arguments=['--config', str(path)], config_file=str(path), config_sha256=shared.sha256(path))
+        data = runs.read(self.folder)
+        kept = Path(data['run_directory'])/'config/placement.csv'
+        content = kept.read_bytes()
+        again = lambda: runs.repeat(runs.read(self.folder))
+
+        def works(config_file, file):
+            words = shlex.split(again()[0])
+            words = words[words.index('--profile'):-1]
+            self.assertEqual(['--profile', 'scenario', '--config', str(config_file), '--placement', str(file)], words)
+            self.assertEqual(content, cloudsim.parse_args(words).scenario_options.placement)
+
+        works(path, kept)       # The file of the user is not needed.
+        now.write_text('vm_id,host_id\n0,1\n1,0\n')
+        works(path, kept)
+        self.change(arguments=['--config', str(path), '--placement', 'other.csv'])
+        works(path, kept)
+        requested = kept.with_name('requested.json')
+        requested.write_bytes(path.read_bytes())
+        path.unlink()
+        works(requested, kept)
+        # A run that ended before the engine kept a copy has the one in `input`.
+        given = self.folder/'input'
+        given.mkdir()
+        (given/'scenario-request.json').write_bytes(requested.read_bytes())
+        (given/'now.csv').write_bytes(content)
+        self.change(request_file=str(given/'scenario-request.json'))
+        kept.unlink()
+        works(given/'scenario-request.json', given/'now.csv')
+        self.assertNotEqual(runs.likeness(data), runs.likeness({**data, 'placement_sha256': 'x'}), 'another placement is another experiment')
+        for change in (lambda: (given/'now.csv').write_bytes(content + b'\n'), (given/'now.csv').unlink, lambda: os.mkfifo(given/'now.csv')):
+            change()
+            self.assertEqual((None, 'The copy of the placement that the run kept is gone or has changed.'), again())
 
     def test_the_objective_decides_what_is_best(self):
         for objective, best in (('power', 'BestFit'), ('utilization', 'FirstFit')):
@@ -238,6 +339,28 @@ class PlacementTest(test_lattora_json.Call):
             message = self.refused('USAGE', 'placement', self.folder, '--output=' + output)['error']['message']
             self.assertIn('file', message)
             self.assertNotIn('directory', message)
+
+    def test_names_of_hosts(self):
+        hosts = [{'count': 3, **SMALL, 'names': ['esx-c', 'esx a.example.net', 'esx-b']}, {'count': 1, **LARGE, 'names': ['7']}]
+        self.make(config([{'label': 'db'}, {'label': 'web', 'count': 2}], ['FirstFit', 'Given'], hosts, placement={'file': 'now.csv'}), {(0, 'FirstFit'): [1, 1, 3], (0, 'Given'): [0, 1, 1]})
+        data = self.shown('--algorithm', 'FirstFit')
+        self.assertEqual([(1, 'esx a.example.net', 'hosts.0'), (3, '7', 'hosts.1')], [(host['id'], host['name'], host['class']) for host in data['hosts']])
+        self.assertEqual('esx-c, esx-b', data['empty_hosts'])
+        text = self.call('placement', self.folder, '--algorithm', 'FirstFit')[1]
+        self.assertIn('Empty hosts: esx-c, esx-b\n', text)
+        self.assertRegex(text, r'(?m)^esx a\.example\.net  +hosts\.0 .*\n +db, web-1\n7  +hosts\.1 .*\n +web-2$')
+        # What it writes is a placement for the same hosts.
+        output = self.folder_for_files()/'now.csv'
+        self.frame('placement', self.folder, '--algorithm', 'FirstFit', '--output', output)
+        written = output.read_text()
+        self.assertEqual(['vm_id,vm,host_id,host,host_class,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib', '0,db,1,esx a.example.net,hosts.0,2,1000,2048,100,1000'], written.splitlines()[:2])
+        resolved = runs.recorded_config(runs.read(self.folder))
+        inputs = scenario.generated_spec(resolved, 0)['inputs']
+        self.assertEqual([1, 1, 3], placement_file.parse(written.encode(), resolved, inputs))
+        self.assertEqual([1, 1, 3], placement_file.parse(''.join(','.join(row.split(',')[1:4:2]) + '\n' for row in written.splitlines()).encode(), resolved, inputs))
+        names = [f'esx{number}' for number in range(60)]
+        self.make(config(2, ['FirstFit'], [{'count': 60, **LARGE, 'names': names}]), {(0, 'FirstFit'): [0, 0]})
+        self.assertEqual(', '.join(names[1:runs.SHOWN + 1]) + ', ...', self.shown()['empty_hosts'])
 
     def test_a_cut_list_of_empty_hosts(self):
         used = 2 * runs.SHOWN

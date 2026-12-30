@@ -6,7 +6,7 @@ effective map, per-replication generation, feasibility classes, the case matrix
 and its seeds, the final placements with the host-relative power/energy model,
 the selected objective and its declared normalization, scalar trace order and
 the eligible-best chains, the rule-started members, the constructive baselines' exact placements (or lack
-of one), the summary means and every counter are re-derived from the request bytes and the configuration model. Predicted objective
+of one), the placement of Given against the stored file, the summary means and every counter are re-derived from the request bytes and the configuration model. Predicted objective
 components are checked separately from post-simulation observed outcomes.
 Scalar traces alone establish budgets/order/eligible-best consistency; coherently changed
 discarded-candidate scalars pass those checks. search_replay therefore repeats every search
@@ -24,6 +24,8 @@ import re
 import sys
 from pathlib import Path
 
+from algorithm_table import GIVEN
+import placement_file
 import placement_reference
 import scenario_runner
 import search_replay
@@ -115,7 +117,7 @@ def rule_members(algorithm, spec, objective, population, unused_idle=False):
     """Predicted components each rule-started member must show; None where the start is a random member."""
     members, seen = {}, []
     if algorithm == 'RuleStartHO':
-        for member, rule in enumerate(placement_reference.CONSTRUCTIVE[:population]):
+        for member, rule in enumerate(placement_reference.START_RULES[:population]):
             placement = placement_reference.constructive_placement(rule, spec['inputs'], objective, unused_idle)
             if placement is not None and placement not in seen:
                 seen.append(placement)
@@ -236,15 +238,26 @@ def _validate(directory):
     files = {'config/requested.json', 'config/resolved.json', 'effective.properties', 'raw/cases.csv',
              'raw/placements.csv', 'raw/evaluations.csv', 'analysis/summary.csv'} | {f'scenarios/replication-{r}.json'
                                                                                     for r in range(replications)}
+    if 'placement' in resolved:
+        files.add('config/placement.csv')
     require(isinstance(m['files'], dict) and set(m['files']) == files, 'Wrong required files')
+    kept = None
+    if 'placement' in resolved:
+        # Read once, so its hash and the check of the placement are about the same bytes.
+        try:
+            kept = placement_file.read(directory / 'config/placement.csv', links=False)
+        except OSError as error:
+            raise ValueError('config/placement.csv is not a regular file') from error
     for file in files:
-        require(m['files'][file] == digest(directory / file), f'Hash mismatch: {file}')
+        found = hashlib.sha256(kept).hexdigest() if file == 'config/placement.csv' else digest(directory / file)
+        require(m['files'][file] == found, f'Hash mismatch: {file}')
     # The run directory itself must contain exactly the recorded evidence; nothing unlisted.
     listed = files | {'run.json', 'progress.json'}
     require({str(found.relative_to(directory)) for found in directory.rglob('*') if found.is_file()} == listed,
             'Unlisted evidence files in the run directory')
     summaries = {algorithm: [0] + [0.0] * 9 for algorithm in algorithms}
     recorded_placed = 0
+    given = None        # The placement file is the same in every replication, and so are its VMs.
     case_rows = rows(directory / 'raw/cases.csv', CASE)
     placement_rows = rows(directory / 'raw/placements.csv', PLACE)
     trace_rows = rows(directory / 'raw/evaluations.csv', TRACE)
@@ -300,6 +313,10 @@ def _validate(directory):
                 if algorithm in placement_reference.CONSTRUCTIVE:
                     require(placement_reference.constructive_placement(algorithm, spec['inputs'], objective, unused_idle) == final,
                             f'{algorithm} placement differs from its declared rule')
+                if algorithm == GIVEN:
+                    if given is None:
+                        given = placement_file.parse(kept, resolved, spec['inputs'])
+                    require(final == given, 'Given placement differs from config/placement.csv')
                 for field, value in [] if not placed else [
                                      ('objective_score', metrics['objective']),
                                      ('predicted_power_w', metrics['power']),

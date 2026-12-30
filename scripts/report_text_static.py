@@ -1,5 +1,6 @@
 """The report of a `scenario` run."""
 import report_charts as charts
+from algorithm_table import GIVEN
 from report_static import MEASURES
 from report_tables import Block, say
 import report_text as text
@@ -13,7 +14,7 @@ def build(data):
     report.section('Short answer', say(f'This run places the same VMs with {text.names(data["names"])}. Independent workloads: {{workloads}}, '
                                        'each with {vms} VMs and {hosts} hosts.', workloads=at('independent_workloads'), vms=at('vms'),
                                        hosts=at('hosts')),
-                   repeated(data, at), text.answer(data, MEASURES),
+                   repeated(data, at), given(data), text.answer(data, MEASURES),
                    'These results hold for the configured workloads, hosts and search effort only.')
     report.section('The run', say('{placed} of {cases} cases have a placement for every VM.', placed=at('placed_cases'), cases=at('cases')),
                    say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), run)
@@ -51,6 +52,14 @@ def repeated(data, at):
     return say('**All {replications} replications have the same workload.** Repeating it with another search seed shows how much a search '
                'varies. It is not more evidence about other workloads, so the replications are averaged and count as one.',
                replications=at('replications'))
+
+
+def given(data):
+    if GIVEN not in data['names']:
+        return None
+    return (f'**{data["your_placement"]["text"]}** `lattora compare` looks for a proof. Given was made outside Lattora and is scored and simulated '
+            'like the others. Nobody knows its effort and time.'
+            + ('' if data['baseline'] == GIVEN else ' To see every algorithm against it, make this report with `--baseline Given`.'))
 
 
 def missing_baseline(data):

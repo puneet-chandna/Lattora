@@ -12,7 +12,7 @@ Add `--json` to a command to get one JSON object on stdout; progress goes to std
 4. `lattora placement RUN --json` (scenario): which VM goes on which host in the best case of the run, and how full each host is. Another case: `--algorithm`, `--replication`. All VMs: `--output FILE.csv`.
 5. `lattora compare RUN --json` (scenario: distance to the proven optimum; dynamic: against no moves) or `lattora report RUN --json` (both: HTML report, tables and charts).
 
-RUN is a folder name, its last part, `latest` or a path. Prefer the path in `run.directory`: others may start runs too.
+RUN is a folder name, its last part, `latest` or a path. Prefer `run.directory`: others may start runs too.
 
 ## Profiles
 
@@ -20,7 +20,7 @@ RUN is a folder name, its last part, `latest` or a path. Prefer the path in `run
 | --- | --- |
 | `scenario` | One fixed set of VMs and hosts. |
 | `dynamic` | VMs arrive, finish and move. Does moving save energy? |
-| `stress` | Many drawn VMs, to test speed and size. Start with `--iterations 10`: for 10,000 VMs a long search took hours and gained almost nothing. |
+| `stress` | Many drawn VMs, to test speed and size. Start with `--iterations 10`: long searches take hours for almost nothing. |
 | `smoke`, `explore` | Quick fixed tests of the installation |
 | `research` | The fixed study with 450 cases. Ask first. |
 
@@ -32,7 +32,8 @@ lattora config new scenario --name web --host count=2,pes=16,mips_per_pe=3000,ra
 
 - `lattora config schema scenario --json` (or `dynamic`): every key with unit, limits and meaning.
 - `lattora config new ... --output FILE --json` writes a file. `not_given`: the values that nobody chose. Tell the user.
-- `lattora inventory --vms vms.csv --hosts hosts.csv --output FILE --json`: a scenario from two CSV files. Columns: `label,count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds` and `count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w`.
+- `lattora inventory --vms vms.csv --hosts hosts.csv --output FILE --json`: a scenario from two CSV files. Columns: `label,count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds` and `name,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w`.
+- Placement of today: add `--placement now.csv` to `inventory`. Columns `vm,host`: names as in the other files. Every run keeps them. Quote all of `your_placement.text`. Only `compare` can prove a best placement.
 
 `dynamic` takes your VMs from a CSV file with this header, sorted by arrival. Its hosts need three more keys:
 
@@ -45,7 +46,7 @@ END
 lattora config new dynamic --trace vms.csv --host count=3,pes=16,mips_per_pe=2500,ram_mib=65536,bw_mbps=9000,storage_mib=500000,idle_w=100,max_w=250,migration_mib_per_s=1000,boot_ms=120000,boot_w=150 --set horizon_ms=86400000 --output - | lattora run --profile dynamic --config - --json
 ```
 
-`--set KEY=null` removes a key that is not allowed, such as `hosts.0.boot_ms` and `hosts.0.boot_w` with `unused_hosts=idle`, or `replan_every_ms`, `max_moves_per_round` and `move_price_j_per_gib` with `replanners=["None"]`.
+`--set KEY=null` removes a key that is not allowed, such as `hosts.0.boot_ms` with `unused_hosts=idle`, or `replan_every_ms` with `replanners=["None"]`.
 
 `most_hosts_in_use`: the most hosts in use at once. Compare the energy of two runs only if `rejected` and `unfinished` are equal.
 
@@ -64,11 +65,11 @@ In a scenario, `mips_per_pe` of a VM is a multiple of 8 and `length_seconds` at 
 ## Long and big runs
 
 - `--time-limit 30m` stops a scenario, dynamic or stress run after that time.
-- In a sandbox, use `run --json` in the background tool of your agent, because the sandbox can end a started run. The first line of stderr with `started` names the run.
-- Outside a sandbox, `lattora start --profile PROFILE --json` takes the options of `run`, answers at once and outlives your session.
+- In a sandbox, use `run --json` in the background tool of your agent: the sandbox can end a started run. The first line of stderr with `started` names the run.
+- Outside a sandbox, `lattora start --profile PROFILE --json` takes the options of `run` and outlives your session.
 - `lattora wait RUN --json` returns the result and exit code of the run. **Exit code 3: it still works**, so wait again. It looks for 100 seconds, or `--timeout SECONDS`.
 - `lattora cancel RUN --json` stops a run. Stop only your own. After `CANCELLED`, ask before you start it again.
-- Start one run at a time: each needs about 3 GiB. After `MEMORY_LOW`, `wait` for other runs, or ask the user to close programs.
+- Start one run at a time: each needs about 3 GiB. After `MEMORY_LOW`, `wait` for other runs or ask the user.
 - `CONFIRMATION_NEEDED` means the run is big (research, 10,000 or more VMs, or much disk). Tell the user the numbers, and add `--yes` only after they agree.
 
 ## Sandbox
@@ -84,7 +85,7 @@ Do not guess in silence:
 - Do the VMs come and go (`dynamic`), or is it one fixed set (`scenario`)? How long do they run?
 - Do empty hosts switch off (`unused_hosts`)?
 
-Sizes are in MiB, not GB, and bandwidth in Mbit/s.
+Sizes are in MiB, not GB, bandwidth in Mbit/s.
 
 Also ask before `lattora update`, `lattora rollback` and `lattora uninstall`. Never delete results.
 
@@ -94,10 +95,10 @@ Each result has `claims` with `say` and `do_not_say`. Follow them.
 
 - Everything is simulated. Never claim savings for a real datacenter.
 - Use numbers only if `validation` is `PASS`.
-- The result of a run is descriptive, except for `research`: do not say "significant" or "better in general". Give the statistical decisions of a `lattora report` only in its own words.
+- The result of a run is descriptive, except for `research`: do not say "significant" or "better in general". Quote the decisions of `lattora report` in its own words.
 - `saving_kj: null` means that the VMs ended differently: there is no saving to report. With `UNEQUAL_PROGRESS` in `cautions`, name the saving only together with `work_done_difference_percent`, in `overall` with `work_done_mean_absolute_difference_percent`.
 - With `PARTLY_EQUAL_WORK`, say "in N of M replications".
-- `without_placement` above 0: the algorithm found no placement for that many workloads. Do not compare its mean energy with that of an algorithm that placed others.
+- `without_placement` above 0: the algorithm found no placement for that many workloads. Do not compare its mean energy with others.
 - A diagnostic run (see `warnings`) used `--skip-build` or changed source. Say so.
 
 ## For AGENTS.md or CLAUDE.md, if the user wants it

@@ -8,6 +8,7 @@ keeps the engine's key order, value types and canonical text.
 """
 import argparse
 from copy import deepcopy
+import csv
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -22,7 +23,9 @@ import sys
 import tempfile
 import time
 
+import algorithm_table
 from lattora_context import CodedError, error_code
+import placement_file
 import research_runner as shared
 from statistics_validator import JavaRandom, seed
 
@@ -37,28 +40,14 @@ UTILIZATION_NORMALIZATION = 'reserved_peak_fraction'
 SLA_MODEL = 'unsupported_constant_full'
 SLA_UNSUPPORTED = ('objective.kind sla is unsupported: constant full utilization predicts zero SLA violations for '
                    'every feasible placement; use power, utilization or weighted until a contention model is supported')
-ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing', 'RandomSearch', 'RandomRepair',
-              'RuleStartHO')
+ALGORITHMS = algorithm_table.NAMES
 # Used when a document omits algorithms; the added baselines and controls are opt-in.
 DEFAULT_ALGORITHMS = ('HO', 'GA', 'FirstFit', 'BestFit')
-SEARCH_ALGORITHMS = ('HO', 'GA', 'RandomSearch', 'RandomRepair', 'RuleStartHO')
-_UNIFORM = 'uniform random genes in VM id order'
-_CHEAPEST = 'least added objective cost, lowest host id on ties'
-# Method, start and repair of every competitor; the engine records the same texts.
-ALGORITHM_DEFINITIONS = {
-    'HO': ('population search (Hippopotamus Optimization)', _UNIFORM, _CHEAPEST),
-    'GA': ('population search (genetic algorithm)', _UNIFORM, _CHEAPEST),
-    'FirstFit': ('constructive rule: first feasible host', 'VM id order', 'none'),
-    'BestFit': ('constructive rule: least mean residual capacity', 'VM id order', 'none'),
-    'Greedy': ('constructive rule: least added objective cost', 'VM id order', 'none'),
-    'GreedyDecreasing': ('constructive rule: least added objective cost',
-                         'total MIPS then RAM, largest first, VM id on ties', 'none'),
-    'RandomSearch': ('independent random candidates, best kept', _UNIFORM, _CHEAPEST),
-    'RandomRepair': ('independent random candidates, best kept', _UNIFORM, 'uniform random feasible host'),
-    'RuleStartHO': ('population search (Hippopotamus Optimization), no repeated placement requests',
-                    'FirstFit, BestFit, Greedy and GreedyDecreasing placements, then uniform random genes', _CHEAPEST)}
+SEARCH_ALGORITHMS = algorithm_table.SEARCHES
 CONFIG_NAME = '[a-z][a-z0-9._-]{0,63}'
 VM_LABEL = '[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}'
+# The same characters, as long as a full network name can be. No space at the end, because the reader of a CSV file removes it.
+HOST_NAME = '[A-Za-z0-9]([A-Za-z0-9 ._:/-]{0,251}[A-Za-z0-9._:/-])?'
 LIMITS = {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_HOST_PES': 4000000, 'MAX_VMS': 100000, 'MAX_REPLICATIONS': 10000,
           'MAX_DECLARED_VALUES': 4096, 'MIN_SECONDS': 1, 'MAX_SECONDS': 1440}
 # The 0.125 s minimum event interval only divides declared per-PE MIPS exactly for multiples of 8.
@@ -80,7 +69,7 @@ VALID_PREFIX = 'VALID static_scenario scenario_schema_version=3; '
 NAME_PATTERN = re.compile(CONFIG_NAME)
 NUMBER_PATTERN = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?')
 # Engine field order; every JSON path and rejection message follows it.
-TOP_KEYS = ('config_version', 'name', 'master_seed', 'replications', 'algorithms', 'objective', 'unused_hosts', 'optimizer', 'hosts',
+TOP_KEYS = ('config_version', 'name', 'master_seed', 'replications', 'algorithms', 'placement', 'objective', 'unused_hosts', 'optimizer', 'hosts',
             'vms', 'workload')
 HOST_KEYS = ('count', 'pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib', 'idle_w', 'max_w')
 OPTIMIZER_KEYS = ('population', 'iterations')
@@ -167,7 +156,9 @@ PRESSURE = {'config_version': 1, 'name': 'resource-pressure', 'master_seed': 123
 # VMs arrive as 4, 4, 6, 6 GiB on two 10 GiB hosts: taken in order, the small VMs share a host and one large VM no
 # longer fits. Largest first pairs them correctly, so only the order separates a placement from no placement.
 ORDER = {'config_version': 1, 'name': 'order-sensitive', 'master_seed': 31, 'replications': 1,
-         'algorithms': list(ALGORITHMS), 'optimizer': {'population': 10, 'iterations': 4},
+         'algorithms': ['HO', 'GA', 'FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing', 'RandomSearch', 'RandomRepair',
+                        'RuleStartHO'],
+         'optimizer': {'population': 10, 'iterations': 4},
          'hosts': [{'count': 2, 'pes': 8, 'mips_per_pe': 3000, 'ram_mib': 10240, 'bw_mbps': 4000,
                     'storage_mib': 40000, 'idle_w': 100, 'max_w': 200}],
          'vms': {'count': 4, 'pes': [1], 'mips_per_pe': [2000], 'ram_mib': [4096, 6144], 'bw_mbps': [1000],
@@ -175,7 +166,9 @@ ORDER = {'config_version': 1, 'name': 'order-sensitive', 'master_seed': 31, 'rep
          'workload': {'length_seconds': {'min': 30, 'max': 30}, 'utilization': 1.0, 'release_seconds': 0.0}}
 # Four hosts and eight VMs: small enough to prove the optimum by enumerating all 65,536 assignments per replication.
 PROVABLE = {'config_version': 1, 'name': 'provable-optimum', 'master_seed': 123456, 'replications': 10,
-            'algorithms': list(ALGORITHMS), 'optimizer': {'population': 10, 'iterations': 4},
+            'algorithms': ['HO', 'GA', 'FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing', 'RandomSearch', 'RandomRepair',
+                           'RuleStartHO'],
+            'optimizer': {'population': 10, 'iterations': 4},
             'hosts': [{'count': 2, 'pes': 16, 'mips_per_pe': 3000, 'ram_mib': 32768, 'bw_mbps': 10000,
                        'storage_mib': 1000000, 'idle_w': 175, 'max_w': 250},
                       {'count': 2, 'pes': 8, 'mips_per_pe': 3000, 'ram_mib': 16384, 'bw_mbps': 10000,
@@ -555,12 +548,12 @@ def _values(value, minimum, maximum, path, message, count_message):
 def _host_classes(value):
     if not isinstance(value, list) or len(value) > LIMITS['MAX_HOST_CLASSES']:
         raise ConfigError(f"hosts must be an array of at most {LIMITS['MAX_HOST_CLASSES']} classes")
-    classes = []
+    classes, places = [], {}
     for index, raw in enumerate(value):
         path = f'hosts[{index}]'
         if not isinstance(raw, dict):
             raise ConfigError(f'{path}.count must be an integer from 1 to {LIMITS["MAX_HOSTS"]}')
-        declared = _unknown(raw, HOST_KEYS, path)
+        declared = _unknown(raw, (*HOST_KEYS, 'names'), path)
         values = {}
         for key in HOST_KEYS:
             minimum, maximum = HOST_BOUNDS[key]
@@ -572,7 +565,26 @@ def _host_classes(value):
         if values['pes'] * values['mips_per_pe'] > LONG_MAX:
             raise ConfigError(f'{path}.pes multiplied by mips_per_pe must not exceed {LONG_MAX}')
         classes.append({key: values[key] for key in HOST_KEYS})
+        if declared.get('names') is not None:
+            classes[-1]['names'] = _host_names(declared['names'], values['count'], path, places)
+    for index, entry in enumerate(classes):
+        if places and 'names' not in entry:
+            raise ConfigError(f'hosts[{index}].names is missing: either all hosts have a name, or none')
     return classes
+
+
+def _host_names(names, count, path, places):
+    """The user's own names of the hosts of one group, which no algorithm uses. `places` has the names so far."""
+    if not isinstance(names, list) or len(names) != count:
+        raise ConfigError(f'{path}.names must be a list with as many names as count: {count}')
+    for index, name in enumerate(names):
+        place = f'{path}.names[{index}]'
+        if not isinstance(name, str) or re.fullmatch(HOST_NAME, name) is None:
+            raise ConfigError(f'{place} must be a string matching {HOST_NAME}')
+        if name in places:
+            raise ConfigError(f'{place} is {name}, and so is {places[name]}. Every host needs another name')
+        places[name] = place
+    return names
 
 
 def _demands(value, host_classes):
@@ -681,6 +693,20 @@ def _workload(value):
     return {'length_seconds': seconds, **_constants(declared)}
 
 
+def _placement(value, algorithms):
+    """The path of the placement file as written, or None without Given. The file is not read here."""
+    if algorithm_table.GIVEN not in algorithms:
+        if value is not None:
+            raise ConfigError('placement is unused: algorithms has no Given')
+        return None
+    if value is None:
+        raise ConfigError('placement is required when algorithms has Given')
+    file = _unknown(value, ('file',), 'placement').get('file') if isinstance(value, dict) else None
+    if not isinstance(file, str) or not file or re.search('[\0\ud800-\udfff]', file):
+        raise ConfigError('placement.file must be the name of a file')
+    return file
+
+
 def _resolve(document):
     if not isinstance(document, dict):
         raise ConfigError('invalid JSON: the root value must be an object')
@@ -728,8 +754,12 @@ def _resolve(document):
     budget = 0 if optimizer is None else optimizer['population'] + 3 * optimizer['population'] * optimizer['iterations']
     if replications * (search * budget + len(algorithms) - search) > INT_MAX:
         raise ConfigError(f'total expected evaluations must not exceed {INT_MAX}')
+    placement = _placement(document.get('placement'), algorithms)
+    if placement is not None and not isinstance(vms, list) and replications != 1:
+        raise ConfigError('placement needs the same VMs in every replication: list your own VMs or set replications to 1')
     resolved = {'config_version': CONFIG_VERSION, 'name': name, 'master_seed': master_seed,
                 'replications': replications, 'algorithms': algorithms,
+                **({} if placement is None else {'placement': {'file': placement}}),
                 'objective': {'kind': objective['kind'], 'version': OBJECTIVE_VERSION,
                               'weights': {'power': objective['power'], 'utilization': objective['utilization']},
                               'normalization': {'power': POWER_NORMALIZATION,
@@ -753,6 +783,24 @@ def validate_config(config):
 def resolve_config(config):
     """The resolved document: the engine's key order, value types and canonical values."""
     return _resolve(config)
+
+
+def read_placement(resolved, folder, instead=None):
+    """The bytes of the checked placement file, whose path is relative to `folder`; None without Given. `instead`: read this file."""
+    if 'placement' not in resolved:
+        if instead is not None:
+            raise ConfigError('--placement is unused: algorithms has no Given')
+        return None
+    file = resolved['placement']['file'] if instead is None else str(instead)
+    try:
+        data = placement_file.read(Path(folder)/file if instead is None else instead)
+    except OSError as error:
+        raise UnreadableConfig(f'{"placement.file" if instead is None else "--placement"} is missing or unreadable: {placement_file.shown_path(file)}') from error
+    try:
+        placement_file.parse(data, resolved, generated_spec(resolved, 0)['inputs'])
+    except ValueError as error:
+        raise ConfigError(str(error)) from error
+    return data
 
 
 def _vm_values(resolved, scenario_seed, workload_seed):
@@ -923,9 +971,9 @@ def planned_work(resolved):
 def algorithm_definitions(resolved):
     """Definition and evaluation budget of every configured competitor, as recorded in run.json."""
     budget = planned_work(resolved)['evaluation_budget']
-    return {algorithm: {**dict(zip(('method', 'start', 'repair'), ALGORITHM_DEFINITIONS[algorithm])),
-                        'evaluations_per_case': budget if algorithm in SEARCH_ALGORITHMS else 1}
-            for algorithm in resolved['algorithms']}
+    return {entry.name: {'method': entry.method, 'start': entry.start, 'repair': entry.repair,
+                         'evaluations_per_case': budget if entry.searches else 1}
+            for entry in algorithm_table.ALL if entry.name in resolved['algorithms']}
 
 
 def effective(resolved, config_sha256):
@@ -986,12 +1034,53 @@ def output_path(value):
 STRESS_FLAGS = ('--vms', '--hosts', '--population', '--iterations', '--seed', '--replications')
 
 
+def unreadable(error):
+    print(f'IO_ERROR: {error}', file=sys.stderr)
+    raise SystemExit(1) from error
+
+
+def write_request(outer, name, request, file=None, content=None):
+    """Write the checked configuration, and the checked `content` of the `file` it names, into the folder of the run; return the path of the configuration.
+
+    The path of the file stays as the configuration has it. So the copy of the configuration lies deep enough in `input` that
+    every `..` stays in there. A file with an absolute path cannot be moved: the engine reads that file, and its hash is checked.
+    """
+    path = None if content is None else Path(file)
+    if path is None or path.is_absolute():
+        copy = outer/name
+    else:
+        level = outer.name.rpartition('-')[2]       # Random, so the file has another name.
+        folder = outer.joinpath(shared.INPUT, *[level] * path.parts.count('..'))
+        folder.mkdir(parents=True)
+        place = folder
+        for part in path.parts[:-1]:
+            place /= part
+            place.mkdir(exist_ok=True)
+        (place/path.name).write_bytes(content)
+        copy = folder/name
+        while copy.exists():     # The file has this name.
+            copy = copy.with_name('_' + copy.name)
+    copy.write_bytes(request)
+    return copy
+
+
+def write_inputs(outer, args):
+    """Write the checked configuration and placement into the folder of the run; return both paths. The engine reads the placement there,
+    whatever path the configuration has. So it reads the bytes that were checked."""
+    if args.placement is None:
+        return write_request(outer, 'scenario-request.json', args.request_data), None
+    name = Path(args.resolved['placement']['file']).name
+    request = write_request(outer, 'scenario-request.json', args.request_data, name, args.placement)
+    return request, request.parent/name
+
+
 def parse_args(argv=None, given=None):
     """`given` returns a lattora_config.Given, which replaces the bytes of --preset or --config."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
         epilog='Requires full JDK 21, Linux/cgroup or macOS memory evidence and Python 3.11+. Deadline covers production and validation; excludes build/tests. Exactly one of --config or --preset is required.')
     parser.add_argument('--config', type=Path, help='existing JSON configuration file (strictly validated before any simulation)')
     parser.add_argument('--preset', choices=tuple(PRESETS), help='bundled configuration: ' + ', '.join(PRESETS))
+    parser.add_argument('--placement', type=Path, metavar='FILE.csv', help='read the placement (Given) from this file, not from placement.file of the configuration')
     parser.add_argument('--output-dir', type=output_path, default=ROOT/'results/scenario', help='parent for unique retained output directories (default: results/scenario)')
     parser.add_argument('--workers', type=shared.worker_value, default='auto', help='independent case workers: auto or 1..32, bounded by CPU and shared heap')
     parser.add_argument('--heap-mib', type=shared.heap_value, default=DEFAULT_HEAP_MIB, help='explicit maximum Java heap in MiB (default: 1024, minimum: 512); never grows automatically')
@@ -1022,25 +1111,29 @@ def parse_args(argv=None, given=None):
             args.source, args.config_path, args.request_data, args.changes = given() if given else (str(args.config), args.config, read_request(args.config), None)
             args.request = parse_request(args.request_data)
         except UnreadableConfig as error:
-            print(f'IO_ERROR: {error}', file=sys.stderr)
-            raise SystemExit(1) from error
+            unreadable(error)
         except ConfigError as error:
             parser.error(str(error))
     try:
         args.resolved = resolve_config(args.request)
+        # A file that --set names is relative to the current folder.
+        args.placement = read_placement(args.resolved, Path() if args.config_path is None else args.config_path.parent, args.placement)
+    except UnreadableConfig as error:
+        unreadable(error)
     except ConfigError as error:
         parser.error(str(error))
     args.config_sha256 = hashlib.sha256(args.request_data).hexdigest()
+    args.placement_sha256 = args.placement and hashlib.sha256(args.placement).hexdigest()
     args.expected_cases = planned_work(args.resolved)['expected_cases']
     return args
 
 
-def java_command(java, config_path, jar, output, workers=1, *, heap_mib=DEFAULT_HEAP_MIB, profile=PHASE):
+def java_command(java, config_path, jar, output, workers=1, *, heap_mib=DEFAULT_HEAP_MIB, profile=PHASE, placement=None):
     """The engine command; the shared helper only accepts frozen profiles, so --profile is replaced."""
     command = shared.java_command(java, heap_mib, jar, output, workers=workers)
     command[command.index('--profile') + 1] = profile
     command[command.index('--output-dir') + 1] = str(output)
-    return command + ['--config', str(config_path)]
+    return command + ['--config', str(config_path)] + ([] if placement is None else ['--placement', str(placement)])
 
 
 def memory_preview():
@@ -1085,7 +1178,8 @@ def warnings(args):
 def preview(args):
     """The --dry-run record: request, resolution, planned work, feasibility and the command template."""
     template = shlex.join(java_command(Path('JAVA_HOME/bin/java'), Path('<CONFIG>'), Path('<RETAINED>/scenario.jar'),
-                                      Path('<RETAINED>/production/artifacts'), 1, heap_mib=args.heap_mib))
+                                      Path('<RETAINED>/production/artifacts'), 1, heap_mib=args.heap_mib,
+                                      placement=args.placement and Path('<PLACEMENT>')))
     return {'action': 'dry-run', 'profile': PHASE, 'config': args.request, 'resolved_config': args.resolved,
             'planned_work': planned_work(args.resolved), 'feasibility': feasibilities(args.resolved),
             'execution': shared.execution_settings(args.workers, args.heap_mib), 'memory_evidence': memory_preview(),
@@ -1137,7 +1231,7 @@ def progress(parent, resolved, deadline):
 
 
 @error_code('VALIDATION_FAILED')
-def completed_run(parent, digest, resolved, config_sha256):
+def completed_run(parent, digest, resolved, config_sha256, placement_sha256=None):
     """Assert the single retained artifact records exactly this request and its Python resolution; return its path."""
     paths = list(parent.iterdir())
     if len(paths) != 1 or not paths[0].is_dir() or paths[0].is_symlink():
@@ -1177,6 +1271,13 @@ def completed_run(parent, digest, resolved, config_sha256):
         raise ValueError('Requested configuration does not match its recorded digest')
     if json.loads((run/'config'/'resolved.json').read_text()) != data.get('resolved_config'):
         raise ValueError('Recorded resolved.json differs from the recorded resolution')
+    if 'placement' in resolved:
+        try:
+            kept = placement_file.kept_digest(run/'config'/'placement.csv')
+        except OSError as error:
+            raise ValueError('config/placement.csv is not a regular file') from error
+        if kept != placement_sha256:
+            raise ValueError('The run used another placement than the one that was checked. Do not change the file while a run starts.')
     return run
 
 
@@ -1197,6 +1298,13 @@ def replay_status(log, prefix=VALID_PREFIX):
     return first.removeprefix(prefix)
 
 
+def your_placement(run, resolved):
+    if 'placement' not in resolved:
+        return []
+    with (run/'raw/cases.csv').open(encoding='utf-8', newline='') as file:
+        return [placement_file.compared(run, csv.DictReader(file), resolved['objective']['kind'], resolved['unused_hosts'])['text']]
+
+
 def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocation=None) -> int:
     """`options`: what parse_args made of the arguments, if the caller has checked them already."""
     arguments = list(argv if argv is not None else sys.argv[1:])
@@ -1209,6 +1317,8 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
                 'validation': 'NOT_RUN', 'tests': 'NOT_RUN', 'memory_evidence': memory_preview(),
                 'time_limit_scope': 'production + validation; excludes build/tests', 'skip_build': args.skip_build}
     metadata['execution'] = shared.execution_settings(args.workers, args.heap_mib)
+    if args.placement is not None:
+        metadata['placement_sha256'] = args.placement_sha256
     if args.changes:
         metadata['changes'] = args.changes
     if invocation is not None:
@@ -1227,7 +1337,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
             print(json.dumps(preview(args), indent=2), file=rendered)
             print('Java command template: ' + shlex.join(java_command(Path('JAVA_HOME/bin/java'), Path('CONFIG/scenario-request.json'),
                                                                      Path('RETAINED/scenario.jar'), Path('RETAINED/production/artifacts'),
-                                                                     1, heap_mib=args.heap_mib)), file=rendered)
+                                                                     1, heap_mib=args.heap_mib, placement=args.placement and Path('PLACEMENT'))), file=rendered)
             if supplied_dashboard:
                 control.render('dry-run', {'detail': rendered.getvalue()}, force=True)
             else:
@@ -1249,9 +1359,8 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         control.own(outer, metadata)
         console = (outer/'console.log').open('a')
         dashboard.console = console
-        # The engine gets a copy, so a later change of the user's file cannot reach the run.
-        request = outer/'scenario-request.json'
-        request.write_bytes(args.request_data)
+        # The engine gets copies, so a later change of the user's files cannot reach the run.
+        request, placement = write_inputs(outer, args)
         metadata.update(output_directory=str(outer), request_file=str(request))
         if args.config_path is not None:
             metadata['config_file'] = str(args.config_path.resolve())
@@ -1284,7 +1393,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         block = outer/'production'
         block.mkdir()
         parent = block/'artifacts'
-        command = java_command(java, request, retained, parent, metadata['execution']['workers'], heap_mib=args.heap_mib)
+        command = java_command(java, request, retained, parent, metadata['execution']['workers'], heap_mib=args.heap_mib, placement=placement)
         record = {'phase': PHASE, 'config': str(request), 'workers': metadata['execution']['workers'],
                   'java_command': command, 'validation': 'NOT_RUN', 'directory': str(block)}
         metadata['production'] = record
@@ -1299,7 +1408,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         shared.save_metadata(outer, metadata)
         if code:
             raise shared.child_failure(parent, code, block)
-        run = completed_run(parent, digest, resolved, config_sha256)
+        run = completed_run(parent, digest, resolved, config_sha256, args.placement_sha256)
         record['run_directory'] = str(run)
         metadata['run_directory'] = str(run)
         if shared.sha256(retained) != digest:
@@ -1314,7 +1423,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         if code:
             raise CodedError('VALIDATION_FAILED', f'Independent production validation failed with exit {code}; see {block/"validation.log"}')
         control.check(deadline)
-        completed_run(parent, digest, resolved, config_sha256)
+        completed_run(parent, digest, resolved, config_sha256, args.placement_sha256)
         if shared.sha256(retained) != digest:
             raise CodedError('VALIDATION_FAILED', 'Retained JAR changed during validation')
         record['validation'] = 'PASS'
@@ -1330,7 +1439,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         unplaced = f'{artifact["no_placement_cases"]} found no placement; ' if artifact['no_placement_cases'] else ''
         control.render('complete', {'done': args.expected_cases,
                                     'detail': f'VALIDATED: {args.expected_cases} configured static scenario cases; '
-                                              f'{unplaced}retained: {outer}', 'extra_lines': [record['replay']]}, force=True)
+                                              f'{unplaced}retained: {outer}', 'extra_lines': [*your_placement(run, resolved), record['replay']]}, force=True)
         code = 0
     except shared.Interrupted as error:
         code = 128 + error.signum

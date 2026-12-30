@@ -14,7 +14,9 @@ import sys
 import tempfile
 
 import lattora_context
+from algorithm_table import GIVEN
 from lattora_context import CodedError, error_code
+import placement_file
 import placement_reference
 import run_validation
 import scenario_runner
@@ -56,9 +58,10 @@ def analyze(run, state_limit=placement_reference.DEFAULT_STATE_LIMIT):
         # The first evaluation that reached the final best score; later ties do not move it.
         if row['best_objective_score'] and best_at.get(key, (None,))[0] != row['best_objective_score']:
             best_at[key] = row['best_objective_score'], int(row['evaluation'])
-    references, models, optimums = [], {}, {}
+    references, models, optimums, spec = [], {}, {}, None
     for replication in range(resolved['replications']):
-        inputs = scenario_runner.generated_spec(resolved, replication)['inputs']
+        spec = scenario_runner.generated_spec(resolved, replication)
+        inputs = spec['inputs']
         result, model = placement_reference.optimum(inputs, resolved['objective'], state_limit,
                                                     scenario_runner.unused_idle(resolved))
         models[replication], optimums[replication] = model, result
@@ -89,6 +92,8 @@ def analyze(run, state_limit=placement_reference.DEFAULT_STATE_LIMIT):
                       'evaluations': int(row['evaluations']), 'evaluations_to_best': best_at[key][1] if key in best_at else None,
                       'feasible_candidates': feasible.get(key, 0) if search else None,
                       'allocation_wall_ns': int(row['allocation_wall_ns'])})
+    # Every replication has the same VMs if there is a Given.
+    own = _your_placement(run, resolved, spec, optimums[0], scores) if GIVEN in resolved['algorithms'] else None
     totals = []
     for algorithm in resolved['algorithms']:
         group = [case for case in cases if case['algorithm'] == algorithm]
@@ -115,7 +120,22 @@ def analyze(run, state_limit=placement_reference.DEFAULT_STATE_LIMIT):
                 name = 'equal' if left == right else 'a_better' if left < right else 'b_better'
             outcome[name] += 1
         pairs.append({'algorithm_a': a, 'algorithm_b': b, 'workloads': resolved['replications'], **outcome})
-    return {'resolved': resolved, 'validation': validation, 'references': references, 'cases': cases, 'algorithms': totals, 'pairs': pairs}
+    return {'resolved': resolved, 'validation': validation, 'references': references, 'cases': cases, 'algorithms': totals, 'pairs': pairs,
+            'your_placement': own}
+
+
+def _your_placement(run, resolved, spec, optimum, scores):
+    """What `lattora run` says about the user's placement, but against the proven optimum if there is one."""
+    kind = resolved['objective']['kind']
+    found = placement_file.compared(run, _rows(run/'raw/cases.csv'), kind, resolved['unused_hosts'])
+    if optimum['status'] != 'PROVEN':
+        return found
+    better = None
+    if scores[0, GIVEN] != optimum['scaled']:
+        metrics = scenario_validator.placement_metrics(spec, list(optimum['placement']), resolved['objective'], scenario_runner.unused_idle(resolved))
+        better = {'algorithm': None, 'equally_good': [], 'hosts_in_use': len(set(optimum['placement'])), 'power_w': metrics['power'],
+                  'objective_value': metrics['objective']}
+    return {**found, 'better': better, 'proven': True, 'text': placement_file.verdict(found, better, kind, resolved['unused_hosts'], proven=True)}
 
 
 def _versus(pairs, a, b):
@@ -143,7 +163,7 @@ def findings(result):
     names = result['resolved']['algorithms']
     rules = [name for name in names if name in placement_reference.CONSTRUCTIVE]
     searches = [name for name in names if name in ('HO', 'GA', 'RuleStartHO')]
-    lines = []
+    lines = [result['your_placement']['text']] if result['your_placement'] else []
     for search in searches:
         unbeaten = []
         for rule in rules:
@@ -200,10 +220,11 @@ def report(result, run_id):
                      [(row['algorithm'], f'{row["placed"]}/{row["cases"]}', f'{row["optimal"]}/{row["proven_placed"]}',
                        percent(row['mean_gap']), percent(row['max_gap']), f'{row["evaluations_per_case"]:,}',
                        number(row['mean_evaluations_to_best'], 1), percent(row['candidate_feasibility_rate']),
-                       number(row['mean_allocation_wall_ns'] / 1e6, 2)) for row in result['algorithms']]), '',
+                       '-' if row['algorithm'] == GIVEN else number(row['mean_allocation_wall_ns'] / 1e6, 2)) for row in result['algorithms']]), '',
              'Gap is how far the objective score is above the proven optimum. "Optimal" means exactly equal, out of the placed '
              'workloads with a proven optimum. One evaluation does not cost the same time in every algorithm, so both are shown; '
-             'time includes writing the evaluation trace.', '', '## Pairs', '',
+             'time includes writing the evaluation trace.'
+             + (' Given was made outside Lattora, so nobody knows its effort and time.' if result['your_placement'] else ''), '', '## Pairs', '',
              *_table(('A', 'B', 'A better', 'Equal', 'B better', 'Only A placed', 'Only B placed', 'Neither'),
                      [(row['algorithm_a'], row['algorithm_b'], *(str(row[key]) for key in PAIRS[3:])) for row in result['pairs']]), '',
              '## Limits', '',

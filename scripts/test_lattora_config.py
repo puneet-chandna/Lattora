@@ -1,5 +1,6 @@
 """Configurations from options: the listed limits are those of the readers, --set changes what it says, and a new file is right or not there."""
 from contextlib import contextmanager
+import hashlib
 import io
 import json
 import os
@@ -90,6 +91,8 @@ class SchemaTest(test_lattora_json.Call):
                 document['optimizer'] = {'population': 2, 'iterations': 1}
         if document.get('replanners') == ['None']:
             document = {name: entry for name, entry in document.items() if name not in model.REPLAN_BOUNDS}
+        if key.path == 'algorithms' and value == 'Given':
+            document['placement'] = {'file': 'now.csv'}
         if key.path == 'algorithms' and value is None:
             document['optimizer'] = {'population': 2, 'iterations': 1}
         if key.path == 'horizon_ms':
@@ -101,7 +104,7 @@ class SchemaTest(test_lattora_json.Call):
         return accepts(profile, document, key.path != 'generate.gap_ms')
 
     def test_every_key_of_the_readers_is_listed(self):
-        for profile, places in (('scenario', {'': scenario.TOP_KEYS, 'hosts[]': scenario.HOST_KEYS, 'objective': scenario.OBJECTIVE_KEYS, 'objective.weights': scenario.WEIGHT_KEYS,
+        for profile, places in (('scenario', {'': scenario.TOP_KEYS, 'placement': ('file',), 'hosts[]': (*scenario.HOST_KEYS, 'names'), 'objective': scenario.OBJECTIVE_KEYS, 'objective.weights': scenario.WEIGHT_KEYS,
                                               'optimizer': scenario.OPTIMIZER_KEYS, 'vms': ('count', *scenario.DEMANDS), 'vms[]': scenario.LISTED_KEYS, 'workload': scenario.WORKLOAD_KEYS}),
                                 ('dynamic', {'': model.TOP_KEYS, 'hosts[]': (*model.HOST_BOUNDS, *model.BOOT_BOUNDS), 'optimizer': scenario.OPTIMIZER_KEYS, 'trace': ('file',),
                                              'generate': ('vms', *model.DRAWS)})):
@@ -227,7 +230,7 @@ class InputTest(test_lattora_json.Call):
         found = self.refused('CONFIG_INVALID', 'run', *example, 'hosts.0.count=0')
         self.assertEqual('hosts[0].count', found['error']['field'])
         found = self.refused('CONFIG_INVALID', 'run', *example, 'hosts.0.cuont=1')
-        self.assertEqual(('hosts[0]', ', '.join(scenario.HOST_KEYS)), (found['error']['field'], found['error']['allowed']))
+        self.assertEqual(('hosts[0]', ', '.join((*scenario.HOST_KEYS, 'names'))), (found['error']['field'], found['error']['allowed']))
         self.refused('INFEASIBLE', 'run', *example, 'hosts.0.count=1')
         code, output, errors = self.call('run', *example, 'hosts.0.cuont=1')
         self.assertEqual((2, ''), (code, output))
@@ -344,6 +347,66 @@ class NewTest(test_lattora_json.Call):
         self.refused('USAGE', *example, 'data/vms.csv', '--replace')
         self.assertEqual(TRACE, (self.folder/'data/vms.csv').read_text())
         self.assertFalse((self.folder/'b.json').exists())
+
+    def test_a_placement(self):
+        for folder in ('data', 'out'):
+            (self.folder/folder).mkdir()
+        now = self.folder/'data/now.csv'
+        now.write_text('vm_id,host_id\n0,0\n1,1\n')
+        example = ['config', 'new', 'scenario', '--host', HOST_OPTION, '--vm', 'count=2,' + VM_OPTION, '--output', 'out/a.json']
+        made = self.frame(*example, '--placement', 'data/now.csv')[1]['data']
+        document = json.loads((self.folder/'out/a.json').read_text())
+        self.assertEqual({'file': '../data/now.csv'}, document['placement'])
+        self.assertEqual([*scenario.DEFAULT_ALGORITHMS, 'Given'], document['algorithms'])
+        self.assertNotIn('placement', made['not_given'])
+        read = lambda *options: cloudsim.parse_args(['--profile', 'scenario', *options]).scenario_options.placement_sha256
+        self.assertEqual(hashlib.sha256(now.read_bytes()).hexdigest(), read('--config', 'out/a.json'))
+        self.assertIsNone(read('--preset', 'known-answer-tight'))
+        for names in ('["BestFit"]', '["Given", "BestFit"]'):
+            self.assertTrue(self.frame(*example, '--replace', '--placement', str(now), '--set', 'optimizer=null', '--set', 'algorithms=' + names)[1]['ok'])
+            document = json.loads((self.folder/'out/a.json').read_text())
+            self.assertEqual((['BestFit', 'Given'], str(now)), (sorted(document['algorithms']), document['placement']['file']))
+        for more, output in ((['--placement', 'data/now.csv'], 'data/now.csv'), (['--set', 'optimizer=null', '--set', 'algorithms=["Given"]', '--set', 'placement.file=now.csv'], 'data/now.csv')):
+            self.assertIn('input', self.refused('USAGE', *example[:-1], output, *more, '--replace')['error']['message'])
+        self.assertEqual('vm_id,host_id\n0,0\n1,1\n', now.read_text())
+        text = self.call(*example[:-1], '-', '--placement', 'data/now.csv')[1]
+        with self.stdin(text.encode()):
+            self.assertEqual(5, self.plan('--profile', 'scenario', '--config', '-')['data']['work']['cases'])
+        # What is wrong writes nothing.
+        now.write_text('vm_id,host_id\n0,0\n1,7\n')
+        for code, arguments in (('CONFIG_INVALID', [*example, '--placement', 'data/now.csv']), ('CONFIG_UNREADABLE', [*example, '--placement', 'none.csv']),
+                                ('CONFIG_INVALID', [*example, '--set', 'optimizer=null', '--set', 'algorithms=["Given"]']),
+                                ('USAGE', ['config', 'new', 'dynamic', '--preset', 'day-hosts-off', '--placement', 'data/now.csv', '--output', 'a.json'])):
+            with self.subTest(arguments=arguments):
+                (self.folder/'out/a.json').unlink(missing_ok=True)
+                self.refused(code, *arguments)
+                self.assertEqual([], [*(self.folder/'out').iterdir(), *self.folder.glob('a.json')])
+        self.assertIn('placement row 3', self.call(*example, '--placement', 'data/now.csv')[2])
+
+    def test_the_placement_of_a_run_can_come_from_another_file(self):
+        now, other = self.folder/'now.csv', self.folder/'other.csv'
+        now.write_text('vm_id,host_id\n0,0\n1,1\n')
+        self.frame('config', 'new', 'scenario', '--host', HOST_OPTION, '--vm', 'count=2,' + VM_OPTION, '--output', 'a.json', '--placement', 'now.csv')
+        other.write_text('vm_id,host_id\n0,1\n1,0\n')
+        now.unlink()
+        with patch('sys.stderr', io.StringIO()) as errors:
+            read = lambda *options: cloudsim.parse_args(['--profile', 'scenario', *options]).scenario_options
+            self.assertEqual(other.read_bytes(), read('--config', 'a.json', '--placement', 'other.csv').placement)
+            # The options that the runner gets and that the run records.
+            options = cloudsim.parse_args(['--profile', 'scenario', '--config', 'a.json', '--placement', 'other.csv'])
+            self.assertIn(f'--placement {other.resolve()}', ' '.join(cloudsim.runner_args(options)))
+            (self.folder/'--replacement.csv').write_bytes(other.read_bytes())
+            self.assertEqual(other.read_bytes(), read('--config', 'a.json', '--placement=--replacement.csv').placement)
+            for arguments, code, message in ((['--config', 'a.json'], 1, 'placement.file is missing or unreadable: now.csv'), (['--config', 'a.json', '--placement', 'no.csv'], 1, '/no.csv'),
+                                             (['--preset', 'known-answer-tight', '--placement', 'other.csv'], 2, '--placement is unused: algorithms has no Given')):
+                with self.subTest(arguments), self.assertRaises(SystemExit) as stop:
+                    read(*arguments)
+                self.assertEqual(code, stop.exception.code)
+                self.assertIn(message, errors.getvalue())
+            for arguments in (['--profile', 'stress', '--preset', 'tiny'], ['--profile', 'smoke'], ['--profile', 'dynamic', '--preset', 'day-hosts-off'], ['--check']):
+                with self.subTest(arguments), self.assertRaises(SystemExit) as stop:
+                    cloudsim.parse_args([*arguments, '--placement', 'other.csv'])
+                self.assertEqual(2, stop.exception.code)
 
     def test_the_list_of_vms_is_never_replaced(self):
         (self.folder/'out').mkdir()
@@ -509,7 +572,7 @@ class InventoryTest(NewTest):
     # Only the tests of this class.
     test_a_scenario_of_own_hosts_and_vms = test_a_preset_with_other_hosts_or_vms = test_a_dynamic_experiment_and_the_path_of_its_trace = None
     test_what_is_wrong_writes_nothing = test_replace = test_a_pipe = test_the_list_of_vms_is_never_replaced = test_every_value_that_nobody_chose_is_named = None
-    test_all_missing_keys_are_named_at_once = test_the_nearest_speeds = test_drawn_vms_from_options = test_half_a_file_does_not_stay = test_a_pipe_that_nobody_reads = None
+    test_a_placement = test_all_missing_keys_are_named_at_once = test_the_nearest_speeds = test_drawn_vms_from_options = test_half_a_file_does_not_stay = test_a_pipe_that_nobody_reads = None
 
     def test_the_answer_is_that_of_config_new(self):
         made = self.frame(*self.lists, 'a.json', '--set', 'unused_hosts=idle')[1]
@@ -523,6 +586,40 @@ class InventoryTest(NewTest):
         self.assertIn('algorithms=["HO", "GA", "FirstFit", "BestFit"], optimizer={"population": 10, "iterations": 4}, objective={"kind": "power"}, unused_hosts="off"', errors)
         self.assertNotIn('count', errors, 'a row is one VM')
         self.assertEqual((0, 3), (code, sum(entry.get('count', 1) for entry in json.loads(output)['vms'])))
+
+    def test_the_placement_of_the_names_in_the_list(self):
+        (self.folder/'now.csv').write_text('vm,host_id\nweb-1,0\nweb-2,0\ndb,1\n')
+        made = self.frame(*self.lists, 'a.json', '--placement', 'now.csv')[1]['data']
+        document = json.loads((self.folder/'a.json').read_text())
+        self.assertEqual(({'file': 'now.csv'}, 'Given', 3), (document['placement'], document['algorithms'][-1], made['vms']))
+        self.refused('USAGE', *self.lists, 'now.csv', '--replace', '--placement', 'now.csv')
+        (self.folder/'now.csv').write_text('vm_id,host_id\n0,0\n')
+        self.assertIn('placement has no host for 2 VMs', self.refused('CONFIG_INVALID', *self.lists, 'a.json', '--replace', '--placement', 'now.csv')['error']['message'])
+
+    def test_the_placement_with_names_of_hosts(self):
+        lines = test_scenario_inventory.HOSTS.splitlines()
+        (self.folder/'hosts.csv').write_text('\n'.join(name + ',' + line for name, line in zip(('name', 'big', 'small'), lines)))
+        (self.folder/'now.csv').write_text('vm,host\nweb-1,big\nweb-2,big\ndb,small\n')
+        self.assertTrue(self.frame(*self.lists, 'a.json', '--placement', 'now.csv')[1]['ok'])
+        self.assertEqual([['big'], ['small']], [kind['names'] for kind in json.loads((self.folder/'a.json').read_text())['hosts']])
+        (self.folder/'now.csv').write_text('vm,host\nweb-1,Big\n')
+        self.assertIn('host Big is not in the list of hosts, but big is. Upper and lower case must be the same',
+                      self.refused('CONFIG_INVALID', *self.lists, 'a.json', '--replace', '--placement', 'now.csv')['error']['message'])
+        (self.folder/'hosts.csv').write_text('\n'.join(lines))
+        self.assertIn('Add the column name to hosts.csv or names to hosts in the configuration, or use host_id', self.refused('CONFIG_INVALID', *self.lists, 'a.json', '--replace', '--placement', 'now.csv')['error']['message'])
+
+    def test_grouping_never_moves_a_vm_to_another_host(self):
+        header, *sizes = test_scenario_inventory.HOSTS.splitlines()
+        # a and c are equal, so the configuration has a, c, b: number 1 is b in the file, but c in the configuration.
+        (self.folder/'hosts.csv').write_text('\n'.join(name + ',' + line for name, line in (('name', header), ('a', sizes[0]), ('b', sizes[1]), ('c', sizes[0]))))
+        rows = [('web-1', 0), ('web-2', 0), ('db', 1)]
+        (self.folder/'now.csv').write_text('vm,host_id\n' + ''.join(f'{vm},{host}\n' for vm, host in rows))
+        refused = lambda: self.refused('CONFIG_INVALID', *self.lists, 'a.json', '--placement', 'now.csv')['error']['message']
+        self.assertEqual('placement row 1: host is needed, because the hosts have names', refused())
+        (self.folder/'now.csv').write_text('vm,host_id,host\n' + ''.join(f'{vm},{host},{"abc"[host]}\n' for vm, host in rows))
+        self.assertIn('host_id is 1, but host b has 2. The numbers follow the order of the configuration, not of hosts.csv', refused())
+        (self.folder/'now.csv').write_text('vm,host\n' + ''.join(f'{vm},{"abc"[host]}\n' for vm, host in rows))
+        self.assertTrue(self.frame(*self.lists, 'a.json', '--placement', 'now.csv')[1]['ok'])
 
     def test_a_wrong_cell_names_its_place(self):
         (self.folder/'vms.csv').write_text(test_scenario_inventory.VMS.replace(',3000,', ',2500,'))

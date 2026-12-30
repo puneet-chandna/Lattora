@@ -61,8 +61,44 @@ class InventoryTests(unittest.TestCase):
         config, resolved = inventory.build(*self.files(hosts=header+a+a+b+a))
         self.assertEqual([(entry['count'], entry['pes']) for entry in config['hosts']], [(2, 4), (1, 2), (1, 4)])
         self.assertEqual([entry['pes'] for entry in runner.generated_spec(resolved, 0)['inputs']['hosts']], [4, 4, 2, 4])
-        with self.assertRaisesRegex(ValueError, '17 groups of equal hosts, but at most 16 .* consecutive rows'):
+        with self.assertRaisesRegex(ValueError, '17 groups of equal hosts, but at most 16 .* consecutive rows.* Or give every host a name.* the smallest of each size, and typical watts$'):
             inventory.build(*self.files(hosts=header+(a+b)*8+a))
+
+    def test_hosts_with_names_are_grouped_in_any_order(self):
+        a, b, header = '4,2000,16384,10000,1000000,100,200', '2,3000,8192,10000,1000000,50,110', HOSTS.splitlines()[0]
+        config, resolved = inventory.build(*self.files(hosts='count,name,'+header+'\n'+''.join(
+            f'{count},{name},{size}\n' for count, name, size in (('', 'esx-b', b), (1, ' "esx-a" '.strip(), a), ('', 'esx_10.example.net', b), ('', '12', a)))))
+        self.assertEqual([(2, 2, ['esx-b', 'esx_10.example.net']), (2, 4, ['esx-a', '12'])], [(kind['count'], kind['pes'], kind['names']) for kind in config['hosts']])
+        self.assertEqual(config['hosts'], resolved['hosts'])
+        without = json.loads(json.dumps(config))
+        for kind in without['hosts']:
+            del kind['names']
+        self.assertEqual(runner.generated_spec(runner.resolve_config(without), 0), runner.generated_spec(resolved, 0), 'a name changes nothing that is simulated')
+        config, _ = inventory.build(*self.files(hosts='name,'+header+'\n'+''.join(f'esx{number},{(a, b)[number % 2]}\n' for number in range(27))))
+        self.assertEqual([14, 13], [kind['count'] for kind in config['hosts']])
+        with self.assertRaisesRegex(ValueError, '17 groups of equal hosts, but at most 16 are supported. If hosts of the same model differ a little, give them the same numbers: '
+                                                'the smallest of each size, and typical watts$'):
+            inventory.build(*self.files(hosts='name,'+header+'\n'+''.join(f'esx{number},4,2000,16384,10000,1000000,100,{200+number}\n' for number in range(17))))
+
+    def test_wrong_names_of_hosts_name_their_row(self):
+        size, header = '4,2000,16384,10000,1000000,100,200', HOSTS.splitlines()[0]
+        for rows, message in ((('x,', ',', 'z,'), 'row 3, name: the value is missing. Either all hosts have a name, or none'),
+                              (('x,', 'y,', 'x,'), 'row 4, name: x is already in row 2'),
+                              (('x,', 'y,3', 'z,'), 'row 3, count: must be 1 or empty, because a name is for one host'),
+                              (('x,', '-y,', 'z,'), 'row 3, name: must have 1 to 253 letters, digits, spaces or'),
+                              (('x,', '<b>,', 'z,'), 'row 3, name: must have 1 to 253'), (('x,', 'y'*254+',', 'z,'), 'row 3, name: must have 1 to 253')):
+            with self.subTest(message), self.assertRaises(ValueError) as caught:
+                inventory.build(*self.files(hosts='name,count,'+header+'\n'+''.join(f'{row},{size}\n' for row in rows)))
+            self.assertIn('hosts.csv '+message, str(caught.exception))
+        for name in ('host', 'label', 'Name', 'vm', 'Host Name'):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, f'unknown column: {name}. The name of a host goes into the column name. Columns are count, name, pes'):
+                inventory.build(*self.files(hosts=f'{name},{header}\nx,{size}\n'))
+        with self.assertRaisesRegex(ValueError, 'unknown column: name. The name of a VM goes into the column label. Columns are count, label, pes'):
+            inventory.build(*self.files(VMS.replace('label', 'name')))
+        with self.assertRaisesRegex(ValueError, 'unknown column: VM Name. The name of a VM goes into the column label'):
+            inventory.build(*self.files(VMS.replace('label', 'VM Name')))
+        with self.assertRaisesRegex(ValueError, 'unknown column: rack. Columns are count, name, pes'):
+            inventory.build(*self.files(hosts=f'rack,{header}\nx,{size}\n'))
 
     def test_bad_rows_are_rejected_by_row_and_column_before_anything_is_written(self):
         line = 'db,,2,3000,8192,1000,100000,120'

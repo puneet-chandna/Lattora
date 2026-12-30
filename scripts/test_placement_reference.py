@@ -63,6 +63,11 @@ class ConstructiveRules(unittest.TestCase):
         self.assertIsNone(reference.constructive_placement('Greedy', inputs, POWER))
         self.assertEqual(reference.constructive_placement('GreedyDecreasing', inputs, POWER), [0, 1, 0, 1])
 
+    def test_an_unknown_rule_is_not_taken_for_another_one(self):
+        for name in ('Given', 'HO', 'greedy'):
+            with self.subTest(rule=name), self.assertRaisesRegex(ValueError, f'No independent check for the rule {name}'):
+                reference.constructive_placement(name, {'hosts': [host(0)], 'vms': []}, POWER)
+
     def test_order_sensitive_preset_separates_the_orders(self):
         inputs, objective = preset('order-sensitive')
         self.assertEqual([v['ramMiB'] for v in inputs['vms']], [4096, 4096, 6144, 6144])

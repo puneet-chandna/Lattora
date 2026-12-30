@@ -6,6 +6,8 @@ import csv
 from itertools import groupby
 from pathlib import Path
 
+from algorithm_table import GIVEN, RULES
+import placement_file
 import report_stats as stats
 from report_tables import AUTO, Column, Table
 import scenario_runner as scenario
@@ -14,7 +16,6 @@ from stress_validator import load
 MEASURES = {'objective_score': 'Objective score', 'observed_energy_j': 'Simulated energy'}
 CASE_VALUES = {'objective_score': 'objective_score', 'predicted_power_w': 'predicted_power_w', 'energy_j': 'observed_energy_j',
                'peak_utilization': 'predicted_reserved_peak_utilization'}
-RULES = ('FirstFit', 'BestFit', 'Greedy', 'GreedyDecreasing')
 CHECKPOINTS = 40
 
 
@@ -96,7 +97,7 @@ def collect(run, baseline=None, validation=None):
                       **{name: float(row[column]) if row[column] else None for name, column in CASE_VALUES.items()},
                       'evaluations': int(row['evaluations']),
                       'evaluations_to_best': traces[key][1] if key in traces else None,
-                      'placement_time_ms': int(row['allocation_wall_ns']) / 1e6})
+                      'placement_time_ms': None if key[1] == GIVEN else int(row['allocation_wall_ns']) / 1e6})
     by_key = {(case['replication'], case['algorithm']): case for case in cases}
     # Every algorithm has the same workload in a replication, so the cases of the baseline name them all.
     observed = stats.observations([by_key[number, baseline]['workload'] for number in range(resolved['replications'])])
@@ -115,7 +116,8 @@ def collect(run, baseline=None, validation=None):
             Column('error_code', 'Code'), Column('error_message', 'Message')], failed))
     return {'tables': {table.name: table for table in tables}, 'resolved': resolved, 'manifest': manifest, 'names': names,
             'baseline': baseline, 'default_baseline': default, 'searches': searches, 'budget': budget, 'workloads': workloads,
-            'listed': scenario.is_listed(resolved), 'unused_idle': scenario.unused_idle(resolved)}
+            'listed': scenario.is_listed(resolved), 'unused_idle': scenario.unused_idle(resolved),
+            'your_placement': placement_file.compared(run, rows(run/'raw/cases.csv'), resolved['objective']['kind'], resolved['unused_hosts']) if GIVEN in names else None}
 
 
 def run_table(resolved, manifest, workloads, baseline, budget, validation):
@@ -150,7 +152,7 @@ def algorithm_table(names, cases):
         result.append({'algorithm': name, 'cases': len(group), 'placed': len(placed), 'no_placement': len(group) - len(placed),
                        **{key + '_mean': mean(key) for key in CASE_VALUES}, 'evaluations': group[0]['evaluations'],
                        'evaluations_to_best_median': stats.describe(reached)['median'],
-                       'placement_time_ms_median': stats.describe([case['placement_time_ms'] for case in group])['median']})
+                       'placement_time_ms_median': stats.describe([case['placement_time_ms'] for case in group if case['placement_time_ms'] is not None])['median']})
     return Table('algorithms', 'Results per algorithm', ('algorithm',), [
         Column('algorithm', 'Algorithm'), Column('cases', 'Cases'), Column('placed', 'Placed'), Column('no_placement', 'No placement'),
         Column('objective_score_mean', 'Mean objective score', 4), Column('predicted_power_w_mean', 'Mean predicted power (W)', 1),

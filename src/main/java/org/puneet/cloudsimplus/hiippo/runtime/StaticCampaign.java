@@ -1,7 +1,6 @@
 package org.puneet.cloudsimplus.hiippo.runtime;
 
-import org.puneet.cloudsimplus.hiippo.placement.Objective;
-import org.puneet.cloudsimplus.hiippo.placement.Search;
+import org.puneet.cloudsimplus.hiippo.placement.*;
 import org.puneet.cloudsimplus.hiippo.scenario.ScenarioSpec;
 import java.util.*;
 
@@ -21,8 +20,10 @@ interface StaticCampaign {
     Integer searchIterations();
     /** Placement objective used by every algorithm; frozen and stress campaigns stay on power. */
     default Objective objective() { return Objective.power(); }
+    /** The placement that {@link Algorithms#GIVEN} stands for; null when the campaign does not have it. */
+    default PlacementPlan given() { return null; }
     ScenarioSpec specFor(Profile.CaseKey key);
-    default boolean search(String algorithm) { return Search.searches(algorithm); }
+    default boolean search(String algorithm) { return Algorithms.named(algorithm).searches(); }
     /** When true, an algorithm that finds no feasible placement is a recorded result instead of a campaign failure. */
     default boolean recordsNoPlacement() { return false; }
 }

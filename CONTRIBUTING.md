@@ -59,6 +59,18 @@ with unconditional cleanup. Document a newly discovered bug with its command,
 expected/actual behavior and regression criterion before changing production
 behavior. Findings and their regression evidence are tracked in [TEST_FINDINGS.md](TEST_FINDINGS.md).
 
+A new placement algorithm needs an entry in
+[`Algorithms.java`](src/main/java/org/puneet/cloudsimplus/hiippo/runtime/Algorithms.java),
+an entry written by hand in [`algorithm_table.py`](scripts/algorithm_table.py), and an
+independent check in Python: a rule in
+[`placement_reference.py`](scripts/placement_reference.py), a search in
+[`search_replay.py`](scripts/search_replay.py). For a search, look at two more places:
+`candidate_order` in [`scenario_validator.py`](scripts/scenario_validator.py) gives the
+order of its evaluations, and `findings` in
+[`placement_comparison.py`](scripts/placement_comparison.py) names the searches it
+compares with the rules. `Algorithms.run` checks the plan and
+the number of evaluations and computes the score, so the algorithm only proposes hosts.
+
 The only executable main is `App`. Current packages are `scenario`, `placement`
 and `runtime`. The old runners, algorithm/policy implementations, property files
 and legacy tests were retired after caller checks; use Git history to investigate

@@ -172,7 +172,7 @@ def _inspect(directory):
         require(len(artifacts)==1 and artifacts[0].is_dir() and not artifacts[0].is_symlink(),
                 f'Expected exactly one new {profile} artifact')
         request=artifacts[0]/'config'/'requested.json'
-        if profile=='scenario': run=scenario.completed_run(parent,digest,_scenario_config(metadata,request),metadata.get('config_sha256'))
+        if profile=='scenario': run=scenario.completed_run(parent,digest,_scenario_config(metadata,request),metadata.get('config_sha256'),metadata.get('placement_sha256'))
         else: run=dynamic.completed_run(parent,digest,_dynamic_config(metadata,request),metadata.get('config_sha256'),metadata.get('trace_sha256'))
         require(_inside(root,record.get('run_directory'))==run, 'Campaign run path mismatch')
         require(_kind(run)==profile, f'Wrong {profile} experiment schema')

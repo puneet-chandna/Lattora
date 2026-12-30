@@ -138,7 +138,7 @@ public final class StressOutput implements CampaignEvidence {
     public void failed(ScenarioSpec spec,String code,String message) throws IOException {
         if(current==null) throw new IllegalStateException("No active case");
         var row=caseRow(spec,"RUN_ERROR",code,message); row.add(caseEvaluations); for(int i=0;i<11;i++) row.add(null);
-        cases.printRecord(row); failed++; flush(); fail(code,message);
+        cases.printRecord(row); failed++; flush();
     }
     public void fail(String code,String message) throws IOException {
         if("FAILED".equals(manifest.get("state"))) return;

@@ -11,10 +11,13 @@ import re
 from lattora_context import CodedError
 import scenario_runner as scenario
 
-OPTIONAL = {'vms': ('count', 'label'), 'hosts': ('count',)}
+OPTIONAL = {'vms': ('count', 'label'), 'hosts': ('count', 'name')}
 REQUIRED = {'vms': (*scenario.DEMANDS, 'length_seconds'),
             'hosts': tuple(key for key in scenario.HOST_KEYS if key != 'count')}
 WHOLE_NUMBER = re.compile('[0-9]{1,18}')
+# The column for a name, and what people write instead.
+NAME = {'vms': 'label', 'hosts': 'name'}
+OTHER_NAMES = ('label', 'name', 'host', 'host_name', 'hostname', 'vm', 'vm_name')
 
 
 class CellError(CodedError):
@@ -35,7 +38,9 @@ def read_rows(path, kind):
                                    ('duplicate', sorted({name for name in header if header.count(name) > 1})),
                                    ('missing', [name for name in REQUIRED[kind] if name not in header])):
                 if names:
-                    raise CellError(f'{path} row 1', f'{problem} column: {", ".join(names)}. Columns are {", ".join(known)}; '
+                    named = problem == 'unknown' and any(name.lower().replace(' ', '_') in OTHER_NAMES for name in names)
+                    raise CellError(f'{path} row 1', f'{problem} column: {", ".join(names)}. ' + (f'The name of a {kind[:-1].replace("vm", "VM")} goes into the column {NAME[kind]}. ' if named else '')
+                                     + f'Columns are {", ".join(known)}; '
                                      f'{" and ".join(OPTIONAL[kind])} may be left out')
             for cells in reader:
                 if not cells:
@@ -48,7 +53,7 @@ def read_rows(path, kind):
                     if not cell:
                         if name in REQUIRED[kind]:
                             raise CellError(f'{where}, {name}', 'the value is missing')
-                    elif name == 'label':
+                    elif name in NAME.values():
                         entry[name] = cell
                     elif WHOLE_NUMBER.fullmatch(cell):
                         entry[name] = int(cell)
@@ -67,8 +72,31 @@ def read_rows(path, kind):
     return rows
 
 
-def host_classes(rows):
+def named_classes(path, rows):
+    """Equal hosts become one class in the order of their first rows. Nobody needs their ids, because every host has a name."""
+    classes, seen = {}, {}
+    for number, entry in rows:
+        name, where = entry.get('name'), f'{path} row {number}'
+        if name is None:
+            raise CellError(f'{where}, name', 'the value is missing. Either all hosts have a name, or none')
+        if re.fullmatch(scenario.HOST_NAME, name) is None:
+            raise CellError(f'{where}, name', 'must have 1 to 253 letters, digits, spaces or . _ : / - and start with a letter or a digit')
+        if name in seen:
+            raise CellError(f'{where}, name', f'{name} is already in row {seen[name]}')
+        if entry.get('count', 1) != 1:
+            raise CellError(f'{where}, count', 'must be 1 or empty, because a name is for one host')
+        seen[name] = number
+        sizes = {key: entry[key] for key in REQUIRED['hosts']}
+        _, found = classes.setdefault(tuple(sizes.values()), (number, {'count': 0, **sizes, 'names': []}))
+        found['count'] += 1
+        found['names'].append(name)
+    return list(classes.values())
+
+
+def host_classes(path, rows):
     """Equal hosts on consecutive rows become one class, so host ids keep the file order."""
+    if any('name' in entry for _, entry in rows):
+        return named_classes(path, rows)
     classes = []
     for number, entry in rows:
         entry = {'count': 1, **entry}
@@ -102,10 +130,12 @@ def document(name, hosts, vms):
 
 def build(vms_path, hosts_path, name='inventory', change=lambda config: config, changed=()):
     """The checked configuration; a rejected value is reported by file, row and column, except in the lists that are `changed`."""
-    vms, hosts = read_rows(vms_path, 'vms'), host_classes(read_rows(hosts_path, 'hosts'))
+    vms, hosts = read_rows(vms_path, 'vms'), host_classes(hosts_path, read_rows(hosts_path, 'hosts'))
     if len(hosts) > scenario.LIMITS['MAX_HOST_CLASSES']:
         raise CodedError('CONFIG_INVALID', f'{hosts_path} has {len(hosts)} groups of equal hosts, but at most '
-                         f'{scenario.LIMITS["MAX_HOST_CLASSES"]} are supported. Put equal hosts on consecutive rows')
+                         f'{scenario.LIMITS["MAX_HOST_CLASSES"]} are supported. ' + ('' if 'names' in hosts[0][1] else
+                         'Put equal hosts on consecutive rows; this changes their numbers in a placement. Or give every host a name: then the order does not matter. ')
+                         + 'If hosts of the same model differ a little, give them the same numbers: the smallest of each size, and typical watts')
     config = change(document(name, [entry for _, entry in hosts], [entry for _, entry in vms]))
     try:
         return config, scenario.resolve_config(config)

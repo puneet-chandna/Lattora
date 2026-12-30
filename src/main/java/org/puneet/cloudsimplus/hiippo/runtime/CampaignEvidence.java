@@ -20,6 +20,7 @@ public interface CampaignEvidence extends AutoCloseable {
     default void noPlacement(ScenarioSpec spec,int evaluations,long nanos) throws IOException {
         throw new IllegalStateException("This campaign does not record unplaced cases");
     }
+    /** Records the active case only. {@link #fail} ends the run, perhaps because of another case. */
     void failed(ScenarioSpec spec,String code,String message) throws IOException;
     void fail(String code,String message) throws IOException;
     void complete() throws IOException;

@@ -62,7 +62,8 @@ optional; unknown and duplicate keys are rejected.
 | `name` | – | yes | `[a-z][a-z0-9._-]{0,63}`; also the scenario identity in every recorded row |
 | `master_seed` | – | yes | signed 64-bit integer |
 | `replications` | – | yes | 1..10000; each replication has its own draws |
-| `algorithms` | – | optional | non-empty, no duplicates, from the nine [algorithms](#algorithms-and-controls); default `HO`,`GA`,`FirstFit`,`BestFit`; always recorded in canonical order |
+| `algorithms` | – | optional | non-empty, no duplicates, from the [algorithms](#algorithms-and-controls) or `Given`; default `HO`,`GA`,`FirstFit`,`BestFit`; always recorded in canonical order |
+| `placement.file` | – | iff `algorithms` has `Given` | CSV file with [your own placement](#compare-where-your-vms-run-now), relative to the folder of the configuration |
 | `objective` | – | optional | `{"kind":"power"}` (default), `{"kind":"utilization"}` or `{"kind":"weighted","weights":{"power":0.4,"utilization":0.6}}`; see [objectives](#objectives-and-normalization) |
 | `objective.weights.power`, `objective.weights.utilization` | – | iff `objective.kind` is `weighted` | finite numbers from 0.0 to 1.0 whose exact decimal sum is 1.0; `sla` weights are rejected |
 | `unused_hosts` | – | optional | `off` (default) or `idle`; whether a host without a VM draws its idle power, see [unused hosts](#unused-hosts) |
@@ -77,6 +78,7 @@ optional; unknown and duplicate keys are rejected.
 | `hosts[i].storage_mib` | MiB | yes | 1..2147483647 |
 | `hosts[i].idle_w` | W | yes | 1..2147483647; the simulator refuses less than 1 W |
 | `hosts[i].max_w` | W | yes | `idle_w`..2147483647; the total `count * max_w` over all classes is the power normalizer |
+| `hosts[i].names` | – | optional | your own name for each host of the class, as many as `count`: letters, digits, spaces and `. _ : / -`, at most 253, each name once. Either all hosts have a name or none. Recorded in the resolved document, used by [your own placement](#compare-where-your-vms-run-now) and [`lattora placement`](#which-vm-goes-on-which-host), never by an algorithm |
 | `vms.count` | VMs | yes | 1..100000; `vms.count * total host count` ≤ 2147483647 |
 | `vms.pes` | PEs | yes | non-empty non-decreasing positive list (duplicates are weights) or `{"min":a,"max":b}`, at most 4096 values |
 | `vms.mips_per_pe` | MIPS per PE | yes | same shape; every value must be a multiple of 8 |
@@ -140,13 +142,15 @@ count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w
 ```
 
 * The first row names the columns, in any order. `count` and `label` may be left out or empty;
-  all other columns are needed and unknown columns are rejected.
+  all other columns are needed and unknown columns are rejected. `hosts.csv` can also have the column `name`, see below.
 * Cells are whole numbers in the units above, without unit names or thousands separators.
 * A bad cell stops the command before anything is written, for example
   `vms.csv row 2, ram_mib: value 99999 exceeds every host class ram_mib (16384)`. Row 1 is the
   header, so row numbers match a spreadsheet.
 * Equal hosts on neighbouring rows become one class. At most 16 classes are supported, so sort
-  the hosts first if there are more groups than that.
+  the hosts first if there are more groups than that, or give them names. Hosts of the same model that differ a little are
+  other classes: give them the same numbers, the smallest of each size and typical watts.
+* With the column `name`, every row is one host with your own name for it, and equal hosts become one class in any order.
 * The result uses `HO`, `GA`, `FirstFit` and `BestFit`, one replication, N10/T4 and seed
   123456. Change them with `--set`, such as `--set replications=5`, or edit the file: it is an
   ordinary configuration. An existing file is only replaced with `--replace`.
@@ -158,6 +162,141 @@ same kind of configuration from options. `lattora config schema scenario` lists 
 The model is still static: every VM starts at once and runs at full speed for its
 `length_seconds`. MIPS and watts are the values you supply; Lattora does not measure your
 servers.
+
+### Compare where your VMs run now
+
+You can give Lattora the placement that you have today, or any other one that you made. It is scored, simulated and checked like
+the algorithms, under the name `Given`. The answer says how many hosts and how much power it needs, and if a better one was found.
+
+**It works only if no host has given out more than it has.** Add up the virtual cores, the memory, the network and the disk of the VMs on
+each host. If one of these sums is more than the host has, Lattora refuses the placement. Many real clusters give out more virtual cores
+than they have, and Lattora cannot compare those yet.
+
+You need three CSV files. Most tools that manage VMs can export the first and the last one:
+
+| File | One row for each | What to put in it |
+| --- | --- | --- |
+| `hosts.csv` | host | Its name (`name`), cores, speed of a core, memory, network, disk, and the power when idle and at full load |
+| `vms.csv` | VM | Its name (`label`), cores, speed of a core, memory, network, disk, and how long it runs in the simulation |
+| `now.csv` | VM | Its name (`vm`) and the name of its host (`host`) |
+
+Three values need an explanation:
+
+* **Speed of a core** (`mips_per_pe`): use MHz, so 2.5 GHz is `2500`. For a VM it must be a multiple of 8 and at most the speed of its host.
+  If VMs have no limit of their own, use the speed of your slowest host for all of them,
+  rounded down to a multiple of 8.
+* **Memory and disk** (`ram_mib`, `storage_mib`) are in MiB. 64 GiB is `65536`.
+* **`length_seconds`**: how long a VM runs in the simulation. Use the same number for all, for example 600. It does not change the watts.
+
+The names in `now.csv` must be the names in the other two files, also in upper and lower case. You do not need to sort the rows:
+Lattora puts equal hosts into groups by itself.
+
+**At most 16 groups of equal hosts are possible.** Hosts of the same model often differ a little, for example by a few MiB of memory, and
+are then in different groups. If you get a message about too many groups, give all hosts of the same model the same numbers:
+
+* **Sizes** (cores, speed, memory, network, disk): the smallest value of the model. So no host gets more than it has.
+* **Watts** (`idle_w`, `max_w`): a typical value of the model. The smallest one would make the watts of the answer too low.
+* **A host that is almost full:** its VMs may not fit any more with the smaller sizes. Leave the real numbers for that host, so it becomes a
+  group of its own.
+
+**The names of your VMs and hosts are stored** in the configuration and in every run. If you want to share a run and nobody should see
+them, use other names in all three files from the start. You cannot change them in a finished run.
+
+This example works as it is. Copy all of it into a terminal:
+
+```sh
+cat > hosts.csv <<'END'
+name,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w
+esx01,16,2500,65536,10000,2000000,150,350
+esx02,16,2500,65536,10000,2000000,150,350
+esx03,16,2500,65536,10000,2000000,150,350
+esx04,16,2500,65536,10000,2000000,150,350
+END
+cat > vms.csv <<'END'
+label,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds
+db,8,2400,32768,1000,200000,600
+web-1,2,2400,4096,500,50000,600
+web-2,2,2400,4096,500,50000,600
+web-3,2,2400,4096,500,50000,600
+web-4,2,2400,4096,500,50000,600
+batch-1,4,2400,8192,500,100000,600
+batch-2,4,2400,8192,500,100000,600
+END
+cat > now.csv <<'END'
+vm,host
+db,esx01
+web-1,esx02
+web-2,esx02
+web-3,esx03
+web-4,esx03
+batch-1,esx04
+batch-2,esx04
+END
+lattora inventory --vms vms.csv --hosts hosts.csv --placement now.csv --output mine.json
+lattora run --profile scenario --config mine.json
+lattora compare latest
+```
+
+The run ends with this answer:
+
+```text
+Your placement (Given) uses 4 hosts and 888.0 W. The best one that was found, by HO, uses 2 hosts and 588.0 W, which saves
+33.8 % of the power. GA, FirstFit and BestFit found equally good ones. It is not proven that this is the best possible one.
+The watts are calculated with every VM at full CPU load and empty hosts switched off. Moving the VMs and keeping a host free
+for a failure are not part of this answer.
+```
+
+`lattora compare` looks for a proof, and finds one here:
+
+```text
+Your placement (Given) uses 4 hosts and 888.0 W. The best possible one uses 2 hosts and 588.0 W, which saves 33.8 % of the
+power. This is proven. The watts are calculated with every VM at full CPU load and empty hosts switched off. Moving the VMs
+and keeping a host free for a failure are not part of this answer.
+```
+
+**What the answer means**
+
+* **Best found:** the best one of the algorithms in this run. There may be an even better one.
+* **Best possible, proven:** no placement of these VMs on these hosts is better. A proof is only possible for small cases, see
+  [proven optimums](#comparing-algorithms-with-proven-optimums). Without one, `lattora compare` also says that nothing is proven.
+* **The watts are calculated, not measured.** They come from the numbers that you gave for your hosts, with every VM at full CPU load
+  all the time. Real VMs usually need less.
+* **Empty hosts decide most of the saving.** By default a host without a VM is off and needs no power. If your empty hosts stay on, add
+  `--set unused_hosts=idle` to `lattora inventory`. In the example nothing is saved then, because each empty host still needs 150 W.
+* **The best placement can fill a host completely.** It keeps nothing free for the VMs of a host that fails, for maintenance or for growth.
+  The work and the risk of moving the VMs are not part of the answer either.
+* **Equally good** means the same value of the objective. With another objective than power, such a placement can use other hosts and watts.
+* Better means a lower [objective](#objectives-and-normalization). That is power, unless you choose another one.
+
+To see which VM goes on which host, by their names, use `lattora placement latest` for the best placement and
+`lattora placement latest --algorithm Given` for yours.
+`lattora report latest --baseline Given` compares every algorithm with yours.
+
+**The file `now.csv`**
+
+* The first row names the columns, in any order. It needs `vm` or `vm_id`, and `host`.
+* Every VM needs exactly one row. An entry `web` with `count` 3 has the names `web-1`, `web-2` and `web-3`. If two VMs have the same
+  name, use `vm_id`: the first VM in `vms.csv` is 0.
+* `host_class`, `pes`, `mips_per_pe`, `ram_mib`, `bw_mbps` and `storage_mib` may be there too, and must then be right. So the file of
+  `lattora placement RUN --output FILE.csv` works as it is. Remove all other columns.
+* `host_id` is not needed beside `host`. If it is there, it must be the number of the host in the configuration, as in that file. This is often
+  not its place in `hosts.csv`, because Lattora puts equal hosts together. So `host_id` alone is refused if your hosts have names.
+* **Without names of hosts,** use `host_id` instead of `host`. It is the number of the host: the first one in `hosts.csv` is 0, and a row with
+  `count` 4 is four hosts.
+  All numbers change if you sort `hosts.csv` again, and a wrong number that exists gives no message. So look at a few hosts with
+  `lattora placement latest --algorithm Given` before you trust the answer. With names you do not need this.
+* The file is UTF-8 text with commas, at most 32 MiB. Quotes around a whole cell are fine.
+* A mistake stops the command before anything runs, and the message names the row:
+  `placement row 7: host esx9 is not in the list of hosts; the first is esx01, the last esx04`.
+* **Your placement must fit.** If the VMs on a host need more than it has, the message names the host, what they need and what is
+  there: `the VMs on host esx01 (hosts.0) need 40 CPU cores (pes), but the host has 16`. Lattora does not simulate overcommitted hosts.
+
+In a configuration, the same is `"placement": {"file": "now.csv"}` together with `"Given"` in `algorithms`. The path is relative to the
+folder of the configuration. `lattora config new scenario` has the option `--placement` too. `Given` needs the same VMs in every
+replication, so list your VMs, or set `replications` to 1. The run keeps a copy of your file and its hash, and the
+check compares every VM of the result with that copy. The command that repeats a run gives this copy to `lattora run --placement FILE.csv`,
+which reads the placement from there and not from the path in the configuration. The saved configuration still has the old path then:
+what really ran is always `config/placement.csv` in the folder of the run.
 
 ### Draw order and seed identity
 
@@ -193,7 +332,7 @@ apart from `run_id` and measured wall-clock columns.
 
 ## Algorithms and controls
 
-Nine algorithms run through the same engine, evidence and validation path. `HO`, `GA`,
+Nine algorithms and [your own placement](#compare-where-your-vms-run-now) run through the same engine, evidence and validation path. `HO`, `GA`,
 `FirstFit` and `BestFit` are the default; add the others by name in `algorithms`.
 
 | Name | How it places | VM order | Repair when the wanted host is full | Evaluations per case |
@@ -207,6 +346,7 @@ Nine algorithms run through the same engine, evidence and validation path. `HO`,
 | `RandomSearch` | independent random candidates, best kept | VM id | cheapest feasible host | `N + 3NT` |
 | `RandomRepair` | independent random candidates, best kept | VM id | random feasible host | `N + 3NT` |
 | `RuleStartHO` | `HO` started from the four simple rules, without repeated requests | VM id | cheapest feasible host | `N + 3NT` |
+| `Given` | your own placement, read from a file | – | none: it must fit | 1 |
 
 `N` is `optimizer.population` and `T` is `optimizer.iterations`. A search candidate names a
 wanted host for every VM, starting from uniform random draws (`RuleStartHO` also starts from the rules); repair picks another host only
@@ -282,9 +422,9 @@ lattora placement RUN --output placement.csv
   are others each time, so there is no best replication. Then you see replication 0, or the one of `--replication`.
 * **Names:** a VM has its `label`. An entry `web` with `count` 3 gives `web-1`, `web-2` and `web-3`, in the order of the VM
   ids. A VM without a label is `vm-ID`, such as `vm-0`. If a name occurs twice, the id is added: `web (id 4)`.
-* **Kind of host:** `hosts.0` is the first entry of `hosts` in the configuration, as in `--set hosts.0.count=8`.
+* **Hosts:** a host has its name from the configuration, or else its number from 0. **Kind of host:** `hosts.0` is the first entry of `hosts` in the configuration, as in `--set hosts.0.count=8`.
 * **Big runs:** at most 30 hosts with together 200 VMs are shown, and the answer says so. `--output FILE.csv` writes
-  one row for each VM: `vm_id`, `vm`, `host_id`, `host_class` and what the VM needs. An existing file is only replaced with `--replace`,
+  one row for each VM: `vm_id`, `vm`, `host_id`, `host` if the hosts have names, `host_class` and what the VM needs. This file can be used as `--placement` for the same VMs and hosts. An existing file is only replaced with `--replace`,
   and a file inside a run never.
 * An algorithm that placed nothing gives the error `NO_PLACEMENT`. It names the replications and the algorithms that have a placement.
 
@@ -656,6 +796,7 @@ A run directory `scenario-<uuid>` contains:
 | Path | Content |
 | --- | --- |
 | `config/requested.json` | byte copy of the document the engine was given |
+| `config/placement.csv` | byte copy of your own placement, only with `Given` |
 | `config/resolved.json` | canonical resolved document: defaults applied, ranges expanded, lists ascending, algorithms in canonical order, `optimizer` only when a search algorithm is configured |
 | `effective.properties` | sorted `key=value` lines of the flat effective configuration, including `config.sha256` (SHA-256 of the requested bytes) |
 | `raw/cases.csv`, `raw/placements.csv`, `raw/evaluations.csv` | the case matrix, final placements and (for search algorithms only) scalar optimizer traces |
@@ -666,11 +807,12 @@ A run directory `scenario-<uuid>` contains:
 `run.json` records `protocol=static_scenario_v3`, `scenario_schema_version=3`,
 `config_name`, `config_sha256`, `algorithm_definitions`, `expected_cases`, `expected_evaluations`, case counters,
 `model_limits`, `evidence_limit` and `allocation_timing`. `files` lists every hash-bound
-artifact; the run is reproducible from `config/requested.json` alone.
+artifact; the run is reproducible from `config/requested.json` alone, or together with
+`config/placement.csv` if it has `Given`.
 
 Validation (`lattora validate`, `scripts/scenario_validator.py`) re-derives the resolved
 document, the effective map, each replication's specification and hash, the feasibility
-classes, placements, the constructive rules, objective version/weights, every predicted component and normalization,
+classes, placements, the constructive rules, `Given` against `config/placement.csv`, objective version/weights, every predicted component and normalization,
 the observed energy/SLA/horizon/counters, scalar trace order and the eligible-best chain,
 and compares them with the recorded bytes and hashes. It prints
 `VALID static_scenario scenario_schema_version=3; ` followed by the replay status below, or

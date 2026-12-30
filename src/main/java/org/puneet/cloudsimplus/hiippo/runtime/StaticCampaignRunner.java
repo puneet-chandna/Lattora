@@ -12,7 +12,10 @@ import java.util.function.Consumer;
 public final class StaticCampaignRunner {
     private StaticCampaignRunner() {}
     public static Path execute(StaticCampaign campaign,CampaignEvidence output) throws Exception {
-        if(output.workers()>1) return executeParallel(campaign,output);
+        return execute(campaign,output,StaticCampaignRunner::evaluate);
+    }
+    static Path execute(StaticCampaign campaign,CampaignEvidence output,CaseRunner runner) throws Exception {
+        if(output.workers()>1) return executeParallel(campaign,output,runner);
         ScenarioSpec spec=null;
         try {
             for(int replication=0;replication<campaign.replications();replication++) {
@@ -28,11 +31,12 @@ public final class StaticCampaignRunner {
                             code="OUTPUT_ERROR"; output.specification(spec);
                         }
                         code="RUN_ERROR";
-                        var result=evaluate(campaign,spec,key,output::evaluation,phase->{});
+                        var result=runner.run(campaign,spec,key,output::evaluation,phase->{});
                         code="OUTPUT_ERROR"; publish(output,spec,result);
                     } catch(Exception e) {
                         code=rejectedCode(e,code);
-                        try { output.failed(spec,code,e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+                        try { output.failed(spec,code,e.toString()); } catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
+                        try { output.fail(code,e.toString()); } catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
                         throw e;
                     }
                 }
@@ -41,7 +45,7 @@ public final class StaticCampaignRunner {
             return output.directory();
         } catch(Exception e) {
             // Also retain failures outside the active case (summary/hash publication).
-            try { output.fail(failureCode(e),e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+            try { output.fail(failureCode(e),e.toString()); } catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
             throw e;
         }
     }
@@ -76,40 +80,28 @@ public final class StaticCampaignRunner {
             :e instanceof java.io.IOException?"OUTPUT_ERROR":"RUN_ERROR";
     }
     private static CaseResult evaluate(StaticCampaign campaign,ScenarioSpec spec,Profile.CaseKey key,Search.EvaluationSink sink,Consumer<String> phase) throws Exception {
+        return evaluate(Algorithms.named(key.algorithm()),campaign,spec,key,sink,phase);
+    }
+    static CaseResult evaluate(Algorithms.Entry algorithm,StaticCampaign campaign,ScenarioSpec spec,Profile.CaseKey key,Search.EvaluationSink sink,Consumer<String> phase) throws Exception {
         String code="RUN_ERROR";
         try {
-            PlacementPlan plan; PlacementObjective.Score score; int evaluations; long start=System.nanoTime();
+            PlacementAlgorithm.Effort effort=null; Long seed=null; long start=System.nanoTime();
             if(key.population()!=null) {
                 phase.accept("optimizing");
-                long seed=Seeds.derive(campaign.masterSeed(),key.phase(),key.scenario(),key.replication(),"optimizer",key.algorithm());
-                var search=Search.runStreaming(spec.inputs(),Search.Algorithm.valueOf(key.algorithm()),key.population(),key.iterations(),seed,campaign.objective(),sink);
-                code="ALGORITHM_NO_FEASIBLE_PLACEMENT";
-                if(search.best().isEmpty() && campaign.recordsNoPlacement())
-                    return new CaseResult(null,null,search.evaluations(),null,System.nanoTime()-start);
-                var best=search.best().orElseThrow(()->new IllegalStateException("No feasible final placement"));
-                plan=best.plan(); score=best.score(); evaluations=search.evaluations();
-            } else {
-                var planned=switch(key.algorithm()) {
-                    case "FirstFit" -> BaselinePlanner.firstFit(spec.inputs());
-                    case "BestFit" -> BaselinePlanner.bestFit(spec.inputs());
-                    case "Greedy" -> BaselinePlanner.greedy(spec.inputs(),campaign.objective(),false);
-                    case "GreedyDecreasing" -> BaselinePlanner.greedy(spec.inputs(),campaign.objective(),true);
-                    default -> throw new IllegalArgumentException("Unknown algorithm "+key.algorithm());
-                };
-                code="ALGORITHM_NO_FEASIBLE_PLACEMENT";
-                if(planned.isEmpty() && campaign.recordsNoPlacement())
-                    return new CaseResult(null,null,1,null,System.nanoTime()-start);
-                var best=planned.orElseThrow(()->new IllegalStateException("No feasible final placement"));
-                plan=best.plan(); score=PlacementObjective.score(spec.inputs(),plan,campaign.objective()); evaluations=best.evaluations();
+                effort=new PlacementAlgorithm.Effort(key.population(),key.iterations());
+                seed=Seeds.derive(campaign.masterSeed(),key.phase(),key.scenario(),key.replication(),"optimizer",key.algorithm());
             }
+            var found=Algorithms.run(algorithm,new PlacementAlgorithm.Task(spec.inputs(),campaign.objective(),effort,seed,sink,algorithm==Algorithms.GIVEN?campaign.given():null));
             long nanos=System.nanoTime()-start;
-            code="RUN_ERROR";
+            if(found.plan()==null) {
+                if(campaign.recordsNoPlacement()) return new CaseResult(null,null,found.evaluations(),null,nanos);
+                code="ALGORITHM_NO_FEASIBLE_PLACEMENT"; throw new IllegalStateException("No feasible final placement");
+            }
             phase.accept("simulating");
-            return new CaseResult(plan,score,evaluations,NativeMetrics.run(spec,plan),nanos);
-        } catch(Exception e) { throw new CaseFailure(e instanceof java.io.IOException?"OUTPUT_ERROR":code,e); }
-    }
-    static Path executeParallel(StaticCampaign campaign,CampaignEvidence output) throws Exception {
-        return executeParallel(campaign,output,StaticCampaignRunner::evaluate);
+            return new CaseResult(found.plan(),found.score(),found.evaluations(),NativeMetrics.run(spec,found.plan()),nanos);
+        }
+        catch(AlgorithmFailure e) { throw e; }
+        catch(Exception e) { throw new CaseFailure(e instanceof java.io.IOException?"OUTPUT_ERROR":code,e); }
     }
     static Path executeParallel(StaticCampaign campaign,CampaignEvidence output,CaseRunner runner) throws Exception {
         Path spools=output.directory().resolve("case-spools");
@@ -161,10 +153,11 @@ public final class StaticCampaignRunner {
                         } catch(Exception e) {
                             executor.close();
                             if(!replayed) try { EvaluationSpool.replay(work.spool(),output::evaluation); }
-                            catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
-                            String code=rejectedCode(e,"RUN_ERROR");
-                            try { output.failed(work.spec(),code,e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
-                            throw e;
+                            catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
+                            var reason=CaseExecutor.reason(e);
+                            try { output.failed(work.spec(),rejectedCode(e,"RUN_ERROR"),e.toString()); }
+                            catch(Exception diagnostic) { CaseExecutor.suppress(reason,diagnostic); }
+                            throw reason;
                         }
                     }
                 }
@@ -174,12 +167,12 @@ public final class StaticCampaignRunner {
         } catch(Exception e) {
             terminalFailure=e;
             String code=failureCode(e);
-            try { output.fail(code,e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+            try { output.fail(code,e.toString()); } catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
             throw e;
         } finally {
             // Every owned worker has terminated before disposing unpublished evidence.
             try { deleteSpools(spools); }
-            catch(Exception cleanup) { if(terminalFailure!=null) terminalFailure.addSuppressed(cleanup); else throw cleanup; }
+            catch(Exception cleanup) { if(terminalFailure!=null) CaseExecutor.suppress(terminalFailure,cleanup); else throw cleanup; }
         }
     }
     private static void deleteSpools(Path directory) throws java.io.IOException {

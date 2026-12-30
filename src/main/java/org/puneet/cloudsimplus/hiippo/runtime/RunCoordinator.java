@@ -39,14 +39,14 @@ public final class RunCoordinator {
                 } catch(Exception e) {
                     var trace=e instanceof NoFeasiblePlacement n?n.trace:e instanceof SimulationFailure s?s.trace:result==null?List.<Search.Trace>of():result.trace();
                     try { output.caseFailed(key,spec,code(e),e.toString(),trace); }
-                    catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+                    catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
                     throw e;
                 }
             }
             output.analyze();
             output.complete();
         } catch(Exception e) {
-            try { output.fail(code(e),e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+            try { output.fail(code(e),e.toString()); } catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
             throw e;
         }
     }
@@ -74,20 +74,22 @@ public final class RunCoordinator {
                         } catch(Exception e) {
                             executor.close();
                             var trace=e instanceof NoFeasiblePlacement n?n.trace:e instanceof SimulationFailure s?s.trace:result==null?List.<Search.Trace>of():result.trace();
+                            var reason=CaseExecutor.reason(e);
                             try { output.caseFailed(work.key(),work.spec(),code(e),e.toString(),trace); }
-                            catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
-                            throw e;
+                            catch(Exception diagnostic) { CaseExecutor.suppress(reason,diagnostic); }
+                            throw reason;
                         }
                     }
                 }
             }
             output.analyze(); output.complete();
         } catch(Exception e) {
-            try { output.fail(code(e),e.toString()); } catch(Exception diagnostic) { e.addSuppressed(diagnostic); }
+            try { output.fail(code(e),e.toString()); } catch(Exception diagnostic) { CaseExecutor.suppress(e,diagnostic); }
             throw e;
         }
     }
     private static String code(Exception e) {
+        if(e instanceof CampaignFailure failure) return failure.code();
         if(e instanceof NoFeasiblePlacement) return "ALGORITHM_NO_FEASIBLE_PLACEMENT";
         return e instanceof java.io.IOException?"OUTPUT_ERROR":"RUN_ERROR";
     }
@@ -108,13 +110,9 @@ public final class RunCoordinator {
             var best=result.best().orElseThrow(()->new NoFeasiblePlacement(result.trace()));
             plan=best.plan(); watts=best.watts(); evaluations=trace.size();
         } else {
-            var result=switch(key.algorithm()) {
-                case "FirstFit" -> BaselinePlanner.firstFit(spec.inputs());
-                case "BestFit" -> BaselinePlanner.bestFit(spec.inputs());
-                default -> throw new IllegalArgumentException("Unknown algorithm");
-            };
-            var best=result.orElseThrow(()->new NoFeasiblePlacement(List.of()));
-            plan=best.plan(); watts=best.objectiveWatts(); evaluations=best.evaluations();
+            var found=Algorithms.run(Algorithms.named(key.algorithm()),new PlacementAlgorithm.Task(spec.inputs(),Objective.power(),null,null,value->{}));
+            if(found.plan()==null) throw new NoFeasiblePlacement(List.of());
+            plan=found.plan(); watts=found.score().powerW(); evaluations=found.evaluations();
         }
         long nanos=System.nanoTime()-started;
         try { return new CaseResult(plan,watts,evaluations,trace,NativeMetrics.run(spec,plan),nanos); }

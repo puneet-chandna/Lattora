@@ -137,6 +137,7 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
     parser.add_argument('--config', type=_config_path, help='scenario and dynamic: JSON configuration, or - for stdin; frozen profiles: properties file with master.seed and log.level')
     parser.add_argument('--set', action='append', type=lattora_config.setting, default=[], dest='changes', metavar='PATH=VALUE',
                         help='scenario and dynamic: change one value of --preset or --config, such as hosts.0.count=8; repeat for more; "lattora config schema PROFILE" lists the keys')
+    parser.add_argument('--placement', type=Path, metavar='FILE.csv', help='scenario: read the placement (Given) from this file, not from placement.file of the configuration')
     parser.add_argument('--skip-build', action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled else 'diagnostic profile run using the existing JAR')
     parser.add_argument('--force-build', action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled else 'force full build/tests instead of reusing a matching verified artifact')
     parser.add_argument('--workers', type=shared.worker_value, default='auto', help='independent case workers: auto or 1..32; bounded by CPU and shared heap')
@@ -157,11 +158,13 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
     if options.json and options.action != 'profile': parser.error('--json requires --profile')
     if options.replay and options.action != 'validate': parser.error('--replay requires --validate')
     if options.action != 'profile':
-        incompatible = {'--config', '--set', '--skip-build', '--force-build', '--workers', '--dry-run', *('--'+field.replace('_', '-') for field in STRESS_FLAGS)}
+        incompatible = {'--config', '--set', '--placement', '--skip-build', '--force-build', '--workers', '--dry-run', *('--'+field.replace('_', '-') for field in STRESS_FLAGS)}
         if options.action == 'validate': incompatible.add('--heap-mib')
         if set(flags) & incompatible: parser.error('profile settings require an applicable --profile action')
     elif options.changes and options.profile not in CONFIGURED:
         parser.error('--set requires --profile scenario or dynamic; '+('stress has its own options, such as --vms' if options.profile == 'stress' else 'the frozen profiles cannot be changed'))
+    elif options.placement is not None and options.profile != 'scenario':
+        parser.error('--placement requires --profile scenario')
     elif options.config == Path('-') and options.profile in shared.FROZEN_PROFILES:
         parser.error('--config - requires --profile scenario or dynamic')
     elif options.profile in CONFIGURED:
@@ -230,6 +233,7 @@ def runner_args(options: argparse.Namespace) -> list[str]:
     if options.force_build: arguments.append('--force-build')
     if options.profile != 'dynamic': arguments += ['--workers', str(options.workers)]
     if options.config is not None: arguments += ['--config', str(options.config)]
+    if options.placement is not None: arguments += ['--placement', str(options.placement.absolute())]     # Never starts with --.
     if options.profile in CONFIGURED and options.preset is not None:
         arguments += ['--preset', options.preset]
     if options.profile in CONFIGURED and getattr(options, 'time_limit', None) is not None:
@@ -279,7 +283,7 @@ def preview(options: argparse.Namespace) -> dict:
         plan = dict(scenario.planned_work(arguments_.resolved))
         commands = [scenario.java_command(java, Path('<CONFIG>'), retained/'scenario.jar',
                                           retained/'production'/'artifacts', execution['workers'],
-                                          heap_mib=options.heap_mib)]
+                                          heap_mib=options.heap_mib, placement=arguments_.placement and Path('<PLACEMENT>'))]
         effective['config'] = arguments_.source
     elif options.profile == 'dynamic':
         plan = options.dynamic_options.planned_work

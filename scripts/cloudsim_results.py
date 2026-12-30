@@ -9,7 +9,9 @@ from pathlib import Path
 import re
 import statistics
 
+from algorithm_table import GIVEN
 import dynamic_runner
+import placement_file
 
 PROFILES=('smoke','explore','research','stress','scenario','dynamic')
 # Configured scenarios separate predicted from observed columns; the display uses the shared names.
@@ -231,6 +233,7 @@ def build_result_summary(metadata):
                 _require(math.isclose(_number(mean[mean_field]),statistics.fmean(_number(r[case_field]) for r in group),rel_tol=2e-12,abs_tol=1e-10),
                          'Result mean objective disagrees')
                 row['objective_w']=_number(mean[mean_field])
+            if scenario and row['algorithm']==GIVEN: row['runtime_ms']=None     # Only the time to read it, not to make it.
             algorithms.append(row)
         config=manifest['effective_config']
         if scenario:
@@ -286,6 +289,14 @@ def build_result_summary(metadata):
                 if missing: result['notes'].insert(0,f'{row["algorithm"]} found no feasible placement in {missing} of {config["replication.count"]} replications.')
             if all(r['sla'] in (0,None) for r in algorithms): result['notes'].append('Zero SLA is expected for this strict static workload without contention.')
             result['notes'].append('Case time includes scalar trace writing; parallel cases overlap.')
+        if scenario and any(r['algorithm']==GIVEN for r in algorithms):
+            _require((run/'raw/placements.csv').is_file(),'Result evidence is missing: raw/placements.csv')     # A pipe would block.
+            with (run/'raw/placements.csv').open('rb') as file:
+                _require(hashlib.file_digest(file,'sha256').hexdigest()==manifest['files'].get('raw/placements.csv'),'Result evidence changed: raw/placements.csv')
+            kept=hashlib.sha256(_read(root,run/'config/placement.csv',placement_file.MAX_BYTES)).hexdigest()
+            _require(kept==manifest['files'].get('config/placement.csv')==metadata.get('placement_sha256'),'Result evidence changed: config/placement.csv')
+            result['your_placement']=placement_file.compared(run,raw,config['objective.kind'],config['power.unused_hosts'])
+            result['notes'].insert(0,result['your_placement']['text'])
         if metadata.get('diagnostic'): result['notes'].append('Diagnostic provenance: this is not clean-source research evidence.')
         result['algorithms']=algorithms
     except (OSError,ValueError,KeyError,TypeError,IndexError,OverflowError,csv.Error) as error:

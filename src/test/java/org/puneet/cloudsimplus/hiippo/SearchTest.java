@@ -2,6 +2,7 @@ package org.puneet.cloudsimplus.hiippo;
 
 import org.junit.jupiter.api.Test;
 import org.puneet.cloudsimplus.hiippo.placement.*;
+import org.puneet.cloudsimplus.hiippo.runtime.Algorithms;
 import java.util.*;
 import java.nio.file.*;
 import java.io.IOException;
@@ -93,14 +94,14 @@ class SearchTest {
     }
     public static void main(String[] args) throws IOException {
         int total=0;
-        for(var algorithm:Search.Algorithm.values()) {
+        for(var algorithm:Algorithms.ALL) if(algorithm.searches()) {
             int[] count={0};
-            var result=Search.runStreaming(tiny(),algorithm,2,50000,42,e->{
+            var result=Algorithms.run(algorithm,new PlacementAlgorithm.Task(tiny(),Objective.power(),new PlacementAlgorithm.Effort(2,50000),42L,e->{
                 if(e.evaluation()!=++count[0]) throw new AssertionError("evaluation order");
-            });
-            if(count[0]!=300002 || result.evaluations()!=300002 || result.best().isEmpty())
+            }));
+            if(count[0]!=300002 || result.evaluations()!=300002 || result.plan()==null)
                 throw new AssertionError("stream result");
-            result.best().orElseThrow().plan().validate(tiny()); total+=count[0];
+            total+=count[0];
         }
         if(total!=300002*Search.Algorithm.values().length) throw new AssertionError("total");
         System.out.println("bounded streaming PASS: "+total+" scalar evaluations");

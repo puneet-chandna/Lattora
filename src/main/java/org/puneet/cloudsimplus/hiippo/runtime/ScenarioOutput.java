@@ -69,6 +69,10 @@ public final class ScenarioOutput implements CampaignEvidence {
             output.hash("config/requested.json");
             Files.writeString(output.directory.resolve("config/resolved.json"),config.canonicalJson(),StandardOpenOption.CREATE_NEW);
             output.hash("config/resolved.json");
+            if(config.placement()!=null) {
+                Files.write(output.directory.resolve("config/placement.csv"),config.placement().bytes(),StandardOpenOption.CREATE_NEW);
+                output.hash("config/placement.csv");
+            }
             Files.createDirectory(output.directory.resolve("raw")); Files.createDirectory(output.directory.resolve("scenarios"));
             output.cases=output.writer("raw/cases.csv",CASE); output.placements=output.writer("raw/placements.csv",PLACE); output.evaluations=output.writer("raw/evaluations.csv",TRACE);
             output.flush(); output.publish(); return output;
@@ -190,7 +194,7 @@ public final class ScenarioOutput implements CampaignEvidence {
         if(current==null) throw new IllegalStateException("No active case");
         var row=caseRow(spec,"RUN_ERROR",code,message); row.add(caseEvaluations);
         while(row.size()<CASE.split(",").length) row.add(null);
-        cases.printRecord(row); failed++; flush(); fail(code,message);
+        cases.printRecord(row); failed++; flush();
     }
     public void fail(String code,String message) throws IOException {
         if("FAILED".equals(manifest.get("state"))) return;

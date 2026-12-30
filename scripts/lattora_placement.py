@@ -16,6 +16,7 @@ import textwrap
 from lattora_config import numbers, save
 from lattora_json import Answer, Failure, command, failure, table
 import lattora_runs as runs
+from placement_file import host_names, vm_names
 import run_report
 import scenario_runner as scenario
 
@@ -57,11 +58,12 @@ def answer(options):
     runs.unchanged(data, name)
     inputs = json.loads((run/name).read_text(encoding='utf-8'))['inputs']
     names, classes = vm_names(resolved, len(place)), [f'hosts.{index}' for index, kind in enumerate(resolved['hosts']) for _ in range(kind['count'])]
-    hosts = used_hosts(inputs, place, names, classes)
+    named = host_names(resolved)
+    hosts = used_hosts(inputs, place, names, classes, named)
     empty = sorted(set(range(len(classes))) - set(place))
     if options.output:
-        write(options, [(vm['id'], names[vm['id']], host, classes[host], *(vm[field] for field in FIELDS.values()))
-                        for vm, host in zip(inputs['vms'], place)])
+        write(options, [(vm['id'], names[vm['id']], host, *([named[host]] if named else []), classes[host], *(vm[field] for field in FIELDS.values()))
+                        for vm, host in zip(inputs['vms'], place)], named)
     shown = cut(hosts)
     exact = ['--algorithm', algorithm, '--replication', replication]
     following = [command('compare', folder, '--json')]
@@ -73,7 +75,7 @@ def answer(options):
     of, held = Counter(classes), Counter(host['class'] for host in hosts)
     claims = checked['claims']
     found = {'run': folder.name, 'algorithm': algorithm, 'replication': replication, 'replications': resolved['replications'], **case['facts'],
-             'unused_hosts': resolved['unused_hosts'], 'hosts_total': len(classes), 'hosts_in_use': len(hosts), 'hosts_empty': len(empty), 'empty_hosts': ranges(empty),
+             'unused_hosts': resolved['unused_hosts'], 'hosts_total': len(classes), 'hosts_in_use': len(hosts), 'hosts_empty': len(empty), 'empty_hosts': few([named[host] for host in empty], ', ') if named else ranges(empty),
              'host_classes': [{'class': name, 'hosts': count, 'in_use': held[name]} for name, count in of.items()], 'vms_total': len(place),
              'hosts': shown, 'hosts_shown': len(shown), 'file': options.output and str(options.output.absolute()),
              'claims': {**claims, 'do_not_say': [*claims['do_not_say'], 'This is the best possible placement, unless "lattora compare" proves it',
@@ -83,8 +85,11 @@ def answer(options):
 
 def ranges(indexes):
     """0, 1, 2, 5 as 0-2,5. If there are too many ranges, the text ends with three dots."""
-    groups = numbers(indexes).split(',')
-    return ','.join(groups[:runs.SHOWN]) + (',...' if len(groups) > runs.SHOWN else '')
+    return few(numbers(indexes).split(','), ',')
+
+
+def few(texts, comma):
+    return comma.join(texts[:runs.SHOWN]) + (comma + '...' if len(texts) > runs.SHOWN else '')
 
 
 def supported(data):
@@ -154,20 +159,7 @@ def nothing_placed(data, placed, algorithm, replication):
 
 # Hosts and VMs
 
-def vm_names(resolved, count):
-    """A name for each VM id. An entry with `label` web and `count` 3 gives web-1, web-2 and web-3; without a label it is vm-ID.
-    A name that is there twice also gets the id. No label can have a parenthesis, so every name is unique."""
-    entries = resolved['vms'] if scenario.is_listed(resolved) else [{'count': count}]
-    names = []
-    for entry in entries:
-        label = entry.get('label')
-        for number in range(1, entry['count'] + 1):
-            names.append(f'vm-{len(names)}' if label is None else label if entry['count'] == 1 else f'{label}-{number}')
-    often = Counter(names)
-    return [name if often[name] == 1 else f'{name} (id {index})' for index, name in enumerate(names)]
-
-
-def used_hosts(inputs, place, names, classes):
+def used_hosts(inputs, place, names, classes, named):
     """The hosts with a VM in the order of their ids, with what their VMs reserve."""
     on = {}
     for vm, host in zip(inputs['vms'], place):
@@ -176,7 +168,7 @@ def used_hosts(inputs, place, names, classes):
     for index in sorted(on):
         host, vms = inputs['hosts'][index], on[index]
         load = sum(vm['pes'] * vm['mipsPerPe'] for vm in vms) / (host['pes'] * host['mipsPerPe'])
-        found.append({'id': index, 'class': classes[index], 'power_w': runs.number(host['idleW'] + (host['maxW'] - host['idleW']) * load), 'cpu_percent': runs.number(100 * load),
+        found.append({'id': index, **({'name': named[index]} if named else {}), 'class': classes[index], 'power_w': runs.number(host['idleW'] + (host['maxW'] - host['idleW']) * load), 'cpu_percent': runs.number(100 * load),
                       **{key: {'used': sum(vm[field] for vm in vms), 'total': host[field]} for key, field in RESOURCES.items()},
                       'vms_total': len(vms), 'vms': [{'id': vm['id'], 'name': names[vm['id']]} for vm in vms]})
     return found
@@ -192,12 +184,12 @@ def cut(hosts):
     return shown
 
 
-def write(options, rows):
+def write(options, rows, named):
     if inside := run_report.inside_run(options.output.resolve()):
         raise Failure('USAGE', f'{options.output} is inside the run {inside}, and a run is never changed.', fix='Choose another --output.')
     file = io.StringIO()
     writer = csv.writer(file, lineterminator='\n')
-    writer.writerow(('vm_id', 'vm', 'host_id', 'host_class', *FIELDS))
+    writer.writerow(('vm_id', 'vm', 'host_id', *(['host'] if named else []), 'host_class', *FIELDS))
     writer.writerows(rows)
     try:
         save(file.getvalue().encode(), options.output, options.replace, ())
@@ -223,10 +215,10 @@ def text(found, resolved, compare):
     if len(found['host_classes']) > 1:
         lines.append('In use of each kind: ' + ', '.join(f'{row["class"]} {row["in_use"]:,} of {row["hosts"]:,}' for row in found['host_classes']))
     if found['hosts_empty']:
-        lines.append('Ids of the empty hosts: ' + found['empty_hosts'])
+        lines.append(('Empty hosts: ' if 'name' in found['hosts'][0] else 'Ids of the empty hosts: ') + found['empty_hosts'])
     share = lambda host, key: f'{host[key]["used"]}/{host[key]["total"]}'
     rows = table([('HOST', 'KIND', 'CORES', 'MEMORY', 'NETWORK', 'DISK', 'POWER W'), *(
-        (host['id'], host['class'], *(share(host, key) for key in RESOURCES), f'{host["power_w"]:.1f}') for host in found['hosts'])])
+        (host.get('name', host['id']), host['class'], *(share(host, key) for key in RESOURCES), f'{host["power_w"]:.1f}') for host in found['hosts'])])
     lines += ['', rows[0]]
     for row, host in zip(rows[1:], found['hosts']):
         hidden = host['vms_total'] - len(host['vms'])

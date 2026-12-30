@@ -18,6 +18,7 @@ import signal
 import sys
 import tempfile
 
+from algorithm_table import GIVEN
 import dynamic_model as model
 import dynamic_runner as dynamic
 from lattora_json import Answer, Failure, add_json, command, failure, table
@@ -69,6 +70,9 @@ def _scenario_keys():
         _whole('master_seed', scenario.LONG_MIN, scenario.LONG_MAX, TOP['master_seed']),
         _whole('replications', 1, limits['MAX_REPLICATIONS'], 'repetitions, each with its own random numbers'),
         Key('algorithms', 'list', values=scenario.ALGORITHMS, required='no', default=scenario.DEFAULT_ALGORITHMS, meaning='what is compared, each at most once'),
+        Key('placement', 'object', required='if algorithms has Given, else an error', meaning='where your VMs run now, or any other placement that you made'),
+        Key('placement.file', TEXT, required='if there is a placement',
+            meaning='CSV file with the columns vm (the name of the VM) or vm_id, and host (the name of the host), or host_id if the hosts have no names, relative to the folder of the configuration'),
         Key('objective', 'object', required='no', default={'kind': 'power'}, meaning='what the search makes small'),
         Key('objective.kind', TEXT, values=('power', 'utilization', 'weighted'), required='if there is an objective', meaning='power, highest CPU use of a host, or both'),
         Key('objective.weights', 'object', required=weighted, meaning='share of each in the score'),
@@ -77,6 +81,7 @@ def _scenario_keys():
         *_optimizer('if algorithms has ' + ', '.join(scenario.SEARCH_ALGORITHMS)),
         Key('hosts', 'list of objects', required='yes', meaning=f'1 to {limits["MAX_HOST_CLASSES"]} kinds of hosts'),
         *(_whole('hosts[].' + key, *host[key], HOST[key]) for key in scenario.HOST_KEYS),
+        Key('hosts[].names', 'list of texts', required='no', meaning='your own name for each of these hosts, if all hosts have one'),
         Key('vms', 'object or list of objects', required='yes', meaning='an object draws VMs at random; a list has your own VMs'),
         _whole('vms.count', 1, limits['MAX_VMS'], 'number of drawn VMs', 'if vms is an object'),
         *(_whole('vms.' + key, low, high, VM[key], 'if vms is an object', step, LISTED if step else DRAWN) for key, low, high, step in sizes),
@@ -272,6 +277,22 @@ def add_document_options(parser):
     add_json(parser)
 
 
+def add_placement(parser, profile=''):
+    parser.add_argument('--placement', type=Path, metavar='FILE.csv',
+                        help=profile + 'where your VMs run now: a row for every VM with vm (its name) or vm_id, and host (its name), or host_id if the hosts have no names. The run compares it as the algorithm Given')
+
+
+def use_placement(document, options, chosen):
+    """--placement: name the file, and add Given to the algorithms."""
+    if options.placement:
+        names = document.get('algorithms') or list(scenario.DEFAULT_ALGORITHMS)
+        if isinstance(names, list) and GIVEN not in names:
+            document['algorithms'] = [*names, GIVEN]
+        document['placement'] = {'file': beside(options.placement, options.output)}
+        chosen.add(('placement', 'file'))
+    return document
+
+
 def config(arguments, parse):
     parser = argparse.ArgumentParser(prog='lattora config', description='Show the keys of a configuration, or make one from options.', allow_abbrev=False)
     actions = parser.add_subparsers(dest='action', required=True, metavar='schema|new')
@@ -288,6 +309,7 @@ def config(arguments, parse):
     new_parser.add_argument('--host', action='append', default=[], metavar='K=V,...', help='one kind of host, count is 1 if left out; repeat for more')
     new_parser.add_argument('--vm', action='append', default=[], metavar='K=V,...', help='scenario: one kind of VM; repeat for more')
     new_parser.add_argument('--trace', type=Path, metavar='FILE.csv', help='dynamic: your list of VMs with their times')
+    add_placement(new_parser, 'scenario: ')
     new_parser.add_argument('--name', help='name of the experiment (default: that of the preset, or my-experiment)')
     add_document_options(new_parser)
     options = parse(parser, arguments)
@@ -356,6 +378,8 @@ def new(options):
         raise Failure('USAGE', 'A dynamic experiment takes its VMs from --trace FILE.csv, or draws them.' if options.vm else 'A scenario takes its VMs from --vm or a preset.')
     if options.preset and options.preset not in CONFIGURED[profile].PRESETS:
         raise Failure('USAGE', f'{options.preset} is not a {profile} preset.', fix=f'Run "lattora presets --profile {profile}".')
+    if options.placement and profile == 'dynamic':
+        raise Failure('USAGE', 'A dynamic experiment has no --placement: its VMs come and go.')
     named = _first(options.changes)
     if not options.preset:
         absent = [option for option, found in (('--host', options.host or 'hosts' in named), (own, options.vm or options.trace or {'vms', 'trace', 'generate'} & named)) if not found]
@@ -370,13 +394,13 @@ def new(options):
         document['workload'].pop('length_seconds', None)
     if options.trace:
         document.pop('generate', None)
-        document.update(trace={'file': _trace_path(options)}, replications=1)
+        document.update(trace={'file': beside(options.trace, options.output)}, replications=1)
         chosen.add(('trace', 'file'))
         chosen.discard(('replications',))
     if options.name is not None:
         document['name'] = options.name
         chosen.add(('name',))
-    change(document, profile, options.changes, chosen)
+    use_placement(change(document, profile, options.changes, chosen), options, chosen)
     if absent := missing(profile, document):
         raise WrongKey('This is missing: ' + ', '.join(absent), absent[0], None)
     return finish(profile, document, options, chosen)
@@ -403,6 +427,8 @@ def missing(profile, document):
                                              ('if unused_hosts is off', document.get('unused_hosts') == 'off'),
                                              ('if there is a generate', document.get('generate') is not None),
                                              ('if there is a trace', document.get('trace') is not None),
+                                             ('if algorithms has Given', profile == 'scenario' and GIVEN in names),
+                                             ('if there is a placement', document.get('placement') is not None),
                                              ('if there is an objective', objective is not None),
                                              ('if objective.kind is weighted', isinstance(objective, dict) and objective.get('kind') == 'weighted'),
                                              ('if replanners has more than None', profile == 'dynamic' and len(names) > 1),
@@ -453,12 +479,12 @@ def not_given(profile, document, resolved, chosen):
     return found
 
 
-def _trace_path(options):
+def beside(path, output):
     """The path from the folder of the new configuration, or from this folder for stdout. An absolute path stays as it is."""
-    if options.trace.is_absolute() or options.output == Path('-'):
-        return str(options.trace)
-    folder = os.path.relpath(os.path.realpath(options.trace.parent), os.path.realpath(options.output.parent))
-    return os.path.normpath(os.path.join(folder, options.trace.name))
+    if path.is_absolute() or output == Path('-'):
+        return str(path)
+    folder = os.path.relpath(os.path.realpath(path.parent), os.path.realpath(output.parent))
+    return os.path.normpath(os.path.join(folder, path.name))
 
 
 def finish(profile, document, options, chosen, inputs=(), check=True, named=True):
@@ -473,6 +499,10 @@ def finish(profile, document, options, chosen, inputs=(), check=True, named=True
             resolved = scenario.resolve_config(scenario.parse_request(data))
         except scenario.ConfigError as error:
             raise scenario.ConfigError(scenario_inventory.with_nearest(error, document.get('hosts'))) from error
+        if 'placement' in resolved:
+            folder = Path() if piped else options.output.parent
+            scenario.read_placement(resolved, folder)
+            inputs = [*inputs, folder/resolved['placement']['file']]
         vms, possible = scenario.vm_count(resolved), feasible(scenario.feasibilities(resolved)) if check else None
     else:
         resolved, folder = model.resolve_request(data), Path() if piped else options.output.parent
@@ -544,10 +574,11 @@ def save(data, output, replace, inputs):
 
 def inventory(arguments, parse):
     parser = scenario_inventory.parser()
+    add_placement(parser)
     add_document_options(parser)
     options = parse(parser, arguments)
     # Without --json it writes what it always wrote, also VMs that cannot fit. With it, that is an error as in `run --json`.
     chosen = {('vms',), ('hosts',), *([('name',)] if options.name else [])}       # A row of a list is one VM or host, so its count is no guess.
-    document, _ = scenario_inventory.build(options.vms, options.hosts, options.name or 'inventory', lambda found: change(found, 'scenario', options.changes, chosen),
+    document, _ = scenario_inventory.build(options.vms, options.hosts, options.name or 'inventory', lambda found: use_placement(change(found, 'scenario', options.changes, chosen), options, chosen),
                                            _first(options.changes))
     return finish('scenario', document, options, chosen, [options.vms, options.hosts], check=options.json, named=options.json)

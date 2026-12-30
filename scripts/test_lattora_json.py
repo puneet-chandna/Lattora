@@ -324,9 +324,21 @@ class RunTest(Call, test_lattora_runs.RunFolder):
             self.assertEqual(diagnostic, warned('compare', self.folder))
             self.assertEqual(diagnostic, warned('report', self.folder, '--overwrite'))
             self.save(profile='scenario')
-            with patch.object(placement_comparison, 'compare', return_value=(self.output, {'references': [], 'algorithms': [], 'pairs': []})), \
+            with patch.object(placement_comparison, 'compare', return_value=(self.output, {'references': [], 'algorithms': [], 'pairs': [], 'your_placement': None})), \
                  patch.object(placement_comparison, 'findings', return_value=[]):
                 self.assertEqual(diagnostic, warned('compare', self.folder))
+
+    def test_compare_gives_the_answer_about_the_placement_of_the_user(self):
+        self.save(profile='scenario')
+        row = {'cases': 1, 'placed': 1, 'proven_placed': 1, 'optimal': 1, 'mean_gap': 0, 'max_gap': 0, 'evaluations_per_case': 1, 'mean_allocation_wall_ns': 2e6}
+        result = {'references': [], 'algorithms': [{'algorithm': name, **row} for name in ('FirstFit', 'Given')], 'pairs': []}
+        for own in (None, {'text': 'It is the best possible one.', 'proven': True}):
+            with patch.object(placement_comparison, 'compare', return_value=(self.output, {**result, 'your_placement': own})), \
+                 patch.object(placement_comparison, 'findings', return_value=[]):
+                found = self.frame('compare', self.folder)[1]['data']
+            self.assertEqual(own, found.get('your_placement'))
+            self.assertEqual(own is not None, 'your_placement' in found)
+            self.assertEqual([2, None], [entry['time_ms_mean'] for entry in found['algorithms']], 'nobody knows the time of Given')
 
     def test_a_moved_run_is_not_called_damaged_and_a_link_to_a_run_works(self):
         logs = ['--output-dir', self.output.parent/'logs']
