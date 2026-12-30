@@ -17,7 +17,7 @@ from lattora_follow import Following
 from lattora_jobs import clean
 from lattora_names import DAMAGED, spoken, titled
 from lattora_page import Log, Page
-from lattora_picture import Placement
+from lattora_picture import Placement, towers
 import lattora_placement
 from lattora_run_text import bar, checked, comparison, headline, method, plan, trouble, trouble_text, working
 import lattora_runs as runs
@@ -251,8 +251,11 @@ class Run(Page):
             room = max(1, (self.size.width - 8) // 8)
             caption.update(Text.assemble((case.host(host), c['text']), ('\n' + ', '.join(here[:room]) + (f' and {len(here) - room:,} more' if len(here) > room else ''), c['muted'])))
             return
-        names = case.resources()
+        names, lattice = case.resources(), self.query_one(Lattice)
         name = names[self.resource % len(names)]
+        if lattice.size.width and towers(case.placement(name).capacity, *lattice.size) is None:
+            caption.update(Text(f'Each tile is a host: the {"darker" if self.app.theme.endswith("paper") else "brighter"}, the fuller. The {"palest" if self.app.theme.endswith("paper") else "dark"} ones are off.', c['muted']))
+            return
         scarce = not self.resource % len(names) and self.size.width >= 100
         first = f'Blocks are VMs, as tall as their {name}{", the scarcest here" if scarce else ""}.' if case.inputs else 'Blocks are VMs, their sizes unknown.' if self.has_class('slim') else 'Blocks are VMs. Their sizes are not recorded here.'
         caption.update(Text(first if self.size.width < 72 else first + f' Warm is power, {"pale" if self.app.theme.endswith("paper") else "dark"} is off.', c['muted']))

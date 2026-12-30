@@ -226,6 +226,9 @@ class NameTests(unittest.TestCase):
         self.assertEqual(titled(ready), TITLES['order-sensitive'])
         self.assertEqual(titled({**ready, 'changes': ['replications=2']}), 'order-sensitive')
 
+    def test_a_stress_run_of_another_size_says_its_size(self):
+        self.assertEqual(titled(self.data(profile='stress', arguments=['--preset', 'small'], effective_config={'vms': 10000, 'hosts': 2000})), '10,000 VMs on 2,000 hosts')
+
     def test_the_lists_fit_the_terminal_and_show_the_real_names(self):
         rows = [self.data(resolved_config={'name': 'x' * 300}), self.data(arguments=['--preset', 'heterogeneous-hosts'], resolved_config={'name': 'heterogeneous-hosts'}, validation='FAIL')]
         for width in (80, 120):

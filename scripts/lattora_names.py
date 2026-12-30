@@ -64,6 +64,9 @@ def titled(data):
         name, arguments = str(runs.name_of(data) or data['profile']), data.get('arguments') or []
     except DAMAGED:
         return 'A damaged record'
+    size = data.get('effective_config')
+    if data['profile'] == 'stress' and name not in TITLES and isinstance(size, dict) and isinstance(size.get('vms'), int) and isinstance(size.get('hosts'), int):
+        return f'{size["vms"]:,} VMs on {size["hosts"]:,} hosts'
     ready = data['profile'] in FROZEN or data['profile'] == 'stress' or ('--preset', name) in zip(arguments, arguments[1:]) and not data.get('changes')
     return TITLES.get(name, name) if ready else runs.shared.sanitize(name)
 

@@ -339,7 +339,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_structured_invocation_retained_by_both_runners(self):
         invocation = {'arguments': [], 'interactive_choices': {'profile': 'smoke'}}
-        for runner, argv, kwargs in [(self.cli.shared, ['--check'], {}),
+        for runner, argv, kwargs in [(self.cli.shared, ['--check', '--output-dir', str(self.base)], {}),
                                      (self.cli.stress, ['--dry-run'], {})]:
             results = []
             with patch.object(self.cli.shared, 'check_environment', return_value=(Path('/java'), 4*1024**3)), \
