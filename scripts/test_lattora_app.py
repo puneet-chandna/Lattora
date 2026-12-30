@@ -339,7 +339,7 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
             page = await self.until_page(pilot, Details)
             await self.until(pilot, lambda: page.found)
             self.assertIn('were changed or are missing', words(page, '#w-words'))
-            self.assertNotIn('Mean of all cases', words(page, '#w-words'))
+            self.assertNotIn('Averages of all cases', words(page, '#w-words'))
 
     async def test_only_a_finished_experiment_can_be_checked_again(self):
         async with self.app.run_test() as pilot:

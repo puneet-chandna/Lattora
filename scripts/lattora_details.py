@@ -9,13 +9,12 @@ from textual.binding import Binding
 
 from cloudsim_results import build_result_summary
 from lattora_jobs import clean
-from lattora_names import at_home, DAMAGED, lasted, titled
+from lattora_names import at_home, DAMAGED, lasted, real, titled
 from lattora_page import Log, Reading
 import lattora_runs as runs
 from lattora_run_text import trouble
 from lattora_widgets import Keys
-
-STATUS = {'PASS': 'passed', 'RECORDED_PASS': 'passed when the run ended', 'NOT_APPLICABLE': 'not needed here', 'NOT_RUN': 'was not made', 'UNKNOWN': 'unknown'}
+import lattora_words as words
 
 
 def facts(rows, c):
@@ -79,7 +78,10 @@ class Details(Reading):
         self.query_one(Keys).set(('↑↓', 'scroll', 'move(1)'), ('m', 'less' if self.whole else 'everything recorded', 'record'), ('l', 'log', 'log'),
                                  *[('v', 'check again', 'validate')] if data['state'] == 'complete' else (), ('esc', 'back', 'back'))
         if self.whole:
-            self.query_one('#w-words').update(Text(clean(json.dumps({key: value for key, value in data.items() if key not in ('damaged', 'abandoned')}, indent=2, ensure_ascii=False)), c['text']))
+            exact = [f'{name}: {value}' for name, value in summary['overview']] + [f'{check["label"]} [{check["status"]}]: {check.get("detail", "")}' for check in summary['checks']] + [str(note) for note in summary['notes']]
+            record = json.dumps({key: value for key, value in data.items() if key not in ('damaged', 'abandoned')}, indent=2, ensure_ascii=False)
+            self.query_one('#w-words').update(Group(*([Text('In exact terms', f'bold {c["text"]}'), Text(clean('\n'.join(exact)) + '\n', c['text'])] if exact else []),
+                                                    Text('The record of the run', f'bold {c["text"]}'), Text(clean(record), c['text'])))
             return
         heading = lambda text: Text('\n' + text, f'bold {c["text"]}')
         problem, parts = runs.problem(data), []
@@ -88,17 +90,18 @@ class Details(Reading):
             parts += [Text(failed.title, f'bold {c["text" if failed.calm else "error"]}'), Text(clean(problem.message), c['text']), Text(clean(problem.fix), c['muted'])]
         elif summary['error']:
             parts += [Text('The files of this run were changed or are missing, so no number is shown', f'bold {c["error"]}'), Text(clean(summary['error']), c['text'])]
-        parts.append(facts([('Name', titled({**data, 'arguments': None})), ('Run', files['log'].rpartition('/')[0].rpartition('/')[2]), ('Started', str(data.get('started_at', '')).replace('T', ' ')[:19] + ' UTC'),
-                            ('Took', lasted(runs.seconds(data)) or 'unknown'), *summary['overview']], c))
+        told = [words.fact(*entry) for entry in summary['overview']]
+        parts.append(facts([('Name', real(data)), ('Run', files['log'].rpartition('/')[0].rpartition('/')[2]), ('Started', str(data.get('started_at', '')).replace('T', ' ')[:19] + ' UTC'),
+                            *([] if any(name == 'Took' for name, _ in told) else [('Took', lasted(runs.seconds(data)) or 'unknown')]), *told], c))
         if summary['algorithms'] and not summary['error']:
-            parts += [heading('Mean of all cases'), numbers(summary['algorithms'], c, data['profile'] == 'dynamic'), Text('Energy is simulated. "Late" are the VMs that failed or needed more than 1.1 times as long as alone (SLA violations).', c['muted'])]
+            parts += [heading('Averages of all cases'), numbers(summary['algorithms'], c, data['profile'] == 'dynamic'), Text('Energy is simulated. ' + ('"Late" are the VMs that needed more than 1.1 times their time since they came. It is a range, because some VMs still ran at the end.' if data['profile'] == 'dynamic'
+                                                         else '"Late" are the VMs that failed, or needed more than 1.1 times as long as alone.'), c['muted'])]
         if summary['checks'] and not summary['error']:
             parts.append(heading('What was checked'))
-            for check in summary['checks']:
-                parts.append(Text.assemble(('✓ ' if check['status'].endswith('PASS') else '  ', c['high']), (clean(check['label']), c['text']),
-                                           (' ' + STATUS.get(check['status'], clean(check['status']).lower()), c['muted']), ('\n  ' + clean(check['detail']) if check.get('detail') else '', c['muted'])))
+            for title, text, passed in map(words.check, summary['checks']):
+                parts.append(Text.assemble(('✓ ' if passed else '  ', c['high']), (clean(title), c['text']), ('\n  ' + clean(text), c['muted'])))
         if summary['notes'] and not summary['error']:
-            parts += [heading('What it means'), *(Text(clean(note), c['text']) for note in summary['notes'])]
+            parts += [heading('What it means'), *(Text(clean(words.note(note)), c['text']) for note in summary['notes'])]
         parts += [heading('Files'), facts([('Folder', at_home(data['output_directory'])), ('Log', at_home(files['log'])), *([('Tables', f'{at_home(files["run_directory"])}:\n' + '\n'.join(files['tables']))] if files['tables'] else [])], c),
                   heading('Again in a shell'), Text(clean(again.removesuffix(' --json') if again else why), c['text']), Text('')]
         self.query_one('#w-words').update(Group(*parts))

@@ -58,6 +58,14 @@ def ago(stamp):
     return 'just now'
 
 
+def real(data):
+    """The name that a preset, a file or a profile gives a run."""
+    try:
+        return runs.shared.sanitize(runs.name_of(data) or data['profile'])
+    except DAMAGED:
+        return 'unknown'
+
+
 def titled(data):
     """The plain name of a run. A file of the user, or a preset with changes, keeps the name that it gives itself."""
     try:
@@ -83,7 +91,7 @@ def shortened(text, width):
 
 def results_table(found, width):
     """The runs for a person at a terminal: plain names first, and the short RUN that every command accepts."""
-    rows = [(ago(data.get('started_at')), titled(data), runs.shared.sanitize(runs.name_of(data) or data['profile']),
+    rows = [(ago(data.get('started_at')), titled(data), real(data),
              data['state'] if data['state'] != 'complete' or data.get('validation') == 'PASS' else f'complete, check {data.get("validation") or "missing"}',
              Path(data['output_directory']).name.rpartition('-')[2]) for data in found]
     rows = [('WHEN', 'EXPERIMENT', 'NAME', 'STATE', 'RUN'), *rows]
