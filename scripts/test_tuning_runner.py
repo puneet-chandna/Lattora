@@ -109,7 +109,7 @@ def make(output, document=None, score=level(), options=(), before=lambda stage, 
              patch.object(shared, 'prepare_artifact', side_effect=artifact), redirect_stdout(io.StringIO()) as printed:
             there = set(Path(output).iterdir()) if Path(output).is_dir() else set()
             code = runner.main(['--config', str(path), '--plain', '--output-dir', str(output), *options])
-        found, = set(Path(output).iterdir()) - there
+        found = min(set(Path(output).iterdir()) - there, key=lambda folder: json.loads((folder/'runner.json').read_text())['started_at'])        # `before` can have made others.
         return code, found, json.loads((found/'runner.json').read_text()), printed.getvalue()
 
 

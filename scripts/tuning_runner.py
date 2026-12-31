@@ -513,7 +513,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         deadline = time.monotonic() + args.time_limit if args.time_limit is not None else None
         if not is_drawn(plan):
             plan = draw_all(plan, control, metadata, outer, deadline)
-        metadata.update(tuning_earlier.earlier_runs(args.output_dir, plan, digest))
+        metadata.update(tuning_earlier.earlier_runs(args.output_dir, plan, digest, own=outer))
         control.render('configuration', {'detail': tuning_text.plan_line(work), 'extra_lines': [*tuning_text.not_new(metadata, resolved['master_seed']), 'Settings: ' + '; '.join(work['settings']),
                                                                                                f'Time limit: {"none" if args.time_limit is None else f"{args.time_limit:.0f} seconds"}']}, force=True)
         plan_data = file_bytes(plan)
@@ -565,6 +565,8 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         selection_data = file_bytes(selection)
         (outer/SELECTION).write_bytes(selection_data)       # Before the first test.
         metadata['planned_work'] = chosen_work(plan, selection)
+        # Another run can have started or tested since the start of this one.
+        metadata.update(tuning_earlier.earlier_runs(args.output_dir, plan, digest, own=outer, known={name: metadata[name] for name in tuning_text.EARLIER}))
         scores = {}
         for planned in selection['runs']:
             scores.update(run_part(planned))
