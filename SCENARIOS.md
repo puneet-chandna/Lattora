@@ -472,10 +472,10 @@ not to find out which ratio is safe.
 
 **For all algorithms and checks it means the same.** `FirstFit`, `BestFit` and the searches fill hosts up to `overcommit.cpu`. The power, the utilization objective
 and the energy use the CPU that the VMs really use. `BestFit` measures the free cores against the promised ones. The proven optimum of `lattora compare`,
-the repeated searches and the independent check use the same two numbers. Runs without them have the same files, numbers and hashes as before 2.13.0.
+the repeated searches and the independent check use the same two numbers. Runs without them have the same files, numbers and hashes as before 2.12.0.
 
 The simulator gives every VM the speed that it uses, on `VmSchedulerTimeShared` hosts. A dynamic experiment refuses `overcommit`.
-The key is only recorded when it is above 1, and a run with it needs Lattora 2.13.0 or newer to be checked.
+The key is only recorded when it is above 1, and a run with it needs Lattora 2.12.0 or newer to be checked.
 
 ### Draw order and seed identity
 
