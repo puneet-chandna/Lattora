@@ -416,7 +416,7 @@ def claims(data, pairs=(), overall=(), unplaced=False, resolved=None, crowded=Fa
         if data.get('tested_before'):
             say.append('With the recommendation: another tuning run has tested on the same workloads before, so the test is not new')
         if data.get('same_experiment_as'):
-            say.append(f'This is the same experiment as {data["same_experiment_as"][0]}, and it gave the same answer')
+            say.append(f'This is the same experiment as {data["same_experiment_as"][0]}: the same plan and the same engine')
             forbidden.append('Two runs agree, so it is surer: a repeated experiment is no second proof')
     else:
         forbidden.append('One algorithm is better in general, or a difference is significant')

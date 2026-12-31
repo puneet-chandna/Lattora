@@ -247,6 +247,10 @@ class CommandTest(unittest.TestCase):
             found = answered(*command, folder)[1]['data']
             self.assertEqual(found['answer']['tested_before'], [name])
             self.assertIn('the test is not new', json.dumps(found['claims']))
+        _, folder, data, _ = make(self.base/'twice', score=level(HO4=.8, FirstFit=2.), options=('--populations', '4,18'))
+        say = json.dumps(answered('explain', folder)[1])
+        self.assertIn(f'This is the same experiment as {data["same_experiment_as"][0]}', say)
+        self.assertNotIn('same answer', say)         # Nobody has compared them.
 
 
 class FollowTest(unittest.TestCase):

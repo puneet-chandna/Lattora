@@ -68,13 +68,18 @@ def between(row):
 
 
 def repeated(names):
-    """What must be said if the same experiment was done before. The same plan gives the same result, so the numbers stay as good as they were, but they do not count twice."""
+    """What must be said if the same experiment was done before. The same plan and engine give the same result, so the numbers stay as good as they were, but they do not count twice."""
     return [f'This is the same experiment as {names[0]}' + (f' and {spoken(len(names) - 1, "more tuning run")}' if len(names) > 1 else '') + '; it adds no new evidence.'] if names else []
 
 
+def same_plan(names):
+    """Before the start, when the engine is not built yet."""
+    return [f'{names[0]} has the same plan. If the engine is still the same, this is the same experiment and adds no new evidence. If the engine has changed, the test is not new.'] if names else []
+
+
 def not_new(earlier, seed):
-    """All that must be said about earlier runs, from `tested_before` and `same_experiment_as` of runner.json."""
-    return [*repeated(earlier.get('same_experiment_as') or ()), *used_before(earlier.get('tested_before') or (), seed)]
+    """All that must be said about earlier runs, from what tuning_runner.earlier_runs has found."""
+    return [*repeated(earlier.get('same_experiment_as') or ()), *same_plan(earlier.get('same_plan_as') or ()), *used_before(earlier.get('tested_before') or (), seed)]
 
 
 def used_before(names, seed):

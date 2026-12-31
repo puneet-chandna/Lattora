@@ -27,6 +27,12 @@ import tuning_validator as validator
 ENGINE = b'the engine'
 
 
+def java_heap(mib):
+    """What Java 21 says about -Xmx with G1: rounded up to regions of 1 to 32 MiB, and at least to 2 MiB. Measured for 512 to 200001 MiB."""
+    step = next(size for size in (2, 4, 8, 16, 32) if size * 2048 >= mib or size == 32)
+    return -(-mib // step) * step * shared.MIB
+
+
 def request(**changes):
     return {**scenario.preset_config('heterogeneous-hosts'), 'name': 'mine', 'replications': 10, 'algorithms': ['HO', 'GA'], 'optimizer': {'population': 10, 'iterations': 10}, **changes}
 
@@ -39,7 +45,7 @@ def level(**levels):
     return score
 
 
-def write_run(parent, document, score, jar):
+def write_run(parent, document, score, jar, command):
     """What the engine leaves behind, as far as a tuning run and its checker read it."""
     resolved, run = scenario.resolve_config(document), parent/'scenario-made-up'
     for name in ('config', 'raw', 'scenarios'):
@@ -60,6 +66,7 @@ def write_run(parent, document, score, jar):
                 placed += value is not None
                 writer.writerow((name, number, population, 'NO_PLACEMENT' if value is None else 'RUN_OK', '' if value is None else repr(value)))
     work, digest = scenario.planned_work(resolved), hashlib.sha256(data).hexdigest()
+    value = lambda start: next((word.removeprefix(start) for word in command if word.startswith(start)), None)
     (run/'run.json').write_text(json.dumps({
         'experiment_kind': 'static_scenario', 'scenario_schema_version': scenario.schema_version(resolved), 'protocol': scenario.PROTOCOL, 'profile': 'scenario', 'state': 'COMPLETE',
         'error': None, 'artifact_sha256': jar, 'config_name': resolved['name'], 'master_seed': resolved['master_seed'], 'expected_cases': work['expected_cases'],
@@ -67,12 +74,12 @@ def write_run(parent, document, score, jar):
         'expected_evaluations': work['expected_evaluations'], 'completed_evaluations': work['expected_evaluations'], 'expected_simulations': work['expected_cases'],
         'completed_simulations': placed, 'search_simulations': 0, 'objective': resolved['objective'], 'config_sha256': digest, 'effective_config': scenario.effective(resolved, digest),
         'feasibility': scenario.feasibilities(resolved), 'resolved_config': resolved, 'git_dirty': False, 'git_revision': 'a' * 40,
-        'source_version': '1.0', 'max_heap_bytes': 1024 ** 3, 'execution_workers': shared.execution_settings('auto', 1024)['workers'], 'java_version': '21', 'cloudsim_version': '8.5.7', 'run_id': run.name,
+        'source_version': '1.0', 'max_heap_bytes': java_heap(int(value('-Xmx').removesuffix('m'))), 'execution_workers': int(value('-Dcloudsim.workers=') or 1), 'java_version': '21', 'cloudsim_version': '8.5.7', 'run_id': run.name,
         'files': {path.relative_to(run).as_posix(): shared.sha256(path) for path in sorted(run.rglob('*')) if path.is_file()}}))
     return run
 
 
-def make(output, document=None, score=level(), options=(), before=lambda stage, command: None):
+def make(output, document=None, score=level(), options=(), before=lambda stage, command: None, engine=ENGINE):
     """(exit code, folder, runner.json) of one run. `before` is called instead of every program and can break something or return an exit code."""
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder)/'mine.json'
@@ -89,11 +96,11 @@ def make(output, document=None, score=level(), options=(), before=lambda stage, 
             else:
                 block = Path(others['cwd'])
                 Path(log).write_text('')
-                write_run(block/'artifacts', json.loads((block/'scenario-request.json').read_text()), score, hashlib.sha256(ENGINE).hexdigest())
+                write_run(block/'artifacts', json.loads((block/'scenario-request.json').read_text()), score, hashlib.sha256(engine).hexdigest(), command)
             return 0
 
         def artifact(args, metadata, control, outer, profile, root):
-            (outer/f'{profile}.jar').write_bytes(ENGINE)
+            (outer/f'{profile}.jar').write_bytes(engine)
             return outer/f'{profile}.jar', outer/f'{profile}.jar'
 
         with patch.object(shared.ProcessControl, 'run', run), patch.object(shared, 'check_environment', return_value=(Path('java'), 4 * 1024 ** 3)), patch.object(shared, 'require_memory'), \
@@ -217,6 +224,59 @@ class RunTest(unittest.TestCase):
         self.assertIn('This test is not new', said['how_sure'])
         self.assertIn(f'the same experiment as {other.name}', said['how_sure'])
         validator.validate(next(path for path in (self.base/'x').iterdir() if path != other), parts=False)
+
+    def test_with_another_engine_the_same_plan_is_another_experiment(self):
+        def again(engine, change=1.):
+            _, folder, data, _ = make(self.base/'x', score=level(HO4=.8 * change, FirstFit=2.), engine=engine)
+            return folder.name, data['tested_before'], data['same_experiment_as'], answer(folder)[1]['how_sure']
+        old, *_ = again(ENGINE)
+        new, before, same, sure = again(b'a changed algorithm', 1.05)
+        self.assertEqual((before, same), ([old], []))
+        self.assertIn('This test is not new', sure)
+        self.assertNotIn('same experiment', sure)
+        # The old engine again: it is the first run again, and the second one has tested on these workloads since then.
+        self.assertEqual(again(ENGINE)[1:3], ([new], [old]))
+        # Before the start the engine is only known if it is there already.
+        options = runner.parse_args(['--config', str(self.base/'x'/old/'tuning-request.json')])
+        options.output_dir = self.base/'x'
+        for place, bundled, skipped in (('engine/app.jar', '1', False), ('target/lattora-1.0.jar', '0', True), ('target/lattora-1.0.jar', '0', False), ('nothing', '1', False)):
+            root = self.base/f'{place}{skipped}'
+            (root/place).parent.mkdir(parents=True)
+            (root/place).write_bytes(ENGINE)
+            options.skip_build = skipped
+            with patch.object(runner, 'ROOT', root), patch.dict('os.environ', LATTORA_BUNDLED=bundled):
+                self.assertEqual(runner.engine_now(options), hashlib.sha256(ENGINE).hexdigest() if skipped or 'app' in place else None)
+        for engine, words, others in ((None, f'{old} has the same plan. If the engine is still the same', 'has tested'), (hashlib.sha256(ENGINE).hexdigest(), f'the same experiment as {old}', 'has the same plan'),
+                                      ('0' * 64, 'has tested on the same workloads already, and so have 2 more', 'the same')):
+            with patch.object(runner, 'engine_now', return_value=engine):
+                said = ' '.join(runner.warnings(options))
+            self.assertIn(words, said)
+            self.assertNotIn(others, said.replace('the same workloads', ''))
+
+    def test_every_run_that_ends_well_is_accepted_afterwards(self):
+        """Java rounds its memory up, and a number can be written in more than one way."""
+        self.assertEqual([java_heap(mib) // shared.MIB for mib in (512, 1023, 1025, 4097, 16385, 20001, 65537, 100001)], [512, 1024, 1026, 4100, 16400, 20016, 65568, 100032])
+        for number, options in enumerate((('--heap-mib', '1025'), ('--heap-mib=4097',), ('--heap-mib', '20001', '--workers', '1'), ('--heap-mib', '01027'), ('--workers=02',), ('--workers', 'auto'),
+                                          ('--populations', '18,04'), ('--skip-build',))):
+            with self.subTest(options=options):
+                code, folder, data, _ = make(self.base/str(number), options=options)
+                self.assertEqual((code, data['status'], data['validation']), (0, 'complete', 'PASS'), data.get('error'))
+                tuning_record.check(folder)
+        _, first, _, _ = make(self.base/'order', options=('--populations', '4,18'))
+        self.assertEqual(make(self.base/'order', options=('--populations', '18,04'))[2]['same_experiment_as'], [first.name])
+        with patch.object(shared, 'available_cpus', return_value=1):
+            _, folder, data, _ = make(self.base/'one core')
+        self.assertEqual(data['execution']['workers'], 1)
+        tuning_record.check(folder)             # Also on a computer with more cores.
+
+    def test_a_run_whose_record_would_be_refused_never_says_that_it_is_complete(self):
+        with patch(f'{__name__}.java_heap', return_value=2048 * shared.MIB):
+            code, folder, data, printed = make(self.base/'x')
+        self.assertEqual((code, data['status'], data['validation']), (1, 'failed', 'NOT_RUN'))
+        self.assertIn('another Java memory than the runs', data['error'])
+        self.assertNotIn('VALIDATED', printed)
+        self.assertNotIn('To use it', printed)
+        self.assertFalse({'files', 'production'} & set(data))
 
     def test_a_run_that_does_not_reach_its_end_has_no_result(self):
         def stop(where, how):
@@ -498,7 +558,7 @@ class PlanTest(unittest.TestCase):
                 self.assertFalse(runner.is_drawn(options.plan))
                 self.assertEqual(runner.warnings(options), [])
                 options.output_dir = Path(folder)/'x'
-                self.assertIn('the same experiment as ' + before.name, ' '.join(runner.warnings(options)))        # It is known although the workloads are not.
+                self.assertIn(f'{before.name} has the same plan', ' '.join(runner.warnings(options)))        # It is known although the workloads are not.
                 _, folder_of_other, _, _ = make(Path(folder)/'x', options=('--populations', '4'))
                 self.assertIn(f'{folder_of_other.name} has tested', ' '.join(runner.warnings(options)))
                 _, after, data, _ = make(Path(folder)/'y')

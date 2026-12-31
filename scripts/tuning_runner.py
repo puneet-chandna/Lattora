@@ -23,6 +23,7 @@ import tempfile
 import time
 
 from algorithm_table import GIVEN, RULES
+import lattora_context
 from lattora_context import CodedError
 import report_stats as stats
 import research_runner as shared
@@ -91,7 +92,7 @@ def around_default(default, tries):
 
 
 def population_list(text):
-    """What --populations gives."""
+    """What --populations gives. The order means nothing, so 18,4 is the same experiment as 4,18."""
     if not re.fullmatch(r'[0-9]{1,10}(,[0-9]{1,10})*', text):
         raise argparse.ArgumentTypeError('must be numbers with commas between them, such as 4,10,20')
     found = [int(number) for number in text.split(',')]
@@ -99,7 +100,7 @@ def population_list(text):
         raise argparse.ArgumentTypeError('has a number twice')
     if len(found) > MAX_POPULATIONS:
         raise argparse.ArgumentTypeError(f'must have at most {MAX_POPULATIONS} numbers')
-    return found
+    return sorted(found)
 
 
 def nearest(population, tries):
@@ -424,10 +425,21 @@ def same_workloads(config):
     return [resolved['name'], resolved['master_seed'], resolved['vms'], [{key: value for key, value in host.items() if key != 'names'} for host in resolved['hosts']]]
 
 
-def earlier_runs(output_dir, plan, limit=SEARCH_SECONDS):
+def engine_now(args):
+    """The hash of the engine that a run would use, or None if it is only built after the start."""
+    bundled = lattora_context.get_context(ROOT).bundled
+    jars = [*ROOT.glob('engine/app.jar')] if bundled else [*ROOT.glob('target/lattora-*.jar')] if args.skip_build else []
+    try:
+        return shared.sha256(jars[0]) if len(jars) == 1 else None
+    except OSError:
+        return None
+
+
+def earlier_runs(output_dir, plan, engine, limit=SEARCH_SECONDS):
     """What other tuning runs in this folder have tested, as it goes into runner.json. `tested_before`: other experiments that have tested on one of these workloads. Then the
-    test is not new any more: somebody has seen its result. `same_experiment_as`: finished runs with the same plan, the oldest first. The same plan makes the same choice and the
-    same test, so it is no second look at the workloads. It also is no second proof, and all that was said about the first run holds for it too."""
+    test is not new any more: somebody has seen its result. `same_experiment_as`: finished runs with the same plan and the same engine, the oldest first. They make the same
+    choice and the same test, so it is no second look at the workloads. It also is no second proof, and all that was said about the first run holds for it too. With another engine
+    the numbers can differ, so that is another experiment. `engine` is None if nobody knows it yet; then runs with the same plan are in `same_plan_as`."""
     wanted, mine = set(plan['sets'][EVALUATION]['workloads'] or ()), same_workloads(plan['config'])
     bare, found, same, end = json.loads(file_bytes(with_workloads(plan, None))), [], [], time.monotonic() + limit
     try:
@@ -443,7 +455,9 @@ def earlier_runs(output_dir, plan, limit=SEARCH_SECONDS):
             other = json.loads((folder/PLAN).read_bytes())
             if with_workloads(other, None) == bare:
                 record = json.loads((folder/'runner.json').read_bytes())
-                if record.get('status') == 'complete':
+                if engine not in (None, record.get('artifact_sha256')):
+                    found.append(folder.name)
+                elif record.get('status') == 'complete':
                     same.append((str(record.get('started_at')), folder.name))
                     found += [name for name in record.get('tested_before') or () if isinstance(name, str) and name]
             elif not wanted.isdisjoint(other['sets'][EVALUATION]['workloads']) or same_workloads(other['config']) == mine:
@@ -451,7 +465,7 @@ def earlier_runs(output_dir, plan, limit=SEARCH_SECONDS):
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
     same = [name for _, name in sorted(same)]       # Two runs of one second have no order in their names.
-    return {'tested_before': list(dict.fromkeys(name for name in found if name not in same)), 'same_experiment_as': same}
+    return {'tested_before': list(dict.fromkeys(name for name in found if name not in same)), 'same_experiment_as' if engine else 'same_plan_as': same}
 
 
 def file_bytes(document):
@@ -460,7 +474,7 @@ def file_bytes(document):
 
 def warnings(args):
     """What a person must know before the start."""
-    return tuning_text.not_new(earlier_runs(args.output_dir, args.plan, LOOK_SECONDS), args.resolved['master_seed'])
+    return tuning_text.not_new(earlier_runs(args.output_dir, args.plan, engine_now(args), LOOK_SECONDS), args.resolved['master_seed'])
 
 
 def progress(folder, metadata, deadline=None):
@@ -555,7 +569,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         deadline = time.monotonic() + args.time_limit if args.time_limit is not None else None
         if not is_drawn(plan):
             plan = draw_all(plan, control, metadata, outer, deadline)
-        metadata.update(earlier_runs(args.output_dir, plan))
+        metadata.update(earlier_runs(args.output_dir, plan, digest))
         control.render('configuration', {'detail': tuning_text.plan_line(work), 'extra_lines': [*tuning_text.not_new(metadata, resolved['master_seed']), 'Settings: ' + '; '.join(work['settings']),
                                                                                                f'Time limit: {"none" if args.time_limit is None else f"{args.time_limit:.0f} seconds"}']}, force=True)
         plan_data = file_bytes(plan)
@@ -621,9 +635,10 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         control.check(deadline)
         artifact = json.loads((Path(metadata['parts'][-1]['run_directory'])/'run.json').read_text())
         diagnostic = metadata['source_dirty'] or args.skip_build or artifact.get('git_dirty') is not False or artifact.get('git_revision') != metadata['source_revision']
-        metadata.update(status='complete', validation='PASS', diagnostic=diagnostic, artifact_revision=artifact.get('git_revision'), artifact_dirty=artifact.get('git_dirty'),
-                        production={'phase': PHASE, 'validation': 'PASS', 'replay': replay_status(metadata['parts'])},
-                        files={name: shared.sha256(outer/name) for name in FILES})
+        end = {'validation': 'PASS', 'diagnostic': diagnostic, 'artifact_revision': artifact.get('git_revision'), 'artifact_dirty': artifact.get('git_dirty'),
+               'production': {'phase': PHASE, 'validation': 'PASS', 'replay': replay_status(metadata['parts'])}, 'files': {name: shared.sha256(outer/name) for name in FILES}}
+        tuning_record.check_before_the_end(outer, {**metadata, **end})      # What every command asks later.
+        metadata.update(status='complete', **end)
         control.render('complete', {'done': metadata['planned_work']['expected_cases'], 'total': metadata['planned_work']['expected_cases'], 'detail': f'VALIDATED: {len(metadata["parts"])} runs; retained: {outer}',
                                     'extra_lines': [metadata['production']['replay']]}, force=True)
         code = 0
