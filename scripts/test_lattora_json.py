@@ -51,7 +51,7 @@ class Call(unittest.TestCase):
         self.assertEqual(code == 0 or found['kind'] == 'status' and code == commands.STILL_WORKS, found['ok'])
         self.assertLess(len(output.encode()), 20 * 1024 if found['ok'] else 8 * 1024)
         if not found['ok']:
-            self.assertEqual({'code', 'message', 'field', 'value', 'allowed', 'fix', 'retry', 'run'}, found['error'].keys())
+            self.assertEqual({'code', 'message', 'field', 'value', 'allowed', 'fix', 'retry', 'run'}, found['error'].keys() - {'overloaded_hosts', 'overloaded_hosts_total'})
             self.assertIn('Lattora: ' + found['error']['message'], errors)
         return code, found, errors
 
@@ -351,8 +351,21 @@ class RunTest(Call, test_lattora_runs.RunFolder):
                         self.assertEqual(bool(ratio), 'waiting for a core' in ' '.join(found['data']['claims']['say']))
                         self.assertEqual(bool(ratio), 'Real VMs stay as fast' in ' '.join(found['data']['claims']['do_not_say']))
                         self.assertIn('Given is faster', ' '.join(found['data']['claims']['do_not_say']))
+                        self.assertNotIn('Watts, energy or a saving of Given', ' '.join(found['data']['claims']['do_not_say']))
             text = self.call('compare', example.directory, '--output-dir', place)[1]
             self.assertEqual((bool(ratio), warned), ('waiting for a core' in text, 'Above 4' in text))
+
+    def test_compare_says_what_an_overload_does_not_mean(self):
+        example = test_scenario_validator.ScenarioValidatorTest('test_synthesized_fixture_validates')
+        example.setUp()
+        self.addCleanup(example.doCleanups)
+        example.example((0,) * 7, **example.CROWDED)
+        found = self.frame('compare', example.directory, '--output-dir', self.folder_for_files())[1]['data']
+        self.assertIn('Watts, energy or a saving of Given', ' '.join(found['claims']['do_not_say']))
+        self.assertIn('Which hosts Given overloads and by how much', ' '.join(found['claims']['say']))
+        self.assertNotIn('could not place', ' '.join(found['claims']['say']))
+        self.assertEqual([None, 1], [row.get('overloaded_cases') for row in found['algorithms']])
+        self.assertEqual(144, found['your_placement']['overloaded_hosts'][0]['cpu_percent'])
 
     def test_compare_gives_the_answer_about_the_placement_of_the_user(self):
         self.save(profile='scenario')

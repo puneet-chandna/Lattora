@@ -139,7 +139,7 @@ def _your_placement(run, resolved, spec, optimum, scores):
         metrics = scenario_validator.placement_metrics(spec, list(optimum['placement']), resolved['objective'], scenario_runner.unused_idle(resolved))
         better = {'algorithm': None, 'equally_good': [], 'hosts_in_use': len(set(optimum['placement'])), 'power_w': metrics['power'],
                   'objective_value': metrics['objective']}
-    return {**found, 'better': better, 'proven': True, 'text': placement_file.verdict(found, better, kind, resolved['unused_hosts'], scenario_runner.cpu_of(resolved), proven=True, crowded=crowded and placement_file.overload_text(*placement_file.recorded_overload(run)))}
+    return {**found, 'better': better, 'proven': True, 'text': placement_file.verdict(found, better, kind, resolved['unused_hosts'], scenario_runner.cpu_of(resolved), proven=True, crowd=placement_file.recorded_overload(run) if crowded else None)}
 
 
 def _versus(pairs, a, b):

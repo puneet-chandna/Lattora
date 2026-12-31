@@ -117,45 +117,79 @@ def allowed_load(resolved):
 
 
 def overloads(place, inputs):
-    """{host id: (the MIPS that its VMs need, the MIPS that it has)} of the hosts whose VMs need more CPU than there is, in the order of the ids."""
-    needs = {}
+    """{host id: (needed MIPS, MIPS of the host, exact need)} of the hosts whose VMs need more CPU than there is, in the order of the ids. The needed MIPS
+    are rounded up to 8 for each core, as everywhere in a run. The exact need is not, and is in hundredths of a MIPS."""
+    needs, cpu = {}, inputs.get('cpu')
     for vm, host in zip(inputs['vms'], place):
-        needs[host] = needs.get(host, 0) + cpu_sharing.demand(vm, inputs.get('cpu'))[MIPS]
+        rounded, exact = needs.get(host, (0, 0))
+        needs[host] = rounded + cpu_sharing.demand(vm, cpu)[MIPS], exact + vm['pes'] * vm['mipsPerPe'] * (cpu['utilizationPercent'] if cpu else 100)
     rooms = {host: cpu_sharing.capacity(inputs['hosts'][host], None)[MIPS] for host in needs}
-    return {host: (needs[host], rooms[host]) for host in sorted(needs) if needs[host] > rooms[host]}
+    return {host: (needs[host][0], rooms[host], needs[host][1]) for host in sorted(needs) if needs[host][0] > rooms[host]}
 
 
-def overloaded_hosts(loads, resolved):
-    """The result of `overloads` for people, worst first. Percentages never look better than they are: 100.1 % of the CPU is shown as 101 %."""
-    classes, names = [f'hosts.{index}' for index, kind in enumerate(resolved['hosts']) for _ in range(kind['count'])], host_names(resolved)
-    return [{'id': host, **({'name': names[host]} if names else {}), 'class': classes[host], 'needed_mips': need, 'capacity_mips': has, 'cpu_percent': -(-100 * need // has),
-             'vms_get_percent': 100 * has // need} for host, (need, has) in sorted(loads.items(), key=lambda entry: (-Fraction(*entry[1]), entry[0]))]
+TOO_SMALL = 'All hosts together have too little CPU, so no placement without overload can exist.'
 
 
-def overload_text(found, total):
-    """Which hosts are too full, by how much, and what that means. `found` is what overloaded_hosts gave, `total` the number of all hosts."""
-    title = lambda host: host.get('name', f'host {host["id"]}')
-    worst, more = found[0], len(found) - 3
-    percent = [f'{title(host)} {host["cpu_percent"]} %' for host in found[:3]]
-    which = (f'1 of {total:,} hosts: the VMs on {title(worst)} need {worst["cpu_percent"]} % of its CPU.' if len(found) == 1 else
-             f'{len(found):,} of {total:,} hosts. This is what their VMs need of the CPU, the worst first: '
-             + (', '.join(percent) + f' and {more:,} more' if more > 0 else ', '.join(percent[:-1]) + ' and ' + percent[-1]) + '.')
-    return (f'Your placement (Given) overloads {which} {"They" if len(found) == 1 else "On " + title(worst) + " they"} get {worst["vms_get_percent"]} % of what they need, and work that runs all the time takes up to '
-            f'{cpu_sharing.text(worst["cpu_percent"])} times as long, if all of them slow down equally.')
+class Crowd:
+    """The hosts that a placement overloads, for people, worst first. `at_limit` are those that only the rounding puts above their CPU.
+
+    Percentages never look better than they are: 100.1 % of the CPU is shown as 101 %. `total` is the number of all hosts, and `small` says if all of
+    them together have too little CPU."""
+
+    def __init__(self, loads, resolved, small=False):
+        classes, names = [f'hosts.{index}' for index, kind in enumerate(resolved['hosts']) for _ in range(kind['count'])], host_names(resolved)
+        every = [{'id': host, **({'name': names[host]} if names else {}), 'class': classes[host], 'needed_mips': need, 'capacity_mips': has, 'cpu_percent': -(-exact // has),
+                  'vms_get_percent': min(100, 10_000 * has // exact)} for host, (need, has, exact) in sorted(loads.items(), key=lambda entry: (-Fraction(entry[1][2], entry[1][1]), entry[0]))]
+        self.hosts, self.at_limit = ([host for host in every if (host['cpu_percent'] > 100) == real] for real in (True, False))
+        self.total, self.small = len(classes), small
+
+    def facts(self, limit=None):
+        """For answers in JSON. `limit`: so many hosts of each list."""
+        return {'overloaded_hosts': self.hosts[:limit], 'overloaded_hosts_total': len(self.hosts), **({'hosts_at_limit': self.at_limit[:limit], 'hosts_at_limit_total': len(self.at_limit)} if self.at_limit else {})}
+
+    def lines(self, rest):
+        """All overloaded hosts, one in a line, if the text does not name all of them. `rest` says where to find those that are too many for a text."""
+        if len(self.hosts) <= 3:
+            return []
+        return ['Overloaded hosts, the worst first: what their VMs need of the CPU, and what they get of that:',
+                *(f'  {_title(host)}: {host["cpu_percent"]} %, {host["vms_get_percent"]} %' for host in self.hosts[:SHOWN]), *([f'  and {len(self.hosts) - SHOWN:,} more: {rest}'] if len(self.hosts) > SHOWN else [])]
+
+    def text(self):
+        """Which hosts are too full, by how much, and what that means."""
+        rounding = 'only the rounding to 8 MIPS for each core puts '
+        if not self.hosts:
+            return (f'Your placement (Given) really overloads no host, but {len(self.at_limit):,} of {self.total:,} hosts {"is at its" if len(self.at_limit) == 1 else "are at their"} limit: '
+                    f'{rounding}{_named([_title(host) for host in self.at_limit])} above 100 % of the CPU. So Lattora cannot simulate it.')
+        worst, single = self.hosts[0], len(self.hosts) == 1
+        which = (f'1 of {self.total:,} hosts: the VMs on {_title(worst)} need {worst["cpu_percent"]} % of its CPU.' if single else
+                 f'{len(self.hosts):,} of {self.total:,} hosts. This is what their VMs need of the CPU, the worst first: ' + _named([f'{_title(host)} {host["cpu_percent"]} %' for host in self.hosts]) + '.')
+        limit = f' {_named([_title(host) for host in self.at_limit])} {"is" if len(self.at_limit) == 1 else "are"} just full: {rounding}{"it" if len(self.at_limit) == 1 else "them"} above 100 %.' if self.at_limit else ''
+        return (f'Your placement (Given) overloads {which} {"They" if single else "On " + _title(worst) + " they"} get {worst["vms_get_percent"]} % of what they need, and work that runs all the time takes up to '
+                f'{cpu_sharing.text(worst["cpu_percent"])} times as long, if all of them slow down equally.{limit}')
+
+
+def _title(host):
+    return host.get('name', f'host {host["id"]}')
+
+
+def _named(names):
+    """a, b and c; or the first three and how many more there are."""
+    more = len(names) - 3
+    return ', '.join(names[:3]) + f' and {more:,} more' if more > 0 else names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
 
 
 def planned_overload(data, resolved, inputs):
-    """The same before a run, from the bytes of a placement that `parse` accepts. Empty without an overload."""
+    """The Crowd before a run, from the bytes of a placement that `parse` accepts, or None without an overload."""
     loads = overloads(parse(data, resolved, inputs), inputs)
-    return overload_text(overloaded_hosts(loads, resolved), len(inputs['hosts'])) if loads else ''
+    need, has = (sum(cpu) for cpu in ([cpu_sharing.demand(vm, inputs.get('cpu'))[MIPS] for vm in inputs['vms']], [cpu_sharing.capacity(host, None)[MIPS] for host in inputs['hosts']]))
+    return Crowd(loads, resolved, need > has) if loads else None
 
 
 def recorded_overload(run):
-    """The overloaded hosts that a run recorded, for people, and the number of all its hosts."""
+    """The Crowd that a run recorded."""
     resolved = json.loads((run/'config/resolved.json').read_text(encoding='utf-8'))
     with (run/'analysis/overloaded_hosts.csv').open(encoding='utf-8', newline='') as file:
-        loads = {int(row['host_id']): (int(row['needed_mips']), int(row['capacity_mips'])) for row in csv.DictReader(file)}
-    return overloaded_hosts(loads, resolved), sum(kind['count'] for kind in resolved['hosts'])
+        return Crowd({int(row['host_id']): tuple(int(row[column]) for column in ('needed_mips', 'capacity_mips', 'exact_need_hundredths')) for row in csv.DictReader(file)}, resolved)
 
 
 def _fits(place, vms, hosts, classes, shown, titles, cpu, limit):
@@ -181,15 +215,19 @@ def _fits(place, vms, hosts, classes, shown, titles, cpu, limit):
                 lacks.append((host, kind, f'the VMs on host {titles[host]} ({classes[host]}) need {need} {SHARED[kind]}{use}, but the host has {has}'))
     if lacks:
         _, first, text = lacks[0]
+        loads = overloads(place, {'vms': vms, 'hosts': hosts, 'cpu': cpu})
+        real = any(exact > 100 * has for _, has, exact in loads.values())
+        small = sum(load[MIPS] for load in used.values()) > sum(cpu_sharing.capacity(host, None)[MIPS] for host in hosts)
         # What a higher ratio cannot solve is said at once, not after somebody has set the ratio.
         hard = next((lack for _, kind, lack in lacks if kind > MIPS), None)
         advice = ('Only CPU cores can be overcommitted' if first > MIPS else f'overcommit.cpu and workload.utilization cannot solve this: {hard}' if hard
-                  else _advice(place, vms, used, hosts, cpu, limit, first == MIPS, next((lack for _, kind, lack in lacks if kind == MIPS), None)))
+                  else _advice(place, vms, used, hosts, cpu, limit, first == MIPS, next((lack for _, kind, lack in lacks if kind == MIPS), None), real, small))
         raise ValueError(f'placement does not fit: {text}. Hosts that are too full: {len({host for host, _, _ in lacks})}. {advice}')
 
 
-def _advice(place, vms, used, hosts, cpu, limit, first, busy):
-    """What to do if hosts have given out too many cores or MIPS. The numbers are those of the fullest and of the busiest host, so that they solve it for all."""
+def _advice(place, vms, used, hosts, cpu, limit, first, busy, real, small):
+    """What to do if hosts have given out too many cores or MIPS. The numbers are those of the fullest and of the busiest host, so that they solve it for all.
+    `real`: a host needs too much also without the rounding. `small`: all hosts together have too little CPU."""
     text = cpu_sharing.text
     ratio = max(-(-100 * load[CORES] // hosts[host]['pes']) for host, load in used.items())
     percent = max(-(-100 * load[MIPS] // (hosts[host]['pes'] * hosts[host]['mipsPerPe'])) for host, load in used.items())
@@ -201,11 +239,12 @@ def _advice(place, vms, used, hosts, cpu, limit, first, busy):
         return f'If the VMs do not use all of their CPU, set {higher} and {part}' if full and limit == 100 else 'Set ' + higher
     cores = higher + ' and ' if ratio > (cpu['overcommitPercent'] if cpu else 100) else ''
     only = (f'A host may need at most {cpu_sharing.MAX_OVERLOAD} times its CPU' if percent > 100 * cpu_sharing.MAX_OVERLOAD
-            else f'To only calculate how much the hosts are overloaded, set {cores}placement.cpu_overload to at least {text(percent)}')
+            else f'To only calculate how much the hosts are overloaded, set {cores}placement.cpu_overload to at least {text(percent)}'
+            + (f'. {TOO_SMALL[:-1]}: Lattora will then only name the overloaded hosts, and run nothing' if small else ''))
     most = _largest_use(place, vms, hosts) if full else 0
     if most:
         return f'workload.utilization is 1, so every VM uses all of its CPU. If they use at most {text(most)} of it, set {cores}{part}. {only}'
-    return ('The VMs use more CPU than the host has' if first else f'A higher overcommit.cpu does not solve this: {busy}') + '. ' + only
+    return (('The VMs use more CPU than the host has' if real else 'The VMs would fit, and only the rounding to 8 MIPS for each core puts them above what the host has') if first else f'A higher overcommit.cpu does not solve this: {busy}') + '. ' + only
 
 
 def _largest_use(place, vms, hosts):
@@ -346,34 +385,35 @@ def compared(run, cases, objective, unused_hosts, cpu=None):
     equal = [row for row in rows if isclose(row['objective_value'], best['objective_value'], rel_tol=2e-12)]
     better = None if own in equal or not equal else {**equal[0], 'equally_good': [name for name in dict.fromkeys(row['algorithm'] for row in equal) if name != equal[0]['algorithm']]}
     if crowded:
-        found, total = recorded_overload(run)
-        return {'hosts_in_use': len(used[crowded['replication'], GIVEN]), 'power_w': None, 'objective_value': None, 'better': better, 'proven': False, 'overloaded_hosts': found[:SHOWN],
-                'overloaded_hosts_total': len(found), 'text': verdict(None, better, objective, unused_hosts, cpu, alone=alone, crowded=overload_text(found, total))}
+        crowd = recorded_overload(run)
+        return {'hosts_in_use': len(used[crowded['replication'], GIVEN]), 'power_w': None, 'objective_value': None, 'better': better, 'proven': False, **crowd.facts(SHOWN),
+                'text': verdict(None, better, objective, unused_hosts, cpu, alone=alone, crowd=crowd)}
     del own['algorithm']
     return {**own, 'better': better, 'proven': False, 'text': verdict(own, better, objective, unused_hosts, cpu, alone=alone)}
 
 
-def verdict(own, better, objective, unused_hosts, cpu=None, proven=False, alone=False, crowded=''):
+def verdict(own, better, objective, unused_hosts, cpu=None, proven=False, alone=False, crowd=None):
     """One paragraph for the person who asked, with what decides the numbers and what the answer leaves out.
     `proven`: `better`, or their own placement if that is None, is the best possible one."""
     def size(row, note=''):
         return (f'{row["hosts_in_use"]:,} host{"" if row["hosts_in_use"] == 1 else "s"} and {row["power_w"]:,.1f} W'
                 + ('' if objective == 'power' else f' (objective {objective}: {row["objective_value"]:,.6g}{note})'))
-    if crowded:
-        text = crowded + ' The watts and energy of this placement are not calculated, because an overloaded host would look cheaper than it is. '
+    if crowd:
+        fits = 'without overload' if crowd.hosts else 'that fits after the rounding'
+        text = crowd.text() + ' The watts and energy of this placement are not calculated' + (', because an overloaded host would look cheaper than it is. ' if crowd.hosts else '. ')
         if better is None:
-            return text + ('It is proven that no placement without overload exists.' if proven else 'This run has no other algorithm. Add one, such as FirstFit or HO, to see what a placement without '
-                           'overload needs.' if alone else 'No algorithm of this run found a placement without overload, but that is no proof that none exists.')
-        text += f'The best possible placement without overload uses {size(better)}' if proven else f'The best placement without overload that was found, by {better["algorithm"]}, uses {size(better)}'
+            return text + (f'It is proven that no placement {fits} exists.' if proven else 'This run has no other algorithm. Add one, such as FirstFit or HO, to see what a placement '
+                           f'{fits} needs.' if alone else f'No algorithm of this run found a placement {fits}, but that is no proof that none exists.')
+        text += f'The best possible placement {fits} uses {size(better)}' if proven else f'The best placement {fits} that was found, by {better["algorithm"]}, uses {size(better)}'
     else:
         text = f'Your placement (Given) uses {size(own, ", lower is better")}. '
     if better is None:
         text += ('It is the best possible one. This is proven.' if proven else 'This run has no other algorithm to compare it with.' if alone
                  else 'No algorithm of this run found a better one, but that is no proof that none exists.')
     else:
-        if not crowded:
+        if not crowd:
             text += f'The best possible one uses {size(better)}' if proven else f'The best one that was found, by {better["algorithm"]}, uses {size(better)}'
-        if objective == 'power' and not crowded:
+        if objective == 'power' and not crowd:
             saved = f'{100 * (1 - better["power_w"] / own["power_w"]):.1f}'
             text += f', which saves {"less than 0.1" if saved == "0.0" else saved} % of the power'
         text += '. '

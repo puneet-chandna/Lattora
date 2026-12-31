@@ -792,6 +792,20 @@ class RetainedArtifacts(unittest.TestCase):
         (run/'run.json').write_text(json.dumps(manifest, indent=2) + '\n')
         return parent, run, resolved
 
+    def test_the_cases_of_an_overloaded_placement_are_counted(self):
+        parent, run, resolved = self.fixture()
+        manifest = json.loads((run/'run.json').read_text())
+        crowded = {**resolved, 'placement': {'file': 'now.csv', 'cpu_overload': 2.0}}
+        expected = manifest['expected_cases']
+        for changes, message in (({}, 'counters'), ({'overloaded_cases': 1}, 'effective configuration'), ({'overloaded_cases': 2}, 'counters'), ({'overloaded_cases': None}, 'counters'),
+                                 ({'overloaded_cases': 1, 'successful_cases': expected, 'completed_simulations': expected}, 'counters')):
+            with self.subTest(changes), self.assertRaisesRegex(ValueError, message):        # Only the right counts get as far as the configuration.
+                self.rewrite(run, {**manifest, 'scenario_schema_version': 5, 'successful_cases': expected - 1, 'completed_simulations': expected - 1, **changes})
+                runner.completed_run(parent, self.digest, crowded, self.recorded)
+        self.rewrite(run, {**manifest, 'overloaded_cases': 0})
+        with self.assertRaisesRegex(ValueError, 'counters'):
+            runner.completed_run(parent, self.digest, resolved, self.recorded)
+
     def rewrite(self, run, manifest):
         (run/'run.json').write_text(json.dumps(manifest, indent=2) + '\n')
 
@@ -1080,6 +1094,12 @@ class ProgressAndPreview(unittest.TestCase):
         self.assertTrue(snapshot['deadline_unlimited'])
         self.assertIn('evaluations 130/262', snapshot['detail'])
 
+    def test_an_overloaded_case_is_finished_work(self):
+        parent = self.base/'crowded'/'artifacts'
+        (parent/'scenario-test').mkdir(parents=True)
+        (parent/'scenario-test'/'progress.json').write_text('{"successful_cases":2,"no_placement_cases":0,"overloaded_cases":2,"completed_evaluations":0,"expected_evaluations":1}')
+        self.assertEqual(4, runner.progress(parent, self.resolved, None)['done'])
+
     def test_progress_without_a_snapshot_stays_unavailable(self):
         snapshot = runner.progress(self.base/'absent', self.resolved, None)
         self.assertIsNone(snapshot['done'])
@@ -1089,6 +1109,46 @@ class ProgressAndPreview(unittest.TestCase):
         (broken/'scenario-test').mkdir(parents=True)
         (broken/'scenario-test'/'progress.json').write_text('{"successful_cases":3,"no_placement_cases":2,"completed_evaluations":0,"expected_evaluations":1}')
         self.assertIn('Progress unavailable', runner.progress(broken, self.resolved, None)['detail'])
+
+
+class OverloadBeforeARun(unittest.TestCase):
+    """What the text command prints before the engine starts. The tests stop it there."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='scenario overload ')
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+
+    def run_with(self, hosts, vms, place, algorithms=('FirstFit', 'Given')):
+        host = {'count': hosts, 'pes': 4, 'mips_per_pe': 1000, 'ram_mib': 8192, 'bw_mbps': 1000, 'storage_mib': 10000, 'idle_w': 100, 'max_w': 200}
+        vm = {'count': vms, 'pes': 4, 'mips_per_pe': 1000, 'ram_mib': 64, 'bw_mbps': 1, 'storage_mib': 1, 'length_seconds': 60}
+        (self.base/'now.csv').write_text('vm_id,host_id\n' + ''.join(f'{vm},{host}\n' for vm, host in enumerate(place)))
+        (self.base/'a.json').write_text(json.dumps({'config_version': 1, 'name': 'a', 'master_seed': 1, 'replications': 1, 'algorithms': list(algorithms), 'placement': {'file': 'now.csv', 'cpu_overload': 2},
+                                                    'hosts': [host], 'vms': [vm], 'overcommit': {'cpu': 2}, 'workload': {'utilization': 1.0, 'release_seconds': 0.0}}))
+        jar, output, errors, ended = self.base/'app.jar', io.StringIO(), io.StringIO(), []
+        jar.write_bytes(b'jar')
+        with patch.object(runner.shared, 'check_environment', return_value=('java', 1 << 33)), patch.object(runner.shared, 'capture_provenance'), \
+             patch.object(runner.shared, 'prepare_artifact', return_value=(jar, jar)), patch.object(runner.shared, 'require_memory', side_effect=ValueError('stop here')), \
+             redirect_stdout(output), redirect_stderr(errors):
+            code = runner.main(['--config', str(self.base/'a.json'), '--plain', '--output-dir', str(self.base/'results')], on_complete=ended.append)
+        return code, output.getvalue(), errors.getvalue(), ended[0]
+
+    def test_the_overloaded_hosts_are_named_before_the_engine_starts(self):
+        _, text, _, ended = self.run_with(12, 10, [0, 0, 1, 1, 2, 2, 3, 3, 4, 5])
+        self.assertEqual('stop here', ended['error'])
+        line = next(line for line in text.splitlines() if line.startswith('[configuration]'))
+        self.assertIn('| Your placement (Given) overloads 4 of 12 hosts. This is what their VMs need of the CPU, the worst first: host 0 200 %, host 1 200 %, host 2 200 % and 1 more.', line)
+        self.assertIn('Overloaded hosts, the worst first', text)
+        self.assertEqual(4, text.count(': 200 %, 50 %\n'))
+
+    def test_a_cluster_that_is_too_small_as_a_whole_stops_before_the_engine(self):
+        for algorithms in (('FirstFit', 'Given'), ('Given',)):
+            code, _, errors, ended = self.run_with(5, 9, [0, 0, 1, 1, 2, 2, 3, 3, 4], algorithms)
+            self.assertEqual((1, 'INFEASIBLE', 'failed'), (code, ended['error_code'], ended['status']))
+            self.assertFalse((self.base/'results').exists())
+            self.assertIn('Lattora: No placement without overload can exist: replication 0 total mips demand 36000 exceeds total host mips capacity 20000', errors)
+            self.assertEqual(4, errors.count(': 200 %, 50 %\n'))
+            self.assertIn('Use more or larger hosts', errors)
+            self.assertNotIn('child failed', errors)
 
 
 class DryRun(unittest.TestCase):

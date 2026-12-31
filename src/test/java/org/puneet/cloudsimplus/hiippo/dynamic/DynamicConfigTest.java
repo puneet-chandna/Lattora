@@ -49,6 +49,8 @@ class DynamicConfigTest {
         assertEquals(2,load(GENERATE).replications());
         rejects("duplicate field: name",GENERATE.replace("\"name\":\"valid\"","\"name\":\"valid\",\"name\":\"valid\""));
         rejects("overcommit is only possible in a scenario: in a dynamic experiment every VM uses all of its CPU",d->d.add("overcommit",new Gson().toJsonTree(Map.of("cpu",2))));
+        rejects("placement.cpu_overload is only possible in a scenario: in a dynamic experiment Lattora chooses every host and never overloads one",d->d.add("placement",new Gson().toJsonTree(Map.of("cpu_overload",2))));
+        rejects("unknown field: placement",d->d.add("placement",new Gson().toJsonTree(Map.of("file","x"))));
         rejects("unknown field: bogus",d->d.addProperty("bogus",1));
         rejects("unknown field: hosts[0].bogus",d->host(d).addProperty("bogus",1));
         rejects("unknown field: generate.bogus",d->d.getAsJsonObject("generate").addProperty("bogus",1));

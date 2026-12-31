@@ -156,7 +156,7 @@ def where(options):
 def planned(options):
     """({data, warnings} of a run that has not started, the reasons why it needs care). Proven impossible work is a Failure."""
     preview = cloudsim.preview(options)
-    feasible = lattora_config.feasible(preview.get('feasibility', ()), preview.get('resolved_config'), scenario.overload_note(options.scenario_options) if options.profile == 'scenario' else ())
+    feasible = lattora_config.feasible(preview.get('feasibility', ()), preview.get('resolved_config'), crowd := scenario.planned_overload(options.scenario_options) if options.profile == 'scenario' else None)
     work = planned_work(options, preview)
     free = preview['memory_evidence']['usable_memory_bytes']
     folder = options.output_dir
@@ -181,7 +181,7 @@ def planned(options):
     data = {'profile': options.profile, 'name': name, 'source': preview['effective_config'].get('config') or 'options',
             'changes': [clip(change)[:200] for change in options.changes[:runs.SHOWN]], 'work': work, 'feasible': feasible, 'needs': needs,
             'needs_care': bool(reasons), 'needs_care_because': reasons, 'output_dir': str(options.output_dir),
-            **(cpu_sharing.answer(scenario.cpu_of(preview['resolved_config'])) if options.profile == 'scenario' else {})}
+            **(cpu_sharing.answer(scenario.cpu_of(preview['resolved_config'])) if options.profile == 'scenario' else {}), **(crowd.facts() if crowd else {})}
     return {'data': data, 'warnings': warnings}, reasons
 
 

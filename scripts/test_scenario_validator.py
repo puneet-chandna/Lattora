@@ -292,9 +292,18 @@ class ScenarioValidatorTest(unittest.TestCase):
         self.assertFalse((self.directory/'analysis/overloaded_hosts.csv').exists())
         self.assertIn('Your placement (Given) uses 4 hosts',placement_comparison.analyze(self.directory)['your_placement']['text'])
 
+    def test_the_proof_that_no_placement_without_overload_exists(self):
+        # Two hosts with 2 cores and three VMs with 1.5 of 2 cores of work each: the sum fits, but no two VMs fit on one host.
+        hosts=[{**self.EXAMPLE['hosts'][0],'count':3,'pes':2}]; vms=[{**self.EXAMPLE['vms'][0],'count':4,'pes':2,'mips_per_pe':1800,'ram_mib':16}]
+        self.build({**self.EXAMPLE,**self.CROWDED,'hosts':hosts,'vms':vms,'overcommit':{'cpu':2}},given=b'vm_id,host_id\n0,0\n1,0\n2,1\n3,2\n')
+        result=placement_comparison.analyze(self.directory)
+        self.assertEqual('INFEASIBLE',result['references'][0]['status'])
+        self.assertIn('It is proven that no placement without overload exists.',result['your_placement']['text']); self.assertIs(result['your_placement']['proven'],True)
+        self.assertEqual((1,0),tuple(row['no_placement'] for row in result['algorithms']))
+
     def test_altered_evidence_of_an_overload_is_refused(self):
         def table(row,column,value): return lambda rows:rows[row].__setitem__(rows[0].index(column),value)
-        for path,change in (('analysis/overloaded_hosts.csv',table(1,'needed_mips','40008')),('analysis/overloaded_hosts.csv',table(1,'capacity_mips','57600')),('analysis/overloaded_hosts.csv',table(1,'host_id','1')),
+        for path,change in (('analysis/overloaded_hosts.csv',table(1,'needed_mips','40008')),('analysis/overloaded_hosts.csv',table(1,'capacity_mips','57600')),('analysis/overloaded_hosts.csv',table(1,'host_id','1')),('analysis/overloaded_hosts.csv',table(1,'exact_need_hundredths','4000000')),
                             ('analysis/overloaded_hosts.csv',lambda rows:rows.pop()),('raw/cases.csv',table(2,'status','RUN_OK')),('raw/cases.csv',table(2,'status','NO_PLACEMENT')),
                             ('raw/cases.csv',table(2,'predicted_power_w','350')),('raw/cases.csv',table(2,'observed_energy_j','1')),('raw/cases.csv',table(2,'simulations','1')),
                             ('raw/placements.csv',table(8,'host_id','1')),('analysis/summary.csv',table(2,'no_placement','1')),('analysis/summary.csv',table(2,'observed_energy_mean_j','1'))):

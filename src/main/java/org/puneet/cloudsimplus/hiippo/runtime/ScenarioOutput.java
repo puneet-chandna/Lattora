@@ -14,7 +14,7 @@ public final class ScenarioOutput implements CampaignEvidence {
     private static final Gson JSON=new GsonBuilder().serializeNulls().setPrettyPrinting().create();
     private static final String ID="scenario_schema_version,run_id,phase,scenario,replication,algorithm,population,iterations";
     private static final String CASE=ID+",scenario_seed,workload_seed,optimizer_seed,scenario_sha256,status,error_code,error_message,vm_count,host_count,evaluations,objective_kind,objective_version,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,observed_utilization,observed_energy_j,observed_energy_kwh,observed_sla_violations,observed_sla_rate,observed_completed_cloudlets,observed_failed_cloudlets,observed_censored_cloudlets,observed_horizon_s,release_s,simulations,search_simulations,allocation_wall_ns";
-    private static final String OVERLOAD="scenario_schema_version,run_id,host_id,needed_mips,capacity_mips";
+    private static final String OVERLOAD="scenario_schema_version,run_id,host_id,needed_mips,capacity_mips,exact_need_hundredths";
     private static final String PLACE=ID+",vm_id,host_id";
     private static final String TRACE=ID+",evaluation,iteration,stage,candidate_index,feasible,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,accepted,best_objective_score,best_power_w";
     private static final String SUMMARY="scenario_schema_version,run_id,phase,scenario,algorithm,n,no_placement,objective_kind,objective_version,objective_mean,predicted_power_mean_w,predicted_reserved_peak_utilization_mean,normalized_power_mean,normalized_utilization_mean,observed_utilization_mean,observed_energy_mean_j,observed_sla_mean,allocation_mean_ns";
@@ -229,7 +229,7 @@ public final class ScenarioOutput implements CampaignEvidence {
         }
         if(config.givenOverloads()) {
             try(var table=writer("analysis/overloaded_hosts.csv",OVERLOAD)) {
-                for(var host:config.placement().overloads()) table.printRecord(config.schemaVersion(),manifest.get("run_id"),host.host(),host.neededMips(),host.capacityMips());
+                for(var host:config.placement().overloads()) table.printRecord(config.schemaVersion(),manifest.get("run_id"),host.host(),host.neededMips(),host.capacityMips(),host.exactNeed());
             }
             hash("analysis/overloaded_hosts.csv");
         }

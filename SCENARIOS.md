@@ -488,7 +488,7 @@ Older versions than 2.12.0 refuse to show or check it, because they would call i
 
 ### An overloaded host in your own placement
 
-If the VMs of a host really need more CPU than it has, the host is overloaded: they all get less than they need. Lattora refuses such a placement
+If the VMs of a host really need more CPU than it has, the host is overloaded: together they get less than they need. Lattora refuses such a placement
 unless you allow it with one more number. Then it calculates which hosts are too full and by how much, and shows what the best placement
 *without* overload needs. With the files of the example above:
 
@@ -497,7 +497,7 @@ lattora inventory --vms vms.csv --hosts hosts.csv --placement now.csv --set over
 lattora run --profile scenario --config busy.json
 ```
 
-`inventory` says it already before any run, and the run ends with this answer:
+`inventory` lists the overloaded hosts already before any run, the worst first, and the run ends with this answer:
 
 ```text
 Your placement (Given) overloads 1 of 4 hosts: the VMs on esx01 need 110 % of its CPU. They get 90 % of what they
@@ -512,6 +512,9 @@ answer.
 **What the numbers mean**
 
 * **110 %** is what the VMs of the host need, compared with what it has. It is rounded up, so 100.1 % is shown as 101 %.
+* **A host that is just full.** In a run, the speed that a core uses is rounded up to a multiple of 8 MIPS. With many small VMs, this alone can put a host above 100 %
+  that really fits. Such a host is not called overloaded. The answer says that it is at its limit because of the rounding. Lattora still cannot simulate the
+  placement, so you need the key for it too. The percentages here are without this rounding, and the limit of the key is with it, so it can be a little higher.
 * **"They get 90 %"** and **"1.1 times as long"** are true only if all VMs of the host slow down equally. Real systems use shares and priorities, so
   some VMs lose more and others nothing.
 * **Services do not finish later.** A web server or a database runs all the time. On an overloaded host its users wait. "Takes longer" is only
@@ -520,7 +523,7 @@ answer.
 
 **Why there are no watts for such a placement.** One host at 130 % needs less power than two hosts that have enough CPU, because it does the work
 more slowly or not at all. That would look like a saving, and it is none. So an overloaded placement has no watts, no energy and no objective, no table or
-chart shows it next to the algorithms, and `lattora report --baseline Given` is refused. `lattora compare` proves the best placement without overload.
+chart shows watts or energy for it, and `lattora report --baseline Given` is refused. `lattora compare` proves the best placement without overload.
 
 **The rules**
 
@@ -528,10 +531,11 @@ chart shows it next to the algorithms, and `lattora report --baseline Given` is 
 * It is only for `Given`. No algorithm ever overloads a host.
 * The other limits stay: `overcommit.cpu` for the promised cores, memory, network, disk, and no VM with more or faster cores than its host.
 * If something is not allowed, the message names the smallest numbers that are, for all hosts together.
-* If all hosts together have too little CPU, no placement without overload exists. Then nothing runs, and the message still names your overloaded hosts.
+* If all hosts together have too little CPU, no placement without overload can exist. `inventory` says so, and `lattora run` stops with the code `INFEASIBLE` before
+  anything runs. Both list your overloaded hosts, and with `--json` all of them are in `overloaded_hosts`.
 
-`lattora placement RUN --algorithm Given` shows every host with its `CPU USE`. In the evidence, the case has the status `OVERLOADED`, `run.json` counts it
-in `overloaded_cases`, and `analysis/overloaded_hosts.csv` has the needed and the available MIPS of each such host. The check calculates them
+`lattora placement RUN --algorithm Given` shows the overloaded hosts first, the worst at the top, and then the others with their `CPU USE`, at most 30 hosts together. In the evidence, the case has the status `OVERLOADED`, `run.json` counts it
+in `overloaded_cases`, and `analysis/overloaded_hosts.csv` has the needed and the available MIPS of each such host, and the need without the rounding in hundredths of a MIPS. The check calculates them
 again from your file. A run with this key has `scenario_schema_version` 5, and versions before 2.14.0 refuse to show or check it.
 
 ### Draw order and seed identity

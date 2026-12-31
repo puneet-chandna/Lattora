@@ -121,10 +121,11 @@ def collect(run, baseline=None, validation=None):
     if searches:
         tables.append(convergence_table(searches, points, traces, by_key, resolved['replications']))
     if crowded:
-        found, _ = placement_file.recorded_overload(run)
+        crowd = placement_file.recorded_overload(run)
+        found = [*crowd.hosts, *crowd.at_limit]
         tables.append(Table('overloaded_hosts', 'Hosts that Given overloads', ('id',), [
-            Column('id', 'Host ID'), *([Column('name', 'Host')] if 'name' in found[0] else []), Column('class', 'Kind'), Column('needed_mips', 'MIPS that the VMs need'),
-            Column('capacity_mips', 'MIPS of the host'), Column('cpu_percent', 'CPU needed (%)'), Column('vms_get_percent', 'VMs get (%)')], found))
+            Column('id', 'Host ID'), *([Column('name', 'Host')] if 'name' in found[0] else []), Column('class', 'Kind'), Column('needed_mips', 'MIPS that the VMs need, rounded up'),
+            Column('capacity_mips', 'MIPS of the host'), Column('cpu_percent', 'CPU needed (%), without the rounding'), Column('vms_get_percent', 'VMs get (%)')], found))
     failed = [case for case in cases if case['status'] != 'RUN_OK']
     if failed:
         tables.append(Table('failures', 'Cases without a placement', ('replication', 'algorithm'), [

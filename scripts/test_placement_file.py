@@ -52,14 +52,37 @@ class PlacementFile(unittest.TestCase):
     def test_the_worst_hosts_come_first_and_never_look_better_than_they_are(self):
         resolved = {'hosts': [{'count': 5, 'names': ['a', 'b', 'c', 'd', 'e']}]}
         loads = {0: (1001, 1000), 1: (4000, 1000), 2: (1500, 1000), 3: (3000, 2000), 4: (1300, 1000)}
-        found = placement_file.overloaded_hosts(loads, resolved)
+        exact = lambda loads: {host: (*load, 100 * load[0]) for host, load in loads.items()}
+        crowd = placement_file.Crowd(exact(loads), resolved)
+        found = crowd.hosts
         self.assertEqual([('b', 400, 25), ('c', 150, 66), ('d', 150, 66), ('e', 130, 76), ('a', 101, 99)], [(host['name'], host['cpu_percent'], host['vms_get_percent']) for host in found])
-        text = placement_file.overload_text(found, 1200)
-        self.assertTrue(text.startswith('Your placement (Given) overloads 5 of 1,200 hosts. This is what their VMs need of the CPU, the worst first: b 400 %, c 150 %, d 150 % and 2 more. On b they get 25 % of what they '
+        text = crowd.text()
+        self.assertTrue(text.startswith('Your placement (Given) overloads 5 of 5 hosts. This is what their VMs need of the CPU, the worst first: b 400 %, c 150 %, d 150 % and 2 more. On b they get 25 % of what they '
                                         'need, and work that runs all the time takes up to 4 times as long, if all of them slow down equally.'), text)
-        self.assertIn('the worst first: b 400 %, c 150 % and d 150 %. On b', placement_file.overload_text(found[:3], 5))
-        nameless = placement_file.overloaded_hosts({7: (1300, 1000)}, {'hosts': [{'count': 9}]})
-        self.assertIn('overloads 1 of 9 hosts: the VMs on host 7 need 130 % of its CPU. They get 76 %', placement_file.overload_text(nameless, 9))
+        del loads[0], loads[4]
+        self.assertIn('the worst first: b 400 %, c 150 % and d 150 %. On b', placement_file.Crowd(exact(loads), resolved).text())
+        nameless = placement_file.Crowd({7: (1300, 1000, 130000)}, {'hosts': [{'count': 1200}]})
+        self.assertIn('overloads 1 of 1,200 hosts: the VMs on host 7 need 130 % of its CPU. They get 76 %', nameless.text())
+        self.assertEqual([], nameless.lines('see there'))
+        self.assertNotIn('hosts_at_limit', nameless.facts())
+        # Many hosts: every one has a line, up to a limit, and the text says where the others are.
+        many = placement_file.Crowd({host: (1100 + host, 1000, 100 * (1100 + host)) for host in range(25)}, {'hosts': [{'count': 30}]})
+        lines = many.lines('see there')
+        self.assertEqual(('  host 24: 113 %, 88 %', '  and 5 more: see there', 22), (lines[1], lines[-1], len(lines)))
+        self.assertEqual((20, 25, 25), (len(many.facts(20)['overloaded_hosts']), many.facts(20)['overloaded_hosts_total'], len(many.facts()['overloaded_hosts'])))
+
+    def test_a_host_that_only_the_rounding_puts_above_its_cpu(self):
+        resolved = {'hosts': [{'count': 4, 'names': ['a', 'b', 'c', 'd']}]}
+        full = (1050, 1000, 99_750)
+        self.assertEqual('Your placement (Given) really overloads no host, but 1 of 4 hosts is at its limit: only the rounding to 8 MIPS for each core puts b above 100 % of the CPU. So Lattora cannot simulate it.',
+                         placement_file.Crowd({1: full}, resolved).text())
+        self.assertIn('but 2 of 4 hosts are at their limit: only the rounding to 8 MIPS for each core puts d and b above', placement_file.Crowd({1: full, 3: (1008, 1000, 100_000)}, resolved).text())
+        crowd = placement_file.Crowd({1: full, 0: (1304, 1000, 130_010)}, resolved)
+        self.assertTrue(crowd.text().startswith('Your placement (Given) overloads 1 of 4 hosts: the VMs on a need 131 % of its CPU. They get 76 % of what they need, and work that runs all the time takes up to 1.31 times as long,'))
+        self.assertTrue(crowd.text().endswith('equally. b is just full: only the rounding to 8 MIPS for each core puts it above 100 %.'))
+        self.assertEqual((['a'], 1, ['b'], 1), ([host['name'] for host in crowd.facts()['overloaded_hosts']], crowd.facts()['overloaded_hosts_total'], [host['name'] for host in crowd.facts()['hosts_at_limit']],
+                                               crowd.facts()['hosts_at_limit_total']))
+        self.assertEqual((100, 100), (crowd.at_limit[0]['cpu_percent'], crowd.at_limit[0]['vms_get_percent']))
 
     def test_text_and_size(self):
         resolved = runner.resolve_config(document({}))

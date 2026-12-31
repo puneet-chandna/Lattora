@@ -150,7 +150,7 @@ class CpuSharing(unittest.TestCase):
             except ValueError as error:
                 advice, _, calculate = str(error).partition('Hosts that are too full')[2].partition('To only calculate')
                 if calculate:       # The other way: allow the overload.
-                    ratio, load = (re.search(pattern, calculate) for pattern in (r'overcommit\.cpu to at least ([\d.]+)', r'placement\.cpu_overload to at least ([\d.]+)$'))
+                    ratio, load = (re.search(pattern, calculate) for pattern in (r'overcommit\.cpu to at least ([\d.]+)', r'placement\.cpu_overload to at least (\d+(?:\.\d+)?)'))
                     followed['calculate'] += 1
                     allowed = {**document, 'overcommit': {'cpu': float(ratio[1])} if ratio else document['overcommit'], 'placement': {'file': 'x', 'cpu_overload': float(load[1])}}
                     look(allowed)

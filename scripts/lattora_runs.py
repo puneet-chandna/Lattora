@@ -417,7 +417,7 @@ def claims(data, pairs=(), overall=(), unplaced=False, resolved=None, crowded=Fa
     if algorithm_table.GIVEN in ((resolved or data.get('resolved_config') or {}).get('algorithms') or ()):
         forbidden.append('Given is faster or needs less effort than an algorithm: it was made before the run, and nobody measured how')
     if crowded:
-        say.append('Which hosts Given overloads and by how much. It is calculated, and only if all VMs of a host slow down equally')
+        say.append('Which hosts Given overloads and by how much. What the VMs get and how much longer their work takes only with: if all VMs of a host slow down equally')
         forbidden.append('Watts, energy or a saving of Given, or that it is better or worse in them: an overloaded host would look cheaper than it is')
     if cpu := cpu_of(data, resolved):
         say.append(f'With every watt and joule: {cpu_sharing.sentence(cpu)}')

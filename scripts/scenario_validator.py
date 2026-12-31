@@ -48,7 +48,7 @@ PHASES = ('INITIAL', 'CHILD', 'RIVER_MALE', 'RIVER_FEMALE', 'PREDATOR', 'DEFENSE
 ID = 'scenario_schema_version,run_id,phase,scenario,replication,algorithm,population,iterations'
 CASE = ID + ',scenario_seed,workload_seed,optimizer_seed,scenario_sha256,status,error_code,error_message,vm_count,host_count,evaluations,objective_kind,objective_version,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,observed_utilization,observed_energy_j,observed_energy_kwh,observed_sla_violations,observed_sla_rate,observed_completed_cloudlets,observed_failed_cloudlets,observed_censored_cloudlets,observed_horizon_s,release_s,simulations,search_simulations,allocation_wall_ns'
 PLACE = ID + ',vm_id,host_id'
-OVERLOAD = 'scenario_schema_version,run_id,host_id,needed_mips,capacity_mips'
+OVERLOAD = 'scenario_schema_version,run_id,host_id,needed_mips,capacity_mips,exact_need_hundredths'
 OUTCOME_FIELDS = CASE.split(',')[CASE.split(',').index('objective_score'):CASE.split(',').index('simulations')]
 TRACE = ID + ',evaluation,iteration,stage,candidate_index,feasible,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,accepted,best_objective_score,best_power_w'
 SUMMARY = 'scenario_schema_version,run_id,phase,scenario,algorithm,n,no_placement,objective_kind,objective_version,objective_mean,predicted_power_mean_w,predicted_reserved_peak_utilization_mean,normalized_power_mean,normalized_utilization_mean,observed_utilization_mean,observed_energy_mean_j,observed_sla_mean,allocation_mean_ns'
@@ -434,7 +434,7 @@ def _validate(directory):
         for iterator in [case_rows, placement_rows, trace_rows]:
             iterator.close()
     if overloads:
-        recorded = [tuple(integer(row[field], field) for field in ('host_id', 'needed_mips', 'capacity_mips')) for row in rows(directory / 'analysis/overloaded_hosts.csv', OVERLOAD)
+        recorded = [tuple(integer(row[field], field) for field in ('host_id', 'needed_mips', 'capacity_mips', 'exact_need_hundredths')) for row in rows(directory / 'analysis/overloaded_hosts.csv', OVERLOAD)
                     if require(row['scenario_schema_version'] == str(version) and row['run_id'] == run_id, 'Wrong identity of an overloaded host') is None]
         require(recorded == [(host, *load) for host, load in overloads.items()], 'Recorded overloaded hosts differ from the placement')
     summary_rows = rows(directory / 'analysis/summary.csv', SUMMARY)

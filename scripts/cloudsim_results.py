@@ -291,7 +291,7 @@ def build_result_summary(metadata):
             for row in algorithms if unplaced else []:
                 missing=_integer(config['replication.count'])-row['cases']
                 if missing and not (overloaded and row['algorithm']==GIVEN): result['notes'].insert(0,f'{row["algorithm"]} found no feasible placement in {missing} of {config["replication.count"]} replications.')
-            if all(r['sla'] in (0,None) for r in algorithms): result['notes'].append('Zero SLA is expected for this strict static workload without contention.')
+            if all(r['sla'] in (0,None) for r in algorithms) and (placed or not overloaded): result['notes'].append('Zero SLA is expected for this strict static workload without contention.')
             result['notes'].append('Case time includes scalar trace writing; parallel cases overlap.')
             if scenario and cpu: result['notes'].append(cpu_sharing.sentence(cpu))
         if scenario and any(r['algorithm']==GIVEN for r in algorithms):

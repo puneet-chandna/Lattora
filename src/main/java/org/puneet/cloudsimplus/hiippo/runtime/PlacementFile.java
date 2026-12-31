@@ -13,8 +13,11 @@ import java.util.*;
  * Every error is a sentence for the person who exported the file, the same as in scripts/placement_file.py.
  */
 record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan,List<Overload> overloads) {
-    /** A host whose VMs need more CPU than it has. The checker finds the same numbers with its own code. */
-    record Overload(int host,long neededMips,long capacityMips) {}
+    /**
+     * A host whose VMs need more CPU than it has. The checker finds the same numbers with its own code. {@code neededMips} is rounded up to 8 MIPS for each core,
+     * as everywhere in a run. {@code exactNeed} is not, and is in hundredths of a MIPS: a host can be above its limit only because of the rounding.
+     */
+    record Overload(int host,long neededMips,long capacityMips,long exactNeed) {}
     static final int MAX_BYTES=32<<20;
     private static final List<String> COLUMNS=List.of("vm_id","vm","host_id","host","host_class","pes","mips_per_pe","ram_mib","bw_mbps","storage_mib");
     private static final int VM_ID=0, VM=1, HOST_ID=2, HOST=3, HOST_CLASS=4, SIZES=5;
@@ -159,7 +162,8 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan,List<Overload
     }
     /** The overloaded hosts. {@link PlacementPlan#validate} checks a plan without them again before a run simulates it, but it does not name what is missing. */
     private static List<Overload> fits(int[] hosts,List<String> names,List<String> classes,List<String> titles,ScenarioSpec.Inputs inputs,int overload) {
-        long[][] used=new long[classes.size()][];
+        long[][] used=new long[classes.size()][]; long[] exact=new long[classes.size()]; long needed=0, there=0;
+        for(var host:inputs.hosts()) there=sum(there,host.totalMips());
         for(int vm=0;vm<hosts.length;vm++) {
             var size=inputs.vms().get(vm); long speed=inputs.hosts().get(hosts[vm]).mipsPerPe();
             if(size.mipsPerPe()>speed) throw new IllegalArgumentException("placement puts "+shown(vm,names)+" on host "+titles.get(hosts[vm])+" ("+classes.get(hosts[vm])
@@ -170,7 +174,9 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan,List<Overload
             if(used[hosts[vm]]==null) used[hosts[vm]]=new long[SHARED.size()];
             long[] sizes={size.pes(),inputs.neededMips(size),size.ramMiB(),size.bwMbps(),size.storageMiB()};
             for(int field=0;field<sizes.length;field++) used[hosts[vm]][field]=sum(used[hosts[vm]][field],sizes[field]);
+            exact[hosts[vm]]=sum(exact[hosts[vm]],size.totalMips()*(inputs.cpu()==null?100:inputs.cpu().utilizationPercent())); needed=sum(needed,sizes[1]);
         }
+        boolean real=false;
         // What a higher ratio cannot solve is said at once, not after somebody has set the ratio.
         String first=null, busy=null, hard=null; int full=0, kind=0; long ratio=0, load=0; var cpu=inputs.cpu(); var overloads=new ArrayList<Overload>();
         for(int host=0;host<used.length;host++) {
@@ -178,7 +184,8 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan,List<Overload
             var size=inputs.hosts().get(host); long mips=size.totalMips(); long[] sizes={inputs.allowedPes(size),mips*overload/100,size.ramMiB(),size.bwMbps(),size.storageMiB()};
             ratio=Math.max(ratio,Math.ceilDiv(100*used[host][0],size.pes()));
             load=Math.max(load,used[host][1]>mips*ScenarioConfig.MAX_CPU_OVERLOAD?Long.MAX_VALUE:Math.ceilDiv(100*used[host][1],mips));
-            if(used[host][1]>mips) overloads.add(new Overload(host,used[host][1],mips));
+            if(used[host][1]>mips) overloads.add(new Overload(host,used[host][1],mips,exact[host]));
+            real|=exact[host]>100*mips;
             boolean fits=true;
             for(int field=0;field<sizes.length;field++) if(used[host][field]>sizes[field]) {
                 String lack="the VMs on host "+titles.get(host)+" ("+classes.get(host)+") need "+used[host][field]+" "+SHARED.get(field)
@@ -193,20 +200,22 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan,List<Overload
             if(!fits) full++;
         }
         if(first!=null) throw new IllegalArgumentException("placement does not fit: "+first+". Hosts that are too full: "+full+". "+(kind>1?"Only CPU cores can be overcommitted"
-            :hard!=null?"overcommit.cpu and workload.utilization cannot solve this: "+hard:advice(ratio,load,overload,cpu,kind==1,busy,hosts,inputs)));
+            :hard!=null?"overcommit.cpu and workload.utilization cannot solve this: "+hard:advice(ratio,load,overload,cpu,kind==1,busy,real,needed>there,hosts,inputs)));
         return List.copyOf(overloads);
     }
-    /** What to do if hosts have given out too many cores or MIPS. {@code ratio} is that of the fullest host and {@code load} that of the busiest, in percent. */
-    private static String advice(long ratio,long load,int overload,CpuSharing cpu,boolean first,String busy,int[] hosts,ScenarioSpec.Inputs inputs) {
+    /** What to do if hosts have given out too many cores or MIPS. {@code ratio} is that of the fullest host and {@code load} that of the busiest, in percent.
+     * {@code real}: a host needs too much also without the rounding. {@code small}: all hosts together have too little CPU. */
+    private static String advice(long ratio,long load,int overload,CpuSharing cpu,boolean first,String busy,boolean real,boolean small,int[] hosts,ScenarioSpec.Inputs inputs) {
         if(ratio>100*CpuSharing.MAX_OVERCOMMIT) return "One host has given out "+CpuSharing.text(ratio)+" times its cores, and at most "+CpuSharing.MAX_OVERCOMMIT+" is possible";
         boolean full=cpu==null || cpu.utilizationPercent()==100;
         String higher="overcommit.cpu to at least "+CpuSharing.text(ratio), part="workload.utilization to the part that they use", cores=ratio>(cpu==null?100:cpu.overcommitPercent())?higher+" and ":"";
         if(busy==null) return full && overload==100?"If the VMs do not use all of their CPU, set "+higher+" and "+part:"Set "+higher;
         String only=". "+(load==Long.MAX_VALUE?"A host may need at most "+ScenarioConfig.MAX_CPU_OVERLOAD+" times its CPU"
-            :"To only calculate how much the hosts are overloaded, set "+cores+"placement.cpu_overload to at least "+CpuSharing.text(load));
+            :"To only calculate how much the hosts are overloaded, set "+cores+"placement.cpu_overload to at least "+CpuSharing.text(load)
+                +(small?". All hosts together have too little CPU, so no placement without overload can exist: Lattora will then only name the overloaded hosts, and run nothing":""));
         int most=full?largestUse(hosts,inputs):0;
         return (most>0?"workload.utilization is 1, so every VM uses all of its CPU. If they use at most "+CpuSharing.text(most)+" of it, set "+cores+part
-            :first?"The VMs use more CPU than the host has":"A higher overcommit.cpu does not solve this: "+busy)+only;
+            :first?real?"The VMs use more CPU than the host has":"The VMs would fit, and only the rounding to 8 MIPS for each core puts them above what the host has":"A higher overcommit.cpu does not solve this: "+busy)+only;
     }
     /** The largest part of their CPU that all VMs can use on these hosts, in percent, or 0 if even the smallest is too much. */
     private static int largestUse(int[] hosts,ScenarioSpec.Inputs inputs) {

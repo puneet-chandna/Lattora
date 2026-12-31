@@ -3,6 +3,7 @@ import csv
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import unittest
@@ -48,7 +49,7 @@ class PlacementTest(test_lattora_json.Call):
             if crowded:
                 case['status'] = 'OVERLOADED'
                 placed += [{'replication': replication, 'algorithm': algorithm, 'vm_id': vm, 'host_id': host} for vm, host in enumerate(place)]
-                loads = [{'host_id': host, 'needed_mips': load[0], 'capacity_mips': load[1]} for host, load in crowded.items()]
+                loads = [{'host_id': host, 'needed_mips': load[0], 'capacity_mips': load[1], 'exact_need_hundredths': load[2]} for host, load in crowded.items()]
             elif place is not None:
                 found = scenario_validator.placement_metrics(specs[replication], place, resolved['objective'], scenario.unused_idle(resolved))
                 case.update(status='RUN_OK', objective_score=found['objective'], predicted_power_w=found['power'],
@@ -151,7 +152,7 @@ class PlacementTest(test_lattora_json.Call):
         self.assertEqual(([None], [150.0]), ([host['power_w'] for host in data['hosts']], [host['cpu_percent'] for host in data['hosts']]))
         text = self.call('placement', self.folder, '--algorithm', 'Given')[1]
         self.assertRegex(text, r'esx2 +hosts\.0 +12/8( \(150 %\))? +150 % .* -\n')
-        self.assertIn('A host with more than 100 % of CPU USE is overloaded', text)
+        self.assertIn('The overloaded hosts come first. With more than 100 % of CPU USE, the VMs of a host together get\nless than they need.', text)
         self.assertEqual([], [line for line in text.splitlines() if len(line) > 100 and str(self.folder) not in line and not line.startswith('Warning: ')])
         # A run with nothing else still has an answer and a next step.
         self.make(config(vms, ['Given'], names, **shared), {(0, 'Given'): [1, 1]})
@@ -159,10 +160,34 @@ class PlacementTest(test_lattora_json.Call):
         found = self.frame('results', 'show', self.folder)[1]
         self.assertIn('This run has no other algorithm. Add one, such as FirstFit or HO, to see what a placement without overload needs.', found['data']['your_placement']['text'])
         self.assertTrue(any(' placement ' in line for line in found['next']))
+        self.assertNotIn('Zero SLA', ' '.join(found['data']['notes']))
         # The numbers of the hosts have a hash.
         table = self.folder/'production/artifacts/scenario-1/analysis/overloaded_hosts.csv'
         table.write_text(table.read_text().replace('24000', '16008'))
         self.assertIn('overloaded_hosts.csv', self.refused('VALIDATION_FAILED', 'results', 'show', self.folder)['error']['message'])
+
+    def test_overloaded_hosts_are_shown_first(self):
+        """40 hosts are more than one answer shows. Host 37 has 170 %, host 35 has 100.2 %, and host 33 is above its CPU only because of the rounding."""
+        hosts = ({'count': 40, **SMALL, 'pes': 4},)      # 8000 MIPS
+        shared = {'overcommit': {'cpu': 16}, 'placement': {'file': 'now.csv', 'cpu_overload': 2}, 'workload': {'utilization': 0.5, 'release_seconds': 0.0}}
+        speeds = {37: [2000] * 3 + [800], 35: [2000] * 2 + [8], 33: [1000, 1000, 1000, 992]}
+        vms, place = [], []
+        for host in range(40):
+            for speed in speeds.get(host, [400]):
+                vms.append({'pes': 4, 'mips_per_pe': speed, 'ram_mib': 16, 'bw_mbps': 1})
+                place.append(host)
+        self.make(config(vms, ['FirstFit', 'Given'], hosts, **shared), {(0, 'FirstFit'): None, (0, 'Given'): place})
+        data = self.shown('--algorithm', 'Given')
+        self.assertEqual(([37, 35, 33, 0, 1], 30, 40), ([host['id'] for host in data['hosts'][:5]], data['hosts_shown'], data['hosts_in_use']))
+        self.assertEqual([170.0, 100.2, 99.8, 10.0], [host['cpu_percent'] for host in data['hosts'][:4]])
+        self.assertEqual(([37, 35], [33]), tuple([host['id'] for host in data['your_placement'][key]] for key in ('overloaded_hosts', 'hosts_at_limit')))
+        text = self.call('placement', self.folder, '--algorithm', 'Given')[1]
+        rows = re.findall(r'^(\d+) +hosts\.0 +\d+/4 \(\d+ %\) +(\d+) %', text, re.MULTILINE)
+        self.assertEqual([('37', '170'), ('35', '101'), ('33', '100'), ('0', '10')], rows[:4])
+        # An algorithm that placed nothing is named, and Given is not one of those.
+        text = self.call('results', 'show', self.folder)[1]
+        self.assertIn('FirstFit found no feasible placement in 1 of 1 replications.', text)
+        self.assertNotIn('Given found no feasible placement', text)
 
     def test_a_host_that_promised_more_cores_than_it_has(self):
         shared = {'overcommit': {'cpu': 1.5}, 'workload': {'utilization': 0.4, 'release_seconds': 0.0}}

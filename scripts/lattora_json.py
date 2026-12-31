@@ -76,16 +76,17 @@ FIELD = re.compile(r'(?:unknown field: |duplicate field: )?((?:' + '|'.join({*sc
 
 class Failure(Exception):
     """An error with one of the CODES. `next` has commands that can help."""
-    def __init__(self, code, message, *, fix=None, next=(), run=None, exit=None, field=None, value=None, allowed=None):
+    def __init__(self, code, message, *, fix=None, next=(), run=None, exit=None, field=None, value=None, allowed=None, more=None):
         super().__init__(message)
         self.code, self.message, self.next = code, clip(message), tuple(next)
         self.fix = fix or CODES[code].fix
         self.exit = CODES[code].exit if exit is None else exit
         self.details = {'field': field, 'value': value, 'allowed': allowed}
+        self.more = more or {}
         self.run = run
 
     def facts(self):
-        return {'code': self.code, 'message': self.message, **self.details, 'fix': self.fix, 'retry': CODES[self.code].retry, 'run': self.run}
+        return {'code': self.code, 'message': self.message, **self.details, 'fix': self.fix, 'retry': CODES[self.code].retry, 'run': self.run, **self.more}
 
 
 def clip(text):

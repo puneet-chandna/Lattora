@@ -826,6 +826,8 @@ class TraceTest(unittest.TestCase):
                 model.parse_trace(bad, resolved)
         with self.assertRaisesRegex(ConfigError, '^overcommit is only possible in a scenario: in a dynamic experiment every VM uses all of its CPU$'):
             model.resolve({'config_version': 1, 'overcommit': {'cpu': 2}})
+        with self.assertRaisesRegex(ConfigError, '^placement.cpu_overload is only possible in a scenario: in a dynamic experiment Lattora chooses every host and never overloads one$'):
+            model.resolve({'config_version': 1, 'placement': {'cpu_overload': 2}})
         with self.assertRaisesRegex(ConfigError, 'row 2: run_ms'):
             model.parse_trace(good.replace(b'1000', b'\xff', 1), resolved)
 

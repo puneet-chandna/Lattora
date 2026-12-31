@@ -1273,9 +1273,12 @@ def cpu_lines(resolved):
 
 def overload_note(args):
     """What the placement of the user overloads, in a list, so that everybody sees it before a run. Empty without an overload."""
-    if args.placement is None:
-        return []
-    return [text] if (text := placement_file.planned_overload(args.placement, args.resolved, generated_spec(args.resolved, 0)['inputs'])) else []
+    crowd = planned_overload(args)
+    return [crowd.text()] if crowd else []
+
+
+def planned_overload(args):
+    return None if args.placement is None else placement_file.planned_overload(args.placement, args.resolved, generated_spec(args.resolved, 0)['inputs'])
 
 
 def warnings(args):
@@ -1435,8 +1438,8 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
     metadata['execution'] = shared.execution_settings(args.workers, args.heap_mib)
     if args.placement is not None:
         metadata['placement_sha256'] = args.placement_sha256
-    if note := overload_note(args):
-        metadata['your_placement'] = note[0]
+    if crowd := planned_overload(args):
+        metadata['your_placement'] = crowd.text()
     if args.changes:
         metadata['changes'] = args.changes
     if invocation is not None:
@@ -1465,6 +1468,12 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
             code = 1
             metadata.update(status='failed', error=shared.sanitize(error))
         return shared.finish(control, metadata, code, on_complete=on_complete)
+    impossible = next((entry['reason'] for entry in metadata['feasibility'] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
+    if crowd and impossible:        # The engine could only say the same, without the hosts.
+        shared.failed(metadata, CodedError('INFEASIBLE', f'No placement without overload can exist: {impossible}. {crowd.text()}'))
+        if not supplied_dashboard:
+            print('\n'.join(['Lattora: ' + metadata['error'], *crowd.lines('add --json to see all'), infeasible_fix('Use more or larger hosts, or fewer or smaller VMs.', resolved)]), file=sys.stderr)
+        return shared.finish(control, metadata, 1, on_complete=on_complete)
     control.install()
     outer = console = None
     code = 1
@@ -1505,6 +1514,8 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
                                                          f'Production workers: {metadata["execution"]["workers"]}; shared heap {args.heap_mib} MiB.',
                                                          *[f'Replication {entry["replication"]}: {entry["kind"]}' for entry in metadata['feasibility']]]},
                        force=True)
+        if crowd and not supplied_dashboard:
+            print('\n'.join(crowd.lines('all are in analysis/overloaded_hosts.csv of the run')), end='\n' if len(crowd.hosts) > 3 else '')
         metadata.update(artifact_sha256=digest, artifact_source=str(artifact_source), deadline_started_at=shared.stamp())
         deadline = time.monotonic() + args.time_limit if args.time_limit is not None else None
         shared.require_memory(args.heap_mib)

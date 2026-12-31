@@ -43,6 +43,7 @@ MAX_LISTED_VALUES = 4096
 DEFAULT_SLOWDOWN = 10
 
 NO_OVERCOMMIT = 'overcommit is only possible in a scenario: in a dynamic experiment every VM uses all of its CPU'
+NO_OVERLOAD = 'placement.cpu_overload is only possible in a scenario: in a dynamic experiment Lattora chooses every host and never overloads one'
 TOP_KEYS = ('config_version', 'name', 'master_seed', 'replications', 'horizon_ms', 'unused_hosts', 'arrival_rule',
             'max_wait_ms', 'replanners', 'replan_every_ms', 'max_moves_per_round', 'move_price_j_per_gib',
             'migration_slowdown_percent', 'optimizer', 'hosts', 'trace', 'generate')
@@ -184,6 +185,8 @@ def resolve(document):
     """The document with defaults filled in and re-planners in canonical order, or a ConfigError naming the field."""
     if isinstance(document, dict) and 'overcommit' in document:
         raise ConfigError(NO_OVERCOMMIT)
+    if isinstance(document, dict) and isinstance(document.get('placement'), dict) and 'cpu_overload' in document['placement']:
+        raise ConfigError(NO_OVERLOAD)
     given = _fields(document, TOP_KEYS, '')
     resolved = {'config_version': _number(given, 'config_version', (1, 1))}
     name = given.get('name')

@@ -19,7 +19,7 @@ import cpu_sharing
 from lattora_config import numbers, save
 from lattora_json import Answer, Failure, command, failure, table
 import lattora_runs as runs
-from placement_file import host_names, vm_names
+from placement_file import host_names, recorded_overload, vm_names
 import run_report
 import scenario_runner as scenario
 
@@ -66,8 +66,15 @@ def answer(options):
     named, cpu = host_names(resolved), scenario.cpu_of(resolved)
     hosts, crowded = used_hosts(inputs, place, names, classes, named), case['status'] == 'OVERLOADED'
     if crowded:
+        # Without the rounding of a run, so that a host that is just full does not look overloaded. The worst come first: they are what people look for.
+        use, on = cpu['utilizationPercent'] if cpu else 100, Counter()
+        for vm, host in zip(inputs['vms'], place):
+            on[host] += vm['pes'] * vm['mipsPerPe'] * use
+        crowd = recorded_overload(run)
+        first = {host['id']: position for position, host in enumerate([*crowd.hosts, *crowd.at_limit])}
+        hosts = sorted(({**host, 'power_w': None, 'cpu_percent': runs.number(on[host['id']] / (inputs['hosts'][host['id']]['pes'] * inputs['hosts'][host['id']]['mipsPerPe']))} for host in hosts),
+                       key=lambda host: first.get(host['id'], len(first)))
         case['facts']['highest_cpu_percent'] = max(host['cpu_percent'] for host in hosts)
-        hosts = [{**host, 'power_w': None} for host in hosts]
     empty = sorted(set(range(len(classes))) - set(place))
     if options.output:
         write(options, [(vm['id'], names[vm['id']], host, *([named[host]] if named else []), classes[host], *(vm[field] for field in FIELDS.values()))
@@ -247,6 +254,6 @@ def text(found, resolved, compare):
         lines += [row, *textwrap.wrap(', '.join(vm['name'] for vm in host['vms']) + (f' and {hidden:,} more' if hidden else ''), 80, initial_indent='      ',
                                       subsequent_indent='      ', break_on_hyphens=False)]
     lines += ['', *(['More than 100 % of the CORES is overcommit. CPU USE is the part of the CPU that the VMs really use.'] if cpu else []),
-              *(['A host with more than 100 % of CPU USE is overloaded: its VMs get less than they need.'] if crowded else []), 'Used/total. Memory and disk are in MiB, network in Mbit/s. KIND is the place in the configuration.', '',
+              *(['The overloaded hosts come first. With more than 100 % of CPU USE, the VMs of a host together get', 'less than they need.'] if crowded else []), 'Used/total. Memory and disk are in MiB, network in Mbit/s. KIND is the place in the configuration.', '',
               'Nobody checked if fewer hosts are enough. This shows if a better placement is possible:', compare]
     return '\n'.join(lines + (['Wrote ' + found['file']] if found['file'] else []))
