@@ -12,6 +12,8 @@ from fractions import Fraction
 import math
 
 MAX_OVERCOMMIT = 16
+# How many times its CPU the VMs of the user's own placement may need from one host, if the user allows an overload at all.
+MAX_OVERLOAD = 4
 # Only multiples of this speed keep the simulated times exact, because the simulator advances in 0.125 s steps.
 SPEED_STEP = 8
 # Above this ratio, real VMs often wait for a core.

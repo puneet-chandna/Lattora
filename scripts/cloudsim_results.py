@@ -166,7 +166,7 @@ def build_result_summary(metadata):
             if metadata.get('diagnostic'): result['notes'].append('Diagnostic provenance: this is not clean-source research evidence.')
             return result
         if scenario:
-            _require(manifest.get('scenario_schema_version')==(4 if 'overcommit.cpu' in manifest['effective_config'] else 3) and manifest.get('experiment_kind')=='static_scenario'
+            _require(manifest.get('scenario_schema_version')==(5 if 'placement.cpu_overload' in manifest['effective_config'] else 4 if 'overcommit.cpu' in manifest['effective_config'] else 3) and manifest.get('experiment_kind')=='static_scenario'
                      and manifest.get('protocol')=='static_scenario_v3'
                      and manifest.get('objective',{}).get('kind') in ('power','utilization','weighted')
                      and manifest.get('objective',{}).get('version')==1
@@ -184,10 +184,11 @@ def build_result_summary(metadata):
         if profile=='research': raw+=_csv(root,run,manifest,'raw/sensitivity_results.csv')
         expected=_integer(manifest['expected_cases'])
         unplaced=_integer(manifest['no_placement_cases']) if scenario else 0
-        _require(len(raw)==expected==_integer(manifest['successful_cases'])+unplaced and _integer(manifest['failed_cases'])==0,
+        overloaded=_integer(manifest.get('overloaded_cases',0)) if scenario else 0      # Given on hosts with too little CPU: a result without watts.
+        _require(len(raw)==expected==_integer(manifest['successful_cases'])+unplaced+overloaded and _integer(manifest['failed_cases'])==0,
                  'Result case counts disagree')
-        _require(all(r['status'] in (('RUN_OK','NO_PLACEMENT') if scenario else ('RUN_OK',)) and r['run_id']==manifest['run_id'] for r in raw)
-                 and sum(r['status']=='NO_PLACEMENT' for r in raw)==unplaced,'Result case identities or statuses disagree')
+        _require(all(r['status'] in (('RUN_OK','NO_PLACEMENT','OVERLOADED') if scenario else ('RUN_OK',)) and r['run_id']==manifest['run_id'] for r in raw)
+                 and sum(r['status']=='NO_PLACEMENT' for r in raw)==unplaced and sum(r['status']=='OVERLOADED' and r['algorithm']==GIVEN for r in raw)==overloaded,'Result case identities or statuses disagree')
         placed=[r for r in raw if r['status']=='RUN_OK']
         for row in placed:
             for field in ('energy_j','sla_rate','allocation_wall_ns'):
@@ -254,6 +255,7 @@ def build_result_summary(metadata):
                      'Result evaluation counts disagree')
             counts+=f' · {evaluations:,} evaluations'
             if unplaced: counts+=f' · {unplaced:,} without a placement'
+            if overloaded: counts+=f' · {overloaded:,} with overloaded hosts, calculated and not simulated'
         result['overview'].append(('Completed',counts))
         if all('failed_cloudlets' in r and 'censored_cloudlets' in r for r in placed):
             failures=sum(_integer(r['failed_cloudlets'])+_integer(r['censored_cloudlets']) for r in placed)
@@ -281,14 +283,14 @@ def build_result_summary(metadata):
                                      'detail':f'Recorded BCa/wild-bootstrap/Holm analysis: {claims} CLAIM / {18-claims} NO_CLAIM.'})
         if stress or scenario:
             # Means over different workloads are not comparable, so only algorithms that placed every case are ranked.
-            complete=algorithms if not unplaced else [r for r in algorithms if r['cases']==_integer(config['replication.count'])]
+            complete=algorithms if not unplaced and not overloaded else [r for r in algorithms if r['cases']==_integer(config['replication.count'])]
             if complete:
                 lowest=min(r['energy_j'] for r in complete)
                 names=', '.join(r['algorithm'] for r in complete if math.isclose(r['energy_j'],lowest,rel_tol=2e-12))
                 result['notes'].insert(0,f'Lowest observed mean energy: {names} · {lowest/1000:,.2f} kJ.')
             for row in algorithms if unplaced else []:
                 missing=_integer(config['replication.count'])-row['cases']
-                if missing: result['notes'].insert(0,f'{row["algorithm"]} found no feasible placement in {missing} of {config["replication.count"]} replications.')
+                if missing and not (overloaded and row['algorithm']==GIVEN): result['notes'].insert(0,f'{row["algorithm"]} found no feasible placement in {missing} of {config["replication.count"]} replications.')
             if all(r['sla'] in (0,None) for r in algorithms): result['notes'].append('Zero SLA is expected for this strict static workload without contention.')
             result['notes'].append('Case time includes scalar trace writing; parallel cases overlap.')
             if scenario and cpu: result['notes'].append(cpu_sharing.sentence(cpu))
@@ -298,6 +300,9 @@ def build_result_summary(metadata):
                 _require(hashlib.file_digest(file,'sha256').hexdigest()==manifest['files'].get('raw/placements.csv'),'Result evidence changed: raw/placements.csv')
             kept=hashlib.sha256(_read(root,run/'config/placement.csv',placement_file.MAX_BYTES)).hexdigest()
             _require(kept==manifest['files'].get('config/placement.csv')==metadata.get('placement_sha256'),'Result evidence changed: config/placement.csv')
+            if overloaded:
+                for name in ('analysis/overloaded_hosts.csv','config/resolved.json'):
+                    _require(hashlib.sha256(_read(root,run/name,placement_file.MAX_BYTES)).hexdigest()==manifest['files'].get(name),'Result evidence changed: '+name)
             result['your_placement']=placement_file.compared(run,raw,config['objective.kind'],config['power.unused_hosts'],cpu)
             result['notes'].insert(0,result['your_placement']['text'])
         if metadata.get('diagnostic'): result['notes'].append('Diagnostic provenance: this is not clean-source research evidence.')

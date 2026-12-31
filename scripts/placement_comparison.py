@@ -96,13 +96,14 @@ def analyze(run, state_limit=placement_reference.DEFAULT_STATE_LIMIT):
                       'allocation_wall_ns': int(row['allocation_wall_ns'])})
     # Every replication has the same VMs if there is a Given.
     own = _your_placement(run, resolved, spec, optimums[0], scores) if GIVEN in resolved['algorithms'] else None
+    crowded = GIVEN if own and 'overloaded_hosts' in own else None       # Nothing is compared with it: an overloaded host would look cheaper than it is.
     totals = []
     for algorithm in resolved['algorithms']:
         group = [case for case in cases if case['algorithm'] == algorithm]
         gaps = [case['gap'] for case in group if case['gap'] is not None]
         candidates = [case for case in group if case['feasible_candidates'] is not None]
         placed = sum(case['status'] == 'RUN_OK' for case in group)
-        totals.append({'algorithm': algorithm, 'cases': len(group), 'placed': placed, 'no_placement': len(group) - placed,
+        totals.append({'algorithm': algorithm, 'cases': len(group), 'placed': placed, 'no_placement': 0 if algorithm == crowded else len(group) - placed,
                        'proven_placed': sum(case['optimal'] is not None for case in group), 'optimal': sum(case['optimal'] == 'true' for case in group),
                        'mean_gap': _mean(gaps), 'max_gap': max(gaps, default=None),
                        'evaluations_per_case': group[0]['evaluations'],
@@ -112,7 +113,7 @@ def analyze(run, state_limit=placement_reference.DEFAULT_STATE_LIMIT):
                        / sum(case['evaluations'] for case in candidates) if candidates else None,
                        'mean_allocation_wall_ns': _mean(case['allocation_wall_ns'] for case in group)})
     pairs = []
-    for a, b in combinations(resolved['algorithms'], 2):
+    for a, b in combinations([name for name in resolved['algorithms'] if name != crowded], 2):
         outcome = dict.fromkeys(PAIRS[3:], 0)
         for replication in range(resolved['replications']):
             left, right = scores.get((replication, a)), scores.get((replication, b))
@@ -130,14 +131,15 @@ def _your_placement(run, resolved, spec, optimum, scores):
     """What `lattora run` says about the user's placement, but against the proven optimum if there is one."""
     kind = resolved['objective']['kind']
     found = placement_file.compared(run, _rows(run/'raw/cases.csv'), kind, resolved['unused_hosts'], scenario_runner.cpu_of(resolved))
-    if optimum['status'] != 'PROVEN':
+    crowded = 'overloaded_hosts' in found
+    if optimum['status'] != 'PROVEN' and not (crowded and optimum['status'] == 'INFEASIBLE'):
         return found
     better = None
-    if scores[0, GIVEN] != optimum['scaled']:
+    if optimum['status'] == 'PROVEN' and (crowded or scores[0, GIVEN] != optimum['scaled']):
         metrics = scenario_validator.placement_metrics(spec, list(optimum['placement']), resolved['objective'], scenario_runner.unused_idle(resolved))
         better = {'algorithm': None, 'equally_good': [], 'hosts_in_use': len(set(optimum['placement'])), 'power_w': metrics['power'],
                   'objective_value': metrics['objective']}
-    return {**found, 'better': better, 'proven': True, 'text': placement_file.verdict(found, better, kind, resolved['unused_hosts'], scenario_runner.cpu_of(resolved), proven=True)}
+    return {**found, 'better': better, 'proven': True, 'text': placement_file.verdict(found, better, kind, resolved['unused_hosts'], scenario_runner.cpu_of(resolved), proven=True, crowded=crowded and placement_file.overload_text(*placement_file.recorded_overload(run)))}
 
 
 def _versus(pairs, a, b):
@@ -220,7 +222,7 @@ def report(result, run_id):
              *(['The VMs are an explicit list, so every replication is the same workload; only the search seed differs.', '']
                if scenario_runner.is_listed(resolved) else []), '## Findings', '', *['- ' + line for line in findings(result)], '', '## Algorithms', '',
              *_table(('Algorithm', 'Placed', 'Optimal', 'Mean gap', 'Worst gap', 'Evaluations', 'Until best', 'Feasible candidates', 'Time ms'),
-                     [(row['algorithm'], f'{row["placed"]}/{row["cases"]}', f'{row["optimal"]}/{row["proven_placed"]}',
+                     [(row['algorithm'], 'overloaded' if row['placed'] + row['no_placement'] < row['cases'] else f'{row["placed"]}/{row["cases"]}', f'{row["optimal"]}/{row["proven_placed"]}',
                        percent(row['mean_gap']), percent(row['max_gap']), f'{row["evaluations_per_case"]:,}',
                        number(row['mean_evaluations_to_best'], 1), percent(row['candidate_feasibility_rate']),
                        '-' if row['algorithm'] == GIVEN else number(row['mean_allocation_wall_ns'] / 1e6, 2)) for row in result['algorithms']]), '',

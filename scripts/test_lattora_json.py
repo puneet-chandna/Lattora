@@ -356,7 +356,7 @@ class RunTest(Call, test_lattora_runs.RunFolder):
 
     def test_compare_gives_the_answer_about_the_placement_of_the_user(self):
         self.save(profile='scenario')
-        row = {'cases': 1, 'placed': 1, 'proven_placed': 1, 'optimal': 1, 'mean_gap': 0, 'max_gap': 0, 'evaluations_per_case': 1, 'mean_allocation_wall_ns': 2e6}
+        row = {'cases': 1, 'placed': 1, 'no_placement': 0, 'proven_placed': 1, 'optimal': 1, 'mean_gap': 0, 'max_gap': 0, 'evaluations_per_case': 1, 'mean_allocation_wall_ns': 2e6}
         result = {'resolved': {}, 'references': [], 'algorithms': [{'algorithm': name, **row} for name in ('FirstFit', 'Given')], 'pairs': []}
         for own in (None, {'text': 'It is the best possible one.', 'proven': True}):
             with patch.object(placement_comparison, 'compare', return_value=(self.output, {**result, 'your_placement': own})), \

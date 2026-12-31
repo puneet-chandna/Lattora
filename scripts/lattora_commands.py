@@ -156,7 +156,7 @@ def where(options):
 def planned(options):
     """({data, warnings} of a run that has not started, the reasons why it needs care). Proven impossible work is a Failure."""
     preview = cloudsim.preview(options)
-    feasible = lattora_config.feasible(preview.get('feasibility', ()), preview.get('resolved_config'))
+    feasible = lattora_config.feasible(preview.get('feasibility', ()), preview.get('resolved_config'), scenario.overload_note(options.scenario_options) if options.profile == 'scenario' else ())
     work = planned_work(options, preview)
     free = preview['memory_evidence']['usable_memory_bytes']
     folder = options.output_dir
@@ -292,7 +292,7 @@ def show_text(data, found):
         # A scenario has only one workload, and its name is above.
         extra = ('Hosts in use', lambda row: hosts_range(row['hosts_in_use'])) if data['profile'] == 'scenario' else ('Workload', lambda row: row['workload'])
         lines += ['', *table([('Algorithm', extra[0], 'Cases', 'Mean energy kJ', 'SLA %', 'Mean time ms'), *(
-            (row['name'], extra[1](row), row['cases'], cell(row['energy_kj_mean'], 2), cell(row['sla_percent'], 2), cell(row['time_ms_mean'], 2))
+            (row['name'], extra[1](row), 'overloaded' if 'overloaded_cases' in row else row['cases'], cell(row['energy_kj_mean'], 2), cell(row['sla_percent'], 2), cell(row['time_ms_mean'], 2))
             for row in found['algorithms'])]), '', *found['notes']]
         if (options := runs.placement_options(data)) is not None:
             lines += ['', 'Which VM goes where: ' + command('placement', run['directory'], *options)]
@@ -632,12 +632,13 @@ def compare(arguments):
     output, result = placement_comparison.compare(options, ctx.results if ctx.bundled else None)
     # A run directory on its own has no record of the build.
     data = runs.around(options.directory) or {'state': 'complete', 'validation': 'PASS', 'profile': 'scenario'}
-    claims = runs.claims(data, unplaced=any(row['placed'] < row['cases'] for row in result['algorithms']), resolved=result['resolved'])
+    crowded = 'overloaded_hosts' in (result['your_placement'] or {})
+    claims = runs.claims(data, unplaced=any(row['no_placement'] for row in result['algorithms']), resolved=result['resolved'], crowded=crowded)
     percent = lambda value: None if value is None else runs.number(100 * value)
     proven = sum(entry['status'] == 'PROVEN' for entry in result['references'])
     return Answer('compare', {
         'run': str(options.directory), 'validation': 'PASS', 'workloads': len(result['references']), 'proven_workloads': proven, **cpu_sharing.answer(scenario.cpu_of(result['resolved'])),
-        'algorithms': [{'name': row['algorithm'], 'cases': row['cases'], 'placed': row['placed'], 'proven_placed': row['proven_placed'], 'optimal': row['optimal'],
+        'algorithms': [{'name': row['algorithm'], 'cases': row['cases'], 'placed': row['placed'], **({'overloaded_cases': row['cases']} if crowded and row['algorithm'] == algorithm_table.GIVEN else {}), 'proven_placed': row['proven_placed'], 'optimal': row['optimal'],
                         'mean_gap_percent': percent(row['mean_gap']), 'worst_gap_percent': percent(row['max_gap']), 'evaluations': row['evaluations_per_case'],
                         'time_ms_mean': None if row['algorithm'] == algorithm_table.GIVEN else runs.number(row['mean_allocation_wall_ns'] / 1e6)} for row in result['algorithms']],
         'pairs': [{'a': row['algorithm_a'], 'b': row['algorithm_b'], **{key: row[key] for key in placement_comparison.PAIRS[3:]}} for row in result['pairs']],

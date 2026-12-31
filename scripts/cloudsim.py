@@ -311,7 +311,7 @@ def preview(options: argparse.Namespace) -> dict:
     warnings = [value for value in (memory.get('warning'), memory.get('policy_note')) if value]
     if memory['usable_memory_bytes'] is None: warnings.append('Usable memory is unknown; launch requires independent verified headroom.')
     if options.skip_build: warnings.append('Diagnostic --skip-build: existing packaged JAR may differ from current source protocol values.')
-    if options.profile == 'scenario': warnings += scenario.cpu_warnings(options.scenario_options.resolved)
+    if options.profile == 'scenario': warnings += [*scenario.cpu_warnings(options.scenario_options.resolved), *scenario.overload_note(options.scenario_options)]
     if not lattora_context.writable(options.output_dir):
         warnings.append(f'Results cannot be written to {options.output_dir} from here; choose another folder, such as --output-dir ./lattora-results.')
     payload = {'action': options.action, 'profile': options.profile, 'effective_config': effective,

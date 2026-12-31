@@ -9,10 +9,12 @@ import csv
 from functools import partial
 import io
 import json
+import math
 from math import isclose
 from pathlib import Path
 import textwrap
 
+from algorithm_table import GIVEN
 import cpu_sharing
 from lattora_config import numbers, save
 from lattora_json import Answer, Failure, command, failure, table
@@ -62,7 +64,10 @@ def answer(options):
         raise ValueError('the configuration has another number of hosts')
     names, classes = vm_names(resolved, len(place)), [f'hosts.{index}' for index, kind in enumerate(resolved['hosts']) for _ in range(kind['count'])]
     named, cpu = host_names(resolved), scenario.cpu_of(resolved)
-    hosts = used_hosts(inputs, place, names, classes, named)
+    hosts, crowded = used_hosts(inputs, place, names, classes, named), case['status'] == 'OVERLOADED'
+    if crowded:
+        case['facts']['highest_cpu_percent'] = max(host['cpu_percent'] for host in hosts)
+        hosts = [{**host, 'power_w': None} for host in hosts]
     empty = sorted(set(range(len(classes))) - set(place))
     if options.output:
         write(options, [(vm['id'], names[vm['id']], host, *([named[host]] if named else []), classes[host], *(vm[field] for field in FIELDS.values()))
@@ -81,6 +86,7 @@ def answer(options):
              'unused_hosts': resolved['unused_hosts'], **cpu_sharing.answer(cpu), 'hosts_total': len(classes), 'hosts_in_use': len(hosts), 'hosts_empty': len(empty), 'empty_hosts': few([named[host] for host in empty], ', ') if named else ranges(empty),
              'host_classes': [{'class': name, 'hosts': count, 'in_use': held[name]} for name, count in of.items()], 'vms_total': len(place),
              'hosts': shown, 'hosts_shown': len(shown), 'file': options.output and str(options.output.absolute()),
+             **({'your_placement': checked['your_placement']} if crowded else {}),
              'claims': {**claims, 'do_not_say': [*claims['do_not_say'], 'This is the best possible placement, unless "lattora compare" proves it',
                                                  'This is the smallest number of hosts that can hold the VMs: nobody checked that']}}
     return Answer('placement', found, text(found, resolved, command('compare', folder)), warnings, following)
@@ -122,6 +128,11 @@ def choose(data, resolved, options):
         if count > 1:
             warnings.append(f'Each of the {count:,} replications has other VMs, so there is no best one. This is replication 0. Choose another with --replication.')
     everything = runs.scenario_cases(data)
+    # An overloaded placement has no numbers that could be compared, so it is shown if somebody asks for it or if there is no other one.
+    crowded = [row for row in runs.scenario_cases(data, 'OVERLOADED') if replication in (None, int(row['replication']))] if options.algorithm == GIVEN or not everything else []
+    if crowded and options.algorithm in (None, GIVEN):
+        return {**crowded[0], 'facts': {'objective': resolved['objective']['kind'], 'objective_value': None, 'best_value': False, 'compared_cases': 'run' if same_vms else 'replication',
+                                        'better_case': None, 'same_value': [], 'predicted_power_w': None, 'highest_cpu_percent': None}}, warnings
     placed = [row for row in everything if same_vms or int(row['replication']) == replication]
     wanted = [row for row in placed if options.algorithm in (None, row['algorithm']) and replication in (None, int(row['replication']))]
     if not wanted:
@@ -205,15 +216,19 @@ def write(options, rows, named):
 
 def text(found, resolved, compare):
     where, value = found['compared_cases'], lambda number: f'{number:,.6g}'
-    if found['best_value']:
+    crowded, cpu = found.get('your_placement'), scenario.cpu_of(resolved)
+    if crowded:
+        compared = []
+    elif found['best_value']:
         others = [row['algorithm'] + (f' ({row["cases"]} case{"s" if row["cases"] > 1 else ""})' if where == 'run' and found['replications'] > 1 else '') for row in found['same_value']]
         compared = [f'This is the best value of this {where}.', *(['The same value up to rounding, perhaps with another placement: ' + ', '.join(others) + '.'] if others else [])]
     else:
         better = found['better_case']
         compared = [f'Not the best of this {where}: {better["algorithm"]} in replication {better["replication"]} has {value(better["objective_value"])}.']
     lines = [f'{found["run"]}: {found["algorithm"]}, replication {found["replication"]}',
-             f'Predicted power {found["predicted_power_w"]:,.1f} W, highest CPU use {found["highest_cpu_percent"]:.1f} %',
-             f'Objective {found["objective"]}: {value(found["objective_value"])} (lower is better)', *compared, *([textwrap.fill(cpu_sharing.sentence(cpu), 100)] if (cpu := scenario.cpu_of(resolved)) else []), '',
+             *([textwrap.fill(crowded['text'], 100)] if crowded else
+               [f'Predicted power {found["predicted_power_w"]:,.1f} W, highest CPU use {found["highest_cpu_percent"]:.1f} %',
+                f'Objective {found["objective"]}: {value(found["objective_value"])} (lower is better)']), *compared, *([textwrap.fill(cpu_sharing.sentence(cpu), 100)] if cpu else []), '',
              f'{found["hosts_in_use"]:,} of {found["hosts_total"]:,} hosts in use, {found["hosts_empty"]:,} empty'
              + ({'off': ' (switched off)', 'idle': ' (on, so they use their idle power)'}[found['unused_hosts']] if found['hosts_empty'] else '')]
     if len(found['host_classes']) > 1:
@@ -222,14 +237,16 @@ def text(found, resolved, compare):
         lines.append(('Empty hosts: ' if 'name' in found['hosts'][0] else 'Ids of the empty hosts: ') + found['empty_hosts'])
     share = lambda host, key: f'{host[key]["used"]}/{host[key]["total"]}'
     cores = lambda host: share(host, 'pes') + (f' ({100 * host["overcommit"]:.0f} %)' if cpu else '')
-    rows = table([('HOST', 'KIND', 'CORES', *(['CPU USE'] if cpu else []), 'MEMORY', 'NETWORK', 'DISK', 'POWER W'), *(
-        (host.get('name', host['id']), host['class'], cores(host), *([f'{host["cpu_percent"]:.0f} %'] if cpu else []), *(share(host, key) for key in RESOURCES if key != 'pes'),
-         f'{host["power_w"]:.1f}') for host in found['hosts'])])
+    busy = lambda percent: f'{math.ceil(percent) if percent > 100 else round(percent)} %'       # 100.1 % must not look like a host that is just full.
+    rows = table([('HOST', 'KIND', 'CORES', *(['CPU USE'] if cpu or crowded else []), 'MEMORY', 'NETWORK', 'DISK', 'POWER W'), *(
+        (host.get('name', host['id']), host['class'], cores(host), *([busy(host['cpu_percent'])] if cpu or crowded else []), *(share(host, key) for key in RESOURCES if key != 'pes'),
+         '-' if crowded else f'{host["power_w"]:.1f}') for host in found['hosts'])])
     lines += ['', rows[0]]
     for row, host in zip(rows[1:], found['hosts']):
         hidden = host['vms_total'] - len(host['vms'])
         lines += [row, *textwrap.wrap(', '.join(vm['name'] for vm in host['vms']) + (f' and {hidden:,} more' if hidden else ''), 80, initial_indent='      ',
                                       subsequent_indent='      ', break_on_hyphens=False)]
-    lines += ['', *(['More than 100 % of the CORES is overcommit. CPU USE is the part of the CPU that the VMs really use.'] if cpu else []), 'Used/total. Memory and disk are in MiB, network in Mbit/s. KIND is the place in the configuration.', '',
+    lines += ['', *(['More than 100 % of the CORES is overcommit. CPU USE is the part of the CPU that the VMs really use.'] if cpu else []),
+              *(['A host with more than 100 % of CPU USE is overloaded: its VMs get less than they need.'] if crowded else []), 'Used/total. Memory and disk are in MiB, network in Mbit/s. KIND is the place in the configuration.', '',
               'Nobody checked if fewer hosts are enough. This shows if a better placement is possible:', compare]
     return '\n'.join(lines + (['Wrote ' + found['file']] if found['file'] else []))

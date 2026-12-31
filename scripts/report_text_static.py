@@ -19,7 +19,8 @@ def build(data):
                    shared_cpu(data), repeated(data, at), given(data), text.answer(data, MEASURES),
                    'These results hold for the configured workloads, hosts and search effort only.')
     report.section('The run', say('{placed} of {cases} cases have a placement for every VM.', placed=at('placed_cases'), cases=at('cases')),
-                   say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), run)
+                   data['tables'].get('overloaded_hosts') and say('{count} cases are those of Given, which overloads hosts. They are calculated and not simulated.', count=at('overloaded_cases')),
+                   data['tables'].get('overloaded_hosts'), say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), run)
     report.section('Results per algorithm',
                    'The objective score is what the searches minimize; it has no unit. Simulated energy is measured afterwards in the '
                    'simulation. Means cover placed cases only, so two algorithms with different counts of placed cases are not '
@@ -62,8 +63,11 @@ def repeated(data, at):
 
 
 def given(data):
-    if GIVEN not in data['names']:
+    if not data['your_placement']:
         return None
+    if 'overloaded_hosts' in data['your_placement']:
+        return (f'**{data["your_placement"]["text"]}** Given was made outside Lattora. It is not in the tables and charts of this report, only its overloaded hosts are. '
+                'Services that run all the time do not finish later on such a host: their users wait.')
     return (f'**{data["your_placement"]["text"]}** `lattora compare` looks for a proof. Given was made outside Lattora and is scored and simulated '
             'like the others. Nobody knows its effort and time.'
             + ('' if data['baseline'] == GIVEN else ' To see every algorithm against it, make this report with `--baseline Given`.'))

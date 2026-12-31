@@ -24,6 +24,7 @@ import dynamic_model as model
 import dynamic_runner as dynamic
 from lattora_json import Answer, CODES, Failure, add_json, command, failure, table
 import lattora_terminal as terminal
+import placement_file
 import scenario_inventory
 import scenario_runner as scenario
 
@@ -75,6 +76,8 @@ def _scenario_keys():
         Key('placement', 'object', required='if algorithms has Given, else an error', meaning='where your VMs run now, or any other placement that you made'),
         Key('placement.file', TEXT, required='if there is a placement',
             meaning='CSV file with the columns vm (the name of the VM) or vm_id, and host (the name of the host), or host_id if the hosts have no names, relative to the folder of the configuration'),
+        Key('placement.cpu_overload', 'number', low=1.0, high=float(cpu_sharing.MAX_OVERLOAD), required='no',
+            meaning='how many times its CPU the VMs of your placement may need from a host, at most 2 decimals; 1 allows no overload. An overloaded host is calculated, not simulated'),
         Key('objective', 'object', required='no', default={'kind': 'power'}, meaning='what the search makes small'),
         Key('objective.kind', TEXT, values=('power', 'utilization', 'weighted'), required='if there is an objective', meaning='power, highest CPU use of a host, or both'),
         Key('objective.weights', 'object', required=weighted, meaning='share of each in the score'),
@@ -505,6 +508,7 @@ def finish(profile, document, options, chosen, inputs=(), check=True, named=True
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(options.output))
     if piped and (options.json or options.replace):
         raise Failure('USAGE', '--output - writes the configuration itself, so it cannot be used with ' + ('--json.' if options.json else '--replace.'))
+    notes = []
     if profile == 'scenario':
         try:
             resolved = scenario.resolve_config(scenario.parse_request(data))
@@ -512,16 +516,17 @@ def finish(profile, document, options, chosen, inputs=(), check=True, named=True
             raise scenario.ConfigError(scenario_inventory.with_nearest(error, document.get('hosts'))) from error
         if 'placement' in resolved:
             folder = Path() if piped else options.output.parent
-            scenario.read_placement(resolved, folder)
+            if crowded := placement_file.planned_overload(scenario.read_placement(resolved, folder), resolved, scenario.generated_spec(resolved, 0)['inputs']):
+                notes.append(crowded)
             inputs = [*inputs, folder/resolved['placement']['file']]
-        vms, possible = scenario.vm_count(resolved), feasible(scenario.feasibilities(resolved), resolved) if check else None
+        vms, possible = scenario.vm_count(resolved), feasible(scenario.feasibilities(resolved), resolved, notes) if check else None
     else:
         resolved, folder = model.resolve_request(data), Path() if piped else options.output.parent
         vms, possible = dynamic.check_traces(resolved, folder)[0], 'not_checked'
         if 'trace' in resolved:
             inputs = [folder/resolved['trace']['file']]
     cpu = scenario.cpu_of(resolved) if profile == 'scenario' else None
-    warnings = cpu_sharing.warnings(cpu)
+    warnings = [*cpu_sharing.warnings(cpu), *notes]
     unknown = not_given(profile, document, resolved, chosen) if named or piped else {}
     note = 'Not given, so these values were used: ' + ', '.join(f'{key}={json.dumps(value)}' for key, value in unknown.items()) if unknown else ''
     if piped:
@@ -545,12 +550,12 @@ def write_out(data):
         raise SystemExit(128 + signal.SIGPIPE)
 
 
-def feasible(entries, resolved):
-    """Can all VMs be placed? Proven impossible work is a Failure."""
+def feasible(entries, resolved, notes=()):
+    """Can all VMs be placed? Proven impossible work is a Failure. `notes` belong to its advice."""
     kinds = [entry['kind'] for entry in entries]
     if 'INFEASIBLE_PROVED' in kinds:
         raise Failure('INFEASIBLE', 'No placement can exist: ' + entries[kinds.index('INFEASIBLE_PROVED')]['reason'], field='hosts',
-                      fix=scenario.infeasible_fix(CODES['INFEASIBLE'].fix, resolved))
+                      fix=' '.join((scenario.infeasible_fix(CODES['INFEASIBLE'].fix, resolved), *notes)))
     return 'not_checked' if not kinds else 'unknown' if 'UNPROVED' in kinds else 'yes'
 
 

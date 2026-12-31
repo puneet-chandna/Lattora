@@ -130,14 +130,15 @@ class CpuSharing(unittest.TestCase):
 
     def test_every_advice_works(self):
         """Take each number that a message recommends, and look again. Memory, network and disk are limits too."""
-        random, followed = Random(7), {'ratio': 0, 'use': 0, 'both': 0, 'plan': 0, 'none': 0}
-        for case in range(1500):
+        random, followed = Random(7), {'ratio': 0, 'use': 0, 'both': 0, 'calculate': 0, 'plan': 0, 'none': 0}
+        for case in range(2400):
             size = lambda most: {'ram_mib': random.randint(1, most), 'bw_mbps': random.randint(1, most), 'storage_mib': random.randint(1, most)}
             speeds = random.choice(((8, 16, 24), (800, 1000, 2200), (2296, 2904, 3000)))
             roomy = random.choice((1, 40))
             hosts = [{'count': 1, 'pes': random.randint(1, 6), 'mips_per_pe': max(speeds) + random.randint(0, 9), 'idle_w': 1, 'max_w': 2, **{key: 9 + roomy * value for key, value in size(30).items()}} for _ in range(random.randint(1, 3))]
             vms = [{'pes': random.randint(1, min(host['pes'] for host in hosts)), 'mips_per_pe': random.choice(speeds), 'length_seconds': 1, **size(9)} for _ in range(random.randint(1, 9))]
-            document = {'config_version': 1, 'name': 'a', 'master_seed': 1, 'replications': 1, 'algorithms': ['FirstFit'], 'hosts': hosts, 'vms': vms, 'overcommit': {'cpu': random.choice((1, 1, 1.3, 2))},
+            document = {'config_version': 1, 'name': 'a', 'master_seed': 1, 'replications': 1, 'algorithms': ['FirstFit', 'Given'], 'placement': {'file': 'x', **({'cpu_overload': random.choice((1.01, 1.5, 4))} if random.random() < .3 else {})},
+                        'hosts': hosts, 'vms': vms, 'overcommit': {'cpu': random.choice((1, 1, 1.3, 2))},
                         'workload': {'utilization': random.choice((1, 1, 0.37, 0.8)), 'release_seconds': 0.0}}
             rows = 'vm_id,host_id\n' + ''.join(f'{vm},{random.randrange(len(hosts))}\n' for vm in range(len(vms)))
 
@@ -147,13 +148,21 @@ class CpuSharing(unittest.TestCase):
             try:
                 look(document)
             except ValueError as error:
-                advice = str(error).partition('Hosts that are too full')[2]
+                advice, _, calculate = str(error).partition('Hosts that are too full')[2].partition('To only calculate')
+                if calculate:       # The other way: allow the overload.
+                    ratio, load = (re.search(pattern, calculate) for pattern in (r'overcommit\.cpu to at least ([\d.]+)', r'placement\.cpu_overload to at least ([\d.]+)$'))
+                    followed['calculate'] += 1
+                    allowed = {**document, 'overcommit': {'cpu': float(ratio[1])} if ratio else document['overcommit'], 'placement': {'file': 'x', 'cpu_overload': float(load[1])}}
+                    look(allowed)
+                    if float(load[1]) > 1.01:       # It is the smallest one.
+                        with self.assertRaises(ValueError):
+                            look({**allowed, 'placement': {'file': 'x', 'cpu_overload': round(float(load[1]) - 0.01, 2)}})
                 ratio, use, part = (re.search(pattern, advice) for pattern in (r'et overcommit\.cpu to at least ([\d.]+)', r'at most ([\d.]+) of it', 'workload.utilization to the part'))
                 better = {**document, 'overcommit': {'cpu': float(ratio[1])} if ratio else document['overcommit'], 'workload': {**document['workload'], **({'utilization': float(use[1])} if use else {})}}
                 followed['both' if ratio and part else 'ratio' if ratio else 'use' if use else 'none'] += 1
                 if ratio or use:
                     look(better)
-                    if use:     # It is the greatest one.
+                    if use and not (document['placement'].get('cpu_overload')):     # It is the greatest one.
                         with self.assertRaises(ValueError):
                             look({**better, 'workload': {**document['workload'], 'utilization': round(float(use[1]) + 0.01, 2)}})
             resolved = runner.resolve_config(document)

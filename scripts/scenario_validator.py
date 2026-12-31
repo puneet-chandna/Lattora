@@ -35,6 +35,7 @@ from stress_validator import digest, integer, load, rows, take, trace_order
 
 SCENARIO_SCHEMA_VERSION = 3
 SHARED_CPU_SCHEMA_VERSION = 4
+OVERLOAD_SCHEMA_VERSION = 5
 PROTOCOL = 'static_scenario_v3'
 PHASE = 'scenario'
 OBJECTIVE_VERSION = 1
@@ -47,6 +48,7 @@ PHASES = ('INITIAL', 'CHILD', 'RIVER_MALE', 'RIVER_FEMALE', 'PREDATOR', 'DEFENSE
 ID = 'scenario_schema_version,run_id,phase,scenario,replication,algorithm,population,iterations'
 CASE = ID + ',scenario_seed,workload_seed,optimizer_seed,scenario_sha256,status,error_code,error_message,vm_count,host_count,evaluations,objective_kind,objective_version,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,observed_utilization,observed_energy_j,observed_energy_kwh,observed_sla_violations,observed_sla_rate,observed_completed_cloudlets,observed_failed_cloudlets,observed_censored_cloudlets,observed_horizon_s,release_s,simulations,search_simulations,allocation_wall_ns'
 PLACE = ID + ',vm_id,host_id'
+OVERLOAD = 'scenario_schema_version,run_id,host_id,needed_mips,capacity_mips'
 OUTCOME_FIELDS = CASE.split(',')[CASE.split(',').index('objective_score'):CASE.split(',').index('simulations')]
 TRACE = ID + ',evaluation,iteration,stage,candidate_index,feasible,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,accepted,best_objective_score,best_power_w'
 SUMMARY = 'scenario_schema_version,run_id,phase,scenario,algorithm,n,no_placement,objective_kind,objective_version,objective_mean,predicted_power_mean_w,predicted_reserved_peak_utilization_mean,normalized_power_mean,normalized_utilization_mean,observed_utilization_mean,observed_energy_mean_j,observed_sla_mean,allocation_mean_ns'
@@ -65,6 +67,9 @@ SHARED_MODEL_LIMITS = ('Every VM uses the same constant part of its CPU (workloa
                        'CloudletSchedulerSpaceShared, no migrations, a single simultaneous release and a linear idle-to-max power curve over the '
                        "host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation admission checks; "
                        'they are not simulated network or storage contention.')
+
+OVERLOAD_LIMITS = (' Only Given may need more CPU than a host has, up to placement.cpu_overload times. Then its overloaded hosts are calculated, '
+                   'and it has no simulation, watts, energy or objective.')
 
 
 def placement_metrics(spec, placements, objective, unused_idle=False):
@@ -182,12 +187,19 @@ def validate(directory, replay=False):
         raise ValueError(f'Invalid or missing scenario evidence: {error}') from error
 
 
+def _kept_placement(directory):
+    try:
+        return placement_file.read(directory / 'config/placement.csv', links=False)
+    except OSError as error:
+        raise ValueError('config/placement.csv is not a regular file') from error
+
+
 def _validate(directory):
-    require((scenario_runner.PROTOCOL, scenario_runner.SCENARIO_SCHEMA_VERSION, scenario_runner.SHARED_CPU_SCHEMA_VERSION, scenario_runner.PHASE)
-            == (PROTOCOL, SCENARIO_SCHEMA_VERSION, SHARED_CPU_SCHEMA_VERSION, PHASE), 'Scenario protocol drifted from the configuration model')
+    require((scenario_runner.PROTOCOL, scenario_runner.SCENARIO_SCHEMA_VERSION, scenario_runner.SHARED_CPU_SCHEMA_VERSION, scenario_runner.OVERLOAD_SCHEMA_VERSION, scenario_runner.PHASE)
+            == (PROTOCOL, SCENARIO_SCHEMA_VERSION, SHARED_CPU_SCHEMA_VERSION, OVERLOAD_SCHEMA_VERSION, PHASE), 'Scenario protocol drifted from the configuration model')
     m = load(directory / 'run.json')
-    require(m.get('experiment_kind') == 'static_scenario' and m.get('scenario_schema_version') in (SCENARIO_SCHEMA_VERSION, SHARED_CPU_SCHEMA_VERSION)
-            and not ({'schema_version', 'stress_schema_version'} & m.keys()), 'Requires isolated scenario schema 3 or 4')
+    require(m.get('experiment_kind') == 'static_scenario' and m.get('scenario_schema_version') in (SCENARIO_SCHEMA_VERSION, SHARED_CPU_SCHEMA_VERSION, OVERLOAD_SCHEMA_VERSION)
+            and not ({'schema_version', 'stress_schema_version'} & m.keys()), 'Requires isolated scenario schema 3, 4 or 5')
     require(m.get('protocol') == PROTOCOL and m.get('profile') == PHASE, 'Wrong scenario protocol or profile')
     require(m['state'] == 'COMPLETE' and m['error'] is None, 'Requires COMPLETE successful scenario run')
     run_id = m['run_id']
@@ -197,9 +209,10 @@ def _validate(directory):
     require(m['config_sha256'] == config_sha256, 'Configuration digest does not match config/requested.json')
     resolved = scenario_runner.resolve_config(scenario_runner.load_config(directory / 'config/requested.json'))
     cpu = scenario_runner.cpu_of(resolved)
-    version = SHARED_CPU_SCHEMA_VERSION if cpu else SCENARIO_SCHEMA_VERSION
-    require(same(m['scenario_schema_version'], version), f'A run with this CPU use has scenario schema {version}')
-    equal = same if cpu else lambda left, right: left == right      # Runs from before overcommit stay as valid as they were.
+    overload = placement_file.allowed_load(resolved) > 100
+    version = OVERLOAD_SCHEMA_VERSION if overload else SHARED_CPU_SCHEMA_VERSION if cpu else SCENARIO_SCHEMA_VERSION
+    require(same(m['scenario_schema_version'], version), f'A run with these CPU settings has scenario schema {version}')
+    equal = same if cpu or overload else lambda left, right: left == right      # Runs from before overcommit stay as valid as they were.
     require(equal(m['resolved_config'], resolved), 'Recorded resolution differs from the requested configuration')
     require(equal(load(directory / 'config/resolved.json'), resolved), 'config/resolved.json differs from the requested configuration')
     name, master, replications = resolved['name'], resolved['master_seed'], resolved['replications']
@@ -221,13 +234,22 @@ def _validate(directory):
             'Altered effective.properties')
     require(type(plan['expected_cases']) is int and type(plan['expected_evaluations']) is int
             and plan['expected_cases'] > 0, 'Invalid planned work')
+    # Read once, so its hash and the check of the placement are about the same bytes.
+    kept = _kept_placement(directory) if overload else None
+    # The placement file is the same in every replication, and so are its VMs. So are the hosts that it overloads.
+    given, overloads = None, {}
+    if overload:
+        inputs = scenario_runner.generated_spec(resolved, 0)['inputs']
+        given = placement_file.parse(kept, resolved, inputs)
+        overloads = placement_file.overloads(given, inputs)
+    overloaded_cases = replications if overloads else 0
     placed_cases = m['successful_cases']
     require(type(placed_cases) is int and 0 <= placed_cases <= plan['expected_cases'], 'Wrong successful_cases')
     counters = dict(expected_cases=plan['expected_cases'], attempted_cases=plan['expected_cases'],
-                    successful_cases=placed_cases, no_placement_cases=plan['expected_cases'] - placed_cases, failed_cases=0, unattempted_cases=0,
+                    successful_cases=placed_cases, no_placement_cases=plan['expected_cases'] - placed_cases - overloaded_cases, failed_cases=0, unattempted_cases=0,
                     expected_evaluations=plan['expected_evaluations'], completed_evaluations=plan['expected_evaluations'],
                     expected_simulations=plan['expected_cases'], completed_simulations=placed_cases,
-                    search_simulations=0)
+                    search_simulations=0, **({'overloaded_cases': overloaded_cases} if overload else {}))
     for key, value in counters.items():
         require(type(m[key]) is int and m[key] == value, f'Wrong {key}')
     require(m['algorithm_definitions'] == scenario_runner.algorithm_definitions(resolved),
@@ -235,7 +257,7 @@ def _validate(directory):
     require(m['expected_cases'] == replications * len(algorithms), 'Wrong expected case count')
     require(m['feasibility'] == scenario_runner.feasibilities(resolved), 'Recorded feasibility differs from the derived classification')
     require(m['evidence_limit'] == EVIDENCE_LIMIT and m['allocation_timing'] == ALLOCATION_TIMING
-            and m['model_limits'] == (SHARED_MODEL_LIMITS if cpu else MODEL_LIMITS), 'Missing evidence/timing/model limits')
+            and m['model_limits'] == (SHARED_MODEL_LIMITS if cpu else MODEL_LIMITS) + (OVERLOAD_LIMITS if overload else ''), 'Missing evidence/timing/model limits')
     progress = load(directory / 'progress.json')
     progress_expected = {key: m[key] for key in ['experiment_kind', 'scenario_schema_version', 'run_id', 'state', 'error']
                          + list(counters)}
@@ -259,14 +281,11 @@ def _validate(directory):
                                                                                     for r in range(replications)}
     if 'placement' in resolved:
         files.add('config/placement.csv')
+    if overloads:
+        files.add('analysis/overloaded_hosts.csv')
     require(isinstance(m['files'], dict) and set(m['files']) == files, 'Wrong required files')
-    kept = None
-    if 'placement' in resolved:
-        # Read once, so its hash and the check of the placement are about the same bytes.
-        try:
-            kept = placement_file.read(directory / 'config/placement.csv', links=False)
-        except OSError as error:
-            raise ValueError('config/placement.csv is not a regular file') from error
+    if 'placement' in resolved and kept is None:
+        kept = _kept_placement(directory)
     for file in files:
         found = hashlib.sha256(kept).hexdigest() if file == 'config/placement.csv' else digest(directory / file)
         require(m['files'][file] == found, f'Hash mismatch: {file}')
@@ -276,7 +295,6 @@ def _validate(directory):
             'Unlisted evidence files in the run directory')
     summaries = {algorithm: [0] + [0.0] * 9 for algorithm in algorithms}
     recorded_placed = 0
-    given = None        # The placement file is the same in every replication, and so are its VMs.
     case_rows = rows(directory / 'raw/cases.csv', CASE)
     placement_rows = rows(directory / 'raw/placements.csv', PLACE)
     trace_rows = rows(directory / 'raw/evaluations.csv', TRACE)
@@ -301,9 +319,11 @@ def _validate(directory):
                                str(resolved['optimizer']['iterations']) if search else '']
                 row = take(case_rows, 'case')
                 identity(row, expected_id)
-                placed = row['status'] == 'RUN_OK'
+                # An overloaded host would look cheaper than it is, so such a case has a placement but no numbers.
+                crowded = algorithm == GIVEN and bool(overloads)
+                placed = row['status'] == 'RUN_OK' and not crowded
                 require((row['status'], row['error_code'], row['error_message']) == (
-                    ('RUN_OK', '', '') if placed else
+                    ('RUN_OK', '', '') if placed else ('OVERLOADED', '', '') if crowded else
                     ('NO_PLACEMENT', 'ALGORITHM_NO_FEASIBLE_PLACEMENT', 'No feasible final placement')), 'Invalid case status')
                 require(row['scenario_seed'] == str(seeds['scenarioSeed']) and row['workload_seed'] == str(seeds['workloadSeed'])
                         and row['optimizer_seed'] == (str(seed(master, PHASE, name, replication, 'optimizer', algorithm))
@@ -320,15 +340,17 @@ def _validate(directory):
                     for field, value in [('observed_sla_violations', 0), ('observed_completed_cloudlets', v),
                                          ('observed_failed_cloudlets', 0), ('observed_censored_cloudlets', 0)]:
                         require(integer(row[field], field) == value, f'Wrong {field}')
+                if placed or crowded:
                     final = []
                     for vm in range(v):
                         placement = take(placement_rows, 'placement')
                         identity(placement, expected_id)
                         require(integer(placement['vm_id'], 'vm_id') == vm, 'Wrong/duplicate/reordered VM placement')
                         final.append(integer(placement['host_id'], 'host_id'))
+                if placed:
                     metrics = placement_metrics(spec, final, objective, unused_idle)
                 else:
-                    require(all(row[field] == '' for field in OUTCOME_FIELDS), 'Unplaced case has outcome values')
+                    require(all(row[field] == '' for field in OUTCOME_FIELDS), 'A case without a simulation has outcome values')
                 if algorithm in placement_reference.CONSTRUCTIVE:
                     require(placement_reference.constructive_placement(algorithm, spec['inputs'], objective, unused_idle) == final,
                             f'{algorithm} placement differs from its declared rule')
@@ -411,13 +433,17 @@ def _validate(directory):
     finally:
         for iterator in [case_rows, placement_rows, trace_rows]:
             iterator.close()
+    if overloads:
+        recorded = [tuple(integer(row[field], field) for field in ('host_id', 'needed_mips', 'capacity_mips')) for row in rows(directory / 'analysis/overloaded_hosts.csv', OVERLOAD)
+                    if require(row['scenario_schema_version'] == str(version) and row['run_id'] == run_id, 'Wrong identity of an overloaded host') is None]
+        require(recorded == [(host, *load) for host, load in overloads.items()], 'Recorded overloaded hosts differ from the placement')
     summary_rows = rows(directory / 'analysis/summary.csv', SUMMARY)
     try:
         for algorithm in algorithms:
             row = take(summary_rows, 'summary')
             totals = summaries[algorithm]
             require([row[key] for key in ['scenario_schema_version', 'run_id', 'phase', 'scenario', 'algorithm', 'n', 'no_placement']]
-                    == [str(version), run_id, PHASE, name, algorithm, str(totals[0]), str(replications - totals[0])], 'Wrong summary identity/count/order')
+                    == [str(version), run_id, PHASE, name, algorithm, str(totals[0]), str(0 if algorithm == GIVEN and overloads else replications - totals[0])], 'Wrong summary identity/count/order')
             require(row['objective_kind'] == objective['kind']
                     and integer(row['objective_version'], 'objective_version') == OBJECTIVE_VERSION,
                     'Wrong summary objective')

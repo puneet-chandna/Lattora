@@ -71,6 +71,8 @@ class SchemaTest(test_lattora_json.Call):
             document['hosts'][0].update({key: BIG for key in SIZE}, pes=scenario.LIMITS['MAX_HOST_PES'])
         if path.startswith('vms[]'):
             document.update(vms=[{**SIZE, 'length_seconds': 1}], workload={'utilization': 1.0, 'release_seconds': 0.0})
+        if path == 'placement.cpu_overload':
+            document.update(algorithms=['Given'], placement={'file': 'now.csv'})
         if path == 'workload.utilization':      # Every percent of this speed is a multiple of 8.
             document['hosts'][0]['mips_per_pe'], document['vms']['mips_per_pe'] = 800, [800]
         if path.startswith('objective.weights'):
@@ -107,7 +109,7 @@ class SchemaTest(test_lattora_json.Call):
         return accepts(profile, document, key.path != 'generate.gap_ms')
 
     def test_every_key_of_the_readers_is_listed(self):
-        for profile, places in (('scenario', {'': scenario.TOP_KEYS, 'placement': ('file',), 'overcommit': ('cpu',), 'hosts[]': (*scenario.HOST_KEYS, 'names'), 'objective': scenario.OBJECTIVE_KEYS, 'objective.weights': scenario.WEIGHT_KEYS,
+        for profile, places in (('scenario', {'': scenario.TOP_KEYS, 'placement': ('file', 'cpu_overload'), 'overcommit': ('cpu',), 'hosts[]': (*scenario.HOST_KEYS, 'names'), 'objective': scenario.OBJECTIVE_KEYS, 'objective.weights': scenario.WEIGHT_KEYS,
                                               'optimizer': scenario.OPTIMIZER_KEYS, 'vms': ('count', *scenario.DEMANDS), 'vms[]': scenario.LISTED_KEYS, 'workload': scenario.WORKLOAD_KEYS}),
                                 ('dynamic', {'': model.TOP_KEYS, 'hosts[]': (*model.HOST_BOUNDS, *model.BOOT_BOUNDS), 'optimizer': scenario.OPTIMIZER_KEYS, 'trace': ('file',),
                                              'generate': ('vms', *model.DRAWS)})):

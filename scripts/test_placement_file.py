@@ -34,6 +34,10 @@ class PlacementFile(unittest.TestCase):
         for case in CASES['good']:
             with self.subTest(case['name']):
                 self.assertEqual(self.read(case), case['place'])
+                resolved = runner.resolve_config(document(case))
+                found = placement_file.overloads(case['place'], runner.generated_spec(resolved, 0)['inputs'])
+                self.assertEqual([[host, *load] for host, load in found.items()], case.get('overloads', []))
+                self.assertEqual('cpu_overload' in resolved['placement'], placement_file.allowed_load(resolved) > 100)
 
     def test_wrong_files_and_configurations(self):
         for case in CASES['wrong']:
