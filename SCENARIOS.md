@@ -659,8 +659,8 @@ It takes about a minute and ends with an answer in words:
 
 ```text
 Use HO with population 20 and 20 iterations, the default.
-On 30 workloads that the choice had not seen, neither another population nor another method was reliably
-better.
+On 30 workloads that the choice had not seen, neither HO with population 38 and 10 iterations nor RuleStartHO
+with population 10 and 40 iterations nor the best simple rule FirstFit was reliably better.
 
 How sure is that?
   A small gain can stay hidden with 30 workloads, but nothing here is a reason to change.
@@ -669,17 +669,20 @@ To use it
   lattora run --profile scenario --preset heterogeneous-hosts --set replications=30 --set 'algorithms=["HO"]' --set optimizer.population=20 --set optimizer.iterations=20
 
 Settings, chosen on the first workloads and tested on the others
-  HO           keep the default, because population 38 with 10 iterations was not reliably better
-  GA           population 4 with 101 iterations needs 9.2 % less power than its default (3.3 to 14.6 %)
-  RuleStartHO  keep the default, because population 10 with 40 iterations was not reliably better
+  HO           population 38 with 10 iterations looked best in the choice, but in the test it is not reliably
+      better or worse than its default
+  GA           population 4 with 101 iterations needs 9.2 % less power than its default (3.2 to 14.8 %)
+  RuleStartHO  population 10 with 40 iterations looked best in the choice, but in the test it is not reliably
+      better or worse than its default
 
 Methods
-  RuleStartHO with population 10 and 40 iterations was the best in the choice. On the other workloads it is
-  not reliably better than HO with its default and needs 8.5 % less power than FirstFit, the best simple rule
-  (8.4 to 8.6 %).
+  RuleStartHO with population 10 and 40 iterations was the best method in the choice. On the other workloads
+  it is not reliably better or worse than HO with its default; it needs 8.5 % less power than the best simple
+  rule FirstFit (8.4 to 8.6 %). HO with its default needs 8.3 % less power than the best simple rule FirstFit
+  (7.3 to 8.5 %).
 
 What it cost
-  762,120 tries in 54 s: 544,080 for the choice and 218,040 for the test.
+  762,120 tries in 78 s: 544,080 for the choice and 218,040 for the test.
   The numbers in brackets say where the real difference most likely is. This holds for workloads like these. A
   setting that was not tried can be better.
 ```
@@ -688,9 +691,10 @@ What it cost
 chooses on the first set, writes the choice down, and tests only that choice on the second set. The second number is the one to believe.
 
 * The configuration is an ordinary scenario, from `--preset` or `--config`. `optimizer` is the *default*: the setting that you would use without tuning.
-  Lattora recommends another one only if it was reliably better in the test, or if it placed more workloads.
-* `replications` is the number of workloads for the choice, and again for the test. At least 10 are needed. 30 is a good number: a real gain of 8% was found in
-  all of 25 samples of 30 workloads, but only in 5 of 25 samples of 10.
+  Lattora recommends something else only if it was reliably better in the test than what it replaces, or if it placed more workloads. Then the answer also says how much
+  power that costs or saves.
+* `replications` is the number of workloads for the choice, and again for the test. At least 10 are needed. 30 is a good number: a real gain of 12% was found in
+  all of 200 samples of 30 workloads, but only in 72 of 200 samples of 10.
 * `HO`, `GA` and `RuleStartHO` are tuned, if they are in `algorithms`. The simple rules always take part. `RandomSearch` and `RandomRepair` take part if you name them, but have
   nothing to tune. The first algorithm in the [order of Lattora](#algorithms-and-controls), usually `HO`, is the one that the others have to beat.
 * Every population gets the same number of tries as the default, so a smaller one gets more iterations. Lattora tries about five populations around the default.
@@ -702,8 +706,15 @@ chooses on the first set, writes the choice down, and tests only that choice on 
 with `lattora start`. All this is fixed before the first run and kept in `plan.json`: the two sets, the settings and the rules of the choice, the test and the
 recommendation.
 
+**What is compared.** The default, the best method of the choice, the chosen setting of the first algorithm and the best simple rule are each compared with each other. The chosen
+settings of the other algorithms are only compared with their own defaults, and `RandomSearch` and `RandomRepair` with nothing. If no other population looked better in the choice,
+none is tested, and the answer says so.
+
+**Every test needs new workloads.** If a tuning run in the same results folder has tested on the same workloads before, for example with other `--populations`, the answer and the report
+say that the test is not new. Use another `--set master_seed=NUMBER` for a new test.
+
 **Afterwards** `lattora report RUN` has every setting and every comparison, with the [rules of all reports](EXPERIMENTS.md#turn-a-run-into-a-report). They are corrected together, because more
-comparisons find more by chance. `lattora validate RUN --replay` repeats every search. The checker makes the plan, the choice, the test and the recommendation again with its own code.
+comparisons find more by chance. `lattora validate RUN --replay` repeats every search. The checker makes the plan, the choice, the test with its intervals and the recommendation again with its own code.
 Each part, such as `tuning/N10T40` for population 10 and 40 iterations, is an ordinary scenario run that `validate`, `compare` and `report` take too.
 
 **What it cannot say**

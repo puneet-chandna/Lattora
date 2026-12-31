@@ -314,7 +314,7 @@ Stress runs are refused, because they already have their own fixed analysis.
 
 **How to read the comparisons.** Scenario runs compare each algorithm with a baseline: the first of `FirstFit`,
 `BestFit`, `Greedy` and `GreedyDecreasing` in the run, unless you choose one with `--baseline`. Dynamic runs compare each
-re-planner with `None`. Tuning runs have a few comparisons that were fixed before the start. The result is `LOWER`, `HIGHER` or `NO_CLAIM`. A claim needs at least 10 independent workloads,
+re-planner with `None`. Tuning runs compare what can be recommended with each other, by rules that were fixed before the start. The result is `LOWER`, `HIGHER` or `NO_CLAIM`. A claim needs at least 10 independent workloads,
 an interval that does not include zero, a sign test that agrees, and a mean difference of at least 1 %. Each generated
 workload counts. If all replications have the same workload, as with your own fixed list of VMs, they count as one.
 `NO_CLAIM` does not mean that two methods are equal.
