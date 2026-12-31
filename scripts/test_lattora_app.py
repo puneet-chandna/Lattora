@@ -289,6 +289,7 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
             while page.query('#w-list'):
                 if time.monotonic() > end:
                     return
+                time.sleep(.001)        # Without it this loop slows down the app that it waits for.
             gone.set()
         async with self.app.run_test(size=(80, 24)) as pilot:
             home = await self.until_page(pilot, Home)
