@@ -338,11 +338,12 @@ class Terminal(Steps):
         return True
 
     def quicker(self, *_):
-        """At the end, the first Ctrl+C ends only the movement, at every moment: the last lines still come.
+        """At the end, the first Ctrl+C ends only the movement, at every moment: the last lines still come, also when the terminal is busy just now.
         Nobody has to wait for them: not after a second Ctrl+C, and not on a terminal that stands still. It raises once, so `__exit__` always gets to its end."""
         if self.left: return
-        if self.warned or not select.select([],[self.stream.fileno()],[],0)[1]: self.left = True; raise KeyboardInterrupt
-        self.warned = self.hurry = True
+        first = not self.warned; self.warned = self.hurry = True
+        if first and select.select([],[self.stream.fileno()],[],.5)[1]: return
+        self.left = True; raise KeyboardInterrupt
 
     def pause(self, wait):
         try:

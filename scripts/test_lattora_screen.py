@@ -233,7 +233,7 @@ class ScreenTests(unittest.TestCase):
         for name in ('draw','print'):
             method = getattr(kind,name); keys = []
             def interrupted(steps, *given, **more):
-                if threading.current_thread() is threading.main_thread() and not steps.now and not keys: keys.append(1); os.kill(os.getpid(),signal.SIGINT)
+                if threading.current_thread() is threading.main_thread() and not steps.now and not keys: keys.append(1); signal.raise_signal(signal.SIGINT)
                 method(steps,*given,**more)
             with self.subTest(at=name), patch.object(kind,name,interrupted): code, _, rows = self.terminal('update',animation=True)
             self.assertTrue(keys); self.assertEqual((0,'2.10.0'),(code,self.active()))
@@ -247,28 +247,46 @@ class ScreenTests(unittest.TestCase):
             if steps.now or called: return pause(steps,wait)
             called.append(1)
             # Both come while it waits, as from a hand.
-            with patch.object(screen.time,'sleep',lambda _: during(lambda: os.kill(os.getpid(),signal.SIGINT),steps.stream)): pause(steps,wait)
+            with patch.object(screen.time,'sleep',lambda _: during(lambda: signal.raise_signal(signal.SIGINT),steps.stream)): pause(steps,wait)
         with patch.object(kind,'pause',pressed): code, _, rows = self.terminal('update',animation=True)
         self.assertTrue(called); self.assertEqual((0,'2.10.0'),(code,self.active())); self.assertIs(signal.getsignal(signal.SIGINT),signal.default_int_handler)
         install.rollback(env=self.env,health=lambda root: None); return '  Go back with: lattora rollback' in rows
 
     def test_ctrl_c_in_a_pause_of_the_end(self):
-        """The first one leaves only the movement out, the second one the lines too. One is enough when the terminal stands still, or the next line waits forever."""
+        """The first one leaves only the movement out, the second one the lines too."""
         self.assertTrue(self.ending(lambda press, _: press())); self.assertFalse(self.ending(lambda press, _: (press(),press())))
-        finish = threading.Timer(5,lambda: late.append(1) or termios.tcflow(kept[0],termios.TCOON)); late = []; kept = []; leave = screen.Terminal.__exit__
-        def still(press, terminal): kept.append(os.dup(terminal.fileno())); termios.tcflow(kept[0],termios.TCOOFF); finish.start(); press()
+
+    def stopped_at_the_end(self, *then):
+        """Stops the terminal in a pause of the end, presses Ctrl+C, and does `then` (seconds, what) as long as the end has not come. (it said the last lines, what it did)"""
+        kept = []; did = []; timers = []; leave = screen.Terminal.__exit__; main = threading.get_ident()
+        what = {'on':lambda: termios.tcflow(kept[0],termios.TCOON),'press':lambda: signal.pthread_kill(main,signal.SIGINT)}
+        def still(press, terminal):
+            kept.append(os.dup(terminal.fileno())); termios.tcflow(kept[0],termios.TCOOFF)
+            for seconds, name in (*then,(8,'on')): timers.append(threading.Timer(seconds,lambda name=name: did.append(name) or what[name]())); timers[-1].start()
+            press()
         def left(steps, *error):
             try: return leave(steps,*error)
-            finally: termios.tcflow(kept[0],termios.TCOON)
+            finally:
+                for timer in timers: timer.cancel(); timer.join()
+                what['on']()
         with patch.object(screen.Terminal,'__exit__',left): said = self.ending(still)
-        finish.cancel(); finish.join(); os.close(kept[0]); self.assertEqual([],late)
-        if sys.platform != 'darwin': self.assertFalse(said)        # macOS takes the last lines even now.
+        os.close(kept[0]); return said, did
+
+    def test_one_ctrl_c_keeps_the_lines_on_a_terminal_that_is_only_busy(self):
+        said, did = self.stopped_at_the_end((.2,'on')); self.assertTrue(said); self.assertLessEqual(len(did),1)
+
+    def test_ctrl_c_at_the_end_on_a_terminal_that_stands_still(self):
+        """One is enough where the system says that nothing can be written. macOS still takes some lines and then waits: there the second one ends it."""
+        said, did = self.stopped_at_the_end((2,'press'))
+        if sys.platform == 'darwin': self.assertNotIn('on',did)
+        else: self.assertEqual((False,[]),(said,did))
+        with patch.object(screen.select,'select',lambda _, files, *__: ([],files,[])): self.assertNotIn('on',self.stopped_at_the_end((1,'press'))[1])
 
     def test_nothing_moves_after_ctrl_c_at_the_end(self):
         """Not even the light over the version in the last lines."""
         kind = motion.Motion if self.picture else screen.Terminal; pause = kind.pause; light = kind.light; pressed = []; after = []
         def paused(steps, wait):
-            if steps.stop.is_set() and not pressed: pressed.append(1); os.kill(os.getpid(),signal.SIGINT)
+            if steps.stop.is_set() and not pressed: pressed.append(1); signal.raise_signal(signal.SIGINT)
             pause(steps,wait)
         def lit(steps, *given): after.extend(pressed); return light(steps,*given)
         for arguments in (['update','--check'],['update']):
