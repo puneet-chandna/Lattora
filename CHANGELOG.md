@@ -18,6 +18,8 @@ Frozen Research results are the same as in 2.1.0.
 **Fixed**
 
 - `--set` with a key of `placement` now also works together with `--placement`.
+- In the app, a run goes on from the moment when you press Enter. Before, closing the window in the first second cancelled it.
+- A wrong option, preset or command gets two lines instead of a list of all options: what is wrong, and the nearest right name or the command that lists them. Exit codes and `--json` are the same as before.
 
 ## 2.13.0 (2026-12-31)
 

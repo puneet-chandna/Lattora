@@ -122,7 +122,7 @@ def read_frozen_config(path: Path | None) -> dict:
 
 def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespace:
     """`stdin`: what `--config -` reads, if the caller has read it already."""
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
+    parser = argparse.ArgumentParser(prog='lattora run' if Path(sys.argv[0]).name == 'lattora.py' else None, description=__doc__, allow_abbrev=False,
         epilog=('No arguments opens Lattora. Python, Java and the terminal UI are bundled; experiments work offline.' if lattora_context.get_context().bundled else 'No arguments opens Lattora. Linux or macOS (Apple Silicon), Python 3.11+ and full JDK 21 are required to run. Help and dry-run require no JDK.'))
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument('--profile', choices=(*shared.FROZEN_PROFILES, 'stress', 'scenario', 'dynamic'))
@@ -429,8 +429,8 @@ def theme():
     except (OSError, ValueError, AttributeError): return ''
 
 
-def main(argv=None) -> int:
-    options = parse_args(list(argv if argv is not None else sys.argv[1:]))
+def main(argv=None, options=None) -> int:
+    options = options or parse_args(list(argv if argv is not None else sys.argv[1:]))
     if options.action is None:
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             print('ERROR: terminal stdin/stdout required; select --profile smoke|explore|research|stress|scenario|dynamic, --check, --build, --test or --validate DIRECTORY.', file=sys.stderr)

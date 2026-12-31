@@ -5,6 +5,7 @@ and stop at an unknown first number of `schema_version`. The names of the error 
 """
 from collections import namedtuple
 from contextlib import contextmanager, redirect_stderr
+from difflib import get_close_matches
 import io
 import json
 import re
@@ -84,6 +85,7 @@ class Failure(Exception):
         self.details = {'field': field, 'value': value, 'allowed': allowed}
         self.more, self.lines = more or {}, lines      # The same facts for JSON and for people.
         self.run = run
+        self.usage = ''         # All that a reader of options has said, see `in_short`.
 
     def facts(self):
         return {'code': self.code, 'message': self.message, **self.details, 'fix': self.fix, 'retry': CODES[self.code].retry, 'run': self.run, **self.more}
@@ -178,7 +180,52 @@ def parsed(parse, arguments):
             raise Failure('CONFIG_UNREADABLE', text) from stop
         if type(cause) is ValueError:
             raise Failure('CONFIG_INVALID', text) from stop
-        raise Failure('PRESET_UNKNOWN' if text.startswith('argument --preset: invalid choice') else 'USAGE', text) from stop
+        found = Failure('PRESET_UNKNOWN' if text.startswith('argument --preset: invalid choice') else 'USAGE', text)
+        found.usage = said.getvalue().strip()
+        raise found from stop
+
+
+def asked(parse, arguments):
+    """The same without JSON: the exit code is the one that the reader of the options has chosen."""
+    try:
+        return parsed(parse, arguments)
+    except Failure as error:
+        if isinstance(error.__cause__, SystemExit):
+            error.exit = error.__cause__.code
+        raise
+
+
+def did_you_mean(name, known, most=1, near=.8):
+    close = get_close_matches(name, known, most, near)
+    return close, 'Did you mean ' + ' or '.join(close) + '?' if close else ''
+
+
+def in_short(error, arguments):
+    """(what is wrong, what helps) with an option, for people. The reader of the options says it in its own words, after a list of all options that nobody can
+    read; JSON has only those words."""
+    usage, _, text = error.usage.rpartition(': error: ')
+    name = usage.rpartition('\n')[2]
+    if name == 'lattora run' or not name.startswith('lattora '):        # Many commands use the reader of `lattora run`.
+        name = f'lattora {"run" if arguments[0].startswith("-") else arguments[0]}'
+    helps, close = f'Run "{name} --help" for all options.', ''
+    if found := re.match(r'argument (\S+): invalid choice: (.+?) \(choose from (.+)\)$', text):
+        option, value, known = found[1], found[2].strip('\'"'), re.findall(r'[^\s,\'"]+', found[3])
+        _, close = did_you_mean(value, known, 3)
+        if option == '--preset':
+            text, helps = f'No preset is called "{value}".', CODES['PRESET_UNKNOWN'].fix
+        else:
+            text, helps = f'{option} cannot be "{value}".' if option[0] == '-' else f'"{name}" does not know "{value}".', '' if close else f'Use one of these: {", ".join(known)}.'
+    elif found := re.match('unrecognized arguments: (.+)$', text):
+        first = next((word for word in found[1].split() if word[0] == '-'), found[1].split()[0]).partition('=')[0]
+        text = f'"{name}" has no option {first}.' if first[0] == '-' else f'"{name}" does not know "{first}".'
+        _, close = did_you_mean(first, sorted(set(re.findall('--[a-z-]+', usage))))
+    elif found := re.match('the following arguments are required: (.+)$', text):
+        text = f'"{name}" needs {", ".join(word if word[0] == "-" else word.replace("|", " or ") if "|" in word else word.upper() for word in found[1].split(", "))}.'
+    elif found := re.match(r'argument (\S+): (.+)$', text):
+        why = {'expected one argument': 'needs a value'}.get(found[2], found[2])
+        text = found[1] + (' is ' if why.startswith('not ') else ' ' if why.startswith(('must ', 'needs ', 'cannot ')) else ': ') + why
+    text = text[:1].upper() + text[1:]
+    return text if text[-1:] in '.?!' else text + '.', ' '.join(filter(None, (close, helps)))
 
 
 class Stopped(KeyboardInterrupt):
@@ -242,9 +289,10 @@ def show_failure(error, arguments, as_json):
         except (TypeError, ValueError):     # A value that JSON cannot hold.
             error = Failure(error.code, error.message, fix=CODES[error.code].fix, exit=error.exit)
             print_json({'kind': 'error', 'ok': False, 'error': error.facts(), 'warnings': [], 'next': []})
-    print('Lattora: ' + error.message, file=sys.stderr)
+    message, fix = in_short(error, arguments) if error.usage and not as_json else (error.message, error.fix)
+    print('Lattora: ' + clip(message), file=sys.stderr)
     if not as_json:
-        print('\n'.join(map(shared.sanitize, (*error.lines, error.fix))), file=sys.stderr)
+        print('\n'.join(map(shared.sanitize, (*error.lines, fix))), file=sys.stderr)
     return error.exit
 
 

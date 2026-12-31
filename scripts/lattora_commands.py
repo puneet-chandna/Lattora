@@ -4,7 +4,6 @@ Reading commands write nothing, so they work in a read-only sandbox.
 """
 import argparse
 from contextlib import redirect_stdout, suppress
-import difflib
 import json
 import os
 from pathlib import Path
@@ -23,7 +22,7 @@ import dynamic_runner as dynamic
 import lattora_agent as skill
 import lattora_config
 import lattora_context as context
-from lattora_json import CODES, JSON_HELP, Answer, Failure, add_json, clip, command, failure, from_stdin, parsed, show, table
+from lattora_json import CODES, JSON_HELP, Answer, Failure, add_json, asked, clip, command, did_you_mean, failure, from_stdin, parsed, show, table
 from lattora_names import presets_table, results_table, WRONG
 import lattora_placement
 import lattora_runs as runs
@@ -606,9 +605,9 @@ def preset_row(profile, name):
 
 
 def unknown_preset(name, known):
-    close = difflib.get_close_matches(name, known, 3)
+    close, better = did_you_mean(name, known, 3, .6)
     return Failure('PRESET_UNKNOWN', f'No preset is called "{name}".', value=name, allowed=close or None,
-                   fix='Did you mean ' + ' or '.join(close) + '?' if close else None)
+                   fix=better or None)
 
 
 # JSON of the commands that also have their own text
@@ -799,7 +798,7 @@ def blamed(error, arguments):
 def main(name, arguments, as_json):
     """Answer one command. Without an answer it has written its result itself. The caller turns every error into text or JSON."""
     if name in READERS:
-        parse = lambda parser, given: parsed(parser.parse_args, given) if as_json else parser.parse_args(given)
+        parse = lambda parser, given: (parsed if as_json else asked)(parser.parse_args, given)
         answer = {'start': start, 'wait': wait, 'logs': logs, 'cancel': cancel, 'results': results, 'status': status, 'explain': explain, 'presets': presets,
                   'config': lattora_config.config, 'inventory': lattora_config.inventory, 'placement': placement, 'agent': agent}[name](arguments, parse)
     else:

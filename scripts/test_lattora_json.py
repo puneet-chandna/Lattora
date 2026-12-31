@@ -73,6 +73,40 @@ class ErrorTest(Call):
             with self.subTest(arguments=arguments):
                 self.refused(code, *arguments)
 
+    def test_a_wrong_option_gets_two_lines_and_not_all_options(self):
+        """What is wrong, and the right name or the command that lists them. Every command, with its own name, and the exit code that it always had."""
+        scenario_run = 'run', '--profile', 'scenario'
+        for arguments, wrong, helps, exit in (
+                ((*scenario_run, '--preset', 'provable-optimm'), 'No preset is called "provable-optimm".', 'Did you mean provable-optimum? Run "lattora presets" for all names.', 2),
+                ((*scenario_run, '--preset', 'small-exact'), 'No preset is called "small-exact".', 'Run "lattora presets" for all names.', 2),
+                (('start', '--profile', 'scenario', '--preset', "it's"), 'No preset is called "it\'s".', 'Run "lattora presets" for all names.', 2),
+                (('run', '--profile', 'scenari'), '--profile cannot be "scenari".', 'Did you mean scenario?', 2),
+                (('run', '--profile', 'x'), '--profile cannot be "x".', 'Use one of these: smoke, explore, research, stress, scenario, dynamic.', 2),
+                ((*scenario_run, '--preest', 'tiny'), '"lattora run" has no option --preest.', 'Did you mean --preset? Run "lattora run --help" for all options.', 2),
+                (('--preest=tiny',), '"lattora run" has no option --preest.', 'Did you mean --preset? Run "lattora run --help" for all options.', 2),
+                (scenario_run, 'The scenario profile requires exactly one of --config or --preset.', 'Run "lattora run --help" for all options.', 2),
+                (('run', '--profile', 'stress', '--vms'), '--vms needs a value.', 'Run "lattora run --help" for all options.', 2),
+                (('run', '--check', '--profile', 'smoke'), '--profile is not allowed with argument --check.', 'Run "lattora run --help" for all options.', 2),
+                (('doctor', '--x'), '"lattora doctor" has no option --x.', 'Run "lattora doctor --help" for all options.', 2),
+                (('validate',), '"lattora validate" needs the run that shall be checked again.', 'For example: lattora validate latest', 2),
+                (('validate', 'latest', '--x'), '"lattora validate" has no option --x.', 'Run "lattora validate --help" for all options.', 2),
+                (('wait',), '"lattora wait" needs RUN.', 'Run "lattora wait --help" for all options.', 2),
+                (('results', 'shw'), '"lattora results" does not know "shw".', 'Run "lattora results --help" for all options.', 2),
+                (('compare',), '"lattora compare" needs DIRECTORY.', 'Run "lattora compare --help" for all options.', 2),
+                (('report', 'x', '--y'), '"lattora report" has no option --y.', 'Run "lattora report --help" for all options.', 2),
+                (('config',), '"lattora config" needs schema or new.', 'Run "lattora config --help" for all options.', 2),
+                (('config', 'nw'), '"lattora config" does not know "nw".', 'Did you mean new?', 2),
+                (('inventory',), '"lattora inventory" needs --vms, --hosts, --output.', 'Run "lattora inventory --help" for all options.', 2),
+                (('completion', 'x'), '"lattora completion" does not know "x".', 'Use one of these: bash, zsh, fish.', 2),
+                (('agent', 'instal'), '"lattora agent" does not know "instal".', 'Did you mean install?', 2),
+                (('update', '--chek'), '"lattora update" has no option --chek.', 'Did you mean --check? Run "lattora update --help" for all options.', 2),
+                (('runn',), 'Unknown command: runn', 'Did you mean run? Run "lattora --help" for all commands.', 1)):
+            with self.subTest(arguments):
+                code, output, errors = self.call(*arguments)
+                self.assertEqual((exit, ''), (code, output))
+                first, second = errors.splitlines()
+                self.assertEqual(('Lattora: ' + wrong, helps), (first, second))
+
     def test_wrong_configurations_name_the_field(self):
         folder = self.folder_for_files()
         good = scenario.preset_config('known-answer-feasible')
@@ -168,7 +202,7 @@ class PlanTest(Call):
         self.assertEqual(2, self.call('run', '--profile', 'smoke', '--yes')[0])
         with patch.object(cloudsim, 'main', return_value=0) as main:
             self.assertEqual(0, self.call('run', '--profile', 'stress', '--preset', 'large')[0])
-        main.assert_called_once_with(['--profile', 'stress', '--preset', 'large'])
+        self.assertEqual(['--profile', 'stress', '--preset', 'large'], main.call_args.args[0])
 
 
 class RunTest(Call, test_lattora_runs.RunFolder):
