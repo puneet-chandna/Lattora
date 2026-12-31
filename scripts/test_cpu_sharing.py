@@ -18,7 +18,10 @@ def resolve(case, config=CASES['config']):
     """The numbers go in as text, so that every way to write them is tested."""
     config = json.loads(json.dumps(config))
     config.update({key: case[key] for key in ('hosts', 'vms') if key in case})
-    config['vms'][0]['mips_per_pe'] = case.get('mips_per_pe', config['vms'][0]['mips_per_pe'])
+    if 'mips_per_pe' in case:
+        config['vms'][0]['mips_per_pe'] = case['mips_per_pe']
+    if 'length_seconds' in case:        # The VMs are drawn.
+        config['workload']['length_seconds'] = case['length_seconds']
     config['workload']['utilization'], config['overcommit'] = 'UTILIZATION', 'OVERCOMMIT'
     text = json.dumps(config).replace('"UTILIZATION"', case['utilization']).replace('"OVERCOMMIT"', case['overcommit'])
     return runner.resolve_config(runner.parse_request(text.encode()))

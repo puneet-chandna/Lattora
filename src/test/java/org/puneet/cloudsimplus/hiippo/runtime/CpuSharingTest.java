@@ -25,6 +25,7 @@ class CpuSharingTest {
         var config=CASES.getAsJsonObject("config").deepCopy();
         for(String key:List.of("hosts","vms")) if(test.has(key)) config.add(key,test.get(key).deepCopy());
         if(test.has("mips_per_pe")) config.getAsJsonArray("vms").get(0).getAsJsonObject().add("mips_per_pe",test.get("mips_per_pe"));
+        if(test.has("length_seconds")) config.getAsJsonObject("workload").add("length_seconds",test.get("length_seconds"));       // The VMs are drawn.
         config.getAsJsonObject("workload").addProperty("utilization","UTILIZATION"); config.addProperty("overcommit","OVERCOMMIT");
         String text=config.toString().replace("\"UTILIZATION\"",test.get("utilization").getAsString()).replace("\"OVERCOMMIT\"",test.get("overcommit").getAsString());
         return ScenarioConfig.resolve(text.getBytes(StandardCharsets.UTF_8));
