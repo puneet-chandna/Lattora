@@ -93,21 +93,24 @@ def earlier_runs(output_dir, plan, engine, limit=SEARCH_SECONDS, own=None, known
     search, found, end = Search(plan, engine), {TESTED: [], SAME: [], NOT_CHECKED: []}, time.monotonic() + limit
     parent = Path(output_dir)
     try:
-        folders = sorted((path for path in parent.iterdir() if path.is_dir() and path != own), reverse=True)
-    except OSError:
+        folders = sorted((parent/name for name in os.listdir(parent) if os.path.isdir(parent/name) and parent/name != own), reverse=True)     # Path.is_dir and is_file can fail before Python 3.14.
+    except (FileNotFoundError, NotADirectoryError):
         folders = []
+    except OSError:                     # Nobody can say what is in there.
+        folders = []
+        found[NOT_CHECKED].append(('', parent.resolve().name))
     for folder in folders:
         try:
             what, data = (NOTHING, {}) if not is_run(folder) else search.judge(folder) if time.monotonic() < end else (NOT_CHECKED, {})
         except Exception:               # A damaged file can break any rule.
-            what, data = NOT_CHECKED if folder.is_dir() and folder.name.startswith(tuning.PHASE + '-') or (folder/tuning.PLAN).is_file() else NOTHING, {}        # Or somebody deletes it just now.
+            what, data = NOT_CHECKED if os.path.isdir(folder) and folder.name.startswith(tuning.PHASE + '-') or os.path.isfile(folder/tuning.PLAN) else NOTHING, {}        # Or somebody deletes it just now.
         if what != NOTHING:
             found[what].append((str(data.get('started_at')), folder.name))
         if what == SAME:                # All that was said about the first run holds for the new one too. Who is still there speaks for itself.
-            found[NOT_CHECKED] += [('', name) for name in (*data[TESTED], *data[NOT_CHECKED]) if not (parent/name).is_dir()]
+            found[NOT_CHECKED] += [('', name) for name in (*data[TESTED], *data[NOT_CHECKED]) if not os.path.isdir(parent/name)]
     sure = {name for what in (TESTED, SAME) for _, name in found[what]}
     for what, entries in (known or {}).items():
-        found[what] += [('', name) for name in entries if name not in sure and (what != NOT_CHECKED or not (parent/name).is_dir())]
+        found[what] += [('', name) for name in entries if name not in sure and (what != NOT_CHECKED or not os.path.isdir(parent/name))]
     sure.update(name for what in (TESTED, SAME) for name in (known or {}).get(what, ()))
     found[NOT_CHECKED] = [entry for entry in found[NOT_CHECKED] if entry[1] not in sure]
     names = {what: list(dict.fromkeys(name for _, name in (sorted(entries) if what == SAME else entries))) for what, entries in found.items()}      # Two runs of one second have no order in their names.
