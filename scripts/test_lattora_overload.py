@@ -15,6 +15,7 @@ from lattora_cases import CPU_USE, Scene
 from lattora_details import Details
 from lattora_follow import Following
 from lattora_json import Failure
+from lattora_names import both_ends
 from lattora_pages import Home, Runs
 from lattora_palette import COLOURS
 import lattora_picture as picture
@@ -270,6 +271,14 @@ class PageTests(Base):
                             await self.until(pilot, lambda: over.scroll_offset.y == at)
                     else:
                         self.assertNotIn('all hosts', [label for _, label, _ in page.query_one(Keys).keys])
+
+    def test_hosts_with_long_names_can_be_told_apart(self):
+        names = [f'datacenter-east-production-{number:02}' for number in (1, 2)]
+        for width, wanted in ((92, names), (74, names), (48, [both_ends(name, 21) for name in names])):
+            lines = words.hosts_text(Namespace(hosts=[(name, 150, 67) for name in names]), PLAIN, width).plain.splitlines()
+            self.assertEqual([line.split()[0] for line in lines], wanted)
+            self.assertLessEqual(max(map(len, lines)), width)
+        self.assertEqual([both_ends(name, 16) for name in names], ['datac…duction-01', 'datac…duction-02'])
 
     async def test_no_floor_is_warm_without_watts(self):
         """Neither the picture nor the words below it promise power, with every measure."""

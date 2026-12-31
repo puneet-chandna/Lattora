@@ -15,7 +15,7 @@ from lattora_cases import Scene, empty_hosts, waiting
 from lattora_follow import Following
 from lattora_jobs import clean, Order
 from algorithm_table import GIVEN
-from lattora_names import called, DAMAGED, spoken, titled
+from lattora_names import both_ends, called, DAMAGED, spoken, titled
 from lattora_page import contained, Log, NOT_DRAWN, Page
 from lattora_picture import apart, missing_sign, towers
 import lattora_placement
@@ -405,7 +405,7 @@ class Run(Page):
             rows, rest = (rows[:FEW], len(rows[FEW:])) if slim else (rows, 0)
         tight = crowd or len(rows) > 5 or self.has_class('low') or slim or high and 3 * len(rows) + 7 > high
         room = width - 26 - (11 if width > 60 else 0) if tight else width - 2          # Next to the picture there is no room for a thin bar and its number.
-        bars = [[Text.assemble((f' {name[:16]:<17}', c['text']), load_bar(percent, rows[0][1], room, c), (f'{percent:>6,} %', f'bold {c["error"]}' if percent > 100 else c['muted']))] for name, percent in rows] if crowd else []
+        bars = [[Text.assemble((f' {both_ends(name, 16):<17}', c['text']), load_bar(percent, rows[0][1], room, c), (f'{percent:>6,} %', f'bold {c["error"]}' if percent > 100 else c['muted']))] for name, percent in rows] if crowd else []
         for (name, _, amount, more, note), size in zip([] if crowd else rows, lengths([row[1] for row in rows], room, 2 if tight else 8)):
             tone = c['text'] if name == chosen else c['muted']
             mark = ('▌' if name == chosen else ' ', c['high'])
@@ -489,11 +489,7 @@ class Run(Page):
     def action_workload(self, by):
         if self.problem:
             self.query_one('#w-over').scroll_relative(y=by, animate=False)
-
-    def action_page(self, by):
-        over = self.query_one('#w-over')
-        over.scroll_relative(y=by * max(1, over.size.height - 1), animate=False)
-        if self.ready() and len(self.workloads()) > 1:
+        elif self.ready() and len(self.workloads()) > 1:
             many = self.workloads()
             if self.scene.day:
                 self.key = many[(self.key[0] + by) % len(many)], self.key[1]
@@ -502,6 +498,10 @@ class Run(Page):
                 same = (*there, self.key[2])
                 self.key = same if same in self.scene.cases else next(key for key in self.scene.cases if key[:2] == there)
             self.draw()
+
+    def action_page(self, by):
+        over = self.query_one('#w-over')
+        over.scroll_relative(y=by * max(1, over.size.height - 1), animate=False)
 
     @contained
     def action_resource(self):

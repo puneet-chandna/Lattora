@@ -10,7 +10,7 @@ import cpu_sharing
 from lattora_cases import waiting
 from lattora_json import CODES
 from algorithm_table import GIVEN, SEARCHES
-from lattora_names import called, METHODS, PLANNERS, RULES, lasted, spoken
+from lattora_names import both_ends, called, METHODS, PLANNERS, RULES, lasted, spoken
 from lattora_picture import missing_sign
 import lattora_runs as runs
 from placement_file import ROUNDED, ROUNDS
@@ -283,9 +283,9 @@ def trouble_text(found, c, width):
 
 def hosts_text(found, c, width):
     """Every host that a placement fills too much, with the same bars as a result has."""
-    size = min(max(len(name) for name, *_ in found.hosts), max(8, width // 3))
+    size = min(max(len(name) for name, *_ in found.hosts), max(8, width - 27))        # The whole name is worth more than a long bar: nothing else says which host it is.
     room = max(4, width - size - 23)
-    return Text('\n').join(Text.assemble((f'{name[:size]:<{size}}  ', c['text']), load_bar(percent, found.hosts[0][1], room, c), (f'{percent:>6,} %', f'bold {c["error"]}' if percent > 100 else c['muted']),
+    return Text('\n').join(Text.assemble((f'{both_ends(name, size):<{size}}  ', c['text']), load_bar(percent, found.hosts[0][1], room, c), (f'{percent:>6,} %', f'bold {c["error"]}' if percent > 100 else c['muted']),
                                          (f'  get {get:>3} %' if percent > 100 else '  at its limit', c['muted']), no_wrap=True) for name, percent, get in found.hosts)
 
 

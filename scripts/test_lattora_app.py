@@ -571,6 +571,25 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press('left', 'down', 'm', 'x', 'full_stop')
             self.assertIsNone(self.app.return_code)
 
+    async def test_up_and_down_show_the_other_workloads(self):
+        still = self.scenario_run({(number, 'FirstFit'): [0, 1] for number in range(2)}, algorithms=['FirstFit'], replications=2)
+        for folder, days in ((still, False), (self.dynamic_run()[0], True)):
+            self.app = Workbench(folder.parent)
+            with self.subTest(days=days):
+                async with self.app.run_test(size=(120, 34)) as pilot:
+                    await self.until_page(pilot, Home)
+                    self.app.open_run(folder)
+                    page = await self.until_page(pilot, Run)
+                    await self.until(pilot, lambda: page.scene)
+                    many = page.workloads()
+                    where = lambda: many.index(page.key[0] if days else page.key[:2])
+                    first = where()
+                    for key, by in (('down', 1), ('up', 0), ('up', -1), ('pagedown', -1), ('home', -1)):
+                        await pilot.press(key)
+                        self.assertEqual(where(), (first + by) % len(many), key)
+                    if not days:
+                        self.assertEqual(len(many), 2)
+
     async def test_a_small_window_cuts_nothing_that_belongs_to_the_result(self):
         names = ['GreedyDecreasing', 'BestFit', 'RuleStartHO', 'HO', 'GA', 'RandomSearch', 'RandomRepair', 'FirstFit', 'Greedy']
         places = [[0, 2], [0, 3], [1, 2], [2, 3], [1, 3], [3, 1], [2, 1], [1, 0], [2, 2]]
