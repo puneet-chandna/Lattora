@@ -50,12 +50,13 @@ def write_run(parent, document, score, jar):
     placed = 0
     with (run/'raw/cases.csv').open('w', newline='') as file:
         writer = csv.writer(file)
-        writer.writerow(('algorithm', 'replication', 'status', 'objective_score'))
+        writer.writerow(('algorithm', 'replication', 'population', 'status', 'objective_score'))
         for number in range(resolved['replications']):
             for name in sorted(resolved['algorithms']):         # Another order than in the configuration.
-                value = score(name, '' if name in runner.RULES else resolved['optimizer']['population'], part, number)
+                population = '' if name in runner.RULES else resolved['optimizer']['population']
+                value = score(name, population, part, number)
                 placed += value is not None
-                writer.writerow((name, number, 'NO_PLACEMENT' if value is None else 'RUN_OK', '' if value is None else repr(value)))
+                writer.writerow((name, number, population, 'NO_PLACEMENT' if value is None else 'RUN_OK', '' if value is None else repr(value)))
     work, digest = scenario.planned_work(resolved), hashlib.sha256(data).hexdigest()
     (run/'run.json').write_text(json.dumps({
         'experiment_kind': 'static_scenario', 'scenario_schema_version': scenario.schema_version(resolved), 'protocol': scenario.PROTOCOL, 'profile': 'scenario', 'state': 'COMPLETE',
@@ -64,6 +65,7 @@ def write_run(parent, document, score, jar):
         'expected_evaluations': work['expected_evaluations'], 'completed_evaluations': work['expected_evaluations'], 'expected_simulations': work['expected_cases'],
         'completed_simulations': placed, 'search_simulations': 0, 'objective': resolved['objective'], 'config_sha256': digest, 'effective_config': scenario.effective(resolved, digest),
         'feasibility': scenario.feasibilities(resolved), 'resolved_config': resolved, 'git_dirty': False, 'git_revision': 'a' * 40,
+        'source_version': '1.0', 'java_version': '21', 'cloudsim_version': '8.5.7', 'run_id': run.name,
         'files': {path.relative_to(run).as_posix(): shared.sha256(path) for path in sorted(run.rglob('*')) if path.is_file()}}))
     return run
 
@@ -314,7 +316,7 @@ class CheckerTest(unittest.TestCase):
             run = self.part(name)/'raw/cases.csv'
             text = run.read_text()
             row = next(line for line in text.splitlines() if line.startswith('HO,3,'))
-            run.write_text(text.replace(row, 'HO,3,RUN_OK,0.123'))
+            run.write_text(text.replace(row, 'HO,3,10,RUN_OK,0.123'))
             with self.subTest(name):
                 self.refused('cases.csv has changed')
                 self.rewrite(name, 'raw/cases.csv', lambda changed: changed)
