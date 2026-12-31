@@ -24,7 +24,10 @@ GONE = errno.EIO, errno.ENXIO, errno.EBADF              # What a closed terminal
 
 
 class Output(io.RawIOBase):
-    """stdout or stderr. `lost` has the error once nothing arrives any more. `window`: this is a terminal, or was one."""
+    """stdout or stderr. `lost` has the error once nothing arrives any more. `window`: this is a terminal, or was one.
+    `since`: when the write has begun that is not done yet."""
+    since = None
+
     def __init__(self, number, name, window, lost=None):
         self.number, self.name, self.mode, self.window, self.lost = number, name, 'wb', window, lost
         try:
@@ -38,6 +41,7 @@ class Output(io.RawIOBase):
 
     def write(self, data):
         while not self.lost:
+            self.since = time.monotonic()
             try:
                 return os.write(self.number, data)
             except BlockingIOError:         # Somebody has made it so, and reads slowly.
@@ -46,6 +50,8 @@ class Output(io.RawIOBase):
                 self.lost = error
                 if self.window:
                     forget(number for number in range(3) if same(number, self.device))
+            finally:
+                self.since = None
         return len(data)
 
 
@@ -81,6 +87,12 @@ def lost(stream):
 def raw(stream):
     buffer = getattr(stream, 'buffer', None)
     return getattr(buffer, 'raw', buffer)           # With PYTHONUNBUFFERED there is nothing between them.
+
+
+def stuck(stream):
+    """The seconds that this terminal has not taken what is written now, because it stands still or is very slow."""
+    since = getattr(raw(stream), 'since', None)
+    return time.monotonic() - since if since else 0
 
 
 def undelivered():

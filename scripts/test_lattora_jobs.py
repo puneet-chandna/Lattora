@@ -110,7 +110,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         await self.gone(child)
 
     async def test_a_signal_ends_the_app_with_its_code(self):
-        for number in (signal.SIGTERM, signal.SIGINT):
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             app = Alone()
             async with app.run_test():
                 app.watch_signals()

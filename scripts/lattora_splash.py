@@ -9,6 +9,7 @@ import select
 import shutil
 import signal
 import sys
+import termios
 import threading
 import time
 
@@ -20,6 +21,7 @@ ENTER, LEAVE = '\x1b[?1049h', '\x1b[0m\x1b[?25h\x1b[?1049l'
 PAUSE = .4          # Seconds after which the rest of a key, or of an answer, does not come any more.
 shown = False
 owner = None        # The app, as soon as there is one.
+before = None       # What the terminal was set to when the app came.
 asked = 0           # The signal that came when the app was there but did not listen yet.
 
 
@@ -64,6 +66,20 @@ def leave_quickly(out):
         os.close(own)
 
 
+def hung_up():
+    """SIGHUP must always end the app, but in its own order it would wait for ever for a terminal that stands still. If that has not taken anything for a
+    second, the app ends without the rest. Only for SIGHUP: with any other signal a slow terminal gets the time that it needs."""
+    def wait():
+        while terminal.stuck(sys.__stderr__) < 1:
+            time.sleep(.1)
+        with suppress(OSError, termios.error, TypeError):
+            termios.tcsetattr(sys.__stderr__.fileno(), termios.TCSANOW, lattora_ask.usual or before)
+        with suppress(OSError):
+            leave_quickly(sys.__stderr__)
+        os._exit(128 + signal.SIGHUP)
+    threading.Thread(target=wait, daemon=True).start()
+
+
 def ended(number, frame):
     """A signal between the start of the program and the moment when the app listens itself. Before there is an app, the program ends at once by that
     signal, whatever it is loading; after that the app ends in its own order, because it may have changed the terminal already."""
@@ -76,6 +92,8 @@ def ended(number, frame):
         lattora_ask.tidy(sys.__stderr__)
         signal.signal(number, signal.SIG_DFL)
         signal.raise_signal(number)
+    elif number == signal.SIGHUP:
+        hung_up()
 
 
 @contextmanager
@@ -129,6 +147,7 @@ def attached(driver):
     would try to read for ever, with all of a core. The runs go on, as after every other end of the app."""
     from textual._xterm_parser import XTermParser
 
+    # `disable_input` and `run_input_thread` replace those of LinuxDriver in Textual 8.2.8. With another version of Textual they must be compared again.
     class Attached(driver):
         over = False
 
@@ -143,8 +162,9 @@ def attached(driver):
             return self.over
 
         def start_application_mode(self):
+            global before
             super().start_application_mode()
-            self.attrs_before = lattora_ask.handed_over(self.attrs_before)
+            self.attrs_before = before = lattora_ask.handed_over(self.attrs_before)
 
         def stop_application_mode(self):
             self.attrs_before = lattora_ask.taken_back(self.attrs_before)

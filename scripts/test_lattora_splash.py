@@ -62,6 +62,40 @@ if len(sys.argv) > 3:
 sys.exit(cloudsim.main([]))
 '''
 
+# A terminal that takes some more bytes and then stands still. macOS does that; here the number is known.
+STILL = '''
+import fcntl, os, sys, time
+sys.path.insert(0, sys.argv[1])
+takes, step, there, real = sys.argv[2], sys.argv[3], sys.argv[4], os.write
+left = [None if takes == 'None' else int(takes)]
+def write(number, data):
+    if left[0] is None or not os.isatty(number):
+        return real(number, data)
+    if not left[0]:
+        open(there, 'w').close()
+        if fcntl.fcntl(number, fcntl.F_GETFL) & os.O_NONBLOCK:
+            raise BlockingIOError
+        while True:
+            time.sleep(.05)
+    part = bytes(data[:left[0]])
+    left[0] -= len(part)
+    return real(number, part)
+os.write = write
+import cloudsim, lattora_splash as splash
+from lattora_jobs import Jobs
+Jobs.check = lambda self, java=None: None
+first = splash.show
+def show(*given):
+    if left[0] is None:
+        open(there, 'w').close()
+    first(*given)
+    open(there, 'w').close()
+    time.sleep(100)
+if step == 'picture':
+    splash.show = show
+sys.exit(cloudsim.main([]))
+'''
+
 # The real app. It writes down every key that it gets, and each time that it has chosen its colours. A computer in a test can be very slow, so the times
 # between the parts of an answer do not count here.
 KEYS = '''
@@ -227,31 +261,45 @@ class SignalTests(unittest.TestCase):
                     self.assertGreater(got.rfind(b'\x1b[?25h'), got.rfind(b'\x1b[?25l'))
                     self.assertNotIn(b'Traceback', got)
 
-    def test_a_terminal_that_stands_still_does_not_keep_the_app(self):
-        """After Ctrl+S nothing can be drawn. A signal must end the app also then."""
-        program = 'import sys\nsys.path.insert(0, sys.argv[1])\nimport cloudsim, lattora_splash as splash\nfirst = splash.show\ndef show(*given):\n    open(sys.argv[2], "w").close()\n    first(*given)\nsplash.show = show\nsys.exit(cloudsim.main([]))\n'
+    def still(self, number, takes, step):
+        """The exit code as a shell gives it of an app that gets this signal when its terminal stands still. That can take more text before: `takes` bytes, or
+        None for what this system does. At the step `picture` there is no app yet, however much the terminal takes."""
         with TemporaryDirectory() as home:
             master, slave = pty.openpty()
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
             before = termios.tcgetattr(slave)
-            termios.tcflow(slave, termios.TCOOFF)
-            process = subprocess.Popen([sys.executable, '-B', '-c', program, str(Path(__file__).parent), home + '/there'], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+            if takes is None:
+                termios.tcflow(slave, termios.TCOOFF)
+            process = subprocess.Popen([sys.executable, '-B', '-c', STILL, str(Path(__file__).parent), str(takes), step, home + '/there'], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
                                        env={**os.environ, 'HOME': home, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', 'LC_ALL': ''})
             try:
-                end = time.monotonic() + 30
+                end = time.monotonic() + 60
                 while not Path(home, 'there').exists():
                     self.assertLess(time.monotonic(), end)
                     time.sleep(.01)
                 time.sleep(.5)
-                process.send_signal(signal.SIGTERM)
-                self.assertEqual(process.wait(30), -signal.SIGTERM)
+                process.send_signal(number)
+                code = process.wait(30)
                 self.assertEqual(termios.tcgetattr(slave)[:4], before[:4])
+                return 128 - code if code < 0 else code
             finally:
                 process.kill()
                 process.wait(20)
                 termios.tcflow(slave, termios.TCOON)
                 os.close(slave)
                 os.close(master)
+
+    def test_a_terminal_that_stands_still_does_not_keep_the_program(self):
+        """After Ctrl+S nothing can be drawn. While the app is loaded a signal must end the program also then."""
+        for takes in (None, 0, 300, 500, 2048):
+            for number in (signal.SIGTERM, signal.SIGHUP):
+                with self.subTest(takes=takes, number=number):
+                    self.assertEqual(self.still(number, takes, 'picture'), 128 + number)
+
+    def test_a_terminal_that_stands_still_does_not_keep_an_app_that_hangs_up(self):
+        for takes in (500, 1024, 2048):
+            with self.subTest(takes=takes):
+                self.assertEqual(self.still(signal.SIGHUP, takes, 'app'), 128 + signal.SIGHUP)
 
     def closed(self, step, how):
         """(the exit code, the seconds of work, what it said elsewhere) of an app whose window is closed at this step while SIGHUP is ignored."""
