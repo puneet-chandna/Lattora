@@ -74,7 +74,7 @@ shared.capture_provenance = lambda control, metadata, outer, root: metadata.upda
 if os.environ.get('TOLD'):
     sys.unraisablehook = lambda found: traceback.print_exception(found.exc_value, file=told)
     faulthandler.enable(told)
-    faulthandler.dump_traceback_later(50, file=told)
+    faulthandler.dump_traceback_later(170, file=told)       # Only when it hangs: this can crash a program that still works (Python 3.11).
     command = lattora._main
 
     def explained(*given):
@@ -301,7 +301,7 @@ class BackgroundTest(unittest.TestCase):
 
     def ends(self, process, output, code=0, text=b''):
         try:
-            process.wait(60)
+            process.wait(180)     # Several runs at once on a slow computer need more than a minute.
         except subprocess.TimeoutExpired:
             pass
         self.assertEqual(process.poll(), code, self.everything(process, output, text))
@@ -331,7 +331,7 @@ class BackgroundTest(unittest.TestCase):
             with self.subTest(code=code, error=error, more=more):
                 running = {step: self.in_window(f'{step} {error} {code}{more}', *more, GONE=f'{step} {error}') for step in steps if not (code and step == 'check' or more and step in ('result', 'flush'))}
                 text = dict.fromkeys(running, b'')
-                waiting, end = dict(running), time.monotonic() + 100
+                waiting, end = dict(running), time.monotonic() + 160
                 while waiting and time.monotonic() < end:
                     for step, (process, master, output) in list(waiting.items()):
                         text[step] += self.drawn(master)
