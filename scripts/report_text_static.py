@@ -51,7 +51,7 @@ def crowded_cases(data, at):
     if 'overloaded_hosts' not in data['tables']:
         return [say('{placed} of {cases} cases have a placement for every VM.', placed=at('placed_cases'), cases=at('cases'))]
     return [say('{simulated} of {cases} cases were simulated. Cases of Given: {count}. They have a placement for every VM too, but it ' + data['crowd'].short()
-                + ', so they are calculated and not simulated.', simulated=at('simulated_cases'), cases=at('cases'), count=at('overloaded_cases')), data['tables']['overloaded_hosts']]
+                + ', so they are calculated and not simulated.', simulated=at('simulated_cases'), cases=at('cases'), count=at('calculated_cases')), data['tables']['overloaded_hosts']]
 
 
 def shared_cpu(data):

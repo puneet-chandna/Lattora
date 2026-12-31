@@ -106,6 +106,7 @@ class ReportCommandTest(unittest.TestCase):
         self.assertIn('This run places the same VMs with FirstFit.', text)
         self.assertIn('1 of 2 cases were simulated. Cases of Given: 1. They have a placement for every VM too, but it overloads hosts', text)
         self.assertIn('| Simulated cases | 1 |', text)
+        self.assertIn('| Calculated cases | 1 |', text)
         self.assertNotIn('1 of 2 cases have a placement for every VM', text)
         self.assertIn('57,600', text)
         self.assertNotIn('ended without a placement', text)
@@ -119,6 +120,7 @@ class ReportCommandTest(unittest.TestCase):
         text = (output / 'report.md').read_text()
         self.assertIn('at its limit only through the rounding: Lattora rounds what each core needs up to a multiple of 8 MIPS. The VMs on host 0 really need 99.93 % of its CPU.', text)
         self.assertIn('Hosts at their limit with Given only through the rounding', text)
+        self.assertNotIn('Overloaded cases', text)
         self.assertIn('but it has hosts at their limit, only through the rounding, so they are calculated and not simulated', text)
         self.assertNotRegex(text, r'(?i)overloads hosts|overloaded hosts|Given overloads|their users wait')
         with self.assertRaisesRegex(ValueError, 'Given has hosts at their limit, only through the rounding, so it has no watts'):
