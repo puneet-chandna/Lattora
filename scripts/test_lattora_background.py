@@ -171,6 +171,7 @@ class BackgroundTest(unittest.TestCase):
         self.program.write_text(PROGRAM.format(scripts=scripts, java=str(java), pid=str(self.pid)))
         self.dynamic = ['--profile', 'dynamic', '--config', fixture.write()]
         self.addCleanup(self.clear)
+        self.gone = set()
 
     def clear(self):
         """End what a failed test left behind: the runner and the process that it started."""
@@ -241,13 +242,14 @@ class BackgroundTest(unittest.TestCase):
         os.close(outside)
         text = b''
         while b'answered' not in text:
-            text += os.read(inside, 4096)
+            self.assertTrue(more := self.drawn(inside, 60), text)
+            text += more
         self.assertIn(b'Started dynamic-', text)
         folder, = self.output.iterdir()
         child = self.at(folder, 'production')
         os.close(inside)        # The terminal closes, and an agent ends every process of its command.
         self.end(-shell.pid)
-        shell.wait()
+        shell.wait(20)
         self.end(int(self.pid.read_text()), signal.SIGHUP)
         time.sleep(.5)
         self.assertTrue(self.lives(child))
@@ -261,7 +263,13 @@ class BackgroundTest(unittest.TestCase):
                                    env={**os.environ, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', 'TOLD': str(output) + '.told', **settings}, preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
         os.close(slave)
         self.addCleanup(lambda: (process.kill(), process.wait(20)))
+        self.addCleanup(self.close, master)     # Before that: on macOS a program that ends waits until its last words are read, or its window is closed.
         return process, master, output
+
+    def close(self, master):
+        if master not in self.gone:
+            self.gone.add(master)
+            os.close(master)
 
     def drawn(self, master, seconds=.02):
         try:
@@ -294,7 +302,7 @@ class BackgroundTest(unittest.TestCase):
             self.assertTrue(more := self.drawn(master, 30), self.everything(process, output, text))
             text += more
         self.until(lambda: next(output.glob('dynamic-*/runner.json'), None))
-        os.close(master)
+        self.close(master)
         (self.base/'go').touch()
         self.assertEqual(self.ends(process, output, text=text).count('UI_WARNING'), 1, self.everything(process, output, text))
 
@@ -308,12 +316,12 @@ class BackgroundTest(unittest.TestCase):
             with self.subTest(code=code, error=error, more=more):
                 running = {step: self.in_window(f'{step} {error} {code}{more}', *more, GONE=f'{step} {error}') for step in steps if not (code and step == 'check' or more and step in ('result', 'flush'))}
                 text = dict.fromkeys(running, b'')
-                waiting, end = dict(running), time.monotonic() + 60
+                waiting, end = dict(running), time.monotonic() + 100
                 while waiting and time.monotonic() < end:
                     for step, (process, master, output) in list(waiting.items()):
                         text[step] += self.drawn(master)
                         if process.poll() is not None or Path(str(output) + '.told there').exists():
-                            os.close(master)
+                            self.close(master)
                             Path(str(output) + '.told gone').touch()
                             del waiting[step]
                 self.assertFalse(waiting)
