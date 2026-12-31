@@ -257,7 +257,7 @@ def build_result_summary(metadata):
             if unplaced: counts+=f' · {unplaced:,} without a placement'
             if overloaded: counts+=f' · {overloaded:,} with overloaded hosts, calculated and not simulated'
         result['overview'].append(('Completed',counts))
-        if all('failed_cloudlets' in r and 'censored_cloudlets' in r for r in placed):
+        if placed and all('failed_cloudlets' in r and 'censored_cloudlets' in r for r in placed):
             failures=sum(_integer(r['failed_cloudlets'])+_integer(r['censored_cloudlets']) for r in placed)
             result['overview'].append(('Cloudlets',f'{failures:,} failed or censored'))
         _runtime(result,metadata,production,execution)

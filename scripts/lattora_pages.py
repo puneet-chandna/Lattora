@@ -130,11 +130,11 @@ class Home(Page):
         self.query_one(Lattice).show(case.placement(case.resources()[0]))
         watts = self.scene.power_of(key)
         said = Text.assemble((f'{called(case.algorithm)} ', f'bold {c["text"]}'), (f'{"puts" if case.algorithm == GIVEN else "packs"} {len(case.places):,} VMs onto {case.used:,} of {len(case.hosts):,} hosts', c['text']))
-        watts, label = f'   {watts:,.0f} W' if watts else '', f'   {cpu_sharing.label(self.scene.cpu)}' if self.scene.cpu else ''
+        watts, label = f'   {watts:,.0f} W' if watts else f'   {len(case.worst):,} overloaded' if case.worst else '', f'   {cpu_sharing.label(self.scene.cpu)}' if self.scene.cpu else ''
         short, room = label and '   ' + label.strip().rpartition(', ')[2], self.size.width - 2 - len(said)
         # What the watts assume stands beside them. If there is no room for both, there are no watts.
         watts, label = next((form for form in ((watts, label), (watts, short), ('', short)) if len(''.join(form)) <= room), ('', '')) if label else (watts, '')
-        said.append(watts, c['warm']).append(label, c['muted'])
+        said.append(watts, c['error' if case.worst else 'warm']).append(label, c['muted'])
         named = f'   {titled(self.scene.data)}, {ago(self.scene.data["started_at"])}'
         if self.size.width > 90 and (not label or len(said) + len(named) <= self.size.width - 2):
             said.append(named, c['muted'])
@@ -209,7 +209,7 @@ class New(Pick):
     def action_adjust(self):
         profile, preset = self.query_one('#w-list').value
         if profile in ('dynamic', 'own'):
-            self.app.action_own(profile, preset)
+            self.app.action_own(profile, preset, adjust=profile == 'own')
         else:
             self.app.adjust(profile, preset)
 

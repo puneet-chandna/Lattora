@@ -11,10 +11,12 @@ from lattora_cases import waiting
 from lattora_json import CODES
 from algorithm_table import GIVEN
 from lattora_names import called, METHODS, PLANNERS, RULES, lasted, spoken
+from lattora_picture import missing_sign
 import lattora_runs as runs
 import scenario_runner as scenario
 
 BEYOND = 'The line beside a host: what is above its real cores.'
+OVER = 'is CPU that a host does not have.'
 LATE = .01      # A search whose second half still saved so much was stopped, not finished.
 
 
@@ -49,6 +51,9 @@ def method(scene, key, short=False):
     name = key[-1]
     if scene.day:
         return f'{name}: {PLANNERS.get(name, "a planner")}.'
+    if name == GIVEN and (case := scene.cases[key]).worst:
+        host = case.worst[0]
+        return f'Work on {case.called(host)} takes up to {cpu_sharing.text(case.load[host][0])} times as long, if all its VMs slow down equally.'
     tries, text = scene.tries_of(key), METHODS.get(name, 'an algorithm')
     if not tries or tries == 1:
         return f'{called(name)}: {text}.'
@@ -105,6 +110,7 @@ def comparison(scene, key):
         lost = [(name, f'not the same VMs finished{"" if fair.of == 1 else " on any day"}') for name, days in fair.have.items() if not days]
     else:
         lost = [(name, 'no placement' + (f' for {spoken(fair.of - len(found), unit)}' if found or fair.of > 1 else '')) for name, found in fair.have.items() if len(found) < fair.of]
+    lost = [(name, why) for name, why in lost if name != GIVEN or not scene.crowded]
     for name, kj, percent in fair.rows:
         if scene.day:
             total = fair.totals[name]
@@ -116,12 +122,27 @@ def comparison(scene, key):
         rows.append((name, kj, f'{kj:,.1f} kJ' if kj < 1e5 else f'{kj / 1000:,.1f} MJ', more, note))
     if not sets and any(fair.have.values()):
         warned.append(f'No {unit} was finished by all of them{" with the same VMs" if scene.day else ""}, so their energy cannot be compared.')
-        lost = [(name, f'{"compares on" if scene.day else "placed"} {len(found):,} of {spoken(fair.of, unit)}') for name, found in fair.have.items()]
+        lost = [(name, f'{"compares on" if scene.day else "placed"} {len(found):,} of {spoken(fair.of, unit)}') for name, found in fair.have.items() if name != GIVEN or not scene.crowded]
     elif 0 < sets < fair.of:
         warned.append(f'Only {"days on which every VM ended the same way" if scene.day else "workloads that all of them placed"} are compared.')
     if uneven := [f'{name} {pair["work_done_mean_absolute_difference_percent"]:,.1f} %' for name, pair in fair.pairs.items() if 'UNEQUAL_PROGRESS' in pair['cautions']]:
         warned.append(f'The work done differs too: {", ".join(uneven)}.')
+    if not scene.day and scene.crowded:         # It has a placement, so it must not look as if it had none, and never like the least energy.
+        over = max(len(case.worst) for case in scene.cases.values())
+        lost.insert(0, (GIVEN, f'{"overloads " + spoken(over, "host") if over else "is not simulated"}, so it has no energy'))
     return title, rows, lost, warned
+
+
+def overloaded(case):
+    """(the heading, [(host, percent of its CPU)] the worst first) of an overloaded placement."""
+    return 'Overloaded hosts, the worst first' if len(case.worst) > 1 else 'The overloaded host' if case.worst else 'Hosts at their limit', [(case.called(host), case.load[host][0]) for host in (*case.worst, *case.full)]
+
+
+def load_bar(percent, worst, width, c):
+    """What the VMs of a host need, next to those of the worst one. The first part, as far as the host has CPU, is equally long for all."""
+    has = max(1, min(width - 1, round(width * 100 / max(worst, 100))))
+    more = min(width - has, max(1, round(has * (percent - 100) / 100))) if percent > 100 else 0
+    return Text.assemble(('▄' * has, c['low']), (('▄' if missing_sign(c) == '▒' else '!') * more, c['error']), ' ' * (width - has - more))
 
 
 def change(percent):
@@ -133,11 +154,11 @@ def change(percent):
     return f'{percent:+,.0f} %' if percent > 10 else f'{percent:+.1f} %' if abs(percent) >= .1 else f'{percent:+.2f} %'
 
 
-def checked(scene):
+def checked(scene, key=None):
     """What the second program did, and what the result is not."""
     replay = scene.result['claims'].get('replay')
     return ('Checked by a second program', ('Every plan was made again.' if scene.day else 'Every search was repeated.') if replay == 'full' else
-            'The recorded rows were checked.' if replay == 'partial' else 'The recorded numbers agree.', 'A simulation of these VMs only.')
+            'The recorded rows were checked.' if replay == 'partial' else 'The recorded numbers agree.', 'Your placement is not simulated.' if scene.cases and key and scene.cases[key].load else 'A simulation of these VMs only.')
 
 
 # A run that failed
@@ -226,6 +247,9 @@ def trouble(problem, data=None, came=None):
         found.said += f' Allowed: {details["allowed"]}.'
     elif code == 'ENGINE_FAILED' and problem.fix != CODES[code].fix:       # The cause is known.
         found.said, found.help = 'Java needed more memory than it may use.', 'Give Java more memory with F5, or make the run smaller.'
+    _, mark, own = problem.fix.partition('Your placement (Given)')
+    if code == 'INFEASIBLE' and mark:           # Which hosts are too full is known, although nothing can run.
+        found.said += ' Your placement' + own
     if not found.bars and came and came[1]:
         done, total = came
         found.bars = [('Finished', done, f'{done:,} of {spoken(total, "case")}'), ('', total, '')]
@@ -281,12 +305,31 @@ def headline(scene, key=None, short=False):
     key = key or scene.best()
     case, watts, energy = scene.cases[key], scene.power_of(key), scene.energy_of(key)
     off = len(case.hosts) - case.used
+    if case.load:
+        return crowded(scene, case, short)
     if case.algorithm == GIVEN and 'your_placement' in scene.result:
         said = scene.result['your_placement']['text'].replace('Your placement (Given) uses', 'It uses')
         return f'Your placement uses {case.used:,} of {len(case.hosts):,} hosts for {len(case.places):,} VMs', '. '.join(part for part in said.partition(' The watts are')[0].split('. ') if 'equally good' not in part) + ' What it assumes: see the details.' if short else said
     return (f'{called(case.algorithm)} uses {case.used:,} of {len(case.hosts):,} hosts for {len(case.places):,} VMs',
             '   '.join(part for part in (f'{off:,} {"is" if off == 1 else "are"} {"off" if case.empty == "off" else "idle"}' if off else 'every host is in use', f'{watts:,.0f} W predicted' if watts else '',
                                        f'{energy:,.1f} kJ simulated' if energy else '') if part))
+
+
+def crowded(scene, case, short):
+    """The answer for a placement that overloads a host: which one, by how much, why there are no watts, and what can be had without it."""
+    better, total, count = scene.result['your_placement']['better'], f'{len(case.hosts):,}', len(case.worst)
+    if count:
+        percent, get = case.load[case.worst[0]]
+        title = f'Your placement overloads {count:,} of {total} hosts'
+        said = [(f'The VMs on {case.called(case.worst[0])} need' if count == 1 else f'The worst is {case.called(case.worst[0])}: its VMs need') + f' {percent:,} % of its CPU and get {get} % of that.',
+                'No watts: an overloaded host looks cheaper than it is.' if short else 'Your placement has no watts and no energy, because an overloaded host looks cheaper than it is.']
+    else:
+        title = f'Your placement fills {spoken(len(case.full), "host")} of {total} to the limit'
+        said = [f'No host is really overloaded. Only the rounding to 8 MIPS for each core puts {case.called(case.full[0]) if len(case.full) == 1 else "them"} above 100 % of the CPU. So Lattora cannot simulate your placement, and it has no watts.']
+    fits = 'without overload' if count else 'that fits after the rounding'
+    said.append(f'{called(better["algorithm"])} found the best placement {fits}: {spoken(better["hosts_in_use"], "host")}, {better["power_w"]:,.0f} W.' if better else
+                f'Add another algorithm, such as FirstFit, to see what a placement {fits} needs.' if len(scene.result['algorithms']) == 1 else f'No algorithm found a placement {fits}, but that is no proof that none exists.')
+    return title, ' '.join(said)
 
 
 def lengths(amounts, width, parts):

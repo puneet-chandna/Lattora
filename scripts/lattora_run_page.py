@@ -17,11 +17,15 @@ from lattora_jobs import clean
 from algorithm_table import GIVEN
 from lattora_names import called, DAMAGED, spoken, titled
 from lattora_page import contained, Log, NOT_DRAWN, Page
-from lattora_picture import apart, towers
+from lattora_picture import apart, missing_sign, towers
 import lattora_placement
-from lattora_run_text import BEYOND, assumed, bar, checked, comparison, elsewhere, headline, lengths, method, plan, trouble, trouble_text, working
+from lattora_run_text import BEYOND, OVER, assumed, bar, checked, comparison, elsewhere, headline, lengths, load_bar, method, overloaded, plan, trouble, trouble_text, working
 import lattora_runs as runs
+from lattora_settings import CHANGES, FIELDS
 from lattora_widgets import Curve, Keys, Lattice, Progress, Words
+
+
+FEW = 4         # So many overloaded hosts stand in a small window, so that it still has the picture.
 
 
 def gone(folder):
@@ -162,7 +166,7 @@ class Run(Page):
                 return
             self.query_one(Lattice).show(placed, 'move' if self.drawn and self.drawn[:2] == newest[:2] else 'fall')
             self.drawn, self.shown, self.calm = newest, newest[:2], time.monotonic() + 2.2       # Time to see one placement before the next.
-            self.query_one('#w-caption').update(Text.assemble((called(case.algorithm), f'bold {c["text"]}'), (f' uses {case.used:,} of {len(case.hosts):,} hosts', c['text']), (f'   {now.power[newest]:,.0f} W', c['warm'])))
+            self.query_one('#w-caption').update(Text.assemble((called(case.algorithm), f'bold {c["text"]}'), (f' uses {case.used:,} of {len(case.hosts):,} hosts', c['text']), (f'   {now.power[newest]:,.0f} W', c['warm']) if now.power[newest] is not None else (f'   {spoken(len(case.worst), "host")} overloaded', c['error']) if case.worst else ''))
 
     def draw_search(self, now, c):
         """The best power of the newest search, and what each algorithm has found for the same VMs."""
@@ -179,7 +183,7 @@ class Run(Page):
         rows = []
         for other in dict.fromkeys((*now.power, *(k for k in now.series if k == key))):
             if other[:2] == key[:2]:
-                rows.append(Text.assemble((f'{other[2]:<17}', c['text']), (f'{now.power[other]:>8,.0f} W', c['warm']) if other in now.power else (f'{max(now.at[other], now.tried if other == now.active[1:] else 0):>8,} tried', c['muted'])))
+                rows.append(Text.assemble((f'{called(other[2]):<17}', c['text']), (f'{now.power[other]:>8,.0f} W', c['warm']) if now.power.get(other) is not None else ('   no watts', c['muted']) if other in now.power else (f'{max(now.at[other], now.tried if other == now.active[1:] else 0):>8,} tried', c['muted'])))
         self.query_one('#w-side-text').update(Text('\n').join([Text('For these VMs', c['muted']), *rows]))
 
     # The result
@@ -229,13 +233,15 @@ class Run(Page):
         found = trouble(self.problem, data, self.came)
         if self.problem.code.startswith('CONFIG') and '--config' in self.arguments:
             found.said += f' ({runs.shared.sanitize(self.arguments[self.arguments.index("--config") + 1])})'
+        if self.adjustable():
+            found.help += ' Or press e to set it for one run.'
         self.query_one('#w-side').display = False
         self.show_empty(data)
         self.query_one('#w-title').update(Text(found.title, f'bold {c["text" if found.calm else "error"]}'))
         self.query_one('#w-text').update(trouble_text(found, c, max(1, min(92, self.size.width - 6))) + Text.assemble(('\n\nWhat helps\n', c['muted']), (found.help, c['text'])))
         self.query_one('#w-caption').display = False
         self.query_one(Keys).set(*[('a', 'run again', 'again')] if data or self.arguments else (), *[('l', 'log', 'log'), ('e', 'details', 'evidence')] if data and not lost else (),
-                                 ('n', 'new run', 'app.new'), ('f5', 'this computer', 'app.computer'), ('esc', 'back', 'back'))
+                                 *[('e', 'settings', 'evidence')] if self.adjustable() else (), ('n', 'new run', 'app.new'), ('f5', 'this computer', 'app.computer'), ('esc', 'back', 'back'))
 
     def show_empty(self, data):
         """The hosts of a run without a result are empty."""
@@ -321,7 +327,10 @@ class Run(Page):
 
     def caption(self, *texts):
         """The first text that fits in the window: a sentence never ends in the middle."""
-        self.query_one('#w-caption').update(Text(next((text for text in texts if len(text) <= self.room()), texts[-1]), self.app.colours['muted']))
+        c, said = self.app.colours, next((text for text in texts if len(text) <= self.room()), texts[-1])
+        said = Text(said, c['muted'])
+        said.highlight_words('▒', c['error'])       # As in the picture.
+        self.query_one('#w-caption').update(said)
 
     @contained
     def legend(self):
@@ -340,12 +349,17 @@ class Run(Page):
         names = case.resources()
         name = names[self.resource % len(names)]
         found = towers(case.placement(name).capacity, *lattice.size)
+        if case.worst and not self.resource % len(names):
+            said, red = f'{missing_sign(c)} {OVER}', '!' if c['grey'] else 'red'
+            self.caption(*((f'Each tile is a host, the {red} ones are overloaded.' if each == 1 else f'Each tile is {each} hosts. In a {red} one at least one is overloaded.',) if found is None else (f'Blocks are VMs, as tall as the CPU that they use. {said}', f'Blocks are VMs. {said}', said)))
+            return
         if lattice.size.width and found is None:
             (fuller, off), what = ('darker', 'palest') if light else ('brighter', 'dark'), 'a host' if each == 1 else f'{each} hosts'
             self.caption(f'Each tile is {what}: the {fuller}, the fuller. The {off} ones are off.', f'A tile is {what}: {fuller} is fuller, {off} is off.')
             return
-        scarce = not self.resource % len(names) and self.size.width >= 100
-        warm = f' Warm is power, {"pale" if light else "dark"} is off.'
+        scarce = not self.resource % len(names) and not self.scene.crowded and self.size.width >= 100
+        off = 'pale' if light else 'dark'
+        warm = f' {off.capitalize()} is off.' if case.load else f' Warm is power, {off} is off.'
         if name == 'cores' and case.overcommitted() and apart(found):
             self.caption(*(f'Blocks are VMs, as tall as their cores{which}. {BEYOND}{more}' for which, more in ((', the scarcest here' * scarce, warm), (', the scarcest here' * scarce, ''), ('', ''))), f'Blocks are VMs. {BEYOND}', BEYOND)
             return
@@ -365,10 +379,15 @@ class Run(Page):
         self.high = high
         title, rows, lost, warned = comparison(scene, self.key)
         chosen, there = self.key[-1] if self.key else None, bool(scene.cases or scene.day)
-        tight = len(rows) > 5 or self.has_class('low') or slim or high and 3 * len(rows) + 7 > high
+        case = scene.cases.get(self.key) if scene.cases else None
+        crowd, rest = case and case.load and overloaded(case), 0
+        if crowd:                       # The other algorithms are one key away, and the text above names the best of them.
+            title, rows, lost, warned = *crowd, [], []
+            rows, rest = (rows[:FEW], len(rows[FEW:])) if slim else (rows, 0)
+        tight = crowd or len(rows) > 5 or self.has_class('low') or slim or high and 3 * len(rows) + 7 > high
         room = width - 26 - (11 if width > 60 else 0) if tight else width - 2          # Next to the picture there is no room for a thin bar and its number.
-        bars = []
-        for (name, _, amount, more, note), size in zip(rows, lengths([row[1] for row in rows], room, 2 if tight else 8)):
+        bars = [[Text.assemble((f' {name[:16]:<17}', c['text']), load_bar(percent, rows[0][1], room, c), (f'{percent:>6,} %', f'bold {c["error"]}' if percent > 100 else c['muted']))] for name, percent in rows] if crowd else []
+        for (name, _, amount, more, note), size in zip([] if crowd else rows, lengths([row[1] for row in rows], room, 2 if tight else 8)):
             tone = c['text'] if name == chosen else c['muted']
             mark = ('▌' if name == chosen else ' ', c['high'])
             if tight:
@@ -376,9 +395,10 @@ class Run(Page):
             else:
                 bars.append([Text.assemble(mark, (f'{called(name):<{width - 21}}', f'bold {tone}' if name == chosen else tone), (f'{amount:>11}', c['warm'] if name == chosen else tone), (f'{more:>8}', tone)),
                              Text.assemble(mark, bar(size, room, c, name == chosen)), Text.assemble(mark, (note, c['muted'])), Text('', end='gap')])
-        without = [Text(line, c['muted']) for name, why in lost for line in textwrap.wrap(f'{called(name)}: {why}', width - 1, initial_indent=' ', subsequent_indent='   ')]
+        cut = Text(f' {rest:,} more: see the details', c['muted'])
+        without = [cut] * bool(rest) + [Text(line, c['muted']) for name, why in lost for line in textwrap.wrap(f'{called(name)}: {why}', width - 1, initial_indent=' ', subsequent_indent='   ')]
         warning = [Text(line, c['text']) for line in textwrap.wrap(' '.join(warned), width - 1)]
-        first, *others = checked(scene)
+        first, *others = checked(scene, self.key)
         proof = [Text.assemble(('✓ ', c['high']), (first, c['text'])), *(Text('  ' + line, c['muted']) for line in others)]
 
         def said(key, short):
@@ -418,9 +438,10 @@ class Run(Page):
             text = [line for line in text if line not in without[1:]]
             text[text.index(without[0])] = Text(f' {len(lost)} did not {"end the same way" if scene.day else "place all of it"}: see the details', c['muted'])
         if high > 0 and len(text) > high and tight:
+            text = [line for line in text if line is not cut]
             over = [line for (line,), row in zip(bars, rows) if row[0] != chosen][-(len(text) - high) - 1:]
             text = [line for line in text if not any(line is other for other in over[1:])]
-            text = [Text(f' {len(over)} more: see the details', c['muted']) if over and line is over[0] else line for line in text]
+            text = [Text(f' {len(over) + rest:,} more: see the details', c['muted']) if over and line is over[0] else line for line in text]
         self.query_one('#w-side-text').update(Text('\n').join(text))
 
     def around(self):
@@ -428,7 +449,7 @@ class Run(Page):
         if self.scene.day:
             return [(self.key[0], name) for name in self.scene.day.names]
         place = {name: number for number, (name, *_) in enumerate(self.scene.fair(self.key[0]).rows if self.key else ())}
-        return sorted((key for key in self.scene.cases if key[:2] == self.key[:2]), key=lambda key: place.get(key[2], 0))       # As the bars stand.
+        return sorted((key for key in self.scene.cases if key[:2] == self.key[:2]), key=lambda key: place.get(key[2], -1))       # As the bars stand.
 
     def workloads(self):
         if self.scene.day:
@@ -474,7 +495,14 @@ class Run(Page):
         if folder:
             self.app.push_screen(Log('Log', lambda: (runs.log(data)[1] if (data := runs.read(folder)) else None) or folder/'console.log', live=self.live))
 
+    def adjustable(self):
+        """The path of a file whose problem a field of the settings can solve."""
+        if not self.data and self.problem and '--config' in self.arguments and any(FIELDS[name][1] in self.problem.message for name in CHANGES):
+            return Path(self.arguments[self.arguments.index('--config') + 1])
+
     def action_evidence(self):
+        if path := self.adjustable():
+            self.app.adjust_file(path)
         if self.data and not self.live and not (self.problem and self.problem.code == 'RUN_NOT_FOUND'):
             self.app.details(self.data)
 
