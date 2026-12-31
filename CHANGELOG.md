@@ -3,6 +3,22 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.12.0 (2026-12-31)
+
+**New: hosts that have promised more CPU cores than they have**
+
+- Most real clusters give their VMs more cores together than the hosts have, because the VMs do not use all of them. Lattora still refuses that, but now you can allow it with two numbers: `--set overcommit.cpu=1.5` for at most 1.5 promised cores for each real one, and `--set workload.utilization=0.4` if your VMs use 40 % of their CPU. This works in `lattora inventory`, `lattora config new scenario` and `lattora run`. See [the guide](SCENARIOS.md#cpu-overcommit-hosts-that-promised-more-cores-than-they-have) with an example to copy, and how to find both numbers for your servers.
+- It applies to all algorithms, to your own placement (`Given`), to the proven optimum of `lattora compare` and to the independent check, which repeats every search as before.
+- There are limits: the ratio is at most 16, and above 4 there is a warning. The CPU that the VMs really use never exceeds a host, no VM has more cores than its host, and memory, network and disk are never overcommitted.
+- `lattora placement` shows for every host how many cores it has promised, such as `24/16 (150 %)`, and how much of its CPU is in use.
+- **Read this with every such result:** all VMs use the same part of their CPU all the time. Busy moments and waiting for a core are not simulated, so real VMs may be slower. Every answer and report says so.
+- Runs without the two numbers have the same files, numbers and hashes as before.
+
+**Changed**
+
+- `workload.utilization` can be any part from 0.01 to 1, also without overcommit. Before, only 1.0 was possible. `mips_per_pe` times this number must be a multiple of 8, and the message names values that fit.
+- If your own placement gives out too many cores, the message says which ratio it needs. If a VM has more cores than its host, the message names that VM.
+
 ## 2.11.2 (2026-12-31)
 
 - After an update Lattora removes old versions of itself and says how much space is free again. Each one needed about 390 MB, and until now all of them stayed. The active version and the one that `lattora rollback` goes back to are kept, and so is every version that is still in use. Results, settings and logs are never touched. When you update from an older version, the next `lattora update` does this for the first time.
