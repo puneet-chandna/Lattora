@@ -63,8 +63,8 @@ lattora run --profile tuning --preset heterogeneous-hosts --set replications=30 
 
 - It takes a scenario whose `vms` are ranges, not a list. `optimizer` is the default and sets the number of tries; every other population gets the same number. `--populations 4,10,20` chooses them.
 - `replications` (30 is good, at least 10) is the number of workloads for the choice, and again for the test.
-- `tuning.answer` has the result in words: quote `title`, `why` and `how_sure`. `command` runs a scenario with the recommended setting.
-- Often the default stays. That is a result: do not look for a better one in `selection`, whose numbers are too good. Do not repeat it with other seeds until something wins.
+- `answer` has the result in words: quote `title`, `why` and `how_sure`. `answer.command` runs a scenario with the recommended setting.
+- Often the default stays. That is a result: do not look for a better one in `choice`, whose numbers are too good. Do not repeat it with other seeds until something wins.
 
 ## Other commands
 
