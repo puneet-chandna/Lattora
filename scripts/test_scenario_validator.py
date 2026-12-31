@@ -130,7 +130,7 @@ class ScenarioValidatorTest(unittest.TestCase):
                       artifact_sha256=None,git_revision='unknown',git_dirty=True,java_version='21',cloudsim_version='8.5.7',
                       os='Linux',arch='amd64',max_heap_bytes=33554432,execution_workers=1,
                       evidence_limit=validator.EVIDENCE_LIMIT,allocation_timing=validator.ALLOCATION_TIMING,
-                      model_limits=validator.MODEL_LIMITS,
+                      model_limits=runner.model_limits(resolved),
                       algorithm_definitions=runner.algorithm_definitions(resolved),**counters)
         (self.directory/'run.json').write_text(json.dumps(manifest)+'\n')
         progress={key:manifest[key] for key in ['experiment_kind','scenario_schema_version','run_id','state','error']+list(counters)}
@@ -229,6 +229,29 @@ class ScenarioValidatorTest(unittest.TestCase):
     def example(self,hosts,**changes):
         names='db','web-1','web-2','web-3','web-4','batch-1','batch-2'
         self.build({**self.EXAMPLE,**changes},given=('vm,host_id\n'+''.join(f'{name},{host}\n' for name,host in zip(names,hosts))).encode())
+
+    def test_overcommit_is_checked_and_never_hidden(self):
+        shared={'overcommit':{'cpu':1.5},'workload':{'utilization':0.5,'release_seconds':0.0}}
+        crowded=(0,0,0,0,0,0,0)     # 24 of 16 cores, all of the memory and 24*1200 of 40000 MIPS.
+        self.example(crowded,**shared); validator.validate(self.directory)
+        with (self.directory/'raw/cases.csv').open(newline='') as stream: row=list(csv.DictReader(stream))[1]
+        self.assertEqual((float(row['predicted_power_w']),float(row['observed_energy_j']),float(row['observed_sla_violations'])),(294.0,176400.0,0.0))
+        report=placement_comparison.report(placement_comparison.analyze(self.directory),'scenario-fixture')
+        self.assertIn('**1 of 1**',report); self.assertIn('CPU overcommit 1.5:1',report); self.assertIn('at 50 % CPU load',report)
+        def text(old,new): return lambda data:data.update(canonical_text=data['canonical_text'].replace(old,new))
+        for path,change in (('run.json',lambda data:data.update(model_limits=validator.MODEL_LIMITS)),
+                            ('config/resolved.json',lambda data:data.pop('overcommit')),
+                            ('scenarios/replication-0.json',lambda data:data['inputs'].pop('cpu')),
+                            ('scenarios/replication-0.json',lambda data:data['inputs']['cpu'].update(overcommitPercent=200)),
+                            ('scenarios/replication-0.json',text('overcommit_cpu,1.5\n','')),
+                            ('run.json',lambda data:data['effective_config'].pop('overcommit.cpu'))):
+            self.example(crowded,**shared); self.mutate_json(path,change)
+            with self.subTest(path=path),self.assertRaises(ValueError): validator.validate(self.directory)
+        for name,changed,message in (('too many cores',{**shared,'overcommit':{'cpu':1.49}},'and may promise 23 at overcommit.cpu 1.49'),
+                                     ('an overload',{**shared,'workload':{'utilization':0.7,'release_seconds':0.0}},'40320 MIPS of CPU at utilization 0.7, but the host has 40000')):
+            with self.subTest(name),self.assertRaisesRegex(ValueError,message): self.example(crowded,**changed)
+        spec=runner.generated_spec(runner.resolve_config({**self.EXAMPLE,**shared}),0); spec['inputs']['hosts'][0]['pes']=4; spec['inputs']['cpu']['overcommitPercent']=1600
+        with self.assertRaisesRegex(ValueError,'more cores than its host'): validator.placement_metrics(spec,[0]*7,self.resolved['objective'])
 
     def test_the_placement_of_the_user_is_checked_against_the_file_that_the_run_keeps(self):
         now=(0,1,1,2,2,3,3)

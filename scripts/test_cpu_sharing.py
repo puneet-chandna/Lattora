@@ -16,6 +16,7 @@ POWER = {'kind': 'power', 'weights': {'power': 1.0, 'utilization': 0.0}}
 def resolve(case, config=CASES['config']):
     """The numbers go in as text, so that every way to write them is tested."""
     config = json.loads(json.dumps(config))
+    config.update({key: case[key] for key in ('hosts', 'vms') if key in case})
     config['vms'][0]['mips_per_pe'] = case.get('mips_per_pe', config['vms'][0]['mips_per_pe'])
     config['workload']['utilization'], config['overcommit'] = 'UTILIZATION', 'OVERCOMMIT'
     text = json.dumps(config).replace('"UTILIZATION"', case['utilization']).replace('"OVERCOMMIT"', case['overcommit'])
@@ -43,6 +44,11 @@ class CpuSharing(unittest.TestCase):
     def test_a_part_of_a_core_is_never_promised(self):
         for cores, percent, allowed in CASES['allowed']:
             self.assertEqual(cpu_sharing.allowed_cores({'pes': cores}, cpu_sharing.of(percent, 50)), allowed, (cores, percent))
+
+    def test_what_is_proven_before_a_run(self):
+        for case in CASES['feasibility']:
+            found = runner.feasibilities(resolve(case))
+            self.assertEqual(found, [{'replication': 0, **{key: case[key] for key in ('kind', 'reason', 'witness')}}])
 
     def test_known_answers(self):
         for case in CASES['known']:

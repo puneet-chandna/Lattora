@@ -23,6 +23,7 @@ class CpuSharingTest {
     /** The numbers go in as text, so that every way to write them is tested. */
     private static ScenarioConfig resolve(JsonObject test) {
         var config=CASES.getAsJsonObject("config").deepCopy();
+        for(String key:List.of("hosts","vms")) if(test.has(key)) config.add(key,test.get(key).deepCopy());
         if(test.has("mips_per_pe")) config.getAsJsonArray("vms").get(0).getAsJsonObject().add("mips_per_pe",test.get("mips_per_pe"));
         config.getAsJsonObject("workload").addProperty("utilization","UTILIZATION"); config.addProperty("overcommit","OVERCOMMIT");
         String text=config.toString().replace("\"UTILIZATION\"",test.get("utilization").getAsString()).replace("\"OVERCOMMIT\"",test.get("overcommit").getAsString());
@@ -52,7 +53,13 @@ class CpuSharingTest {
             assertEquals(numbers.get(2).getAsLong(),inputs.allowedPes(host),numbers.toString());
         }
     }
-    /** Every algorithm, with the simulated energy. The hosts do the work of four times their cores and more without being late. */
+    @Test void whatIsProvenBeforeARun() {
+        for(var test:group("feasibility")) {
+            var text=(java.util.function.Function<String,String>)key->test.get(key).isJsonNull()?null:test.get(key).getAsString();
+            assertEquals(List.of(new Feasibility.Result(text.apply("kind"),text.apply("reason"),text.apply("witness"))),resolve(test).feasibility());
+        }
+    }
+    /** Three rules, with the simulated energy. No VM is late, also if a host has given out five times its cores. */
     @Test void knownAnswers() throws Exception {
         for(var test:group("known")) {
             var config=resolve(test); var spec=ScenarioGenerator.generateConfigured(config.masterSeed(),"scenario",config.name(),0,config.generationSpec());
@@ -85,7 +92,7 @@ class CpuSharingTest {
     /** Three rules that only matter with overcommit: no VM wider than its host, no use above the host, and the speed of a core. */
     @Test void aHostIsNeverOverloaded() {
         var hosts=List.of(new ScenarioSpec.HostSpec(0,8,2000,100,100,100,1,1),new ScenarioSpec.HostSpec(1,16,1600,100,100,100,1,1));
-        var vms=List.of(new ScenarioSpec.VmSpec(0,12,1600,1,1,1),new ScenarioSpec.VmSpec(1,8,2000,1,1,1),new ScenarioSpec.VmSpec(2,1,800,1,1,1));
+        var vms=List.of(new ScenarioSpec.VmSpec(0,12,800,1,1,1),new ScenarioSpec.VmSpec(1,8,2000,1,1,1),new ScenarioSpec.VmSpec(2,1,800,1,1,1));
         var work=vms.stream().map(vm->new ScenarioSpec.CloudletSpec(vm.id(),vm.id(),vm.pes(),800)).toList();
         var ledger=new PlacementLedger(new ScenarioSpec.Inputs(new ScenarioSpec.SeedMetadata(1,"scenario","x",0,1,1),hosts,vms,work,new CpuSharing(400,100)));
         assertFalse(ledger.canPlace(0,0),"12 cores never fit on 8, although 32 may be given out"); assertTrue(ledger.canPlace(0,1));
