@@ -130,15 +130,21 @@ def overloads(place, inputs):
 TOO_SMALL = 'All hosts together have too little CPU, so no placement without overload can exist.'
 
 
+def cpu_percent(exact, has):
+    """What the VMs of a host need of its CPU, in whole percent, from the exact need in hundredths of a MIPS. Rounded up, so that no host looks better than it
+    is: above 100 always means overloaded. Everything that shows such a percent uses this."""
+    return -(-exact // has)
+
+
 class Crowd:
     """The hosts that a placement overloads, for people, worst first. `at_limit` are those that only the rounding puts above their CPU.
 
-    Percentages never look better than they are: 100.1 % of the CPU is shown as 101 %. `total` is the number of all hosts, and `small` says if all of
+    `total` is the number of all hosts, and `small` says if all of
     them together have too little CPU."""
 
     def __init__(self, loads, resolved, small=False):
         classes, names = [f'hosts.{index}' for index, kind in enumerate(resolved['hosts']) for _ in range(kind['count'])], host_names(resolved)
-        every = [{'id': host, **({'name': names[host]} if names else {}), 'class': classes[host], 'needed_mips': need, 'capacity_mips': has, 'cpu_percent': -(-exact // has),
+        every = [{'id': host, **({'name': names[host]} if names else {}), 'class': classes[host], 'needed_mips': need, 'capacity_mips': has, 'cpu_percent': cpu_percent(exact, has),
                   'vms_get_percent': min(100, 10_000 * has // exact)} for host, (need, has, exact) in sorted(loads.items(), key=lambda entry: (-Fraction(entry[1][2], entry[1][1]), entry[0]))]
         self.hosts, self.at_limit = ([host for host in every if (host['cpu_percent'] > 100) == real] for real in (True, False))
         self.total, self.small = len(classes), small

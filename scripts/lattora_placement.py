@@ -9,7 +9,6 @@ import csv
 from functools import partial
 import io
 import json
-import math
 from math import isclose
 from pathlib import Path
 import textwrap
@@ -19,7 +18,7 @@ import cpu_sharing
 from lattora_config import numbers, save
 from lattora_json import Answer, Failure, command, failure, table
 import lattora_runs as runs
-from placement_file import host_names, recorded_overload, vm_names
+from placement_file import cpu_percent, host_names, recorded_overload, vm_names
 import run_report
 import scenario_runner as scenario
 
@@ -72,7 +71,8 @@ def answer(options):
             on[host] += vm['pes'] * vm['mipsPerPe'] * use
         crowd = recorded_overload(run)
         first = {host['id']: position for position, host in enumerate([*crowd.hosts, *crowd.at_limit])}
-        hosts = sorted(({**host, 'power_w': None, 'cpu_percent': runs.number(on[host['id']] / (inputs['hosts'][host['id']]['pes'] * inputs['hosts'][host['id']]['mipsPerPe']))} for host in hosts),
+        has = {host['id']: host['pes'] * host['mipsPerPe'] for host in inputs['hosts']}
+        hosts = sorted(({**host, 'power_w': None, 'cpu_percent': cpu_percent(on[host['id']], has[host['id']])} for host in hosts),
                        key=lambda host: first.get(host['id'], len(first)))
         case['facts']['highest_cpu_percent'] = max(host['cpu_percent'] for host in hosts)
     empty = sorted(set(range(len(classes))) - set(place))
@@ -244,9 +244,8 @@ def text(found, resolved, compare):
         lines.append(('Empty hosts: ' if 'name' in found['hosts'][0] else 'Ids of the empty hosts: ') + found['empty_hosts'])
     share = lambda host, key: f'{host[key]["used"]}/{host[key]["total"]}'
     cores = lambda host: share(host, 'pes') + (f' ({100 * host["overcommit"]:.0f} %)' if cpu else '')
-    busy = lambda percent: f'{math.ceil(percent) if percent > 100 else round(percent)} %'       # 100.1 % must not look like a host that is just full.
     rows = table([('HOST', 'KIND', 'CORES', *(['CPU USE'] if cpu or crowded else []), 'MEMORY', 'NETWORK', 'DISK', 'POWER W'), *(
-        (host.get('name', host['id']), host['class'], cores(host), *([busy(host['cpu_percent'])] if cpu or crowded else []), *(share(host, key) for key in RESOURCES if key != 'pes'),
+        (host.get('name', host['id']), host['class'], cores(host), *([f'{host["cpu_percent"]:.0f} %'] if cpu or crowded else []), *(share(host, key) for key in RESOURCES if key != 'pes'),
          '-' if crowded else f'{host["power_w"]:.1f}') for host in found['hosts'])])
     lines += ['', rows[0]]
     for row, host in zip(rows[1:], found['hosts']):

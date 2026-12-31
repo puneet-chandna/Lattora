@@ -139,7 +139,7 @@ def collect(run, baseline=None, validation=None):
 
 def run_table(resolved, manifest, workloads, baseline, budget, validation):
     feasibility = [entry['kind'] for entry in manifest['feasibility']]
-    values = {'cases': manifest['expected_cases'], 'placed_cases': manifest['successful_cases'],
+    values = {'cases': manifest['expected_cases'], 'simulated_cases' if manifest.get('overloaded_cases') else 'placed_cases': manifest['successful_cases'],
               'cases_without_placement': manifest['no_placement_cases'], **({'overloaded_cases': manifest['overloaded_cases']} if manifest.get('overloaded_cases') else {}), 'replications': resolved['replications'],
               'independent_workloads': workloads, 'vms': scenario.vm_count(resolved),
               'hosts': sum(host['count'] for host in resolved['hosts']), 'evaluation_budget': budget,

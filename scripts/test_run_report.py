@@ -104,7 +104,9 @@ class ReportCommandTest(unittest.TestCase):
         text = (output / 'report.md').read_text()
         self.assertIn('overloads 1 of 4 hosts: the VMs on host 0 need 144 % of its CPU', text.partition('## Short answer')[2].partition('\n## ')[0])
         self.assertIn('This run places the same VMs with FirstFit.', text)
-        self.assertIn('Cases of Given, which overloads hosts: 1.', text)
+        self.assertIn('1 of 2 cases have a placement without overload and were simulated. Cases of Given: 1. They have a placement for every VM too, but it overloads hosts', text)
+        self.assertIn('| Simulated cases | 1 |', text)
+        self.assertNotIn('1 of 2 cases have a placement for every VM', text)
         self.assertIn('57,600', text)
         self.assertNotIn('ended without a placement', text)
         with self.assertRaisesRegex(ValueError, 'Given overloads hosts, so it has no watts'):

@@ -148,8 +148,8 @@ class PlacementTest(test_lattora_json.Call):
         # It is shown if somebody asks for it. The best case is another one.
         self.assertEqual('FirstFit', self.shown()['algorithm'])
         data = self.shown('--algorithm', 'Given')
-        self.assertEqual((None, None, 150.0, own), tuple(data[key] for key in ('predicted_power_w', 'objective_value', 'highest_cpu_percent', 'your_placement')))
-        self.assertEqual(([None], [150.0]), ([host['power_w'] for host in data['hosts']], [host['cpu_percent'] for host in data['hosts']]))
+        self.assertEqual((None, None, 150, own), tuple(data[key] for key in ('predicted_power_w', 'objective_value', 'highest_cpu_percent', 'your_placement')))
+        self.assertEqual(([None], [150]), ([host['power_w'] for host in data['hosts']], [host['cpu_percent'] for host in data['hosts']]))
         text = self.call('placement', self.folder, '--algorithm', 'Given')[1]
         self.assertRegex(text, r'esx2 +hosts\.0 +12/8( \(150 %\))? +150 % .* -\n')
         self.assertIn('The overloaded hosts come first. With more than 100 % of CPU USE, the VMs of a host together get\nless than they need.', text)
@@ -167,7 +167,7 @@ class PlacementTest(test_lattora_json.Call):
         self.assertIn('overloaded_hosts.csv', self.refused('VALIDATION_FAILED', 'results', 'show', self.folder)['error']['message'])
 
     def test_overloaded_hosts_are_shown_first(self):
-        """40 hosts are more than one answer shows. Host 37 has 170 %, host 35 has 100.2 %, and host 33 is above its CPU only because of the rounding."""
+        """40 hosts are more than one answer shows. Host 37 has 170 %, host 35 has 100.2 % and is shown as 101 %, and host 33 is above its CPU only because of the rounding."""
         hosts = ({'count': 40, **SMALL, 'pes': 4},)      # 8000 MIPS
         shared = {'overcommit': {'cpu': 16}, 'placement': {'file': 'now.csv', 'cpu_overload': 2}, 'workload': {'utilization': 0.5, 'release_seconds': 0.0}}
         speeds = {37: [2000] * 3 + [800], 35: [2000] * 2 + [8], 33: [1000, 1000, 1000, 992]}
@@ -179,11 +179,19 @@ class PlacementTest(test_lattora_json.Call):
         self.make(config(vms, ['FirstFit', 'Given'], hosts, **shared), {(0, 'FirstFit'): None, (0, 'Given'): place})
         data = self.shown('--algorithm', 'Given')
         self.assertEqual(([37, 35, 33, 0, 1], 30, 40), ([host['id'] for host in data['hosts'][:5]], data['hosts_shown'], data['hosts_in_use']))
-        self.assertEqual([170.0, 100.2, 99.8, 10.0], [host['cpu_percent'] for host in data['hosts'][:4]])
+        self.assertEqual([170, 101, 100, 10], [host['cpu_percent'] for host in data['hosts'][:4]])
         self.assertEqual(([37, 35], [33]), tuple([host['id'] for host in data['your_placement'][key]] for key in ('overloaded_hosts', 'hosts_at_limit')))
         text = self.call('placement', self.folder, '--algorithm', 'Given')[1]
         rows = re.findall(r'^(\d+) +hosts\.0 +\d+/4 \(\d+ %\) +(\d+) %', text, re.MULTILINE)
         self.assertEqual([('37', '170'), ('35', '101'), ('33', '100'), ('0', '10')], rows[:4])
+        self.assertEqual(170, data['highest_cpu_percent'])
+        # One MIPS too much of a billion is an overload everywhere.
+        big = ({'count': 1, **SMALL, 'pes': 1, 'mips_per_pe': 1_000_000_007},)
+        self.make(config([{'pes': 1, 'mips_per_pe': 1_000_000_000}, {'pes': 1, 'mips_per_pe': 8}], ['Given'], big, overcommit={'cpu': 2}, placement={'file': 'now.csv', 'cpu_overload': 2}), {(0, 'Given'): [0, 0]})
+        found = self.shown()
+        self.assertEqual((101, 101, 101), (found['highest_cpu_percent'], found['hosts'][0]['cpu_percent'], self.frame('results', 'show', self.folder)[1]['data']['your_placement']['overloaded_hosts'][0]['cpu_percent']))
+        self.assertRegex(self.call('placement', self.folder)[1], r'\n0 +hosts\.0 +2/1 \(200 %\) +101 % ')
+        self.make(config(vms, ['FirstFit', 'Given'], hosts, **shared), {(0, 'FirstFit'): None, (0, 'Given'): place})
         # An algorithm that placed nothing is named, and Given is not one of those.
         text = self.call('results', 'show', self.folder)[1]
         self.assertIn('FirstFit found no feasible placement in 1 of 1 replications.', text)
