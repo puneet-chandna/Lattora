@@ -67,7 +67,7 @@ def write_run(parent, document, score, jar):
         'expected_evaluations': work['expected_evaluations'], 'completed_evaluations': work['expected_evaluations'], 'expected_simulations': work['expected_cases'],
         'completed_simulations': placed, 'search_simulations': 0, 'objective': resolved['objective'], 'config_sha256': digest, 'effective_config': scenario.effective(resolved, digest),
         'feasibility': scenario.feasibilities(resolved), 'resolved_config': resolved, 'git_dirty': False, 'git_revision': 'a' * 40,
-        'source_version': '1.0', 'execution_workers': shared.execution_settings('auto', 1024)['workers'], 'java_version': '21', 'cloudsim_version': '8.5.7', 'run_id': run.name,
+        'source_version': '1.0', 'max_heap_bytes': 1024 ** 3, 'execution_workers': shared.execution_settings('auto', 1024)['workers'], 'java_version': '21', 'cloudsim_version': '8.5.7', 'run_id': run.name,
         'files': {path.relative_to(run).as_posix(): shared.sha256(path) for path in sorted(run.rglob('*')) if path.is_file()}}))
     return run
 

@@ -67,6 +67,8 @@ def check(directory):
             'run_directory': str(only(place/'artifacts')), 'replay': scenario.replay_status(place/'validation.log')}, f'runner.json: {run["directory"]}')
     execution, workers = data['execution'], data['execution']['workers']
     require(all(manifest.get('execution_workers') == workers for manifest in manifests), 'runner.json has another number of workers than the runs')
+    heap = execution['shared_heap_mib'] * shared.MIB          # Java can count one part of it as not usable.
+    require(all(.9 * heap <= manifest.get('max_heap_bytes', 0) <= heap for manifest in manifests), 'runner.json has another Java memory than the runs')
     require(given(arguments, '--heap-mib') in (None, str(execution['shared_heap_mib'])) and given(arguments, '--workers') in (None, str(execution['requested_workers'])),
             'runner.json has other settings than its command')
     require(given(arguments, '--populations') == (','.join(map(str, plan['populations'])) if plan['populations'] else None), 'The command in runner.json has other populations than the plan')
