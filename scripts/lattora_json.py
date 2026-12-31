@@ -12,6 +12,7 @@ import re
 import shlex
 import signal
 import sys
+import threading
 
 import dynamic_model
 import lattora_context as context
@@ -23,6 +24,7 @@ SCHEMA_VERSION = '1.0'
 ROOM = 1000
 JSON_HELP = 'one JSON object on stdout, messages on stderr (beta: fields may still change)'
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+READING = threading.RLock()       # `redirect_stderr` is for the whole program, and the app reads options in its threads too.
 
 # `shown` is called when `text`, or the JSON, has arrived. `more` is text that comes after it: helpful, but nothing depends on it.
 Answer = namedtuple('Answer', 'kind data text warnings next exit shown more', defaults=('', (), (), 0, None, ()))
@@ -166,7 +168,7 @@ def parsed(parse, arguments):
     """The options of a command. A wrong option becomes a Failure instead of the usage text; --help still prints."""
     said = io.StringIO()
     try:
-        with redirect_stderr(said):
+        with READING, redirect_stderr(said):
             return parse(arguments)
     except SystemExit as stop:
         if not stop.code:

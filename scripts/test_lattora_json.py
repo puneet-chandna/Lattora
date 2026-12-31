@@ -9,7 +9,9 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -62,6 +64,30 @@ class Call(unittest.TestCase):
 
 
 class ErrorTest(Call):
+    def test_two_threads_that_read_options_get_their_own_errors(self):
+        before, said = sys.stderr, {}
+        inside = {name: threading.Event() for name in ('first', 'second')}
+        written = threading.Event()
+        def parse(name):
+            """The second one comes while the first one is inside, and stays until that has written. If it has to wait outside, nobody waits for long."""
+            inside[name].set()
+            (inside['second'] if name == 'first' else written).wait(.3)
+            print(f'lattora run: error: {name} is wrong', file=sys.stderr)
+            if name == 'first':
+                written.set()
+            raise SystemExit(2)
+        def ask(name):
+            try:
+                lattora_json.parsed(parse, name)
+            except lattora_json.Failure as error:
+                said[name] = error.message
+        other = threading.Thread(target=lambda: (inside['first'].wait(10), ask('second')))
+        other.start()
+        ask('first')
+        other.join(10)
+        self.assertEqual(said, {'first': 'first is wrong', 'second': 'second is wrong'})
+        self.assertIs(sys.stderr, before)
+
     def test_wrong_commands(self):
         for code, arguments in (('USAGE', ['nonsense']), ('USAGE', []), ('USAGE', ['--version']), ('USAGE', ['run']), ('USAGE', ['run', '--profile', 'wrong']),
                                 ('USAGE', ['run', '--profile', 'smoke', '--vms', '3']), ('USAGE', ['run', '--check']), ('USAGE', ['results', '--limit', '0']),
