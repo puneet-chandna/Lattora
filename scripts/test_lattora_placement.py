@@ -188,6 +188,10 @@ class PlacementTest(test_lattora_json.Call):
         text = self.call('results', 'show', self.folder)[1]
         self.assertIn('FirstFit found no feasible placement in 1 of 1 replications.', text)
         self.assertNotIn('Given found no feasible placement', text)
+        # The answer of a run has the worst 20, and how many there are.
+        self.make(config([{'pes': 4, 'mips_per_pe': 2000, 'ram_mib': 16, 'bw_mbps': 1}] * 75, ['Given'], hosts, **shared), {(0, 'Given'): [vm // 3 for vm in range(75)]})
+        own = self.frame('results', 'show', self.folder)[1]['data']['your_placement']
+        self.assertEqual((20, 25), (len(own['overloaded_hosts']), own['overloaded_hosts_total']))
 
     def test_a_host_that_promised_more_cores_than_it_has(self):
         shared = {'overcommit': {'cpu': 1.5}, 'workload': {'utilization': 0.4, 'release_seconds': 0.0}}

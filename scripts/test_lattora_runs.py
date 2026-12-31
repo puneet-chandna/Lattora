@@ -373,6 +373,15 @@ class StaticResultTest(unittest.TestCase):
         self.assertFalse(said(found['claims']))
         self.assertIn('CLAIM and NO_CLAIM', ' '.join(found['claims']['do_not_say']))
 
+    def test_a_run_that_is_impossible_names_the_overloaded_hosts(self):
+        data = {'state': 'failed', 'profile': 'scenario', 'status': 'failed', 'exit_code': 1, 'error': 'No placement can exist', 'error_code': 'INFEASIBLE',
+                'feasibility': [{'kind': 'INFEASIBLE_PROVED', 'reason': 'replication 0 total mips demand 2 exceeds total host mips capacity 1'}], 'your_placement': 'Your placement (Given) overloads 1 of 2 hosts: ...'}
+        found = runs.problem(data)
+        self.assertEqual(('INFEASIBLE', 'replication 0 total mips demand 2 exceeds total host mips capacity 1'), (found.code, found.message))
+        self.assertEqual('Use more or larger hosts, or fewer or smaller VMs. Your placement (Given) overloads 1 of 2 hosts: ...', found.fix)
+        del data['your_placement']
+        self.assertEqual('Use more or larger hosts, or fewer or smaller VMs.', runs.problem(data).fix)
+
     def test_means_of_algorithms_that_placed_other_workloads(self):
         summary = {'error': None, 'notes': [], 'algorithms': [
             {'algorithm': name, 'scenario': '-', 'cases': cases, 'energy_j': 1.0, 'sla': 0.0, 'runtime_ms': 1.0} for name, cases in (('FirstFit', 4), ('GA', 6))]}
