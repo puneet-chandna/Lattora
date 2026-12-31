@@ -71,14 +71,15 @@ def why(plan, result, own, method, rule):
     first = f'{own[0]["algorithm"]} with its default'
     missing = {(row['algorithm'], row['population']): row['without_placement'] for row in result['methods']}
     left = missing[use['algorithm'], use['population']]
+    lower = '' if kind == 'power' else ' Lower is better.'
     if use['because'] == 'BETTER_SETTING':
-        return f'On {count} it {needs(kind)} {amount(own[0]["mean_percent"], kind)} than the default.'
+        return f'On {count} it {needs(kind)} {amount(own[0]["mean_percent"], kind)} than the default.{lower}'
     if use['because'] == 'BETTER_METHOD':
-        return f'On {count} it {needs(kind)} {amount(method["mean_percent"], kind)} than {first}.'
+        return f'On {count} it {needs(kind)} {amount(method["mean_percent"], kind)} than {first}.{lower}'
     if use['because'] in ('PLACED_MORE', 'RULE_PLACED_MORE'):
         return f'On {count} it left {left} without a placement, and {first} left {missing[own[0]["baseline"], own[0]["baseline_population"]]}.'
     if use['because'] == 'RULE_BETTER':
-        return f'It needs no search, and on {count} the best search {needs(kind)} {amount(rule["mean_percent"], kind)}.'
+        return f'It needs no search, and on {count} the best search {needs(kind)} {amount(rule["mean_percent"], kind)}.{lower}'
     return f'On {count}, neither another population nor another method was reliably better.'
 
 

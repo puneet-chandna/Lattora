@@ -151,7 +151,7 @@ def make_plan(request, populations=None):
         raise scenario.ConfigError('vms is a list of single VMs, so every workload would be the same and no test of the choice is possible. Describe the VMs as ranges, '
                                    'such as --set vms.pes.min=1 --set vms.pes.max=8; "lattora config schema scenario" shows how')
     if resolved['replications'] < stats.MIN_WORKLOADS:
-        raise scenario.ConfigError(f'replications must be at least {stats.MIN_WORKLOADS} for tuning, and 30 is a good number. It is the number of workloads for the choice, and again for the test')
+        raise scenario.ConfigError(f'replications must be at least {stats.MIN_WORKLOADS} for tuning. "--set replications=30" is a good number. It is the number of workloads for the choice, and again for the test')
     if len(resolved['name']) > MAX_NAME:
         raise scenario.ConfigError(f'name must have at most {MAX_NAME} characters for tuning, because "tuning" and "evaluation" are added to it')
     default, iterations = resolved['optimizer']['population'], resolved['optimizer']['iterations']
@@ -225,7 +225,7 @@ def rough_seconds(plan, work):
     """From measurements with 48 to 400 VMs on one computer. Another one can easily need half or twice the time."""
     resolved = part_resolved(plan, plan['sets'][TUNING]['runs'][0])
     size = scenario.vm_count(resolved) * sum(host['count'] for host in resolved['hosts'])
-    return round(5 * work['expected_runs'] + work['expected_evaluations'] * (20 + size / 50) / 1e6)
+    return round(3 * work['expected_runs'] + work['expected_evaluations'] * (35 + size / 50) / 1e6)
 
 
 # Choice and test

@@ -307,6 +307,9 @@ def preview(options: argparse.Namespace) -> dict:
         plan = options.tuning_options.planned_work
         commands = tuning.commands(options.tuning_options.plan, java, retained, options.heap_mib, execution['workers'])
         effective['config'] = options.tuning_options.source
+        for name in ('expected.cases', 'expected.evaluations'):         # Of one run with these values. The plan has those of all.
+            effective.pop(name, None)
+        effective['profile'] = 'tuning'
     elif options.profile == 'stress':
         plan = stress.planned_work(options.stress_options)
         blocks = [(p, 'stress_calibration', f'calibration-{p.vms}') for p in stress.calibrations(options.stress_options)]

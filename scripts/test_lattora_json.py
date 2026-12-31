@@ -124,7 +124,7 @@ class ErrorTest(Call):
                 ((*scenario_run, '--preset', 'small-exact'), 'No preset is called "small-exact".', 'Run "lattora presets" for all names.', 2),
                 (('start', '--profile', 'scenario', '--preset', "it's"), 'No preset is called "it\'s".', 'Run "lattora presets" for all names.', 2),
                 (('run', '--profile', 'scenari'), '--profile cannot be "scenari".', 'Did you mean scenario?', 2),
-                (('run', '--profile', 'x'), '--profile cannot be "x".', 'Use one of these: smoke, explore, research, stress, scenario, dynamic.', 2),
+                (('run', '--profile', 'x'), '--profile cannot be "x".', 'Use one of these: smoke, explore, research, stress, scenario, dynamic, tuning.', 2),
                 ((*scenario_run, '--preest', 'tiny'), '"lattora run" has no option --preest.', 'Did you mean --preset? Run "lattora run --help" for all options.', 2),
                 (('--preest=tiny',), '"lattora run" has no option --preest.', 'Did you mean --preset? Run "lattora run --help" for all options.', 2),
                 (scenario_run, 'The scenario profile requires exactly one of --config or --preset.', 'Run "lattora run --help" for all options.', 2),
