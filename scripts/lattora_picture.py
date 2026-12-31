@@ -87,15 +87,15 @@ class Tower:
     label: int | None   # The character row below it, if there is room for one.
 
 
-def towers(sizes, columns, rows):
-    """A place for each host. The heights are to scale, so a block of one size is equally high in every host. None: too many hosts."""
+def towers(sizes, columns, rows, labelled=True):
+    """A place for each host. The heights are to scale, so a block of one size is equally high in every host. The names go before the towers do. None: too many hosts."""
     count, best = len(sizes), None
     for shelves in range(1, rows // 2 + 1):
         each = ceil(count / shelves)
         pitch = min(2 * columns // each, 42)
         pitch -= pitch % 2 if pitch > 3 else 0      # Whole character cells, so that no cell needs three colours.
         width = pitch - (2 if pitch > 3 else 1)
-        labels = width >= 8
+        labels = labelled and width >= 8
         largest = [max(sizes[start:start + each]) for start in range(0, count, each)]
         free = rows - len(largest) * (3 if labels else 1) + (1 if labels else 0)
         if width < 1 or free < 2 * len(largest):
@@ -104,7 +104,7 @@ def towers(sizes, columns, rows):
         if best is None or score > best[0]:
             best = score, each, pitch, width, labels, largest, free
     if best is None:
-        return None
+        return towers(sizes, columns, rows, False) if labelled else None
     _, each, pitch, width, labels, largest, free = best
     found, top, whole, given = [], 0, sum(largest), 0
     for level, most in enumerate(largest):
@@ -140,12 +140,13 @@ class Placement:
     peak: float = 1
     empty: str = 'off'                              # What a host without a VM does: off, idle or waits.
     named: list = field(default_factory=list)       # The names of the hosts, or empty.
+    real: list = field(default_factory=list)        # The part of each host that it really has, when it may promise more; else empty.
 
 
 class Picture:
     """The placement on a canvas of one size, and the way from the last placement to this one."""
     def __init__(self):
-        self.now, self.floor = None, 3          # The floor of a host in eighths of a row.
+        self.now, self.towers, self.floor = None, None, 3          # The floor of a host in eighths of a row.
         self.boxes, self.used, self.tiled = {}, set(), False
         self.moves, self.switches, self.begin, self.end = [], {}, 0, 0
         self.size = None
@@ -208,6 +209,9 @@ class Picture:
             watts = now.power[host] if now.power else 0
             power = .3 + .7 * watts / now.peak if host in self.used else .3         # The power of a host goes out with its light.
             canvas.box(tower.x, tower.foot, tower.width, self.floor if canvas.signs == 'halves' else 5, mix(c['off'], c['warm'], power * life if now.places is not None else 0))
+            if now.real and self.beside():          # The part of the host that it has promised beyond what it has, in the gap beside it.
+                beyond = round(tower.height * (1 - now.real[host]) / 4) * 4
+                canvas.box(tower.x + tower.width, tower.foot - tower.height, 1, beyond, mix(c['line'], c['muted'], life))
             if tower.label is not None:
                 self.label(canvas, c, host, tower, watts, life, at)
         landed, flying = {vm for vm, *_ in self.moves}, []
@@ -221,6 +225,10 @@ class Picture:
         for vm, box in flying:
             self.block(canvas, c, vm, box, marked)
         return canvas
+
+    def beside(self):
+        """Is there a gap of a whole character between the towers?"""
+        return bool(self.towers) and (len(self.towers) == 1 or self.towers[1].x - self.towers[0].x > 3)
 
     def life(self, host, at):
         """1: the host is on. 0: it is dark."""

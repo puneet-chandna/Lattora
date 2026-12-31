@@ -10,15 +10,18 @@ import json
 from operator import itemgetter
 from pathlib import Path
 
+import cpu_sharing
 from lattora_picture import Placement
 from algorithm_table import GIVEN
 import dynamic_runner as dynamic
 from lattora_names import DAMAGED, RULES, titled
 import lattora_runs as runs
+import scenario_runner as scenario
 from placement_file import host_names, vm_names
 import report_stats as stats
 
-RESOURCES = {'memory': ('ramMiB', 1024, 'GiB'), 'cores': ('pes', 1, 'cores'), 'network': ('bwMbps', 1000, 'Gbit/s'), 'disk': ('storageMiB', 1024, 'GiB')}
+CPU_USE = 'CPU use'
+RESOURCES = {'memory': (2, 1024, 'GiB'), 'cores': (0, 1, 'cores'), 'network': (3, 1000, 'Gbit/s'), 'disk': (4, 1024, 'GiB'), CPU_USE: (1, 1, 'MIPS')}      # The place in cpu_sharing.demand, the unit and its name.
 RENAMED = dict(zip(('pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib', 'idle_w', 'max_w'), ('pes', 'mipsPerPe', 'ramMiB', 'bwMbps', 'storageMiB', 'idleW', 'maxW')))
 CASE = itemgetter('scenario', 'replication', 'algorithm')
 MOST_TRIES = 16 << 20       # Bytes of recorded tries that are read to say when a search stopped getting better.
@@ -36,19 +39,29 @@ class Case:
         self.scenario, self.replication, self.algorithm = key
         self.hosts = inputs['hosts'] if inputs else [None] * (hosts or max(places) + 1)
         self.used = len(set(places))
+        self.cpu = inputs.get('cpu') if inputs else None        # The entry of cpu_sharing: how the VMs share the cores.
+
+    def amounts(self, name):
+        """(what each VM takes of a resource, what each host may give of it). These are the limits that the engine uses."""
+        place = RESOURCES[name][0]
+        return [cpu_sharing.demand(vm, self.cpu)[place] for vm in self.inputs['vms']], [cpu_sharing.capacity(host, self.cpu)[place] for host in self.hosts]
 
     def resources(self):
         """The resources of this case, the scarcest first. Without sizes there is only the number of VMs."""
         if not self.inputs:
             return ['VMs']
-        need = {name: sum(vm[key] for vm in self.inputs['vms']) / sum(host[key] for host in self.hosts) for name, (key, _, _) in RESOURCES.items()}
+        need = {}
+        for name in RESOURCES:
+            if name != CPU_USE or self.cpu:         # With full use of real cores it says the same as the cores.
+                takes, gives = self.amounts(name)
+                need[name] = sum(takes) / sum(gives)
         return sorted(need, key=need.get, reverse=True)
 
     def watts(self):
-        """The power of each host as the model predicts it: idle power, and the rest in proportion to the reserved CPU."""
+        """The power of each host as the model predicts it: idle power, and the rest in proportion to the CPU that its VMs use."""
         load = [0] * len(self.hosts)
-        for vm, host in zip(self.inputs['vms'], self.places):
-            load[host] += vm['pes'] * vm['mipsPerPe']
+        for used, host in zip(self.amounts(CPU_USE)[0], self.places):
+            load[host] += used
         return [host['idleW'] + (host['maxW'] - host['idleW']) * used / (host['pes'] * host['mipsPerPe']) if used else host['idleW'] if self.empty == 'idle' else 0
                 for host, used in zip(self.hosts, load)]
 
@@ -56,12 +69,16 @@ class Case:
         if not self.inputs:
             most = max(self.places.count(host) for host in set(self.places))
             return Placement([most] * len(self.hosts), [1] * len(self.places), self.places, [.35 + .13 * (vm % 4) for vm in range(len(self.places))])
-        key, vms = RESOURCES[resource][0], self.inputs['vms']
-        speed = [vm['pes'] * vm['mipsPerPe'] for vm in vms]
+        takes, gives = self.amounts(resource)
+        speed = [vm['pes'] * vm['mipsPerPe'] for vm in self.inputs['vms']]
+        real = [host['pes'] / most for host, most in zip(self.hosts, gives)] if resource == 'cores' and self.overcommitted() else []
         low, high, watts = min(speed), max(speed), self.watts()
-        return Placement([host[key] for host in self.hosts], [vm[key] for vm in vms], self.places,
+        return Placement(gives, takes, self.places,
                          [.75 - .75 * (value - low) / (high - low) if high > low else .5 for value in speed],
-                         list(self.names), watts, max(watts), self.empty, list(self.named))
+                         list(self.names), watts, max(watts), self.empty, list(self.named), real)
+
+    def overcommitted(self):
+        return bool(self.cpu) and self.cpu['overcommitPercent'] > 100
 
     def host(self, index):
         """What is on one host, as text."""
@@ -70,8 +87,16 @@ class Case:
             return f'{name}: {len(inside)} VMs'
         if not inside:
             return f'{name} is ' + ('off' if self.empty == 'off' else 'on and does nothing')
-        amount = lambda name, key, unit, word: f'{name} {sum(self.inputs["vms"][vm][key] for vm in inside) / unit:,.4g} of {self.hosts[index][key] / unit:,.4g}{" " + word if word != name else ""}'
-        return f'{name}   {self.watts()[index]:,.0f} W   ' + '   '.join(amount(name, *how) for name, how in list(RESOURCES.items())[:3])
+
+        def amount(what):
+            (_, unit, word), (takes, gives) = RESOURCES[what], self.amounts(what)
+            held, most = sum(takes[vm] for vm in inside), gives[index]
+            if what == CPU_USE:
+                return f'CPU {100 * held / most:.0f} %'
+            if what == 'cores' and self.overcommitted():
+                return f'{held:,} cores promised, {self.hosts[index]["pes"]:,} real'
+            return f'{what} {held / unit:,.4g} of {most / unit:,.4g}{" " + word if word != what else ""}'
+        return f'{name}   {self.watts()[index]:,.0f} W   ' + '   '.join(map(amount, (CPU_USE, 'cores', 'memory') if self.cpu else ('memory', 'cores', 'network')))
 
     def on_host(self, index):
         return [self.names[vm] if self.names else f'vm-{vm}' for vm, host in enumerate(self.places) if host == index]
@@ -129,6 +154,7 @@ class Scene:
         self.profile, self.name = data['profile'], titled(data)
         self.cases, self.result, self.problem, self.energy, self.improved = {}, None, None, {}, {}
         self.day, self.found = None, {}
+        self.cpu = scenario.cpu_of(data.get('resolved_config') or {}) if self.profile == 'scenario' else None
         try:
             self.problem = None if runs.works(data) else runs.problem(data)
             if data['state'] == 'complete':
