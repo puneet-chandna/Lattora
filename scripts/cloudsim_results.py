@@ -117,7 +117,7 @@ def _tuning(result,metadata,root):
     work=metadata['planned_work'];parts=metadata['parts']
     _require(len(parts)==work['expected_runs'] and all(part['validation']=='PASS' for part in parts),'A part of the tuning run is missing or not checked')
     before=metadata.get('tested_before')
-    _require(before is None or isinstance(before,list) and all(isinstance(name,str) for name in before),'Unsupported result schema')
+    _require(isinstance(before,list) and all(isinstance(name,str) for name in before),'Unsupported result schema')
     answer=tuning_text.answer(plan,selection,tested,metadata)
     _require(all(isinstance(row['algorithm'],str) for row in answer['settings']),'Unsupported result schema')
     result['tuning']={'plan':plan,'selection':selection,'result':tested,'answer':answer}

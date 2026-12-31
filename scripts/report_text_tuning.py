@@ -13,7 +13,7 @@ def build(data):
     report.section('Short answer', f'**{answer["title"]}.** {answer["why"]}', f'How sure is that? {answer["how_sure"]}',
                    Block('list', [f'{row["algorithm"]}: {row["text"]}.' for row in answer['settings']]), answer['method'],
                    say('It cost {choice} tries for the choice and {test} for the test.', choice=at('evaluations_for_the_choice'), test=at('evaluations_for_the_test')), shared_cpu(data), answer['limit'])
-    report.section('The run', say('Each setting was tried on the same {choice} workloads. What was best there was then tested on {test} other workloads. No workload is in both sets.',
+    report.section('The run', say('Each setting was tried on the same {choice} workloads. The best population of each tuned algorithm and the best simple rule there were then tested on {test} other workloads. No workload is in both sets.',
                                   choice=at('workloads_for_the_choice'), test=at('workloads_for_the_test')),
                    say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), tables['run'])
     report.section('The test', ('The choice did not know these workloads, but the test is not new, so these numbers count less. ' + data['warning'] if data['warning'] else

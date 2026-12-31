@@ -45,14 +45,14 @@ TIME_LIMIT_SCOPE = 'all runs and their checks; excludes build/tests'
 RULES_OF_CHOICE = (
     'For each algorithm: the setting that left the fewest workloads without a placement. Then the lowest mean difference to its own default, in percent of the '
     'objective score, on the workloads that all its settings placed. If equal up to rounding: the default, then fewer tries, then the smaller population.',
-    'Best method: the same two steps for the chosen settings, with the default of the first algorithm to compare with. If equal: the first in the list.',
+    'Best tuned algorithm: the same two steps for the chosen settings, with the default of the first algorithm to compare with. If equal: the first in the list.',
     'Best simple rule: the same two steps for the simple rules, with FirstFit to compare with.')
 RULES_OF_TEST = (
-    'These can be recommended: the default of the first algorithm, the best method, the chosen setting of the first algorithm, and the best simple rule. Each of them is '
+    'These can be recommended: the default of the first algorithm, the best tuned algorithm, the chosen setting of the first algorithm, and the best simple rule. Each of them is '
     'compared with each other one, and each chosen setting with the default of its algorithm. What is the same is compared only once. All comparisons are corrected together.', *stats.RULES)
 RULES_OF_USE = (
     'Only those that left the fewest workloads without a placement can be used. The first of them is used, in this order: the default of the first algorithm, the best '
-    'method, the chosen setting of the first algorithm, the best simple rule.',
+    'tuned algorithm, the chosen setting of the first algorithm, the best simple rule.',
     'As long as another of them is reliably better than the one that is used, that one is used instead. If several are, the first in the same order.',
     'If this leads back to one that was used before, the comparisons contradict each other, and the one that was used first stays.')
 
@@ -268,14 +268,14 @@ def select(plan, plan_sha256, scores):
     runs = [*plan['sets'][EVALUATION]['runs'], *(part_run(plan['config'], EVALUATION, [row['algorithm'] for row in chosen if row['population'] == number], number,
                                                           settings[number]['iterations']) for number in sorted(populations))]
     return {'tuning_version': VERSION, 'plan_sha256': plan_sha256, 'settings': chosen,
-            'best_method': {**{key: used[key] for key in ('algorithm', 'population', 'iterations', 'default', 'tries')}, 'compared_workloads': common,
+            'best_tuned': {**{key: used[key] for key in ('algorithm', 'population', 'iterations', 'default', 'tries')}, 'compared_workloads': common,
                             'candidates': [{'algorithm': name, **methods[name]} for name in plan['algorithms']]},
             'best_rule': {'algorithm': rule, 'compared_workloads': shared_, 'candidates': [{'algorithm': name, **rules[name]} for name in plan['rules']]}, 'runs': runs}
 
 
 def options_of(plan, selection):
     """What can be recommended, as (algorithm, population), in the order of RULES_OF_USE and each only once."""
-    first, best = plan['algorithms'][0], selection['best_method']
+    first, best = plan['algorithms'][0], selection['best_tuned']
     own = next(row['population'] for row in selection['settings'] if row['algorithm'] == first)
     return list(dict.fromkeys(((first, default_of(plan)['population']), (best['algorithm'], best['population']), (first, own), (selection['best_rule']['algorithm'], None))))
 
@@ -441,8 +441,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         args.output_dir = args.output_dir.resolve()
         plan_data = file_bytes(plan)
         plan_sha256 = hashlib.sha256(plan_data).hexdigest()
-        if before := tested_before(args.output_dir, plan, plan_sha256):
-            metadata['tested_before'] = before
+        metadata['tested_before'] = tested_before(args.output_dir, plan, plan_sha256)
         args.output_dir.mkdir(parents=True, exist_ok=True)
         outer = Path(tempfile.mkdtemp(prefix=PHASE + '-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-', dir=args.output_dir))
         control.own(outer, metadata)

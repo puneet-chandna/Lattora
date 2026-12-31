@@ -16,6 +16,10 @@ def spoken(value, unit):
     return f'{value:,} {unit}' + ('' if value == 1 else 's')
 
 
+def listed(names):
+    return ' and '.join(filter(None, (', '.join(names[:-1]), names[-1]))) if names else ''
+
+
 def minutes(seconds):
     return f'{seconds:.0f} s' if seconds < 90 else f'{seconds / 60:.0f} min' if seconds < 5400 else f'{seconds / 3600:.1f} h'
 
@@ -68,9 +72,10 @@ class Words:
         self.plan, self.selection, self.kind, self.count = plan, selection, result['objective'], result['workloads']
         self.rows = {((row['algorithm'], row['population']), (row['baseline'], row['baseline_population'])): row for row in result['comparisons']}
         self.missing = {(row['algorithm'], row['population']): row['without_placement'] for row in result['methods']}
+        self.means = {(row['algorithm'], row['population']): row['mean_score'] for row in result['methods']}
         self.default = next(setting['population'] for setting in plan['settings'] if setting['default'])
         self.first, self.because = (plan['algorithms'][0], self.default), result['use']['because']
-        self.best = selection['best_method']['algorithm'], selection['best_method']['population']
+        self.best = selection['best_tuned']['algorithm'], selection['best_tuned']['population']
         self.rule = selection['best_rule']['algorithm'], None
         self.chosen = [(row['algorithm'], row['population']) for row in selection['settings']]
         self.use = result['use']['algorithm'], result['use']['population']
@@ -106,7 +111,7 @@ class Words:
         if self.because == 'NOTHING_BETTER':
             return self.nothing_better()
         if self.because == 'CONTRADICTION':
-            return f'On {self.unseen}, the comparisons contradict each other: each method was reliably worse than another one. So there is no reason to change.'
+            return f'On {self.unseen}, the comparisons contradict each other: each step to a better one leads back to one before it. So there is no clear reason to change.'
         row, measured = self.between_two(self.use, self.over)
         if self.because in ('PLACED_MORE', 'RULE_PLACED_MORE'):
             text = f'On {self.unseen} it left {self.missing[self.use]} without a placement, and {self.called(self.over)} left {self.missing[self.over]}. '
@@ -125,10 +130,12 @@ class Words:
     def nothing_better(self):
         tested = [self.called(one) for one in dict.fromkeys((self.chosen[0], self.best)) if one != self.first] + [f'the best simple rule {self.rule[0]}']
         text = f'On {self.unseen}, ' + (f'{tested[0]} was not reliably better' if len(tested) == 1 else f'neither {" nor ".join(tested)} was reliably better') + '.'
-        alone = ['no other population'] if self.chosen[0] == self.first else []
-        alone += ['no other method'] if self.best[0] == self.first[0] and len(self.chosen) > 1 else []
-        looked = self.first if self.chosen[0] == self.first else self.best
-        return text + (f' In the choice, {" and ".join(alone)} looked better than {self.called(looked)}, so none was compared with it.' if alone else '')
+        own, others = self.chosen[0] == self.first, listed([name for name, _ in self.chosen[1:]]) if self.best[0] == self.first[0] else ''
+        if own:
+            text += f' In the choice, no other population of {self.first[0]} looked better than its default' + (f', and {others} did not look better either' if others else '') + ', so none was compared with it.'
+        elif others:
+            text += f' In the choice, {others} did not look better than {self.called(self.best)}, so {"it was" if len(self.chosen) == 2 else "they were"} not compared with it.'
+        return text
 
     def sure(self, warning):
         """How far one can rely on it, without words from statistics. `warning`: the workloads of the test were used before."""
@@ -138,7 +145,7 @@ class Words:
         elif self.because == 'CONTRADICTION':
             trust += 'Not sure: the workloads differ too much. More of them, with another --set replications, can give a clear answer.'
         elif self.because == 'NOTHING_BETTER':
-            trust += f'A small gain can stay hidden with {self.count} workloads, but nothing here is a reason to change.'
+            trust += f'A small gain can stay hidden with {self.count} workloads, but nothing that was compared is a reason to change.'
         else:
             row, measured = self.between_two(self.use, self.over)
             better, equal = row['lower'] if measured else row['higher'], f' and equal on {row["ties"]}' if row['ties'] else ''
@@ -153,22 +160,32 @@ class Words:
             return 'no other population looked better than its default in the choice, so none was tested'
         other = one[0], self.default
         good = self.rows[one, other]['decision'] == 'LOWER' or self.missing[one] < self.missing[other]
-        return self.setting(one, 'with') + (' ' if good else ' looked best in the choice, but in the test it ') + self.against(one, other, 'its default')
+        return self.setting(one, 'with') + (' ' if good else ' looked best of its populations in the choice, but in the test it ') + self.against(one, other, 'its default')
 
     def methods(self):
-        """The best method against the default of the first algorithm and against the best simple rule, and what was not compared."""
+        """The best tuned algorithm against the default of the first algorithm and against the best simple rule, and what was not compared."""
         name = f'the best simple rule {self.rule[0]}'
         found = ([self.against(self.best, self.first)] if self.best != self.first else []) + [self.against(self.best, self.rule, name)]
-        text = f'{self.called(self.best)} was the best method in the choice. On the other workloads it {"; it ".join(found)}.'
+        text = (f'Of the tuned algorithms {listed([one for one, _ in self.chosen])}, {self.called(self.best)} was the best in the choice. On the other workloads it' if len(self.chosen) > 1 else
+                f'On the workloads of the test, {self.called(self.best)}') + f' {"; it ".join(found)}.'
         if self.use not in (self.best, self.rule):
             text += f' {self.called(self.use)} {self.against(self.use, self.rule, name)}.'
         controls = self.plan['controls']
-        return text + (f' {" and ".join(controls)} {"was" if len(controls) == 1 else "were"} not compared with anything.' if controls else '')
+        return text + (f' {listed(controls)} {"was" if len(controls) == 1 else "were"} not compared with anything.' if controls else '') + ''.join(map(self.looks_better, controls))
+
+    def looks_better(self, name):
+        """A control is never recommended, but nobody should have to find out alone that its numbers are better."""
+        one, start = (name, self.default), f' But in the test {name} '
+        if self.missing[one] != self.missing[self.use]:
+            return start + f'left only {self.missing[one]} workloads without a placement, and {self.called(self.use)} left {self.missing[self.use]}.' if self.missing[one] < self.missing[self.use] else ''
+        if self.missing[one] or not self.means[self.use] or self.means[one] >= self.means[self.use] * .9995:
+            return ''
+        return start + f'had a mean score that was {100 - 100 * self.means[one] / self.means[self.use]:.1f} % lower than that of {self.called(self.use)}. A scenario run with both can show if that is reliable.'
 
     def nobody(self):
         """No recommendation: all that could be used found nothing."""
         others = [self.called(one) for one, left in self.missing.items() if left < self.count]
-        return f'All {self.count} workloads of the test ended without a placement' + (f' for all that could be recommended. Only {" and ".join(others)} placed some.' if others else '.')
+        return f'All {self.count} workloads of the test ended without a placement' + (f' for all that could be recommended. Only {listed(others)} placed some.' if others else '.')
 
 
 def use_command(data, use):
@@ -190,7 +207,7 @@ def answer(plan, selection, result, data=None, before=()):
     before = list(data.get('tested_before') or () if data else before)
     warning = ' '.join(not_new(before, plan['config'].get('master_seed')))
     nothing = words.missing[words.use] == words.count
-    title = 'No placement found' if nothing else f'Use {named(use)}' + (', the default' if words.use == words.first else ', its default' if use['default'] else '')
+    title = ('No placement found' if all(left == words.count for left in words.missing.values()) else 'Nothing to recommend') if nothing else f'Use {named(use)}' + (', the default' if words.use == words.first else ', its default' if use['default'] else '')
     took = data and lasted(data)
     settings, method = [{'algorithm': one[0], 'text': words.own_line(one)} for one in words.chosen], words.methods()
     return {'title': title, 'why': words.nobody() if nothing else words.why(), 'how_sure': 'Use more or larger hosts, or a longer search.' if nothing else words.sure(warning),

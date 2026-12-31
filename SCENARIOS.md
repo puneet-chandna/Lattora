@@ -648,7 +648,7 @@ profiles still stop on such a case.
 
 ## Find the best method and setting
 
-Which algorithm is best for VMs and hosts like yours, and does another population help? A `tuning` run answers both:
+Which of `HO`, `GA` and `RuleStartHO` is best for VMs and hosts like yours, does another population help, or is a simple rule enough? A `tuning` run answers that:
 
 ```sh
 lattora run --profile tuning --preset heterogeneous-hosts --set replications=30 \
@@ -663,26 +663,26 @@ On 30 workloads that the choice had not seen, neither HO with population 38 and 
 with population 10 and 40 iterations nor the best simple rule FirstFit was reliably better.
 
 How sure is that?
-  A small gain can stay hidden with 30 workloads, but nothing here is a reason to change.
+  A small gain can stay hidden with 30 workloads, but nothing that was compared is a reason to change.
 
 To use it
   lattora run --profile scenario --preset heterogeneous-hosts --set replications=30 --set 'algorithms=["HO"]' --set optimizer.population=20 --set optimizer.iterations=20
 
 Settings, chosen on the first workloads and tested on the others
-  HO           population 38 with 10 iterations looked best in the choice, but in the test it is not reliably
-      better or worse than its default
+  HO           population 38 with 10 iterations looked best of its populations in the choice, but in the test
+      it is not reliably better or worse than its default
   GA           population 4 with 101 iterations needs 9.2 % less power than its default (3.2 to 14.8 %)
-  RuleStartHO  population 10 with 40 iterations looked best in the choice, but in the test it is not reliably
-      better or worse than its default
+  RuleStartHO  population 10 with 40 iterations looked best of its populations in the choice, but in the test
+      it is not reliably better or worse than its default
 
 Methods
-  RuleStartHO with population 10 and 40 iterations was the best method in the choice. On the other workloads
-  it is not reliably better or worse than HO with its default; it needs 8.5 % less power than the best simple
-  rule FirstFit (8.4 to 8.6 %). HO with its default needs 8.3 % less power than the best simple rule FirstFit
-  (7.3 to 8.5 %).
+  Of the tuned algorithms HO, GA and RuleStartHO, RuleStartHO with population 10 and 40 iterations was the
+  best in the choice. On the other workloads it is not reliably better or worse than HO with its default; it
+  needs 8.5 % less power than the best simple rule FirstFit (8.4 to 8.6 %). HO with its default needs 8.3 %
+  less power than the best simple rule FirstFit (7.3 to 8.5 %).
 
 What it cost
-  762,120 tries in 78 s: 544,080 for the choice and 218,040 for the test.
+  762,120 tries in 87 s: 544,080 for the choice and 218,040 for the test.
   The numbers in brackets say where the real difference most likely is. This holds for workloads like these. A
   setting that was not tried can be better.
 ```
@@ -706,9 +706,9 @@ chooses on the first set, writes the choice down, and tests only that choice on 
 with `lattora start`. All this is fixed before the first run and kept in `plan.json`: the two sets, the settings and the rules of the choice, the test and the
 recommendation.
 
-**What is compared.** The default, the best method of the choice, the chosen setting of the first algorithm and the best simple rule are each compared with each other. The chosen
-settings of the other algorithms are only compared with their own defaults, and `RandomSearch` and `RandomRepair` with nothing. If no other population looked better in the choice,
-none is tested, and the answer says so.
+**What is compared.** The default, the tuned algorithm that was best in the choice, the chosen setting of the first algorithm and the best simple rule are each compared with each other. The chosen
+settings of the other algorithms are only compared with their own defaults, and `RandomSearch` and `RandomRepair` with nothing. If one of these two had
+a better mean in the test, the answer says so. If no other population looked better in the choice, none is tested, and the answer says that too.
 
 **Every test needs new workloads.** If a tuning run in the same results folder has tested on the same workloads before, for example with other `--populations`, the answer and the report
 say that the test is not new. Use another `--set master_seed=NUMBER` for a new test.
@@ -720,6 +720,8 @@ Each part, such as `tuning/N10T40` for population 10 and 40 iterations, is an or
 **What it cannot say**
 
 * That nothing better exists. It has tried a few populations with one number of tries. More tries often help more than another population.
+* That the test was new. Lattora looks only in the results folder of the run, for one second at most, and writes what it finds as `tested_before` into `runner.json`. The checker
+  demands that this entry is there, but cannot prove it: somebody can have changed it, moved other runs away, or tested somewhere else.
 * Anything about other hosts or VMs. The answer holds for workloads that are drawn like these.
 * That two methods are equal. "Not reliably better" means that the test found no proof.
 * That nobody has tried other seeds before. Lattora warns if another tuning run in the same folder has tested on the same workloads. Then take a new

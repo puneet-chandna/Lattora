@@ -574,7 +574,7 @@ def tuning_result(data, summary):
     rounded = lambda row: {key: number(value) for key, value in row.items() if key != 'caution'}
     return {'answer': answer, 'use': tested['use'], 'comparisons': [rounded(row) for row in tested['comparisons']], 'methods': [rounded(row) for row in tested['methods']],
             'choice': {'settings': [{**row, 'candidates': [rounded(entry) for entry in row['candidates']]} for row in selection['settings']],
-                       'best_method': selection['best_method']['algorithm'], 'best_rule': selection['best_rule']['algorithm']},
+                       'best_tuned': selection['best_tuned']['algorithm'], 'best_rule': selection['best_rule']['algorithm']},
             'evaluations': tested['evaluations'], 'parts': [{'directory': part['directory'], 'cases': part['cases'], 'run_directory': part['run_directory']} for part in data['parts']],
             **cpu_sharing.answer(cpu_of(data)), 'notes': summary['notes'], 'claims': claims(data)}
 

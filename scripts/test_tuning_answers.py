@@ -45,18 +45,19 @@ KINDS = ('equal', 'better', 'worse', 'much better', 'tiny', 'at 1 %', 'mixed', '
 # What each choice leads to: the scores of the first set, as sizes. Without a size a method is much worse.
 CHOICES = {'nothing else': {('HO', 10): 1.}, 'setting': {('HO', 4): 1., ('HO', 10): 1.1}, 'method': {('GA', 10): 1., ('HO', 10): 1.1}, 'method with setting': {('GA', 4): 1., ('HO', 10): 1.1},
            'both': {('GA', 4): 1., ('HO', 4): 1.1, ('HO', 10): 1.2}, 'both, method with default': {('GA', 10): 1., ('HO', 4): 1.1, ('HO', 10): 1.2}, 'setting of another': {('HO', 10): 1., ('GA', 4): 1.2, ('GA', 10): 1.3},
-           'two settings': {('HO', 4): 1., ('HO', 10): 1.1, ('GA', 4): 1.2, ('GA', 10): 1.3}}
+           'two settings': {('HO', 4): 1., ('HO', 10): 1.1, ('GA', 4): 1.2, ('GA', 10): 1.3}, 'nothing else, but a rule and a control are better': {('HO', 10): 1., (RULE, None): .99, ('RandomSearch', 10): .9},
+           'setting, but a rule and a control are better': {('HO', 4): 1., ('HO', 10): 1.1, (RULE, None): .9, ('RandomSearch', 10): .8}}
 PLAN = runner.make_plan({**scenario.preset_config('heterogeneous-hosts'), 'name': 'mine', 'replications': COUNT, 'algorithms': ['HO', 'GA', 'RandomSearch'],
                          'optimizer': {'population': DEFAULT, 'iterations': 10}}, [OTHER])
 KEYS = [(name, number) for name in ('HO', 'GA') for number in (OTHER, DEFAULT)] + [('RandomSearch', DEFAULT)] + [(name, None) for name in runner.RULES]
 
 
 def chosen(sizes):
-    """selection.json for one of CHOICES, checked."""
+    """(selection.json for one of CHOICES, checked, and the scores that led to it)."""
     scores = {key: [base * sizes.get(key, 1.5 if key == (RULE, None) else 2.) for base in BASES] for key in KEYS}
     selection = runner.select(PLAN, NOTHING, scores)
     validator.check_choice(PLAN, NOTHING, selection, scores, (DEFAULT, 10))
-    return selection
+    return selection, scores
 
 
 def best_by_the_rules(options, base):
@@ -85,10 +86,10 @@ def percents(scores, one, other):
 
 
 class Reader:
-    """Looks for a wrong sentence in one answer. `scores` are those of the test."""
+    """Looks for a wrong sentence in one answer. `scores` are those of the test, `first` those of the choice."""
 
-    def __init__(self, test, selection, result, said, scores):
-        self.test, self.selection, self.result, self.said, self.scores = test, selection, result, said, scores
+    def __init__(self, test, selection, result, said, scores, first):
+        self.test, self.selection, self.result, self.said, self.scores, self.first = test, selection, result, said, scores, first
         self.use = result['use']['algorithm'], result['use']['population']
         self.rows = {((row['algorithm'], row['population']), (row['baseline'], row['baseline_population'])): row for row in result['comparisons']}
         self.beats = {pair for pair, row in self.rows.items() if row['decision'] == 'LOWER'} | {pair[::-1] for pair, row in self.rows.items() if row['decision'] == 'HIGHER'}
@@ -133,11 +134,48 @@ class Reader:
             count += 1
         return count
 
+    def best_in_the_choice(self, one, others):
+        """Was none of `others` better than `one` with the scores of the choice?"""
+        base = self.first[one[0], DEFAULT] if one[1] and all(other[0] == one[0] for other in others) else self.first[RULE, None] if one[1] is None else self.first[FIRST]
+        self.test.assertIn(one, best_by_the_rules({option: self.first[option] for option in (one, *others)}, base))
+
+    def about_the_choice(self):
+        """Every sentence that says what was better in the choice. It may only be about those that it names, because rules and controls can be better than all of them."""
+        test, why, method = self.test, self.said['why'], self.said['method']
+        tuned, chosen = {'HO', 'GA'}, {row['algorithm']: (row['algorithm'], row['population']) for row in self.selection['settings']}
+        everything = ' '.join((why, method, self.said['how_sure'], *(line['text'] for line in self.said['settings'])))
+        test.assertNotRegex(everything, 'no other method|best method|nothing here|each method|no method')
+        if found := re.search('In the choice, (?:no other population of (HO|GA) looked better than its default|(HO|GA) did not look better than (' + METHOD + '))(?:, and (HO|GA) did not look better either)?, so', why):
+            population, other, than, either = found.groups()
+            if population:
+                self.best_in_the_choice((population, DEFAULT), [(population, OTHER)])
+            for name in filter(None, (other, either)):
+                self.best_in_the_choice(self.meant(than, None) if than else (population, DEFAULT), [chosen[name]])
+        test.assertEqual('In the choice' in why, bool(found), why)
+        names, best = re.search('^Of the tuned algorithms (.*?), (' + METHOD + ') was the best in the choice[.]', method).groups()
+        test.assertEqual(set(names.split(' and ')), tuned)
+        self.best_in_the_choice(self.meant(best, None), [option for option in chosen.values() if option != self.meant(best, None)])
+        for name in re.findall('best simple rule ([A-Za-z]+)', everything):
+            self.best_in_the_choice((name, None), [(other, None) for other in runner.RULES if other != name])
+        for line, row in zip(self.said['settings'], self.selection['settings']):
+            for text, one, other in (('no other population looked better than its default in the choice', DEFAULT, OTHER), ('looked best of its populations in the choice', OTHER, DEFAULT)):
+                if text in line['text']:
+                    self.best_in_the_choice((row['algorithm'], one), [(row['algorithm'], other)])
+        # The control is only in the table, but if it was better in the test, the answer says it.
+        control, use = self.scores['RandomSearch', DEFAULT], self.scores[self.use]
+        lost, left = control.count(None), use.count(None)
+        lower = None if lost or left else 100 - 100 * stats.average(control) / stats.average(use)
+        test.assertEqual('But in the test RandomSearch left only' in method, lost < left, method)
+        test.assertEqual('But in the test RandomSearch had a mean score' in method, lower is not None and lower > .05, method)
+        if lower and lower > .05:
+            test.assertIn(f'that was {lower:.1f} % lower than that of', method)
+
     def check(self, warning=False):
+        self.about_the_choice()
         test, because, over = self.test, self.result['use']['because'], self.result['use']['instead_of']
         over = over and (over['algorithm'], over['population'])
         own = self.selection['settings'][0]['population']
-        options = list(dict.fromkeys((FIRST, (self.selection['best_method']['algorithm'], self.selection['best_method']['population']), ('HO', own), (self.selection['best_rule']['algorithm'], None))))
+        options = list(dict.fromkeys((FIRST, (self.selection['best_tuned']['algorithm'], self.selection['best_tuned']['population']), ('HO', own), (self.selection['best_rule']['algorithm'], None))))
         # The recommendation.
         test.assertEqual((self.use, because == 'CONTRADICTION'), by_the_rules(options, self.beats, self.missing))
         test.assertEqual(len(self.rows), len({frozenset(pair) for pair in self.rows}), 'a comparison is there twice')
@@ -154,7 +192,7 @@ class Reader:
         # The words.
         title, why, sure = self.said['title'], self.said['why'], self.said['how_sure']
         if self.missing[self.use] == COUNT:
-            test.assertEqual(title, 'No placement found')
+            test.assertEqual(title, 'No placement found' if set(self.missing.values()) == {COUNT} else 'Nothing to recommend')
             test.assertEqual('Only' in why, any(left < COUNT for left in self.missing.values()))
             return
         test.assertEqual(title.partition(', ')[0], 'Use HO with population 10 and 10 iterations' if self.use == FIRST else f'Use {self.use[0]}' + (
@@ -185,9 +223,9 @@ class Reader:
             named = {self.meant(name, None) for name in re.findall(METHOD, why.partition('. In the choice')[0])}
             test.assertEqual(named, set(options) - {FIRST}, why)            # All that was tested, and nothing else.
             test.assertFalse({(other, FIRST) for other in named} & self.beats)
-            test.assertEqual(('no other population' in why, 'no other method' in why), (own == DEFAULT, self.selection['best_method']['algorithm'] == 'HO'), why)
+            test.assertEqual(('no other population' in why, 'GA did not look better' in why), (own == DEFAULT, self.selection['best_tuned']['algorithm'] == 'HO'), why)
         # `it` is the best method of the choice in the first two sentences, and what is used in the one after them.
-        best = self.selection['best_method']['algorithm'], self.selection['best_method']['population']
+        best = self.selection['best_tuned']['algorithm'], self.selection['best_tuned']['population']
         test.assertEqual(self.sentences(self.said['method'], best), 1 + (best != FIRST) + (self.use not in (best, options[-1])), self.said['method'])
         test.assertIn('RandomSearch was not compared', self.said['method'])
         for line, row in zip(self.said['settings'], self.selection['settings']):
@@ -195,28 +233,28 @@ class Reader:
             test.assertEqual('none was tested' in line['text'], row['population'] == DEFAULT)
             test.assertNotIn('keep', line['text'])          # Advice is only in the title.
             good = (row['algorithm'], row['population']), (row['algorithm'], DEFAULT)
-            test.assertEqual('looked best in the choice, but' in line['text'], row['population'] != DEFAULT and good not in self.beats and self.missing[good[0]] >= self.missing[good[1]], line)
+            test.assertEqual('looked best of its populations in the choice, but' in line['text'], row['population'] != DEFAULT and good not in self.beats and self.missing[good[0]] >= self.missing[good[1]], line)
 
 
 def tables():
     """(name of the choice, the kind of scores of each method that is tested), for all possibilities."""
     for name, sizes in CHOICES.items():
-        tested = list(dict.fromkeys((FIRST, ('GA', DEFAULT), *(key for key in sizes), (RULE, None))))
+        tested = list(dict.fromkeys((FIRST, ('GA', DEFAULT), *(key for key in sizes if key[0] != 'RandomSearch'), (RULE, None))))
         for kinds in itertools.product(KINDS, repeat=len(tested)):
             yield name, dict(zip(tested, kinds))
 
 
 def look(test, name, kinds, number, selections):
-    selection, luck = selections[name], random.Random(number)
+    (selection, first), luck = selections[name], random.Random(number)
     scores = {}
     for run in selection['runs']:
         for method in run['algorithms']:
             key = method, None if method in runner.RULES else run['population']
-            scores[key] = shape(kinds.get(key, 'worse'), luck)
+            scores[key] = shape(kinds.get(key) or (luck.choice(KINDS) if key[0] == 'RandomSearch' else 'worse'), luck)
     result = runner.evaluate(PLAN, selection, NOTHING, scores)
     validator.check_result(PLAN, NOTHING, selection, NOTHING, result, scores, (DEFAULT, 10))
     before = ('tuning-x',) if number % 5 == 0 else ()
-    Reader(test, selection, result, tuning_text.answer(PLAN, selection, result, before=before), scores).check(bool(before))
+    Reader(test, selection, result, tuning_text.answer(PLAN, selection, result, before=before), scores, first).check(bool(before))
     return result
 
 
@@ -252,10 +290,10 @@ class AnswerTest(unittest.TestCase):
                     best = best_by_the_rules({population: first[row['algorithm'], population] for population in (OTHER, DEFAULT)}, first[row['algorithm'], DEFAULT])
                     self.assertEqual(row['population'], DEFAULT if DEFAULT in best else OTHER)
                 methods = best_by_the_rules({row['algorithm']: first[row['algorithm'], row['population']] for row in selection['settings']}, first[FIRST])
-                self.assertEqual(selection['best_method']['algorithm'], 'HO' if 'HO' in methods else 'GA')
+                self.assertEqual(selection['best_tuned']['algorithm'], 'HO' if 'HO' in methods else 'GA')
                 rules = best_by_the_rules({name: first[name, None] for name in runner.RULES}, first[RULE, None])
                 self.assertEqual(selection['best_rule']['algorithm'], next(name for name in runner.RULES if name in rules))
-                look(self, 'any', {key: luck.choice(KINDS) for key in KEYS}, number, {'any': selection})
+                look(self, 'any', {key: luck.choice(KINDS) for key in KEYS}, number, {'any': (selection, first)})
 
     def test_every_possible_set_of_decisions_gives_what_the_rules_say(self):
         """Also those that scores can hardly give, such as three methods of which each is better than the next one."""
@@ -277,7 +315,7 @@ class AnswerTest(unittest.TestCase):
         self.assertGreater(contradictions, 100)
 
     def test_a_contradiction_is_said(self):
-        selection = chosen(CHOICES['both'])
+        selection, _ = chosen(CHOICES['both'])
         scores = {(name, None if name in runner.RULES else run['population']): shape('mixed', random.Random(name)) for run in selection['runs'] for name in run['algorithms']}
         with patch.object(runner, 'what_to_use', return_value=(FIRST, 'CONTRADICTION', None)):
             said = tuning_text.answer(PLAN, selection, runner.evaluate(PLAN, selection, NOTHING, scores))
@@ -286,7 +324,7 @@ class AnswerTest(unittest.TestCase):
 
     def test_a_simple_rule_that_is_worse_than_the_default_is_never_recommended(self):
         """A reviewer found it: the best method of the choice was bad in the test, and the simple rule was only compared with that one."""
-        selection = chosen(CHOICES['method'])
+        selection, _ = chosen(CHOICES['method'])
         for rule, expected in (('better', FIRST), ('much better', (RULE, None))):
             scores = {(name, None if name in runner.RULES else DEFAULT): shape('worse', random.Random(name)) for name in selection['runs'][0]['algorithms']}
             scores.update({FIRST: [value * .85 for value in BASES], (RULE, None): shape(rule, random.Random(3))})
@@ -309,7 +347,7 @@ class AnswerTest(unittest.TestCase):
 def tables_of_few(luck, each=45):
     """Some of all tables: for every choice each kind of every method at least once, and then by chance."""
     for name, sizes in CHOICES.items():
-        tested = list(dict.fromkeys((FIRST, ('GA', DEFAULT), *sizes, (RULE, None))))
+        tested = list(dict.fromkeys((FIRST, ('GA', DEFAULT), *(key for key in sizes if key[0] != 'RandomSearch'), (RULE, None))))
         columns = [luck.sample(KINDS, len(KINDS)) + [luck.choice(KINDS) for _ in range(each - len(KINDS))] for _ in tested]
         for kinds in zip(*columns):
             yield name, dict(zip(tested, kinds))

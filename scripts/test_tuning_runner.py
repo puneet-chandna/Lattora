@@ -116,7 +116,7 @@ class RunTest(unittest.TestCase):
 
     def test_the_recommendation_follows_from_the_test_and_the_answer_says_it(self):
         for name, levels, use, title, why in (
-                ('nothing', {}, ('HO', 10, 'NOTHING_BETTER'), 'Use HO with population 10 and 10 iterations, the default', 'was reliably better. In the choice, no other population looked better'),
+                ('nothing', {}, ('HO', 10, 'NOTHING_BETTER'), 'Use HO with population 10 and 10 iterations, the default', 'was reliably better. In the choice, no other population of HO looked better'),
                 ('setting', {'HO4': .8, 'FirstFit': 2.}, ('HO', 4, 'BETTER_SETTING'), 'Use HO with population 4 and 25 iterations', '% less power than its default'),
                 ('method', {'GA18': .8, 'FirstFit': 2.}, ('GA', 18, 'BETTER_METHOD'), 'Use GA with population 18 and 5 iterations', '% less power than HO with its default'),
                 ('rule', {'BestFit': .7}, ('BestFit', None, 'RULE_BETTER'), 'Use BestFit', 'It needs no search'),
@@ -183,9 +183,9 @@ class RunTest(unittest.TestCase):
         self.assertIn('This test is not new', found)
         self.assertNotIn('Very sure', found)
         _, _, data, _ = make(self.base/'x', request(master_seed=2))
-        self.assertNotIn('tested_before', data)
+        self.assertEqual(data['tested_before'], [])
         _, _, data, _ = make(self.base/'x', request(master_seed=2))         # The same experiment again is no new choice.
-        self.assertNotIn('tested_before', data)
+        self.assertEqual(data['tested_before'], [])
 
     def test_a_run_that_does_not_reach_its_end_has_no_result(self):
         def stop(where, how):
@@ -286,6 +286,17 @@ class CheckerTest(unittest.TestCase):
                 self.seal(runner.PLAN)
                 self.refused(words)
 
+    def test_a_run_must_say_which_others_have_tested_on_its_workloads(self):
+        self.assertEqual(json.loads((self.folder/'runner.json').read_text())['tested_before'], [])
+        for value in (None, 'tuning-x', [1], [''], ['tuning-x'] * 2, {}):
+            self.change('runner.json', lambda document: document.update(tested_before=value))
+            with self.subTest(value=value):
+                self.refused('tested_before')
+        self.change('runner.json', lambda document: document.pop('tested_before'))
+        self.refused('tested_before')
+        self.change('runner.json', lambda document: document.update(tested_before=['tuning-x']))
+        validator.validate(self.folder, parts=False)
+
     def test_another_configuration_is_refused(self):
         self.change('tuning-request.json', lambda document: document.update(master_seed=7))
         self.refused('another configuration')
@@ -293,7 +304,7 @@ class CheckerTest(unittest.TestCase):
     def test_a_changed_choice_is_refused(self):
         def other(document): document['settings'][0].update({key: document['settings'][0]['candidates'][0][key] for key in ('population', 'iterations', 'default', 'tries')})
         for name, how in (('choice', other), ('number', lambda document: document['settings'][0]['candidates'][0].update(mean_percent=-50.)),
-                          ('method', lambda document: document['best_method'].update(algorithm='GA')), ('rule', lambda document: document['best_rule'].update(algorithm='FirstFit')),
+                          ('method', lambda document: document['best_tuned'].update(algorithm='GA')), ('rule', lambda document: document['best_rule'].update(algorithm='FirstFit')),
                           ('runs', lambda document: document['runs'].pop()), ('missing', lambda document: document['settings'][1].update(candidates=[])),
                           ('plan', lambda document: document.update(plan_sha256='0' * 64))):
             with self.subTest(name):

@@ -6,7 +6,8 @@ exist, that all used the kept engine, that the choice follows from the recorded 
 chosen, and that every comparison, count and the recommendation follow from the second set. Each part is an ordinary scenario run and is
 checked by scenario_validator, which also repeats its searches. The workloads are those that the engine wrote.
 
-What the files cannot show: that nobody has tried other seeds before.
+What the files cannot show: that nobody has tried other seeds before, and that `tested_before` in runner.json is complete. It is only
+looked at that it is there, because the other tuning runs can be moved or deleted.
 """
 import argparse
 import csv
@@ -30,10 +31,10 @@ TUNED, SIMPLE = ('HO', 'GA', 'RuleStartHO'), ('FirstFit', 'BestFit', 'Greedy', '
 CHOICE_RULES = [
     'For each algorithm: the setting that left the fewest workloads without a placement. Then the lowest mean difference to its own default, in percent of the '
     'objective score, on the workloads that all its settings placed. If equal up to rounding: the default, then fewer tries, then the smaller population.',
-    'Best method: the same two steps for the chosen settings, with the default of the first algorithm to compare with. If equal: the first in the list.',
+    'Best tuned algorithm: the same two steps for the chosen settings, with the default of the first algorithm to compare with. If equal: the first in the list.',
     'Best simple rule: the same two steps for the simple rules, with FirstFit to compare with.']
 TEST_RULES = [
-    'These can be recommended: the default of the first algorithm, the best method, the chosen setting of the first algorithm, and the best simple rule. Each of them is '
+    'These can be recommended: the default of the first algorithm, the best tuned algorithm, the chosen setting of the first algorithm, and the best simple rule. Each of them is '
     'compared with each other one, and each chosen setting with the default of its algorithm. What is the same is compared only once. All comparisons are corrected together.',
     'At least 10 independent workloads, and a value for both sides on every one of them.',
     'The bootstrap interval of the mean difference (BCa, 10,000 resamples, 2,000 above 1,000 workloads, fixed seed) does not include zero. It is widened so that all '
@@ -42,7 +43,7 @@ TEST_RULES = [
     'The mean difference is at least 1 % of the baseline.']
 USE_RULES = [
     'Only those that left the fewest workloads without a placement can be used. The first of them is used, in this order: the default of the first algorithm, the best '
-    'method, the chosen setting of the first algorithm, the best simple rule.',
+    'tuned algorithm, the chosen setting of the first algorithm, the best simple rule.',
     'As long as another of them is reliably better than the one that is used, that one is used instead. If several are, the first in the same order.',
     'If this leads back to one that was used before, the comparisons contradict each other, and the one that was used first stays.']
 STATISTICS = {'seed': 18, 'family_alpha': 0.05, 'bootstrap': 'BCa of the mean paired difference in percent', 'resamples': 10000, 'resamples_above_1000_workloads': 2000,
@@ -213,7 +214,7 @@ def check_choice(plan, plan_hash, selection, scores, default):
     winner = next(row for row in chosen if row['algorithm'] == method)
     runs = plan['sets'][TEST]['runs'] + [run_of(plan, TEST, [row['algorithm'] for row in chosen if row['population'] == number], (number, described[number]['iterations']))
                                          for number in sorted({row['population'] for row in chosen} - {default[0]})]
-    agree(selection, {'tuning_version': VERSION, 'plan_sha256': plan_hash, 'settings': chosen, 'best_method': {
+    agree(selection, {'tuning_version': VERSION, 'plan_sha256': plan_hash, 'settings': chosen, 'best_tuned': {
         'algorithm': method, **{key: winner[key] for key in ('population', 'iterations', 'default', 'tries')}, 'compared_workloads': kept,
         'candidates': [{'algorithm': name, **methods[name]} for name in plan['algorithms']]},
         'best_rule': {'algorithm': rule, 'compared_workloads': kept_rules, 'candidates': [{'algorithm': name, **rules[name]} for name in SIMPLE]}, 'runs': runs}, 'selection.json')
@@ -350,7 +351,7 @@ def check_result(plan, plan_hash, selection, selection_hash, result, scores, def
     described = {row['population']: row for row in plan['settings']}
     chosen = [(row['algorithm'], row['population']) for row in selection['settings']]
     order = []
-    for option in ((chosen[0][0], default[0]), (selection['best_method']['algorithm'], selection['best_method']['population']), chosen[0], (selection['best_rule']['algorithm'], None)):
+    for option in ((chosen[0][0], default[0]), (selection['best_tuned']['algorithm'], selection['best_tuned']['population']), chosen[0], (selection['best_rule']['algorithm'], None)):
         if option not in order:
             order.append(option)
     pairs = asked_pairs(default[0], chosen, order)
@@ -379,6 +380,9 @@ def validate(directory, replay=False, parts=True):
 def _validate(directory, replay, parts):
     plan, selection, result = (load(directory/f'{name}.json') for name in ('plan', 'selection', 'result'))
     plan_hash, selection_hash, jar = digest(directory/'plan.json'), digest(directory/'selection.json'), digest(directory/f'{CHOICE}.jar')
+    before = load(directory/'runner.json').get('tested_before')
+    require(isinstance(before, list) and all(isinstance(name, str) and name for name in before) and len(set(before)) == len(before),
+            'runner.json does not say which tuning runs have tested on the same workloads before (tested_before)')
     default = check_plan(directory, plan)
     first = check_runs(directory, plan, CHOICE, plan['sets'][CHOICE]['runs'], jar)
     check_choice(plan, plan_hash, selection, first, default)
