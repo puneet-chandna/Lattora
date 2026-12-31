@@ -214,7 +214,7 @@ def report(result, run_id):
              + ('Gaps use only those.' if proven else 'No gap is reported, because no optimum is known.'), '',
              *(['Unused hosts count as powered on and idle, so emptying a host saves no idle power.', '']
                if scenario_runner.unused_idle(resolved) else []),
-             *([cpu_sharing.sentence(cpu), ''] if (cpu := scenario_runner.cpu_of(resolved)) else []),
+             *(['\n\n'.join((cpu_sharing.sentence(cpu), *cpu_sharing.warnings(cpu))), ''] if (cpu := scenario_runner.cpu_of(resolved)) else []),
              *(_unsolved(result)),
              *(['The VMs are an explicit list, so every replication is the same workload; only the search seed differs.', '']
                if scenario_runner.is_listed(resolved) else []), '## Findings', '', *['- ' + line for line in findings(result)], '', '## Algorithms', '',

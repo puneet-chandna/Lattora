@@ -22,7 +22,7 @@ from algorithm_table import GIVEN
 import cpu_sharing
 import dynamic_model as model
 import dynamic_runner as dynamic
-from lattora_json import Answer, Failure, add_json, command, failure, table
+from lattora_json import Answer, CODES, Failure, add_json, command, failure, table
 import scenario_inventory
 import scenario_runner as scenario
 
@@ -95,7 +95,7 @@ def _scenario_keys():
         _whole('vms[].length_seconds', *seconds, VM['length_seconds'], 'if vms is a list'),
         Key('workload', 'object', required='yes', meaning='what the VMs do'),
         _whole('workload.length_seconds', *seconds, VM['length_seconds'], 'if vms is an object, else an error', type=DRAWN),
-        Key('workload.utilization', 'number', low=0.01, high=1.0, required='yes', meaning='part of its CPU that every VM uses all the time, at most 2 decimals; times mips_per_pe of a VM it must be a multiple of 8'),
+        Key('workload.utilization', 'number', low=0.01, high=1.0, required='yes', meaning='part of its CPU that every VM uses all the time, at most 2 decimals; if mips_per_pe of a VM does not fit, the message names one that does'),
         Key('workload.release_seconds', 'number', 's', 0.0, 0.0, required='yes', meaning='all VMs start together')]
 
 
@@ -513,7 +513,7 @@ def finish(profile, document, options, chosen, inputs=(), check=True, named=True
             folder = Path() if piped else options.output.parent
             scenario.read_placement(resolved, folder)
             inputs = [*inputs, folder/resolved['placement']['file']]
-        vms, possible = scenario.vm_count(resolved), feasible(scenario.feasibilities(resolved)) if check else None
+        vms, possible = scenario.vm_count(resolved), feasible(scenario.feasibilities(resolved), resolved) if check else None
     else:
         resolved, folder = model.resolve_request(data), Path() if piped else options.output.parent
         vms, possible = dynamic.check_traces(resolved, folder)[0], 'not_checked'
@@ -534,7 +534,7 @@ def finish(profile, document, options, chosen, inputs=(), check=True, named=True
             'Next: ' + shlex.join(['lattora', 'run', '--profile', profile, '--config', path, '--dry-run'])]
     path = str(options.output.absolute())
     return Answer('config', {'file': path, 'profile': profile, 'name': resolved['name'], 'vms': vms, 'hosts': hosts, 'config_sha256': hashlib.sha256(data).hexdigest(),
-                             'feasible': possible, 'not_given': unknown, **cpu_sharing.facts(cpu)}, '\n'.join(text), warnings, next=[command('run', '--profile', profile, '--config', path, '--dry-run', '--json')])
+                             'feasible': possible, 'not_given': unknown, **cpu_sharing.answer(cpu)}, '\n'.join(text), warnings, next=[command('run', '--profile', profile, '--config', path, '--dry-run', '--json')])
 
 
 def write_out(data):
@@ -547,11 +547,12 @@ def write_out(data):
         raise SystemExit(128 + signal.SIGPIPE) from None
 
 
-def feasible(entries):
+def feasible(entries, resolved):
     """Can all VMs be placed? Proven impossible work is a Failure."""
     kinds = [entry['kind'] for entry in entries]
     if 'INFEASIBLE_PROVED' in kinds:
-        raise Failure('INFEASIBLE', 'No placement can exist: ' + entries[kinds.index('INFEASIBLE_PROVED')]['reason'], field='hosts')
+        raise Failure('INFEASIBLE', 'No placement can exist: ' + entries[kinds.index('INFEASIBLE_PROVED')]['reason'], field='hosts',
+                      fix=scenario.infeasible_fix(CODES['INFEASIBLE'].fix, resolved))
     return 'not_checked' if not kinds else 'unknown' if 'UNPROVED' in kinds else 'yes'
 
 

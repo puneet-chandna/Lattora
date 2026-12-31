@@ -76,7 +76,7 @@ def answer(options):
     of, held = Counter(classes), Counter(host['class'] for host in hosts)
     claims = checked['claims']
     found = {'run': folder.name, 'algorithm': algorithm, 'replication': replication, 'replications': resolved['replications'], **case['facts'],
-             'unused_hosts': resolved['unused_hosts'], **cpu_sharing.facts(cpu), 'hosts_total': len(classes), 'hosts_in_use': len(hosts), 'hosts_empty': len(empty), 'empty_hosts': few([named[host] for host in empty], ', ') if named else ranges(empty),
+             'unused_hosts': resolved['unused_hosts'], **cpu_sharing.answer(cpu), 'hosts_total': len(classes), 'hosts_in_use': len(hosts), 'hosts_empty': len(empty), 'empty_hosts': few([named[host] for host in empty], ', ') if named else ranges(empty),
              'host_classes': [{'class': name, 'hosts': count, 'in_use': held[name]} for name, count in of.items()], 'vms_total': len(place),
              'hosts': shown, 'hosts_shown': len(shown), 'file': options.output and str(options.output.absolute()),
              'claims': {**claims, 'do_not_say': [*claims['do_not_say'], 'This is the best possible placement, unless "lattora compare" proves it',

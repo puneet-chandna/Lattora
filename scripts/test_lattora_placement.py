@@ -72,7 +72,7 @@ class PlacementTest(test_lattora_json.Call):
             (run/f'scenarios/replication-{replication}.json').write_text(json.dumps(spec))
         missing = sum(place is None for place in places.values())
         (run/'run.json').write_text(json.dumps({
-            'experiment_kind': 'static_scenario', 'scenario_schema_version': 3, 'protocol': scenario.PROTOCOL, 'profile': 'scenario', 'run_id': 'scenario-1', 'state': 'COMPLETE',
+            'experiment_kind': 'static_scenario', 'scenario_schema_version': scenario.schema_version(resolved), 'protocol': scenario.PROTOCOL, 'profile': 'scenario', 'run_id': 'scenario-1', 'state': 'COMPLETE',
             'error': None, 'objective': resolved['objective'], 'artifact_sha256': '0' * 64, 'effective_config': scenario.effective(resolved, '0' * 64), 'expected_cases': len(cases),
             'successful_cases': len(cases) - missing, 'no_placement_cases': missing, 'failed_cases': 0, 'expected_evaluations': len(cases), 'completed_evaluations': len(cases),
             'files': {path.relative_to(run).as_posix(): shared.sha256(path) for path in run.rglob('*') if path.is_file()}}))
@@ -133,6 +133,14 @@ class PlacementTest(test_lattora_json.Call):
         self.assertEqual(([], 1.5), (found['warnings'], found['data']['workload']['overcommit_cpu']))
         self.make(config([{}], ['FirstFit'], overcommit={'cpu': 4.01}), {(0, 'FirstFit'): [0]})
         found = self.frame('results', 'show', self.folder)[1]['warnings']
+        # runner.json has no hash, so what it says about the CPU does not count.
+        runner = self.folder/'runner.json'
+        changed = json.loads(runner.read_text())
+        changed['resolved_config'] = {key: value for key, value in changed['resolved_config'].items() if key != 'overcommit'}
+        runner.write_text(json.dumps(changed))
+        shown = self.frame('results', 'show', self.folder)[1]
+        self.assertEqual((found, 4.01), (shown['warnings'], shown['data']['workload']['overcommit_cpu']))
+        self.assertIn('CPU overcommit 4.01:1', ' '.join(shown['data']['claims']['say']))
         self.assertEqual(['overcommit.cpu is 4.01. Above 4', 'workload.utilization is 1, so every VM uses'], [found[0][:31], found[1][:43]])
         # Without it nothing is new.
         self.make(config([{}], ['FirstFit'], overcommit={'cpu': 1}), {(0, 'FirstFit'): [0]})

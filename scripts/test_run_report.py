@@ -77,6 +77,20 @@ class ReportCommandTest(unittest.TestCase):
         self.assertEqual(0, self.report('--output', output, directory=fixture.directory))
         self.assertEqual(before, tree(fixture.directory))
         self.assertIn('Algorithm', (output / 'report.md').read_text())
+        sentence = 'Every VM uses 40 % of its CPU all the time.'
+        limit = '- Every VM uses the same part of its CPU all the time. Real VMs use more at some times'
+        self.assertNotIn(limit, (output / 'report.md').read_text())
+        for ratio, warned in ((1.5, False), (4.5, True)):
+            fixture.example((0, 1, 1, 2, 2, 3, 3), overcommit={'cpu': ratio}, workload={'utilization': 0.4, 'release_seconds': 0.0})
+            self.report('--output', output, '--overwrite', directory=fixture.directory)
+            for name in ('report.md', 'report.html'):
+                text = (output / name).read_text()
+                self.assertIn(f'CPU overcommit {ratio}:1, so a host may give', text)
+                self.assertIn(sentence, text)
+                self.assertIn(limit.removeprefix('- '), text)
+                self.assertEqual(warned, 'Above 4, real VMs often wait' in text)
+            answer = (output / 'report.md').read_text().partition('## Short answer')[2].partition('\n## ')[0]
+            self.assertIn(f'**CPU overcommit {ratio}:1', answer)
         with self.assertRaisesRegex(ValueError, 'not in this run'):
             self.report('--output', self.folder / 'none', '--baseline', 'None', directory=fixture.directory)
         self.assertFalse((self.folder / 'none').exists())

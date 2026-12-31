@@ -50,7 +50,7 @@ def build(data):
 
 def shared_cpu(data):
     cpu = scenario.cpu_of(data['resolved'])
-    return f'**{cpu_sharing.sentence(cpu)}**' if cpu else None
+    return f'**{" ".join((cpu_sharing.sentence(cpu), *cpu_sharing.warnings(cpu)))}**' if cpu else None
 
 
 def repeated(data, at):

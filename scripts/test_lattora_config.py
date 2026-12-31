@@ -437,9 +437,25 @@ class NewTest(test_lattora_json.Call):
                 self.assertEqual('overcommit.cpu=1' not in changes and bool(changes), 'overcommit_cpu' in found['data'])
         self.assertIn(sentence, self.call(*own, 'a.json', '--set', 'overcommit.cpu=2')[1])
         self.assertIn('Warning: workload.utilization is 1', self.call(*own[:-2], '--output', '-', '--set', 'overcommit.cpu=2')[2])
-        self.assertIn('vms[0].mips_per_pe value 1000 at utilization 0.5 is 500, which must be a multiple of 8. Use a utilization of 0.48 or 0.52, or give',
+        self.assertIn('vms[0].mips_per_pe value 1000 at utilization 0.5 must be a multiple of 16, like that of every other VM, so that the simulated times stay exact. Use 992',
                       self.refused('CONFIG_INVALID', *own, 'a.json', '--set', 'workload.utilization=0.5')['error']['message'])
         self.assertIn('overcommit is only possible in a scenario', self.refused('CONFIG_INVALID', 'config', 'new', 'dynamic', '--preset', 'day-hosts-off', '--set', 'overcommit.cpu=2', '--output', 'b.json')['error']['message'])
+
+    def test_the_ratio_is_named_only_if_it_solves_the_problem(self):
+        own = ['config', 'new', 'scenario', '--output', 'a.json', '--host', HOST_OPTION]        # Two hosts with 4 cores and 8 GiB.
+        usual = 'Use more or larger hosts, or fewer or smaller VMs.'
+        few = ' only the CPU cores are too few.'
+        for vm, changes, advice in (('count=9', (), ' Or, if the VMs do not use all of their CPU, set overcommit.cpu to at least 1.25 and workload.utilization to the part that they use:' + few),
+                                    ('count=9', ('workload.utilization=0.4',), ' Or set overcommit.cpu to at least 1.25:' + few),
+                                    ('count=9', ('overcommit.cpu=1.1', 'workload.utilization=0.8'), ' Or set overcommit.cpu to at least 1.25:' + few),
+                                    ('count=10', ('workload.utilization=0.96',), ''), ('count=17', ('workload.utilization=0.4',), ''), ('count=9', ('vms.0.ram_mib=2048',), ''),
+                                    ('count=3', ('vms.0.pes=3', 'vms.0.ram_mib=4097', 'workload.utilization=0.4'), '')):
+            with self.subTest(vm=vm, changes=changes):
+                error = self.refused('INFEASIBLE', *own, '--vm', f'{vm},{VM_OPTION}', *(word for change in changes for word in ('--set', change)))['error']
+                self.assertEqual(usual + advice, error['fix'])
+                self.assertNotIn('Or', error['message'])
+                if advice:
+                    self.assertEqual('yes', self.frame(*own, '--replace', '--vm', f'{vm},{VM_OPTION}', *(word for change in (*changes, 'workload.utilization=0.4', 'overcommit.cpu=1.25') for word in ('--set', change)))[1]['data']['feasible'])
 
     def test_every_value_that_nobody_chose_is_named(self):
         own = ['scenario', '--name', 'a', '--host', HOST_OPTION, '--vm', VM_OPTION, '--vm', VM_OPTION, '--vm', 'count=1,' + VM_OPTION, '--vm', VM_OPTION, '--replace']

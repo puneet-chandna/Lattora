@@ -244,8 +244,7 @@ def workload(data):
         return {'vms': config['vms'], 'hosts': config['hosts'], 'replications': config['replications'], 'master_seed': config['seed']}
     if resolved:
         return {'vms': plan['vms'] if data['profile'] == 'dynamic' else scenario.vm_count(resolved), 'hosts': sum(host['count'] for host in resolved['hosts']),
-                'replications': resolved['replications'], 'master_seed': resolved['master_seed'], 'unused_hosts': resolved['unused_hosts'],
-                **(cpu_sharing.facts(scenario.cpu_of(resolved)) if data['profile'] == 'scenario' else {})}
+                'replications': resolved['replications'], 'master_seed': resolved['master_seed'], 'unused_hosts': resolved['unused_hosts']}
     config = (data.get('invocation') or {}).get('effective_config') or {}
     return {'scenarios': str(config.get('scenarios', '')).split(','), 'replications': int(config.get('replications', 0)),
             'master_seed': int(config.get('master.seed', 0)), 'evaluations_per_search': int(config.get('evaluation.budget', 0))}
@@ -364,7 +363,17 @@ def replayed(profile, text):
         text.startswith('REPEATED') and not (open_rounds and int(open_rounds[1])) and 'following some recorded plans' not in text) else 'partial'
 
 
-def claims(data, pairs=(), overall=(), unplaced=False):
+def cpu_of(data, resolved=None):
+    """How the VMs of a scenario run share the CPU. `resolved`: its checked configuration. Without it, a finished run is asked for the one that its
+    engine recorded, because the one in runner.json has no hash."""
+    if data.get('profile') != 'scenario':
+        return None
+    if resolved is None:
+        resolved = recorded_config(data) if data.get('state') == 'complete' and data.get('run_directory') else data.get('resolved_config')
+    return scenario.cpu_of(resolved or {})
+
+
+def claims(data, pairs=(), overall=(), unplaced=False, resolved=None):
     """What may be said about a run. It travels with the numbers. `unplaced`: an algorithm found no placement for some workload."""
     if data['state'] != 'complete' or data.get('validation') != 'PASS':
         return {'kind': 'none', 'validation': data.get('validation'), 'replay': 'none', 'say': ['This run is not valid evidence.'],
@@ -388,9 +397,9 @@ def claims(data, pairs=(), overall=(), unplaced=False):
     if unplaced:
         say.append('How many workloads each algorithm could not place')
         forbidden.append('A difference between the means of algorithms that did not place the same workloads')
-    if algorithm_table.GIVEN in ((data.get('resolved_config') or {}).get('algorithms') or ()):
+    if algorithm_table.GIVEN in ((resolved or data.get('resolved_config') or {}).get('algorithms') or ()):
         forbidden.append('Given is faster or needs less effort than an algorithm: it was made before the run, and nobody measured how')
-    if data['profile'] == 'scenario' and (cpu := scenario.cpu_of(data.get('resolved_config') or {})):
+    if cpu := cpu_of(data, resolved):
         say.append(f'With every watt and joule: {cpu_sharing.sentence(cpu)}')
         forbidden.append('Real VMs stay as fast with this placement: nobody simulated how they wait for a core')
     if any(pair['saving_kj'] is None for pair in pairs):
@@ -409,6 +418,7 @@ def result(data, shown=SHOWN):
     del run['algorithms']
     found = {'run': run, 'workload': workload(data)}
     if data['state'] != 'complete':
+        found['workload'].update(cpu_sharing.facts(cpu_of(data)))
         return {**found, 'claims': claims(data)}
     if data.get('damaged'):
         raise Failure('VALIDATION_FAILED', 'runner.json has a number that is not finite.', run=run['id'])
@@ -419,6 +429,7 @@ def result(data, shown=SHOWN):
         raise Failure('VALIDATION_FAILED', summary['error'] or 'The run has no checked result.', run=run['id'])
     if data['profile'] == 'dynamic':
         return {**found, **dynamic_result(data, shown)}
+    found['workload'].update(cpu_sharing.facts(cpu_of(data)))
     cases = found['workload']['replications'] if data['profile'] in ('scenario', 'stress') else None
     found['algorithms'] = [{'name': entry['algorithm'], 'workload': entry['scenario'], 'cases': entry['cases'],
                             'without_placement': cases - entry['cases'] if cases else 0,
@@ -436,10 +447,10 @@ def result(data, shown=SHOWN):
     return {**found, 'notes': summary['notes'], 'claims': claims(data, unplaced=any(entry['without_placement'] for entry in found['algorithms']))}
 
 
-def diagnostic_warnings(data):
+def diagnostic_warnings(data, resolved=None):
     """What limits the worth of every number of this run."""
     return [*(['Made with --skip-build or from changed source: not clean evidence.'] if data.get('diagnostic') else []),
-            *(scenario.cpu_warnings(data.get('resolved_config') or {}) if data.get('profile') == 'scenario' else [])]
+            *cpu_sharing.warnings(cpu_of(data, resolved))]
 
 
 def unchanged(data, *names):
@@ -561,7 +572,7 @@ def problem(data):
         code = code_of(text)
     if code == 'INFEASIBLE':
         reason = next((entry['reason'] for entry in data.get('feasibility') or [] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
-        text, more = reason or text, {'field': 'hosts'}
+        text, more = reason or text, {'field': 'hosts', 'fix': scenario.infeasible_fix(CODES[code].fix, data['profile'] == 'scenario' and data.get('resolved_config'))}
     if code == 'MEMORY_LOW':
         more = memory(text)
     if code == 'ENGINE_FAILED' and re.search(r'OutOfMemoryError|failed with exit 3\b', text):       # Java ends with 3 only then.
