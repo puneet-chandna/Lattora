@@ -102,12 +102,12 @@ ANSWERS = {'light': b'\x1b]11;rgb:fcfc/fcfc/fcfc\x1b\\', 'dark': b'\x1b]11;rgb:0
 
 class QuestionTests(unittest.TestCase):
     """A real pseudo terminal whose other side answers as a terminal does, or not."""
-    def ask(self, how, colour='light', wide=1, wait=0, end=b'\x1b[?62;22c', typed=b'', env=()):
+    def ask(self, how, colour='light', wide=1, wait=0, works=0, end=b'\x1b[?62;22c', typed=b'', env=()):
         """(What was found, what the program wrote, seconds, what somebody finds in the terminal after it.)"""
         if how == 'python':
-            command = [sys.executable, '-B', '-c', 'import os, sys, lattora_ask\nlattora_ask.look(sys.stdout)\nprint("found", os.environ.get("LATTORA_TERMINAL"))']
+            command = [sys.executable, '-B', '-c', 'import os, sys, lattora_ask\nlattora_ask.look(sys.stdout)\nimport time\ntime.sleep(' + str(works) + ')\nprint("found", os.environ.get("LATTORA_TERMINAL"))']
         else:
-            command = [BASH, '-euc', PART + '\nask || true; tidy; echo "found ${seen:-None}"']
+            command = [BASH, '-euc', PART + '\nask || true; sleep ' + str(works) + '; tidy; echo "found ${seen:-None}"']
         code = 'import os, subprocess, sys, termios, time\nbefore = termios.tcgetattr(0)\ntime.sleep(.05)\nsubprocess.run(sys.argv[1:])\n' \
                'print("same" if termios.tcgetattr(0) == before else "changed", flush=True)\nq = termios.tcgetattr(0); q[3] &= ~(termios.ICANON | termios.ECHO); q[6][termios.VMIN] = q[6][termios.VTIME] = 0\n' \
                'termios.tcsetattr(0, termios.TCSANOW, q); time.sleep(.1); print("left", os.read(0, 999), flush=True)'
@@ -166,6 +166,12 @@ class QuestionTests(unittest.TestCase):
                 found, _, took, left = self.ask(how, 'none', end=b'')
                 self.assertEqual((found, left), ('unknown 1', "left b''"))
                 self.assertLess(took, 2.5)
+
+    def test_an_answer_that_comes_too_late_is_not_left_in_the_shell(self):
+        for how in ('python', 'bash'):
+            with self.subTest(how):
+                found, _, _, left = self.ask(how, 'light', wait=1.2, works=1)
+                self.assertEqual((found, left), ('unknown 1', "left b''"))
 
     def test_who_is_not_asked(self):
         for how in ('python', 'bash'):

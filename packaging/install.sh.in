@@ -20,7 +20,8 @@ case "$(uname -s)/$(uname -m)" in
   Linux/x86_64|Linux/amd64) target=linux-x86_64 ;;
   Linux/aarch64|Linux/arm64) target=linux-arm64 ;;
   Darwin/arm64|Darwin/aarch64) target=macos-arm64 ;;
-  MINGW*|MSYS*|CYGWIN*) echo 'On Windows, Lattora runs in WSL. Run "wsl --install" once in PowerShell as administrator, restart, open Ubuntu, and use this command there.' >&2; exit 1 ;;
+  MINGW*|MSYS*|CYGWIN*) printf '%s\n' '' '  On Windows, Lattora runs in WSL, not in this window.' '' '  1. If you do not have WSL yet: open PowerShell as administrator, run' \
+      '       wsl --install' '     and restart the computer.' '  2. Open Ubuntu from the start menu and use the same command there.' '' >&2; exit 1 ;;
   *) echo 'Unsupported platform. Use Linux x86-64/ARM64 or Apple Silicon macOS.' >&2; exit 1 ;;
 esac
 # Empty positional parameters are safe with nounset on macOS Bash 3.2.
