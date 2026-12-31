@@ -90,7 +90,7 @@ def raw(stream):
 
 
 def stuck(stream):
-    """The seconds that this terminal has not taken what is written now, because it stands still or is very slow."""
+    """The seconds that the present write to this terminal takes already, because the terminal stands still or is slow. 0 if there is none."""
     since = getattr(raw(stream), 'since', None)
     return time.monotonic() - since if since else 0
 

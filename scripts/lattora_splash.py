@@ -19,6 +19,7 @@ import lattora_terminal as terminal
 
 ENTER, LEAVE = '\x1b[?1049h', '\x1b[0m\x1b[?25h\x1b[?1049l'
 PAUSE = .4          # Seconds after which the rest of a key, or of an answer, does not come any more.
+STUCK = 5           # Seconds: a whole picture of a big window can take some of them on a slow line.
 shown = False
 owner = None        # The app, as soon as there is one.
 before = None       # What the terminal was set to when the app came.
@@ -66,12 +67,15 @@ def leave_quickly(out):
         os.close(own)
 
 
-def hung_up():
-    """SIGHUP must always end the app, but in its own order it would wait for ever for a terminal that stands still. If that has not taken anything for a
-    second, the app ends without the rest. Only for SIGHUP: with any other signal a slow terminal gets the time that it needs."""
+def hung_up(app):
+    """SIGHUP must always end the app, but in its own order it would wait for ever for a terminal that stands still. When one write has taken longer than
+    `STUCK` seconds, the app ends without the rest, and only its job is told to end, too. Only for SIGHUP: with any other signal a slow terminal gets the
+    time that it needs."""
     def wait():
-        while terminal.stuck(sys.__stderr__) < 1:
+        while terminal.stuck(sys.__stderr__) < STUCK:
             time.sleep(.1)
+        with suppress(OSError):
+            app.drop_job()
         with suppress(OSError, termios.error, TypeError):
             termios.tcsetattr(sys.__stderr__.fileno(), termios.TCSANOW, lattora_ask.usual or before)
         with suppress(OSError):
@@ -93,7 +97,7 @@ def ended(number, frame):
         signal.signal(number, signal.SIG_DFL)
         signal.raise_signal(number)
     elif number == signal.SIGHUP:
-        hung_up()
+        hung_up(owner)
 
 
 @contextmanager

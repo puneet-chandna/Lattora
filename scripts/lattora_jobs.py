@@ -114,7 +114,7 @@ class Jobs:
             loop.add_signal_handler(number, self.leave, number)
         if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:           # `nohup`
             # Not in the loop, because that can stand still together with the terminal.
-            self.handlers[signal.SIGHUP] = signal.signal(signal.SIGHUP, lambda number, frame: (splash.hung_up(), loop.call_soon_threadsafe(self.leave, number)))
+            self.handlers[signal.SIGHUP] = signal.signal(signal.SIGHUP, lambda number, frame: (splash.hung_up(self), loop.call_soon_threadsafe(self.leave, number)))
         if splash.asked:            # One came before this.
             self.leave(splash.asked)
 
@@ -210,6 +210,11 @@ class Jobs:
                 await self.process.wait()
         runtime.stop_owned_child(self.child)
         self.child = None
+
+    def drop_job(self):
+        """The first step of `stop_worker`, for an app that ends at once. It may come from a thread. The worker ends what it has started itself."""
+        if self.process and self.process.returncode is None:
+            self.process.send_signal(signal.SIGTERM)
 
     def interrupt_job(self):
         if self.process and self.process.returncode is None:

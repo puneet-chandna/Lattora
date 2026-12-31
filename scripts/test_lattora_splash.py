@@ -16,6 +16,8 @@ import threading
 import time
 import unittest
 
+from test_research_runner import process_alive
+
 # The start of the app, with a stop at one of its steps: `libraries` are loaded, or the app is there but does not listen yet, or it works.
 START = '''
 import os, sys, time
@@ -69,10 +71,13 @@ sys.path.insert(0, sys.argv[1])
 takes, step, there, real = sys.argv[2], sys.argv[3], sys.argv[4], os.write
 left = [None if takes == 'None' else int(takes)]
 def write(number, data):
+    if step == 'job' and os.path.exists(there + '.job'):
+        left[0] = 0
     if left[0] is None or not os.isatty(number):
         return real(number, data)
     if not left[0]:
-        open(there, 'w').close()
+        if step != 'job':
+            open(there, 'w').close()
         if fcntl.fcntl(number, fcntl.F_GETFL) & os.O_NONBLOCK:
             raise BlockingIOError
         while True:
@@ -81,9 +86,20 @@ def write(number, data):
     left[0] -= len(part)
     return real(number, part)
 os.write = write
-import cloudsim, lattora_splash as splash
-from lattora_jobs import Jobs
-Jobs.check = lambda self, java=None: None
+import cloudsim, lattora_jobs as jobs, lattora_splash as splash
+if step == 'job':           # It says nothing and works on.
+    with open(there + '.py', 'w') as worker:
+        worker.write(f'import os, time\\nwith open({there!r} + ".new", "w") as file: file.write(str(os.getpid()))\\nos.rename({there!r} + ".new", {there!r} + ".job")\\ntime.sleep(100)')
+    jobs.WORKER = there + '.py'
+    from textual.drivers._writer_thread import WriterThread
+    put = WriterThread.write
+    def putting(self, text):
+        if self._queue.full():          # Now the whole app waits.
+            open(there, 'w').close()
+        put(self, text)
+    WriterThread.write = putting
+else:
+    jobs.Jobs.check = lambda self, java=None: None
 first = splash.show
 def show(*given):
     if left[0] is None:
@@ -216,6 +232,18 @@ class KeyTests(unittest.TestCase):
                 self.told(b''.join(self.ANSWER), size=size, expected=[f'ready {LIGHT}'])
 
 
+def read_all(master, got=None):
+    """A thread that takes everything from a terminal until its other side is closed."""
+    def read():
+        with suppress(OSError):
+            while data := os.read(master, 65536):
+                if got is not None:
+                    got.extend(data)
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    return reader
+
+
 class SignalTests(unittest.TestCase):
     def left(self, step, number):
         """(the exit code as a shell gives it, what the terminal got, was its mode put back) of an app that gets this signal at this step."""
@@ -223,17 +251,9 @@ class SignalTests(unittest.TestCase):
             master, slave = pty.openpty()
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
             before, got = termios.tcgetattr(slave), bytearray()
+            reader = read_all(master, got)
             process = subprocess.Popen([sys.executable, '-B', '-c', START, str(Path(__file__).parent), step], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
                                        env={**os.environ, 'HOME': home, 'TERM': 'xterm-256color', 'COLORTERM': 'truecolor', 'LANG': 'C.UTF-8', 'LC_ALL': '', 'LATTORA_TERMINAL': 'unknown 1'})
-
-            def read():
-                try:
-                    while data := os.read(master, 65536):
-                        got.extend(data)
-                except OSError:
-                    pass
-            reader = threading.Thread(target=read, daemon=True)
-            reader.start()
             try:
                 end = time.monotonic() + 30
                 while b'READY' not in got:
@@ -263,23 +283,32 @@ class SignalTests(unittest.TestCase):
 
     def still(self, number, takes, step):
         """The exit code as a shell gives it of an app that gets this signal when its terminal stands still. That can take more text before: `takes` bytes, or
-        None for what this system does. At the step `picture` there is no app yet, however much the terminal takes."""
+        None for what this system does. At the step `picture` there is no app yet, however much the terminal takes. At `job` the terminal stands still when
+        the app has a job, and then somebody presses keys until the app itself waits, too."""
         with TemporaryDirectory() as home:
             master, slave = pty.openpty()
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
             before = termios.tcgetattr(slave)
-            if takes is None:
+            if takes is None and step != 'job':
                 termios.tcflow(slave, termios.TCOOFF)
+            reader = read_all(master)           # How much a pseudo terminal holds depends on the system.
             process = subprocess.Popen([sys.executable, '-B', '-c', STILL, str(Path(__file__).parent), str(takes), step, home + '/there'], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
                                        env={**os.environ, 'HOME': home, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', 'LC_ALL': ''})
             try:
                 end = time.monotonic() + 60
                 while not Path(home, 'there').exists():
                     self.assertLess(time.monotonic(), end)
-                    time.sleep(.01)
+                    if step == 'job':
+                        os.write(master, b't')
+                    time.sleep(.03)
                 time.sleep(.5)
                 process.send_signal(number)
                 code = process.wait(30)
+                if step == 'job':
+                    job = int(Path(home, 'there.job').read_text())
+                    while process_alive(job):
+                        self.assertLess(time.monotonic(), end + 30)
+                        time.sleep(.01)
                 self.assertEqual(termios.tcgetattr(slave)[:4], before[:4])
                 return 128 - code if code < 0 else code
             finally:
@@ -287,6 +316,7 @@ class SignalTests(unittest.TestCase):
                 process.wait(20)
                 termios.tcflow(slave, termios.TCOON)
                 os.close(slave)
+                reader.join(5)
                 os.close(master)
 
     def test_a_terminal_that_stands_still_does_not_keep_the_program(self):
@@ -300,6 +330,9 @@ class SignalTests(unittest.TestCase):
         for takes in (500, 1024, 2048):
             with self.subTest(takes=takes):
                 self.assertEqual(self.still(signal.SIGHUP, takes, 'app'), 128 + signal.SIGHUP)
+
+    def test_an_app_that_hangs_up_leaves_no_job_behind(self):
+        self.assertEqual(self.still(signal.SIGHUP, None, 'job'), 128 + signal.SIGHUP)
 
     def closed(self, step, how):
         """(the exit code, the seconds of work, what it said elsewhere) of an app whose window is closed at this step while SIGHUP is ignored."""
