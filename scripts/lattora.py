@@ -17,7 +17,9 @@ import lattora_context as context
 import lattora_install as install
 import lattora_json
 import lattora_screen as screen
+import lattora_terminal as terminal
 import placement_comparison
+import research_runner as shared
 import run_report
 
 COMMANDS = 'run start wait logs cancel results status explain presets config validate placement compare report inventory agent doctor update rollback uninstall completion'
@@ -83,7 +85,7 @@ def refresh_skill(ctx, arguments):
     """An older version installs an update without knowing about the skill, so the first command of the active version writes it."""
     own = arguments[:1] == ['agent'] and {'install','remove'} & set(arguments)
     if active(ctx) and not own and not (arguments and arguments[0] in WITHOUT_SKILL):
-        for line in agent.refresh(ctx,lambda: active(ctx)): print(line,file=sys.stderr)
+        for line in agent.refresh(ctx,lambda: active(ctx)): print(cloudsim.shared.sanitize(line),file=sys.stderr)
 
 
 def _main(arguments, as_json):
@@ -155,7 +157,7 @@ def _main(arguments, as_json):
         if len(arguments) != 1 or not ctx.bundled: raise ValueError('Internal health check requires a standalone bundle')
         health(ctx); return 0
     if arguments == ['_skill']:
-        for line in agent.after_install(ctx,lambda: active(ctx)) if ctx.bundled else (): print(line)
+        for line in agent.after_install(ctx,lambda: active(ctx)) if ctx.bundled else (): print(cloudsim.shared.sanitize(line))
         return 0
     # Help reads nothing that an update could take away.
     with nullcontext() if wants_help else working(ctx):
@@ -163,7 +165,7 @@ def _main(arguments, as_json):
             with redirect_stdout(sys.stderr) if as_json else nullcontext():
                 ctx.verify()
                 print('Lattora '+ctx.version+' ('+('installed' if ctx.bundled else 'source')+')')
-                print('Application: '+str(ctx.root)+'\nSettings: '+str(ctx.config)+'\nResults: '+str(ctx.results)+'\nCache: '+str(ctx.cache))
+                for name, path in (('Application',ctx.root),('Settings',ctx.config),('Results',ctx.results),('Cache',ctx.cache)): print(name+': '+cloudsim.shared.sanitize(path))
                 if ctx.bundled: health(ctx)
         if arguments and arguments[0] == '_start': return commands.background(*arguments[1:])
         if arguments and (arguments[0] in commands.READERS or as_json and not wants_help):
@@ -199,6 +201,27 @@ def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
     options = arguments[:arguments.index('--') if '--' in arguments else None]
     as_json = any(argument.split('=')[0] == '--json' for argument in options)
+    if arguments and arguments[0] not in ('update','rollback','_install'): terminal.keep()       # These have their own way, and the app does it later.
+    shared.last_run = stop = None
+    try: code = ended(arguments,options,as_json)
+    except SystemExit as end: code, stop = end.code, end            # --help, or a wrong option.
+    finally: error = terminal.settle()
+    if error: code = unread(error,code)
+    if stop:
+        stop.code = code
+        raise stop
+    return code
+
+
+def unread(error, code):
+    """The exit code of a command whose answer did not arrive: see lattora_terminal for the rule."""
+    run = shared.last_run
+    if run or not isinstance(error,BrokenPipeError):        # "lattora results | head" is no reason for words.
+        print(f'Lattora: the answer could not be written ({shared.sanitize(error)}).'+(f' The run is in {shared.sanitize(run)}' if run else ''),file=sys.stderr)
+    return code if run else code or 1
+
+
+def ended(arguments, options, as_json):
     if not as_json: return answer(arguments,options,False)
     with lattora_json.one_answer():
         try: return answer(arguments,options,True)
@@ -219,6 +242,7 @@ def answer(arguments, options, as_json):
         refresh_skill(context.get_context(),arguments)
         return json_help(arguments) if as_json and asks_help(arguments) else _main(arguments,as_json)
     except Exception as error:
+        error = commands.blamed(error,arguments)
         if as_json or isinstance(error,lattora_json.Failure):
             return lattora_json.show_failure(error,arguments,as_json)
         if not isinstance(error,screen.EXPECTED): raise

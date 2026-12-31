@@ -8,6 +8,7 @@ import pty
 import re
 import shlex
 import subprocess
+import sys
 import tarfile
 import unittest
 import urllib.error
@@ -177,6 +178,20 @@ class PackagingTests(unittest.TestCase):
                 result=subprocess.run([sys.executable,'-B',str(bundle/'scripts'/command[0]),*command[1:]],cwd=base,env=env,capture_output=True,text=True)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertIn(expected,result.stdout)
+
+    def test_the_package_brings_its_python_compiled(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)/'app'; scripts = bundle/'scripts'
+            for name in ('runtime/python/bin','scripts/textual','scripts/rich'): (bundle/name).mkdir(parents=True)
+            (bundle/'runtime/python/bin/python3').symlink_to(sys.executable)
+            for name in ('textual/__init__','textual/late','rich/__init__'): (scripts/(name+'.py')).write_text('')
+            (scripts/'first.py').write_text('import textual, rich\n')
+            builder.compile_python(bundle)
+            made = {path.name.split('.')[0]+'@'+path.parent.parent.name for path in scripts.rglob('*.pyc')}
+            self.assertEqual(made,{'first@scripts','__init__@textual','late@textual','__init__@rich'})
+            data = next((scripts/'__pycache__').glob('first.*')).read_bytes()
+            self.assertEqual(int.from_bytes(data[4:8],'little'),1)        # Valid for every time stamp: an archive can change them.
+            self.assertNotIn(folder.encode(),data)
 
 
 class WorkflowTests(unittest.TestCase):

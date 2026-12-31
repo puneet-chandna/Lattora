@@ -339,7 +339,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_structured_invocation_retained_by_both_runners(self):
         invocation = {'arguments': [], 'interactive_choices': {'profile': 'smoke'}}
-        for runner, argv, kwargs in [(self.cli.shared, ['--check'], {}),
+        for runner, argv, kwargs in [(self.cli.shared, ['--check', '--output-dir', str(self.base)], {}),
                                      (self.cli.stress, ['--dry-run'], {})]:
             results = []
             with patch.object(self.cli.shared, 'check_environment', return_value=(Path('/java'), 4*1024**3)), \
@@ -406,13 +406,13 @@ class LauncherTests(unittest.TestCase):
         with patch.object(self.cli.sys.stdin, 'isatty', return_value=True), \
              patch.object(self.cli.sys.stdout, 'isatty', return_value=True), \
              patch.object(self.cli.cloudsim_runtime, 'ensure_ui', return_value=True), \
-             patch.dict(sys.modules, {'cloudsim_tui': None}), redirect_stderr(io.StringIO()) as errors:
+             patch('lattora_splash.show'), patch.dict(sys.modules, {'lattora_workbench': None}), redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(self.cli.main([]), 2)
         self.assertIn('interactive terminal application unavailable', errors.getvalue())
         with patch.object(self.cli.sys.stdin, 'isatty', return_value=True), \
              patch.object(self.cli.sys.stdout, 'isatty', return_value=True), \
              patch.object(self.cli.cloudsim_runtime, 'ensure_ui', return_value=True), \
-             patch.dict(sys.modules, {'cloudsim_tui': SimpleNamespace(run=lambda: 9)}):
+             patch('lattora_splash.show'), patch.dict(sys.modules, {'lattora_workbench': SimpleNamespace(run=lambda: 9)}):
             self.assertEqual(self.cli.main([]), 9)
 
     def test_dry_run_prints_preview_without_dispatch(self):

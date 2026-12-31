@@ -2,6 +2,7 @@
 """One entry point for frozen Lattora experiments and static stress."""
 import argparse
 import lattora_context
+import lattora_terminal
 from copy import deepcopy
 import json
 import os
@@ -195,7 +196,7 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
     context = lattora_context.get_context(ROOT)
     if context.bundled and (options.action in ('build','test','setup') or options.skip_build or options.force_build):
         parser.error('Build/test/setup controls require a source checkout; use lattora doctor or lattora update.')
-    default_output = context.results if context.bundled else ROOT/('results/stress' if options.profile == 'stress' else 'results')
+    default_output = context.results/'stress' if options.profile == 'stress' and not context.bundled else context.results
     options.output_dir = (options.output_dir or default_output).resolve()
     if options.validate is not None: options.validate = options.validate.resolve()
     options.stdin = given = None
@@ -347,9 +348,10 @@ def execute(options: argparse.Namespace, *, dashboard=None, on_complete=None, in
 def _maintenance(options, dashboard, on_complete, invocation):
     output_parent = options.output_dir
     if options.action == 'validate' and output_parent.is_relative_to(options.validate): output_parent = options.validate.parent
-    # A check has no results, so without a folder it only leaves out its log.
-    retained = lattora_context.writable(output_parent)
-    if not retained and options.action != 'check': raise lattora_context.ReadOnlyFolder(output_parent, evidence=options.validate)
+    # A check has no results, so it leaves a folder only where somebody asked for one.
+    possible = lattora_context.writable(output_parent)
+    retained = possible and (options.action != 'check' or any(arg.split('=',1)[0]=='--output-dir' for arg in options.arguments))
+    if not possible and options.action != 'check': raise lattora_context.ReadOnlyFolder(output_parent, evidence=options.validate)
     supplied = dashboard is not None
     dashboard = dashboard if supplied else shared.Dashboard(plain=options.plain, heap_mib=options.heap_mib, title=options.action.upper(), total=1)
     control = shared.ProcessControl(dashboard, ROOT)
@@ -385,7 +387,7 @@ def _maintenance(options, dashboard, on_complete, invocation):
             if options.action == 'check':
                 metadata['status'] = 'checked'; code = 0
                 progress = {'detail': f'PASS: Java 21; {available//shared.MIB} MiB usable memory. No experiment executed.'}
-                if not retained:
+                if not possible:
                     progress['extra_lines'] = [f'Results cannot be written to {output_parent} from here: '
                                                'add --output-dir ./lattora-results to a run in a folder that can be written.']
                 control.render('checked', progress, force=True)
@@ -422,6 +424,11 @@ def _maintenance(options, dashboard, on_complete, invocation):
     return code
 
 
+def theme():
+    try: return str(lattora_context.load_json(lattora_context.get_context().config).get('theme'))
+    except (OSError, ValueError, AttributeError): return ''
+
+
 def main(argv=None) -> int:
     options = parse_args(list(argv if argv is not None else sys.argv[1:]))
     if options.action is None:
@@ -429,11 +436,24 @@ def main(argv=None) -> int:
             print('ERROR: terminal stdin/stdout required; select --profile smoke|explore|research|stress|scenario|dynamic, --check, --build, --test or --validate DIRECTORY.', file=sys.stderr)
             return 2
         if not cloudsim_runtime.ensure_ui(): return 2
-        try: from cloudsim_tui import run
-        except ImportError as error:
-            print('ERROR: interactive terminal application unavailable: '+shared.sanitize(error), file=sys.stderr)
-            return 2
-        return run()
+        import lattora_splash as splash
+        lattora_terminal.keep_app()
+        with splash.guarded():
+            splash.show(theme())
+            try:
+                from lattora_workbench import run
+                return run()
+            except ImportError as error:
+                splash.hide()
+                print('ERROR: interactive terminal application unavailable: '+shared.sanitize(error), file=sys.stderr)
+                return 2
+            except BaseException:
+                splash.hide()
+                raise
+    if options.action == 'profile' and sys.stdout.isatty() and not options.plain and not options.dry_run and os.environ.get('TERM','dumb') not in ('','dumb'):
+        try: import lattora_shell
+        except ImportError: pass        # A checkout without the packages of the app gets the simple lines.
+        else: return lattora_shell.run(options)
     return execute(options)
 
 

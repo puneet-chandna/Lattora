@@ -16,6 +16,7 @@ import dynamic_runner as dynamic
 import lattora_json
 import lattora_runs as runs
 import research_runner as shared
+from test_apart import setUpModule
 import test_cloudsim_results
 import test_dynamic_runner
 
@@ -106,15 +107,16 @@ class StateTest(RunFolder):
         self.assertEqual('RUN_NOT_COMPLETE', runs.problem(self.read()).code)
         holder.kill()
         holder.wait()
-        self.assertEqual('running', self.read()['state'], 'the child still works')
         seen = self.read()
+        self.assertEqual(('lost', True), (seen['state'], seen['abandoned']), 'the child still works, but the run can give no result')
         self.assertFalse(runs.works(seen))
         problem = runs.problem(seen)
         self.assertEqual('RUN_LOST', problem.code)
         self.assertIn(f'process {child} ', problem.message)
         self.assertIn(f'kill {child}', problem.fix)
         self.end(child)
-        self.until(lambda: self.read()['state'] == 'lost')
+        self.until(lambda: not self.read()['abandoned'])
+        self.assertEqual('lost', self.read()['state'])
         self.assertFalse(runs.works(seen), 'what was seen stays true when the process ends a moment later')
         self.assertEqual('RUN_LOST', runs.problem(seen).code)
         self.assertNotIn(str(child), runs.problem(self.read()).message + runs.problem(self.read()).fix)

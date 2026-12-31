@@ -18,6 +18,7 @@ import time
 import urllib.error
 
 from lattora_context import DISK_FULL, REPOSITORY, NetworkError, target_platform, version_tuple
+from lattora_palette import READABLE, abilities
 from research_runner import clip_cells, sanitize
 
 EXPECTED = (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError)
@@ -33,7 +34,7 @@ STEPS = {'find': ('Look for a new version', 'Found the new version'), 'download'
 PLANS = {'update': ('find','download','unpack','check','install','switch'), 'check': ('find',), 'rollback': ('check', 'test', 'switch'), 'install': ('check', 'install', 'switch')}
 
 # The green of the workbench in a tone that can be read on a dark and on a light background. Then the code for 16 colours.
-ACCENT, GREEN, RED, MUTED = ((50,160,136),36), ((79,160,67),32), ((217,83,79),31), ((125,139,143),90)
+ACCENT, GREEN, RED, MUTED = (READABLE[name] for name in ('accent','good','bad','muted'))
 TRACK, DEEP, MINT, LIGHT = ((106,119,123),90), ((35,120,106),36), ((46,154,130),36), ((190,240,222),96)
 
 PLATFORMS = {'linux-x86_64':'Linux x86-64', 'linux-arm64':'Linux ARM64', 'macos-arm64':'Apple Silicon'}
@@ -145,11 +146,7 @@ class Terminal(Steps):
         self.before = active(); self.new = new; self.notes = (); self.extra = []; self.next = []
         self.change = self.headed = True; self.erased = False
         self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = self.woken = self.asked = self.stopping = False
-        encoding = (stream.encoding or 'ascii').lower()
-        plain = 'utf' not in encoding or (env.get('LC_ALL') or env.get('LANG')) in ('C','POSIX') or env.get('TERM') == 'linux'
-        self.signs = ASCII if plain else UNICODE
-        self.depth = (0 if env.get('NO_COLOR') else 24 if env.get('COLORTERM') in ('truecolor','24bit') else
-                      8 if '256' in env.get('TERM','') else 4)
+        self.depth, unicode = abilities(stream,env); self.signs = UNICODE if unicode else ASCII
         self.drawn = []; self.cells = []; self.hurry = False; self.lit = None
         self.speeds = deque(maxlen=10); self.speed = 0
         self.began = self.last = time.monotonic()

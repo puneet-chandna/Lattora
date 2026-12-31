@@ -24,6 +24,7 @@ import lattora_agent as skill
 import lattora_config
 import lattora_context as context
 from lattora_json import CODES, JSON_HELP, Answer, Failure, add_json, clip, command, failure, from_stdin, parsed, show, table
+from lattora_names import presets_table, results_table, WRONG
 import lattora_placement
 import lattora_runs as runs
 import placement_comparison
@@ -71,7 +72,7 @@ class Progress:
         self.say(f'[{stage}] ' + (cases or clip(progress.get('detail', ''))[:200]))
 
     def say(self, text):
-        print(text, file=sys.stderr, flush=True)
+        print(shared.sanitize(text), file=sys.stderr, flush=True)
 
     def set_log(self, path):
         pass
@@ -260,12 +261,15 @@ def results(arguments, parse):
     parser.add_argument('--state', choices=runs.STATES)
     parser.add_argument('--name', help='name of the configuration or preset')
     options = parse(parser, arguments)
-    found = [row for row in map(runs.row, runs.every(options.output_dir))
+    found = [(row, data) for data in runs.every(options.output_dir) for row in [runs.row(data)]
              if all(getattr(options, key) in (None, row[key]) for key in ('profile', 'state', 'name'))]
-    shown = found[:options.limit]
+    shown = [row for row, _ in found[:options.limit]]
     searched = [str(folder) for folder in runs.folders(options.output_dir)]
-    text = '\n'.join([*table([('RUN', 'NAME', 'STATE', 'CHECK'), *((row['id'], row['name'] or '-', row['state'], row['validation'] or '-') for row in shown)]),
-                      f'{len(shown)} of {len(found)} runs in ' + ' and '.join(searched)])
+    if sys.stdout.isatty() and shown:
+        lines = results_table([data for _, data in found[:options.limit]], shutil.get_terminal_size().columns)
+    else:
+        lines = table([('RUN', 'NAME', 'STATE', 'CHECK'), *((row['id'], row['name'] or '-', row['state'], row['validation'] or '-') for row in shown)])
+    text = '\n'.join([*lines, f'{len(shown)} of {len(found)} runs in ' + ' and '.join(searched)])
     return Answer('results.list', {'results': shown, 'shown': len(shown), 'total': len(found), 'searched': searched}, text,
                   next=[command('results', 'show', shown[0]['directory'], '--json')] if shown else [])
 
@@ -309,14 +313,14 @@ def status(arguments, parse):
         chosen = [runs.find(options.run, options.output_dir)]
     else:
         everything = runs.every(options.output_dir)
-        chosen = [data for data in everything if data['state'] in runs.WORKING]
-        chosen += [data for data in everything if data['state'] not in runs.WORKING][:1]
+        chosen = [data for data in everything if runs.works(data) or data.get('abandoned')]
+        chosen += [data for data in everything if data not in chosen][:1]
     found, lines = [], []
     for data in chosen:
         row, line = status_row(data)
         found.append(row)
         lines.append(line)
-    working = [data['output_directory'] for data in chosen if data['state'] in runs.WORKING]
+    working = [data['output_directory'] for data in chosen if runs.works(data)]
     following = [command('wait', path, '--json') for path in working] or [
         command(*(('results', 'show') if data['state'] == 'complete' else ('explain',)), data['output_directory'], '--json') for data in chosen]
     return Answer('status', {'runs': found, 'working': len(working)}, '\n'.join(lines) or 'No runs in ' + ' and '.join(map(str, runs.folders(options.output_dir))),
@@ -327,12 +331,13 @@ def status_row(data):
     """(what one run does now or how it ended, the same as a line of text)."""
     row = runs.row(data)
     del row['algorithms']
-    if data['state'] in runs.WORKING:
+    if runs.works(data):
         row.update(runs.progress(data))
     else:
         row.update(exit_code=data.get('exit_code'), elapsed_s=runs.seconds(data))
     cases = f', {row["done"]} of {row["total"]} cases' if row.get('done') is not None else ''
-    return row, f'{row["id"]}: {row["state"]}{cases}' + ('' if row['elapsed_s'] is None else f', {row["elapsed_s"]:.0f} s')
+    alone = f'\n{(problem := runs.problem(data)).message}\n{problem.fix}' if data.get('abandoned') else ''
+    return row, f'{row["id"]}: {row["state"]}{cases}' + ('' if row['elapsed_s'] is None else f', {row["elapsed_s"]:.0f} s') + alone
 
 
 def explain(arguments, parse):
@@ -412,7 +417,8 @@ def start(arguments, _):
         warnings.append('This file system has no locks, so nobody can see if the run still works. Use "lattora run" here.')
     following = command('wait', row['directory'], '--json')
     return Answer('run.started', {'run': row, 'other_runs': len(others)},
-                  f'Started {row["id"]}. It goes on without this terminal.\nFolder: {row["directory"]}\nWait for it: {following.removesuffix(" --json")}', warnings, [following], shown=known)
+                  f'Started {row["id"]}. It goes on without this terminal.\nFolder: {row["directory"]}', warnings, [following], shown=known,
+                  more=['Wait for it: ' + following.removesuffix(' --json')])
 
 
 def inputs(options):
@@ -433,6 +439,7 @@ def launch(checked, arguments, stdin=b''):
             stdin = stdin[os.write(process.stdin.fileno(), stdin):]
 
     def known():
+        shared.last_run = folder            # It goes on now, so nothing that is still to be said can make this command fail.
         with suppress(BrokenPipeError):     # The run may have ended already.
             os.write(process.stdin.fileno(), b'1')
     said = []
@@ -444,7 +451,8 @@ def launch(checked, arguments, stdin=b''):
                 said.append(line.decode(errors='replace'))
                 continue
             if 'directory' in found:
-                return Path(found['directory']), known
+                folder = Path(found['directory'])
+                return folder, known
             process.wait()
             raise Failure(**found)
     raise Failure('FAILED', f'The runner ended with exit code {process.wait()} before the run had a folder: ' + ' '.join(said[-3:]))
@@ -571,7 +579,7 @@ def presets(arguments, parse):
     known = [(profile, name) for profile, module in (('stress', stress), *cloudsim.CONFIGURED.items()) for name in module.PRESETS]
     if options.name is None:
         found = [preset_row(profile, name) for profile, name in known if options.profile in (None, profile)]
-        text = '\n'.join(table([('PRESET', 'PROFILE', 'VMS', 'HOSTS', 'CASES', 'WHAT IT IS'), *(tuple(row.values()) for row in found)]))
+        text = '\n'.join(presets_table(found) if sys.stdout.isatty() else table([('PRESET', 'PROFILE', 'VMS', 'HOSTS', 'CASES', 'WHAT IT IS'), *(tuple(row.values()) for row in found)]))
         return Answer('presets', {'presets': found, 'total': len(found)}, text)
     profile = next((profile for profile, name in known if name == options.name and options.profile in (None, profile)), None)
     if profile is None:
@@ -712,6 +720,7 @@ COMMANDS = (    # (command, what it does, does it have --json)
     ('lattora uninstall [--yes]', 'Remove app; retain results and settings', False),
     ('lattora completion SHELL', 'bash | zsh | fish', False),
     ('lattora --version', 'Print version', False))
+OF_RUNS = 'wait', 'logs', 'cancel', 'results', 'status', 'explain', 'validate', 'placement', 'compare', 'report'
 WITH_JSON = {name.split()[1] for name, _, as_json in COMMANDS if as_json}
 
 
@@ -769,6 +778,21 @@ def named(path, output_dir=None):
         if error.code != 'RUN_NOT_FOUND':
             raise
         return path
+
+
+def blamed(error, arguments):
+    """What a command about a run can raise only because a value of the record has a wrong type or size: then it is the Failure of a damaged run, not a bug.
+    Any other error stays what it is, with its own text."""
+    wrong = isinstance(error, WRONG) or type(error) is ValueError and 'not JSON compliant' in str(error)      # A number that JSON does not have.
+    if arguments[:1] and arguments[0] in OF_RUNS and wrong:
+        parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+        parser.add_argument('--output-dir')
+        with suppress(Exception):
+            options, rest = parser.parse_known_args(arguments[1:])
+            for argument in rest:
+                with suppress(Exception):
+                    return runs.damaged(runs.find(argument, options.output_dir), error)
+    return error
 
 
 def main(name, arguments, as_json):

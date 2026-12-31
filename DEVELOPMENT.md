@@ -23,27 +23,25 @@ For direct Maven/JAR commands, set `JAVA_HOME` to the selected JDK and put its
 `bin` directory on `PATH`. The source launcher selects the project JDK itself.
 
 For the integrated Linux/macOS terminal app, start `./lattora.sh`. First launch offers
-to install the pinned terminal UI into `.cloudsim/venv`; Setup can download a
-checksum-verified JDK 21 into `.cloudsim/jdk` or select an installed JDK.
+to install the pinned terminal UI into `.cloudsim/venv`; the page "This computer" (`F5`) can download a
+checksum-verified JDK 21 into `.cloudsim/jdk` or use an installed JDK.
 `./lattora.sh --setup` performs project-local setup directly (automatic JDK
 download supports Linux x86-64, Linux ARM64 and native Apple Silicon macOS). No global Java alternatives or shell
 settings are changed. The launcher uses the selected JDK for checks, Maven and
 simulation and keeps its default Maven downloads under `.cloudsim/maven`.
 
-Run, Results, Tools and Setup stay available during a job. Choose Smoke,
-Explore, Research or Static Stress; stress size, population, iterations,
-replications and seed are directly editable while frozen protocol settings remain read-only. Failed attempts keep
-their settings and logs. Ctrl+C opens cancellation, Ctrl+Q quits, and F1 shows
-keyboard help. F2–F5 switch between Run, Results, Tools and Setup. Small
-terminals scroll instead of hiding errors.
-The appearance selector offers Harbor, Ember and Paper palettes. A brief opening
-reveal leaves input available immediately; `TEXTUAL_ANIMATIONS=none` disables
-motion, and `NO_COLOR` is respected.
+The [app](docs/app.md) is the same as the installed one. In a checkout, its page "This computer" (`F5`)
+can also build Lattora, run all tests, install a JDK and use another one, and the settings of
+an experiment say if it builds first. A run that the app starts goes on without it; a build,
+the tests and a validation end with it.
+
+`scripts/lattora_palette.py` has the colours, the letters and the mark for everything that draws:
+the app, `lattora run`, and the pictures of the installation and the update.
 
 Automation uses `--profile smoke|explore|research|stress`, `--check`, `--build`,
 `--test` or `--validate DIRECTORY`. Add `--plain` for plain progress. Help,
 dry-run and existing-output validation do not need Java or the terminal UI.
-Setup is explicit; direct experiment actions never download a JDK automatically.
+Nothing is set up without asking; direct experiment actions never download a JDK automatically.
 
 ## macOS source prerequisites (Apple Silicon)
 
@@ -60,11 +58,11 @@ From the source checkout:
 ```sh
 ./lattora.sh --setup
 ./lattora.sh --check --plain
-./lattora.sh                    # terminal workbench: Run, Results, Tools, Setup
+./lattora.sh                    # the app
 ```
 
-Setup installs the pinned UI and a checksum-verified ARM64 Temurin JDK 21 only
-under `.cloudsim`. You can instead select a full installed JDK in Setup using
+`--setup` installs the pinned UI and a checksum-verified ARM64 Temurin JDK 21 only
+under `.cloudsim`. You can instead choose a full installed JDK in the app (`F5`) using
 its `Contents/Home` directory. Selection honors `JAVA_HOME`, saved project
 settings, the managed JDK, then `/usr/libexec/java_home -v 21`; it does not treat
 Apple's `/usr/bin/java` stub as a JDK. An explicit `JAVA_HOME` must point to JDK
@@ -158,7 +156,7 @@ can create a draft; publishing a stable release requires launch approval.
 The raw JAR has its own CLI contract. Unlike `lattora`, invoking the JAR without
 arguments prints information and exits. Its default output parent is `results`
 relative to the working directory; the installed app uses the central library.
-Direct JAR invocation does not provide the workbench or supervised campaign
+Direct JAR invocation does not provide the terminal app or supervised campaign
 management. Prefer `lattora run` for installed experiments and `./lattora.sh`
 for supervised source runs.
 

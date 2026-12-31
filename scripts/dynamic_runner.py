@@ -128,7 +128,7 @@ def parse_args(argv=None, given=None):
         folder = Path() if args.config_path is None else args.config_path.parent      # A trace of --set or stdin is relative to the current folder.
         args.vms, args.trace = check_traces(args.resolved, folder)
     except (OSError, scenario.UnreadableConfig) as error:
-        print(f'IO_ERROR: {error}', file=sys.stderr)
+        print(f'IO_ERROR: {shared.sanitize(error)}', file=sys.stderr)
         raise SystemExit(1) from error
     except scenario.ConfigError as error:
         parser.error(str(error))

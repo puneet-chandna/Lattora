@@ -16,13 +16,15 @@ import dynamic_model
 import lattora_context as context
 import research_runner as shared
 import scenario_runner as scenario
+import lattora_terminal as terminal
 
 SCHEMA_VERSION = '1.0'
 ROOM = 1000
 JSON_HELP = 'one JSON object on stdout, messages on stderr (beta: fields may still change)'
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
-Answer = namedtuple('Answer', 'kind data text warnings next exit shown', defaults=('', (), (), 0, None))       # `shown` is called after the answer was printed.
+# `shown` is called when `text`, or the JSON, has arrived. `more` is text that comes after it: helpful, but nothing depends on it.
+Answer = namedtuple('Answer', 'kind data text warnings next exit shown more', defaults=('', (), (), 0, None, ()))
 Code = namedtuple('Code', 'exit retry meaning fix')
 CODES = {
     'USAGE': Code(2, False, 'The command, an option or a combination of options is wrong.', 'Run the command with --help.'),
@@ -211,10 +213,20 @@ def show(answer, as_json):
     if as_json:
         print_json({'kind': answer.kind, 'ok': True, 'data': answer.data, 'warnings': list(answer.warnings), 'next': list(answer.next)})
     else:
-        print('\n'.join(shared.sanitize(line) for line in [*answer.text.split('\n'), *('Warning: ' + text for text in answer.warnings)]), flush=bool(answer.shown))
+        say(answer.text.split('\n'), flush=bool(answer.shown))
     if answer.shown:
-        answer.shown()
+        if terminal.undelivered():
+            print('Lattora: nobody was told where the run is, so it stops again.', file=sys.stderr)
+        else:
+            answer.shown()
+    if not as_json:
+        say([*answer.more, *('Warning: ' + text for text in answer.warnings)])
     return answer.exit
+
+
+def say(lines, flush=False):
+    if lines:
+        print('\n'.join(map(shared.sanitize, lines)), flush=flush)
 
 
 def show_failure(error, arguments, as_json):

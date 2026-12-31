@@ -20,6 +20,7 @@ import dynamic_runner as dynamic
 import lattora_config as config
 import lattora_runs as runs
 import scenario_runner as scenario
+from test_apart import setUpModule
 import test_lattora_json
 import test_lattora_runs
 import test_scenario_inventory

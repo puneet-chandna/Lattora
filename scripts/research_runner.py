@@ -20,6 +20,7 @@ import unicodedata
 import cloudsim_runtime
 import cloudsim_build
 import lattora_context
+import lattora_terminal
 from lattora_context import CodedError, error_code
 from datetime import datetime, timezone
 from contextlib import ExitStack
@@ -217,7 +218,8 @@ class Dashboard:
 
     def set_log(self,path: Path | None) -> None: self.log = path
 
-    def render(self,stage,progress=None,pid=None,force=False):
+    def render(self,stage,progress=None,pid=None,force=False,quiet=False):
+        """`quiet`: only for the log."""
         now = time.monotonic()
         if not force and now-self.updated<1: return
         self.updated = now
@@ -230,8 +232,8 @@ class Dashboard:
         lines = [f'LATTORA  /  {self.title}',f'Stage: {stage}    Elapsed: {elapsed//60:02d}:{elapsed%60:02d}',
                  f'Cases: {done if done is not None else "-"}/{total}    Java RSS: {rss(pid) if pid else "-"}    Heap: {self.heap_mib} MiB',bar,detail]
         lines += [sanitize(line) for line in progress.get('extra_lines',[])[:3]]
-        if self.console:
-            self.console.write(' | '.join(lines)+'\n'); self.console.flush()
+        self.log_line(' | '.join(lines))
+        if quiet: return
         try:
             if self.tty:
                 width = max(1,shutil.get_terminal_size((80,24)).columns-1)
@@ -246,10 +248,15 @@ class Dashboard:
             else:
                 self.stream.write(f'[{stage}] {elapsed}s | {lines[2]} | '+ ' | '.join(lines[4:])+'\n')
             self.stream.flush()
+            if not self.warning and (error := lattora_terminal.lost(self.stream)): raise error
         except (OSError,ValueError) as error:
             self.warning = f'UI_WARNING: dashboard output failed: {sanitize(error)}'
             self.tty = False
             if self.console: self.console.write(self.warning+'\n'); self.console.flush()
+
+    def log_line(self,text):
+        """Evidence, so an error ends the run."""
+        if self.console: self.console.write(text+'\n'); self.console.flush()
 
     def close(self):
         if self.drawn:
@@ -269,19 +276,24 @@ class PresentationError(ValueError):
     pass
 
 
+last_run = None         # The folder of the last run that this program has worked on, or has started.
+NEWS = 'complete','checked'
+
+
 class ProcessControl:
     def __init__(self,dashboard,root):
         self.dashboard,self.root = dashboard,root
         self.env = dict(os.environ)
         self.signum = None
         self.handlers = {}
-        self.warning = None
+        self.warning = self.news = None
         self.lock = self.alive = self.request = None
 
     def own(self,outer,metadata):
         """Work in this folder and hold its locks until the end. The system frees `runner.lock` when the runner has ended, and `run.lock`
         when its child has ended too, so others can see that a run was killed. This only works on the same computer, so its name is recorded."""
-        self.root = outer
+        global last_run
+        self.root = last_run = outer
         self.request = outer/CANCEL
         metadata['host'] = platform.node()
         try:
@@ -307,9 +319,7 @@ class ProcessControl:
 
     def present(self,method,*args,**kwargs):
         try:
-            console = getattr(self.dashboard,'console',None)
-            if method=='render' and console and not isinstance(self.dashboard,Dashboard):
-                console.write(f'[{sanitize(args[0])}] {sanitize(args[1] or {})}\n'); console.flush()
+            if method=='render' and not isinstance(self.dashboard,Dashboard): self.log_line(*args[:2])
             return getattr(self.dashboard,method)(*args,**kwargs)
         except (Interrupted,DeadlineExceeded): raise
         except Exception as error:
@@ -317,7 +327,22 @@ class ProcessControl:
             raise PresentationError(self.warning) from error
 
     def render(self,stage,progress=None,pid=None,force=False):
-        return self.present('render',stage,progress,pid,force=force)
+        """Success is only noted in the log here. `finish` says it when the record that proves it is saved."""
+        if stage not in NEWS: return self.present('render',stage,progress,pid,force=force)
+        self.news = stage,progress,pid
+        if isinstance(self.dashboard,Dashboard): self.present('render',*self.news,force=True,quiet=True)
+        else: self.log_line(stage,progress)
+
+    def log_line(self,stage,progress):
+        if console := getattr(self.dashboard,'console',None):
+            console.write(f'[{sanitize(stage)}] {sanitize(progress or {})}\n'); console.flush()
+
+    def announce(self):
+        """Say what `render` has kept back. It is in the log already."""
+        if not self.news: return
+        console,self.dashboard.console = getattr(self.dashboard,'console',None),None
+        try: self.present('render',*self.news,force=True)
+        finally: self.dashboard.console = console
 
     def install(self):
         # With nohup a closed terminal must not stop the run.
@@ -373,9 +398,10 @@ class ProcessControl:
         with ExitStack() as files:
             output = files.enter_context(log.open('wb'))
             errors = files.enter_context(stderr_log.open('wb')) if stderr_log else subprocess.STDOUT
+            # No child asks anything, and one that got the terminal could not even start when that is closed.
             # The child keeps the lock if this runner is killed. Not for git, which can start a service that never ends.
             files_kept = (self.lock.fileno(),) if self.lock and stage!='provenance' else ()
-            child = subprocess.Popen(command,cwd=cwd or self.root,stdout=output,stderr=errors,start_new_session=True,env=self.env,pass_fds=files_kept)
+            child = subprocess.Popen(command,cwd=cwd or self.root,stdin=subprocess.DEVNULL,stdout=output,stderr=errors,start_new_session=True,env=self.env,pass_fds=files_kept)
             self.active_pid = child.pid
             started = time.monotonic()
             observed = 0
@@ -526,12 +552,13 @@ def finish(control, metadata, code, outer=None, console=None, on_complete=None):
                     ui_warning=control.warning or getattr(control.dashboard,'warning',None))
     try:
         if outer: save_metadata(outer,metadata)
-        if on_complete:
-            try: on_complete(deepcopy(metadata))
-            except Exception as error:
-                code = code or 1
-                metadata.update(status='failed',exit_code=code,error=f'Completion presentation failed: {sanitize(error)}')
-                if outer: save_metadata(outer,metadata)
+        try:
+            if not code: control.announce()
+            if on_complete: on_complete(deepcopy(metadata))
+        except Exception as error:
+            code = code or 1
+            metadata.update(status='failed',exit_code=code,error=f'Completion presentation failed: {sanitize(error)}')
+            if outer: save_metadata(outer,metadata)
     finally:
         control.release()
         if console:

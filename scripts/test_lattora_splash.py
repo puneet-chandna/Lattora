@@ -1,0 +1,152 @@
+"""A signal at any moment of the start leaves the terminal as it was, with the exit code that a shell expects."""
+from contextlib import suppress
+import fcntl
+import os
+from pathlib import Path
+import pty
+import select
+import signal
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import termios
+import threading
+import time
+import unittest
+
+# The start of the app, with a stop at one of its steps: `libraries` are loaded, or the app is there but does not listen yet, or it works.
+START = '''
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+import cloudsim, lattora_splash as splash
+step = sys.argv[2]
+def ready():
+    os.write(2, b'READY')           # Textual keeps what is printed.
+def wait():
+    ready()
+    time.sleep(1)
+if step == 'libraries':
+    class Slow:
+        def find_spec(self, name, *more):
+            if name == 'lattora_workbench':
+                wait()
+                time.sleep(30)
+    sys.meta_path.insert(0, Slow())
+else:
+    import lattora_workbench as workbench
+    from lattora_jobs import Jobs
+    Jobs.check = lambda self, java=None: None
+    if step == 'app':
+        first = workbench.Workbench.on_mount
+        workbench.Workbench.on_mount = lambda self: (wait(), first(self))
+    else:
+        first = workbench.Home.opened
+        workbench.Home.opened = lambda self: (first(self), ready())
+if len(sys.argv) > 3:
+    # What a closed terminal gives to a reader depends on the system.
+    import errno, termios, traceback
+    how, told, read = sys.argv[3], open(sys.argv[4] + '/told', 'a', buffering=1), os.read
+    def reading(number, size):
+        try:
+            termios.tcgetattr(number) if number == 0 else None
+        except termios.error:
+            if how == 'eof':
+                return b''
+            if how == 'error':
+                raise OSError(errno.EIO, 'Input/output error')
+        return read(number, size)
+    os.read = reading
+    sys.excepthook = lambda *error: traceback.print_exception(*error, file=told)
+sys.exit(cloudsim.main([]))
+'''
+
+
+class SignalTests(unittest.TestCase):
+    def left(self, step, number):
+        """(the exit code as a shell gives it, what the terminal got, was its mode put back) of an app that gets this signal at this step."""
+        with TemporaryDirectory() as home:
+            master, slave = pty.openpty()
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
+            before, got = termios.tcgetattr(slave), bytearray()
+            process = subprocess.Popen([sys.executable, '-B', '-c', START, str(Path(__file__).parent), step], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                                       env={**os.environ, 'HOME': home, 'TERM': 'xterm-256color', 'COLORTERM': 'truecolor', 'LANG': 'C.UTF-8', 'LC_ALL': ''})
+
+            def read():
+                try:
+                    while data := os.read(master, 65536):
+                        got.extend(data)
+                except OSError:
+                    pass
+            reader = threading.Thread(target=read, daemon=True)
+            reader.start()
+            try:
+                end = time.monotonic() + 30
+                while b'READY' not in got:
+                    self.assertLess(time.monotonic(), end, bytes(got[-300:]))
+                    time.sleep(.01)
+                process.send_signal(number)
+                code = process.wait(30)
+                same = termios.tcgetattr(slave)[:4] == before[:4]
+            finally:
+                process.kill()
+                process.wait(20)
+                os.close(slave)
+                reader.join(5)
+                os.close(master)
+        return 128 - code if code < 0 else code, bytes(got), same
+
+    def test_the_terminal_is_as_it_was(self):
+        for step in ('libraries', 'app', 'works'):
+            for number in (signal.SIGTERM, signal.SIGINT):
+                with self.subTest(step=step, number=number):
+                    code, got, same = self.left(step, number)
+                    self.assertEqual(code, 128 + number)
+                    self.assertTrue(same)
+                    self.assertGreater(got.rfind(b'\x1b[?1049l'), got.rfind(b'\x1b[?1049h'))
+                    self.assertGreater(got.rfind(b'\x1b[?25h'), got.rfind(b'\x1b[?25l'))
+                    self.assertNotIn(b'Traceback', got)
+
+    def closed(self, step, how):
+        """(the exit code, the seconds of work, what it said elsewhere) of an app whose window is closed at this step while SIGHUP is ignored."""
+        with TemporaryDirectory() as home:
+            pairs = [pty.openpty() for _ in range(2 if how == 'output' else 1)]
+            for _, slave in pairs:
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
+            keys, window = pairs[0], pairs[-1]
+            process = subprocess.Popen([sys.executable, '-B', '-c', START, str(Path(__file__).parent), step, how, home], stdin=keys[1], stdout=window[1], stderr=window[1], start_new_session=True,
+                                       env={**os.environ, 'HOME': home, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', 'LC_ALL': ''}, preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
+            self.addCleanup(lambda: (process.kill(), process.wait(20)))
+            for _, slave in pairs:
+                os.close(slave)
+            got, end = b'', time.monotonic() + 30
+            while b'READY' not in got:
+                self.assertLess(time.monotonic(), end, got[-300:])
+                if select.select([window[0]], [], [], .1)[0]:
+                    got += os.read(window[0], 65536)
+            os.close(window[0])
+            if how == 'output':         # Nothing is written before somebody presses a key.
+                os.set_blocking(keys[0], False)         # On macOS there may be nobody to write to when the app has ended: no reason to wait.
+                with suppress(OSError):
+                    for _ in range(20):
+                        os.write(keys[0], b'?\x1b')
+                        time.sleep(.05)
+            used = os.times().children_user
+            code = process.wait(20)
+            used = os.times().children_user - used
+            if how == 'output':
+                os.close(keys[0])
+            told = Path(home)/'told'
+            return code, used, told.read_text() if told.exists() else ''
+
+    def test_an_app_without_a_window_ends_although_sighup_is_ignored(self):
+        """Else it would try to read for ever, with all of a core. A closed terminal gives an error (Linux) or the end of a file (macOS)."""
+        for step, how in (('works', 'usual'), ('works', 'eof'), ('works', 'error'), ('works', 'output'), ('app', 'usual')):
+            with self.subTest(step=step, how=how):
+                code, used, told = self.closed(step, how)
+                self.assertEqual((code, told), (128 + signal.SIGHUP, ''))
+                self.assertLess(used, 10)
+
+
+if __name__ == '__main__':
+    unittest.main()

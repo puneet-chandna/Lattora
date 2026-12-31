@@ -3,6 +3,38 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.13.0 (2026-12-31)
+
+**New: the app shows your servers**
+
+- `lattora` opens a new app. Every host is a block with its VMs inside, and the warm floor is its power. When you choose another algorithm, the VMs move to where it has put them. For a dynamic run you see when each host was busy during the day. See [the guide](docs/app.md).
+- **A run goes on when you close the app.** Before, it was stopped. The app finds it again, also after a crash, and `Ctrl+C` still stops it. `lattora run` in a terminal has not changed: it stops when you close that terminal. `lattora start` is for runs that go on.
+- The comparison of a result counts only the sets of VMs and the days that all algorithms finished. If there are none, it says so and shows no percentage.
+- A run whose program was killed is shown as lost at once, in the app and in `lattora status`, with the command that ends the Java process that may be left.
+- Results folders that you choose in the app stay in its list after a restart.
+- While a search works, you see how many placements it has tried and the best power so far.
+- One line says what an algorithm is, for example "a search, 130 tries". It also says if the search was too short to show what it can do, or if a simple rule was better.
+- Your own placement (`Given`) comes first, with its answer and the names of your hosts.
+- The app and `lattora run` show [CPU overcommit](SCENARIOS.md#cpu-overcommit-hosts-that-promised-more-cores-than-they-have): a line beside a host marks what is above its real cores, and the page says what the simulation leaves out. `e` on a scenario changes the overcommit and the CPU use of its VMs.
+- The settings of a run say what this computer has too little of, memory or disk, in every size of the window.
+- A run that failed says why, what helps, and shows it: how much memory the VMs need and how much the hosts have, or how far the run came.
+- A run whose record is damaged says so on its own page. All other runs still work.
+- The details of a run are in plain words. `m` shows the exact terms and everything that was recorded.
+- Experiments have plain names, such as "Pack 48 VMs onto unequal hosts". `lattora presets` and `lattora results` show them in a terminal next to the real names.
+
+**New: `lattora run` shows its result as a picture**
+
+- In a terminal you see one moving line, and at the end the placement, the comparison of the algorithms and the commands that can follow. A file, a pipe, `--plain` and `--json` get the same lines as before.
+
+**Changed**
+
+- Every command starts faster, because the package now brings its Python files compiled. `lattora --version` needs less than half of the time. On the computer where it was measured, the first picture of an installed app is there after a tenth of a second, and the whole first page after a fifth.
+- The app works in terminals with 16, 256 or all colours, without colours, without UTF-8, on a light background, and from 60 × 18 up to very large windows. `LATTORA_MOTION=off` shows everything without movement. After `Ctrl+Z` and `fg`, the app and `lattora run` go on properly.
+- In the app, `F2` to `F5` open a new run, all runs, and this computer (`F4` and `F5`). `Ctrl+1` to `Ctrl+4` are gone.
+- The check of the computer no longer leaves a folder in your results. Folders that are there already stay.
+- Output that cannot be written, because a window was closed, a pipe has no reader or a disk is full, no longer stops a run or changes its exit code. `lattora run --json` then says on stderr where the run is. A command whose only result is text, such as `lattora results show` or `--dry-run`, ends with an error when that text is lost.
+- The app ends when its window is gone, also with `nohup`. Your runs go on.
+
 ## 2.12.0 (2026-12-31)
 
 **New: hosts that have promised more CPU cores than they have**

@@ -269,43 +269,45 @@ def management(root, workspace):
 
 
 async def ui(root):
-    from cloudsim_tui import CloudSimApp
-    from textual.widgets import Input, Select, Button
+    from lattora_computer import Computer
+    from lattora_run_page import Run
+    from lattora_workbench import Workbench
+    import lattora_runs as runs
+    from textual.widgets import Button, Input
     import urllib.request
     # Any in-process network attempt makes acceptance fail; workers have no
     # automatic network path, and PATH omits curl/wget too.
     def offline(*args, **kwargs): raise AssertionError('Unexpected network request')
     urllib.request.urlopen = offline
-    app = CloudSimApp()
+    app = Workbench()
     async with app.run_test(size=(80,24)) as pilot:
-        async def until(predicate, seconds=90):
+        async def until(predicate, seconds=40):
             deadline = time.monotonic()+seconds
             while not predicate():
                 require(time.monotonic() < deadline,'TUI operation timed out')
                 await pilot.pause(.1)
-        await until(lambda:not app.busy)
+        await until(lambda:app.checked is not None)
         require(app.ready,'Installed TUI readiness failed')
-        await app.start_action()
+        app.start_preset('smoke','')
+        await until(lambda:isinstance(app.screen,Run) and app.screen.data)
+        page = app.screen
         for width,height in ((120,34),(80,24),(60,18)):
             await pilot.resize_terminal(width,height); await pilot.pause(.1)
-            app.action_tab('tools'); await pilot.pause(.1)
-            app.action_tab('run'); await pilot.pause(.1)
-        await until(lambda:not app.busy)
-        require(app.outcome.get('exit_code') == 0 and app.outcome.get('validation') == 'PASS','Installed TUI Smoke failed')
-        app.action_edit()
-        app.query_one('#profile',Select).value='stress'; await pilot.pause(.1)
-        for name,value in {'vms':'1000','hosts':'200','population':'30','iterations':'100','replications':'5','deadline':'5m'}.items():
-            app.query_one('#'+name,Input).value=value
-        await app.start_action()
-        await until(lambda:app.child_pid is not None)
-        identity = app.child_identity
-        app.action_cancel(); await pilot.pause(.1)
+        await until(lambda:not page.live and (page.scene or page.problem))
+        require(page.problem is None and page.data['exit_code'] == 0 and page.data['validation'] == 'PASS','Installed TUI Smoke failed')
+        app.action_computer(); await until(lambda:isinstance(app.screen,Computer))
+        app.go_home(); app.adjust('stress','small'); await until(lambda:app.screen.query('#field-vms'))
+        for name,value in {'vms':'1000','hosts':'200','population':'30','iterations':'100','replications':'5','limit':'5m'}.items():
+            app.screen.query_one('#field-'+name,Input).value=value
+        app.screen.action_start()
+        await until(lambda:isinstance(app.screen,Run) and app.screen.data)
+        page = app.screen; folder = Path(page.data['output_directory'])
+        await until(lambda:page.following.evaluations)
+        app.action_cancel(); await until(lambda:app.screen.query('#confirm'))
         app.screen.query_one('#confirm',Button).press()
-        await until(lambda:not app.busy)
-        require(app.outcome.get('status') == 'interrupted' and app.outcome.get('exit_code') != 0,'Cancellation reported success')
-        if identity:
-            from cloudsim_runtime import owned_child_identity
-            require(owned_child_identity(identity['pid'],identity['parent']) != identity,'Cancelled TUI left its owned child alive')
+        await until(lambda:not page.live)
+        require(page.data['status'] == 'interrupted' and page.data['exit_code'] != 0,'Cancellation reported success')
+        require(runs.locked(folder) is False,'Cancelled TUI left its owned child alive')
     print('PASS: installed TUI, real worker, resize, navigation and cancellation')
 
 

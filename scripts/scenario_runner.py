@@ -999,6 +999,11 @@ def infeasible_fix(fix, resolved):
     """What to do about work that is proven impossible: `fix`, and more CPU overcommit if only the number of cores is in the way."""
     if not resolved:
         return fix
+    # A damaged record can name any number, and everything below makes a list of that length.
+    for name, count, most in (('hosts', sum(entry['count'] for entry in resolved['hosts']), LIMITS['MAX_HOSTS']), ('VMs', vm_count(resolved), LIMITS['MAX_VMS']),
+                              ('replications', resolved['replications'], LIMITS['MAX_REPLICATIONS'])):
+        if not _integer(count, 1, most):
+            raise ValueError(f'the number of {name} is wrong')
     cpu = cpu_of(resolved) or {'overcommitPercent': 100, 'utilizationPercent': 100}
     given, highest, text = cpu['utilizationPercent'], 100 * cpu_sharing.MAX_OVERCOMMIT, cpu_sharing.text
     measured = given if given < 100 else 1        # With full use nobody has measured the use yet, so it counts as very small.
@@ -1110,7 +1115,7 @@ STRESS_FLAGS = ('--vms', '--hosts', '--population', '--iterations', '--seed', '-
 
 
 def unreadable(error):
-    print(f'IO_ERROR: {error}', file=sys.stderr)
+    print(f'IO_ERROR: {shared.sanitize(error)}', file=sys.stderr)
     raise SystemExit(1) from error
 
 

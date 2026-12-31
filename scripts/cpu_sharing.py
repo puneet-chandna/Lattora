@@ -102,6 +102,24 @@ def sentence(cpu):
             + (', waiting for a core and the cost of switching are not simulated: real VMs may be slower.' if cpu['overcommitPercent'] > 100 else ' are not simulated.'))
 
 
+def label(cpu):
+    """What was assumed, for a line that has no room for a sentence."""
+    return f'{cpu["utilizationPercent"]} % CPU' + (f', overcommit {ratio(cpu)}:1' if cpu['overcommitPercent'] > 100 else ' load')
+
+
+def brief(cpu):
+    """The sentence for a small window. It leaves out what the ratio means, never that real VMs may be slower."""
+    if cpu['overcommitPercent'] == 100:
+        return f'VMs at {cpu["utilizationPercent"]} % CPU load. Short peaks are not simulated.'
+    return f'Overcommit {ratio(cpu)}:1 at {cpu["utilizationPercent"]} % load. Real VMs may be slower: peaks, core waits and switching are not simulated.'
+
+
+def brief_warnings(cpu):
+    """The same warnings as `warnings`, for a small window."""
+    short = f'Above {USUAL_OVERCOMMIT}:1, real VMs often wait for a core.', 'At 100 % load, overcommit helps only slower VM cores.'
+    return [text for text, found in zip(short, (cpu and cpu['overcommitPercent'] > 100 * USUAL_OVERCOMMIT, cpu and cpu['utilizationPercent'] == 100 < cpu['overcommitPercent'])) if found]
+
+
 def warnings(cpu):
     if not cpu or cpu['overcommitPercent'] == 100:
         return []

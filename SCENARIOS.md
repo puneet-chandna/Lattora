@@ -386,6 +386,7 @@ lattora compare latest
 
 `lattora config new scenario` and `lattora run` take the same `--set`. In a configuration it is `"overcommit": {"cpu": 1.5}` and
 `"workload": {"utilization": 0.4, "release_seconds": 0.0}`. Both numbers are for all hosts and all VMs.
+In the [app](docs/app.md), `e` on a scenario changes them.
 
 **Which numbers fit your servers**
 
@@ -773,7 +774,7 @@ and never influence an algorithm.
 | `first_fit_decreasing_pes`, `_mips`, `_ram_mib`, `_bw_mbps`, `_storage_mib` | largest VM first in that dimension, slowest hosts first, so fast hosts stay free for the VMs that need them |
 
 A completed run can therefore contain no placement at all. `no_placement_cases` in
-`run.json`, the runner's last line, the Results tab and `lattora compare` all say so.
+`run.json`, the runner's last line, the app and `lattora compare` all say so.
 `lattora compare` can also prove that a small `UNPROVED` workload has no placement.
 
 ## Bundled presets

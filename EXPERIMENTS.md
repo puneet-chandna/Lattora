@@ -14,8 +14,8 @@ Pick the part that fits your question. You need only one of them to start:
 | Understand the numbers and files of a run | [What is measured](#what-is-measured) and [retained outputs](#retained-outputs) |
 
 The commands in this guide use the installed `lattora` app on Linux and native
-Apple Silicon macOS. Start with `lattora run --help`, or open `lattora` to review
-the run plan in the terminal. Source contributors can use the same profile flags
+Apple Silicon macOS. Start with `lattora run --help`, or open `lattora` and choose an
+experiment in the [app](docs/app.md). Source contributors can use the same profile flags
 with `./lattora.sh`; see the [development guide](DEVELOPMENT.md).
 
 ## Frozen profiles
@@ -365,7 +365,7 @@ Use `--output-dir DIRECTORY` to choose a parent for unique retained runs, or
 leave it unset to use the [central results library](README.md#reference).
 Explicit output and configuration paths are resolved from the invocation
 directory. Preview a profile without running it with `--dry-run`; add `--plain`
-for plain progress. Inspect all available options with `lattora run --help`.
+for plain lines. Inspect all available options with `lattora run --help`.
 
 The installed app also works in a sandbox that cannot write to your home folder,
 such as the one of an AI agent. The results library is read-only there, so add
@@ -392,7 +392,10 @@ explicit flags instead of `--config`.
 ## Long runs in the background
 
 `lattora start` takes the options of `lattora run` and answers as soon as the run works.
-The run goes on after the command, the terminal and an SSH session have ended.
+The run goes on after the command, the terminal and an SSH session have ended. So does a run that you start in the app.
+
+`lattora run` is for a run that you watch: it belongs to its terminal. If you close that terminal, the run stops as
+`interrupted` with exit code 129, and its partial files stay.
 
 ```sh
 lattora start --profile stress --preset medium
@@ -416,7 +419,7 @@ lattora cancel RUN
   `engine`, `validation` or `build`, and `--lines N` shows more.
 - `cancel` stops a run as Ctrl+C does and keeps its partial files. It waits up to 15 seconds
   and returns 3 if the run has not ended by then. It works for every run of this version on the
-  same computer, also for one of the terminal workbench. A run that has already ended is not changed.
+  same computer, also for one that the app has started. A run that has already ended is not changed.
 - If the runner itself was killed, its Java process can go on alone. `wait` and `cancel` then
   say `RUN_LOST` and name the process. Lattora never ends that process by itself. A full disk also
   gives `RUN_LOST`, if the end of the run could not be written.
@@ -456,7 +459,8 @@ lattora results show latest --json
   while a VM is on it or moves to it.
 - Each result has `claims`: what may be said about it, and what not. An energy
   saving is given only where the text output gives one.
-- A run whose program was killed is shown as `lost`, once its Java process has ended too.
+- A run whose program was killed is shown as `lost`. If its Java process still works, the message
+  names it and says how to end it.
 
 Installing or updating Lattora also adds a small [skill file](DISTRIBUTION.md#the-skill-for-ai-agents),
 so that the agents know when to use it.
@@ -539,11 +543,9 @@ Only a validated `COMPLETE` manifest is eligible evidence. `RUNNING` and `FAILED
 directories remain for diagnosis. Logs rotate at 10 MiB with three retained
 archives, including DEBUG. Existing local logs/results are never cleaned by the app.
 
-The Results tab distinguishes experiments, setup checks and validation reports.
-Completed experiments show case/evaluation totals, elapsed time, runtime limits
-and algorithm means with explicit units. Recorded independent validation is
-separate from the lightweight integrity check used to display a summary.
-Stress remains descriptive; Research shows its recorded claim decisions.
-Saved evidence includes paths, commands and raw metadata.
+The [app](docs/app.md) shows a completed run as a picture with the comparison of its algorithms.
+`e` opens the details: all numbers with their units, what the second program checked, what the
+run can and cannot tell, its files and its command. For Research they say in how many comparisons a difference can be claimed.
+`m` there shows everything that was recorded.
 
 [Quickstart](README.md#a-first-result-in-a-minute) · [Development](DEVELOPMENT.md) · [Distribution](DISTRIBUTION.md)

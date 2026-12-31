@@ -1,0 +1,126 @@
+"""The first thing on the screen: the ground and the mark of the app, drawn before its libraries are loaded, at the place where the home screen has them.
+
+It needs the terminal only, so it is there at once also on a slow computer. The app draws over it and does not clear the screen again.
+"""
+from contextlib import contextmanager, suppress
+import os
+import shutil
+import signal
+import sys
+import threading
+
+from lattora_palette import COLOURS, MARK_ROWS, NAME_ROWS, abilities, number, theme_for
+import lattora_terminal as terminal
+
+ENTER, LEAVE = '\x1b[?1049h', '\x1b[0m\x1b[?25h\x1b[?1049l'
+shown = False
+owner = None        # The app, as soon as there is one.
+asked = 0           # The signal that came when the app was there but did not listen yet.
+
+
+def painted(colour, layer, theme, depth):
+    """The code that sets a colour; `layer` is 38 for the text and 48 for the ground. Empty if the terminal has less than 256 colours."""
+    if depth == 24:
+        return f'\x1b[{layer};2;{";".join(str(int(colour[at:at + 2], 16)) for at in (1, 3, 5))}m'
+    return f'\x1b[{layer};5;{number(colour, depth, theme)}m' if depth == 8 else ''
+
+
+def show(theme, out=None):
+    global shown
+    columns, rows = shutil.get_terminal_size()
+    out = out or sys.__stderr__          # Where the app will draw.
+    if not out.isatty() or os.environ.get('TERM', 'dumb') in ('', 'dumb') or columns < 50 or rows < 14:
+        return
+    depth, unicode = abilities(out, os.environ)
+    if not unicode:
+        return
+    theme = theme_for(theme, os.environ)
+    c, (x, y) = COLOURS[theme], (3, 1) if rows >= 28 else (2, 0)
+    left, right = painted(c['high'], 38, theme, depth), painted(c['text'], 38, theme, depth)
+    lines = [f'\x1b[{y + row + 1};{x + 1}H{left}{mark:<8}{right}   {word}' for row, (mark, word) in enumerate(zip(MARK_ROWS, NAME_ROWS))]
+    shown = True            # First, so that a signal in the middle of the next line puts the terminal in order, too.
+    out.write(ENTER + '\x1b[?25l' + painted(c['ground'], 48, theme, depth) + '\x1b[2J' + ''.join(lines))
+    out.flush()
+
+
+def ended(number, frame):
+    """A signal between the start of the program and the moment when the app listens itself. Before there is an app, the program ends at once by that
+    signal, whatever it is loading; after that the app ends in its own order, because it may have changed the terminal already."""
+    global asked
+    asked = number
+    if owner is None:
+        if shown:
+            with suppress(OSError):
+                os.write(sys.__stderr__.fileno(), LEAVE.encode())
+        signal.signal(number, signal.SIG_DFL)
+        signal.raise_signal(number)
+
+
+@contextmanager
+def guarded():
+    """While this is open, SIGTERM and Ctrl+C leave the terminal as it was."""
+    global owner, asked
+    asked, before = 0, {number: signal.signal(number, ended) for number in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        yield
+    finally:
+        owner = None
+        for number, handler in before.items():
+            signal.signal(number, handler)
+
+
+def hide(out=None):
+    """For an app that did not start."""
+    global shown
+    if shown:
+        out = out or sys.__stderr__
+        out.write(LEAVE)
+        out.flush()
+        shown = False
+
+
+def continued(driver):
+    """A driver that does not open the second screen again, because that would clear it."""
+    class Continued(driver):
+        opened = False
+
+        def write(self, data):
+            if data == ENTER and not self.opened:
+                self.opened = True
+                return
+            super().write(data)
+    return Continued
+
+
+class Watched(threading.Event):
+    """The sign that ends the thread which reads the keys. That thread asks for it before it reads, and also hears here that its window is gone."""
+    def __init__(self, driver):
+        super().__init__()
+        self.driver = driver
+
+    def is_set(self):
+        return super().is_set() or threading.current_thread() is self.driver._key_thread and self.driver.gone()
+
+
+def attached(driver):
+    """A driver that ends the app when its window is gone. SIGHUP usually does that, but with `nohup` or `trap "" HUP` nobody gets it, and Textual
+    would try to read for ever, with all of a core. The runs go on, as after every other end of the app."""
+    class Attached(driver):
+        over = False
+
+        def __init__(self, *given, **more):
+            super().__init__(*given, **more)
+            self.exit_event = Watched(self)
+
+        def gone(self, sure=False):
+            if not self.over and (sure or terminal.lost(self._file) or terminal.ended(self.fileno)):
+                self.over = True
+                self._app.call_later(self._app.leave, signal.SIGHUP)
+            return self.over
+
+        def run_input_thread(self):
+            try:
+                super().run_input_thread()
+            except OSError:             # Between the question and the reading.
+                self.gone(True)
+    return Attached

@@ -23,6 +23,7 @@ import cpu_sharing
 import dynamic_model as model
 import dynamic_runner as dynamic
 from lattora_json import Answer, CODES, Failure, add_json, command, failure, table
+import lattora_terminal as terminal
 import scenario_inventory
 import scenario_runner as scenario
 
@@ -539,12 +540,9 @@ def finish(profile, document, options, chosen, inputs=(), check=True, named=True
 
 def write_out(data):
     """The configuration for a pipe. If nobody reads it, end like any other program that writes to a closed pipe, without a word."""
-    try:
-        print(data.decode(), end='', flush=True)
-    except BrokenPipeError:
-        with open(os.devnull, 'w') as nothing:
-            os.dup2(nothing.fileno(), sys.stdout.fileno())      # Python writes the rest at its end.
-        raise SystemExit(128 + signal.SIGPIPE) from None
+    print(data.decode(), end='', flush=True)
+    if isinstance(terminal.undelivered(), BrokenPipeError):
+        raise SystemExit(128 + signal.SIGPIPE)
 
 
 def feasible(entries, resolved):

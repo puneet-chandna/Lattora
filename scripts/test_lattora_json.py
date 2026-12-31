@@ -21,6 +21,7 @@ import lattora_json
 import lattora_runs as runs
 import placement_comparison
 import scenario_runner as scenario
+from test_apart import setUpModule
 import test_lattora_cli
 import test_lattora_runs
 import test_scenario_validator

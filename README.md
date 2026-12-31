@@ -12,7 +12,7 @@
 
 <h3 align="center">Which server should each virtual machine run on?</h3>
 <p align="center">
-  2.12.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
+  2.13.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
@@ -158,7 +158,20 @@ The second one only writes the experiment. Then run it with `lattora run --profi
 
 Experiments and reports work offline. Only the installation, updates and the download of the example above need the internet.
 
-`lattora` alone opens the terminal app, where you can plan a run, watch it and look at its results.
+`lattora` alone opens the terminal app, where you can plan a run, watch it and look at its results. Each block is a VM inside its server.
+Choose another rule, and the VMs move to where that rule puts them. [The guide of the app](docs/app.md) explains every screen.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme:dark)" srcset="media/app-still-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="media/app-still-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/app-dark.gif">
+    <source media="(prefers-color-scheme: light)" srcset="media/app-light.gif">
+    <img src="media/app-light.gif" alt="The app in a terminal. An experiment with 48 VMs and 18 servers starts, the VMs fall into four servers and the other servers switch off. Then the VMs move to where three other algorithms have put them, and back. Bars on the right compare the energy." width="900">
+  </picture>
+  <br>
+  <sub>A real run at its real speed. <a href="media/README.md#terminal-app">How this was recorded</a>.</sub>
+</p>
 
 ## Why you can check every number
 
@@ -297,8 +310,12 @@ The methods are `HO` (Hippopotamus Optimization), `GA` (genetic algorithm), `Fir
 
 <br>
 
-`F1` help · `F2` to `F5` change the tab · `Ctrl+R` start a run · `Ctrl+C` cancel, after a question · `Ctrl+Q` quit. The colour
-themes Harbor, Ember and Paper are at the top of the window. For a first try choose **Smoke**, read the plan and start.
+Everywhere: `n` new run · `r` all runs · `F5` this computer · `t` next colours · `?` all keys · `Esc` back · `q` quit, a run goes on
+
+In a result: `←` `→` another algorithm · `↑` `↓` another set of VMs · `m` what the height of a block means · `e` all numbers
+
+`Enter` starts an experiment, and `Ctrl+C` stops it, after a question. The last line of each screen shows the keys that work there.
+For a first try, open `lattora` and press `Enter`. [The guide of the app](docs/app.md) has all keys.
 
 </details>
 
