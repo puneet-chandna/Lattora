@@ -134,6 +134,7 @@ def attached(driver):
             self.attrs_before = lattora_ask.handed_over(self.attrs_before)
 
         def stop_application_mode(self):
+            self.attrs_before = lattora_ask.taken_back(self.attrs_before)
             super().stop_application_mode()
             lattora_ask.tidy(self._file)
             if lattora_ask.answer and lattora_ask.learn():          # It came after Ctrl+Z, and the app goes on.

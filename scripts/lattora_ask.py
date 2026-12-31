@@ -32,7 +32,7 @@ HELD = {signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP, signal.SIG
 typed, answer = b'', b''            # What has come: the keys that the app has not got yet, and what the terminal has said.
 heard = ''              # What `ASKED` got from the terminal, if it said its colour.
 missing, end = set(), 0          # The parts that may still come, and the time after which they are not expected any more.
-usual = None            # What the terminal was set to, while the app is loaded and an answer may come.
+usual = None            # What the terminal was set to, while the app is loaded or stops, and an answer may come.
 
 
 def understood(answer):
@@ -134,6 +134,14 @@ def handed_over(found):
     """What the app gives back at its end, instead of what it has `found`: it is there now, and sets the terminal itself."""
     global usual
     before, usual = usual or found, None
+    return before
+
+
+def taken_back(before):
+    """The app stops, and gives back what it was set to `before`. If an answer can still come, only `tidy` does that, because nobody may see it."""
+    global usual
+    if missing:
+        before, usual = None, before
     return before
 
 
