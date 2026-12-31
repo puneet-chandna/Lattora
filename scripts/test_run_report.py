@@ -98,6 +98,21 @@ class ReportCommandTest(unittest.TestCase):
                 self.assertEqual(warned, 'Above 4, real VMs often wait' in text)
             answer = (output / 'report.md').read_text().partition('## Short answer')[2].partition('\n## ')[0]
             self.assertIn(f'**CPU overcommit {ratio}:1', answer)
+        # Given on an overloaded host is a paragraph and a table of its hosts, and never a baseline.
+        fixture.example((0,) * 7, **fixture.CROWDED)
+        self.report('--output', output, '--overwrite', directory=fixture.directory)
+        text = (output / 'report.md').read_text()
+        self.assertIn('overloads 1 of 4 hosts: the VMs on host 0 need 144 % of its CPU', text.partition('## Short answer')[2].partition('\n## ')[0])
+        self.assertIn('This run places the same VMs with FirstFit.', text)
+        self.assertIn('Cases of Given, which overloads hosts: 1.', text)
+        self.assertIn('57,600', text)
+        self.assertNotIn('ended without a placement', text)
+        with self.assertRaisesRegex(ValueError, 'Given overloads hosts, so it has no watts'):
+            self.report('--output', self.folder / 'none', '--baseline', 'Given', directory=fixture.directory)
+        fixture.example((0,) * 7, **{**fixture.CROWDED, 'algorithms': ['Given']})
+        with self.assertRaisesRegex(ValueError, 'Add an algorithm, such as FirstFit'):
+            self.report('--output', self.folder / 'none', directory=fixture.directory)
+        fixture.example((0, 1, 1, 2, 2, 3, 3))
         with self.assertRaisesRegex(ValueError, 'not in this run'):
             self.report('--output', self.folder / 'none', '--baseline', 'None', directory=fixture.directory)
         self.assertFalse((self.folder / 'none').exists())

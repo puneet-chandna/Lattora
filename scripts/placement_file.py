@@ -140,7 +140,7 @@ def overload_text(found, total):
     which = (f'1 of {total:,} hosts: the VMs on {title(worst)} need {worst["cpu_percent"]} % of its CPU.' if len(found) == 1 else
              f'{len(found):,} of {total:,} hosts. This is what their VMs need of the CPU, the worst first: '
              + (', '.join(percent) + f' and {more:,} more' if more > 0 else ', '.join(percent[:-1]) + ' and ' + percent[-1]) + '.')
-    return (f'Your placement (Given) overloads {which} On {title(worst)} the VMs get {worst["vms_get_percent"]} % of what they need, and work that runs all the time takes up to '
+    return (f'Your placement (Given) overloads {which} {"They" if len(found) == 1 else "On " + title(worst) + " they"} get {worst["vms_get_percent"]} % of what they need, and work that runs all the time takes up to '
             f'{cpu_sharing.text(worst["cpu_percent"])} times as long, if all of them slow down equally.')
 
 

@@ -65,6 +65,7 @@ class ScenarioValidatorTest(unittest.TestCase):
         if given is not None: (self.directory/'config/placement.csv').write_bytes(given)
         for name in ('raw','scenarios','analysis'):
             (self.directory/name).mkdir(exist_ok=True)
+        (self.directory/'analysis/overloaded_hosts.csv').unlink(missing_ok=True)
 
         spec=runner.generated_spec(resolved,0)
         (self.directory/'scenarios/replication-0.json').write_text(json.dumps(spec)+'\n')
@@ -72,7 +73,7 @@ class ScenarioValidatorTest(unittest.TestCase):
         seeds=spec['inputs']['seeds']
         optimizer=resolved.get('optimizer')
         objective=resolved['objective']
-        cases=[]; places=[]; traces=[]; summaries=[]; unplaced=0
+        cases=[]; places=[]; traces=[]; summaries=[]; unplaced=overloaded=0
         for algorithm in resolved['algorithms']:
             search=algorithm in runner.SEARCH_ALGORITHMS
             identity=[runner.schema_version(resolved),'scenario-fixture','scenario',resolved['name'],0,algorithm,
@@ -81,6 +82,14 @@ class ScenarioValidatorTest(unittest.TestCase):
             if search and replayed: placements,evaluated=replayed(algorithm,resolved,spec)
             else: placements=(list(searched) if search else placement_file.parse(given,resolved,spec['inputs']) if algorithm=='Given' else
                               placement_reference.constructive_placement(algorithm,spec['inputs'],objective,runner.unused_idle(resolved)))
+            if algorithm=='Given' and placement_file.overloads(placements,spec['inputs']):
+                overloaded+=1
+                cases.append(identity+[str(seeds['scenarioSeed']),str(seeds['workloadSeed']),'',spec['scenario_sha256'],'OVERLOADED','','',len(vms),len(hosts),1,
+                            objective['kind'],1]+['']*len(validator.OUTCOME_FIELDS)+[0,0,0])
+                places.extend(identity+[vm,host] for vm,host in enumerate(placements))
+                self.write_csv('analysis/overloaded_hosts.csv',validator.OVERLOAD,[[5,'scenario-fixture',host,*load] for host,load in placement_file.overloads(placements,spec['inputs']).items()])
+                summaries.append([5,'scenario-fixture','scenario',resolved['name'],algorithm,0,0,objective['kind'],1]+['']*9)
+                continue
             if placements is None:
                 unplaced+=1
                 cases.append(identity+[str(seeds['scenarioSeed']),str(seeds['workloadSeed']),'',spec['scenario_sha256'],
@@ -117,10 +126,10 @@ class ScenarioValidatorTest(unittest.TestCase):
 
         plan=runner.planned_work(resolved)
         counters=dict(expected_cases=plan['expected_cases'],attempted_cases=plan['expected_cases'],
-                     successful_cases=plan['expected_cases']-unplaced,no_placement_cases=unplaced,failed_cases=0,unattempted_cases=0,
+                     successful_cases=plan['expected_cases']-unplaced-overloaded,no_placement_cases=unplaced,failed_cases=0,unattempted_cases=0,
                      expected_evaluations=plan['expected_evaluations'],completed_evaluations=plan['expected_evaluations'],
-                     expected_simulations=plan['expected_cases'],completed_simulations=plan['expected_cases']-unplaced,
-                     search_simulations=0)
+                     expected_simulations=plan['expected_cases'],completed_simulations=plan['expected_cases']-unplaced-overloaded,
+                     search_simulations=0,**({'overloaded_cases':overloaded} if 'cpu_overload' in resolved.get('placement',{}) else {}))
         manifest=dict(experiment_kind='static_scenario',scenario_schema_version=runner.schema_version(resolved),protocol=runner.PROTOCOL,
                       profile='scenario',run_id='scenario-fixture',config_name=resolved['name'],config_sha256=digest,
                       objective=objective,state='COMPLETE',started_at='2026-10-01T00:00:00Z',
@@ -262,6 +271,40 @@ class ScenarioValidatorTest(unittest.TestCase):
             with self.subTest(name),self.assertRaisesRegex(ValueError,message): self.example(crowded,**changed)
         spec=runner.generated_spec(runner.resolve_config({**self.EXAMPLE,**shared}),0); spec['inputs']['hosts'][0]['pes']=4; spec['inputs']['cpu']['overcommitPercent']=1600
         with self.assertRaisesRegex(ValueError,'more cores than its host'): validator.placement_metrics(spec,[0]*7,self.resolved['objective'])
+
+    # Host 0 has 24 cores at 2400 MIPS on 16 at 2500, which is 57600 of 40000 MIPS. Host 1 has nothing.
+    CROWDED={'overcommit':{'cpu':1.5},'placement':{'file':'now.csv','cpu_overload':1.5},'vms':[{**vm,'ram_mib':1024} for vm in EXAMPLE['vms']]}
+
+    def test_an_overloaded_placement_is_complete_evidence_without_watts(self):
+        crowded=(0,)*7
+        self.example(crowded,**self.CROWDED); validator.validate(self.directory)
+        result=placement_comparison.analyze(self.directory); own=result['your_placement']
+        self.assertEqual((own['power_w'],own['objective_value'],own['proven'],own['overloaded_hosts_total']),(None,None,True,1))
+        self.assertEqual(own['overloaded_hosts'],[{'id':0,'class':'hosts.0','needed_mips':57600,'capacity_mips':40000,'cpu_percent':144,'vms_get_percent':69}])
+        self.assertEqual(own['better']['hosts_in_use'],2)
+        report=placement_comparison.report(result,'scenario-fixture')
+        self.assertIn('Your placement (Given) overloads 1 of 4 hosts: the VMs on host 0 need 144 % of its CPU. They get 69 % of what they need, and work that runs all the time takes up to 1.44 times '
+                      'as long, if all of them slow down equally. The watts and energy of this placement are not calculated, because an overloaded host would look cheaper than it is. '
+                      'The best possible placement without overload uses 2 hosts and 588.0 W. This is proven.',report)
+        self.assertIn('| Given | overloaded |',report); self.assertNotIn('| FirstFit | Given |',report); self.assertNotIn('Given found no',report)
+        # The key alone changes nothing about a placement that fits.
+        self.example((0,1,1,2,2,3,3),**self.CROWDED); validator.validate(self.directory)
+        self.assertFalse((self.directory/'analysis/overloaded_hosts.csv').exists())
+        self.assertIn('Your placement (Given) uses 4 hosts',placement_comparison.analyze(self.directory)['your_placement']['text'])
+
+    def test_altered_evidence_of_an_overload_is_refused(self):
+        def table(row,column,value): return lambda rows:rows[row].__setitem__(rows[0].index(column),value)
+        for path,change in (('analysis/overloaded_hosts.csv',table(1,'needed_mips','40008')),('analysis/overloaded_hosts.csv',table(1,'capacity_mips','57600')),('analysis/overloaded_hosts.csv',table(1,'host_id','1')),
+                            ('analysis/overloaded_hosts.csv',lambda rows:rows.pop()),('raw/cases.csv',table(2,'status','RUN_OK')),('raw/cases.csv',table(2,'status','NO_PLACEMENT')),
+                            ('raw/cases.csv',table(2,'predicted_power_w','350')),('raw/cases.csv',table(2,'observed_energy_j','1')),('raw/cases.csv',table(2,'simulations','1')),
+                            ('raw/placements.csv',table(8,'host_id','1')),('analysis/summary.csv',table(2,'no_placement','1')),('analysis/summary.csv',table(2,'observed_energy_mean_j','1'))):
+            self.example((0,)*7,**self.CROWDED); self.mutate_csv(path,change)
+            with self.subTest(path=path),self.assertRaises(ValueError): validator.validate(self.directory)
+        for path,change in (('run.json',lambda data:data.pop('overloaded_cases')),('run.json',lambda data:data.update(overloaded_cases=0)),('run.json',lambda data:data.update(scenario_schema_version=4)),
+                            ('run.json',lambda data:data.update(no_placement_cases=1,overloaded_cases=0)),('config/resolved.json',lambda data:data['placement'].update(cpu_overload=4)),
+                            ('run.json',lambda data:data.update(model_limits=validator.SHARED_MODEL_LIMITS))):
+            self.example((0,)*7,**self.CROWDED); self.mutate_json(path,change)
+            with self.subTest(path=path),self.assertRaises(ValueError): validator.validate(self.directory)
 
     def test_the_placement_of_the_user_is_checked_against_the_file_that_the_run_keeps(self):
         now=(0,1,1,2,2,3,3)

@@ -299,7 +299,8 @@ def use_placement(document, options, chosen):
         names = document.get('algorithms') or list(scenario.DEFAULT_ALGORITHMS)
         if isinstance(names, list) and GIVEN not in names:
             document['algorithms'] = [*names, GIVEN]
-        document['placement'] = {'file': beside(options.placement, options.output)}
+        entry = document.get('placement')       # --set can have put placement.cpu_overload there.
+        document['placement'] = {**(entry if isinstance(entry, dict) else {}), 'file': beside(options.placement, options.output)}
         chosen.add(('placement', 'file'))
     return document
 

@@ -19,7 +19,7 @@ def build(data):
                    shared_cpu(data), repeated(data, at), given(data), text.answer(data, MEASURES),
                    'These results hold for the configured workloads, hosts and search effort only.')
     report.section('The run', say('{placed} of {cases} cases have a placement for every VM.', placed=at('placed_cases'), cases=at('cases')),
-                   data['tables'].get('overloaded_hosts') and say('{count} cases are those of Given, which overloads hosts. They are calculated and not simulated.', count=at('overloaded_cases')),
+                   data['tables'].get('overloaded_hosts') and say('Cases of Given, which overloads hosts: {count}. They are calculated and not simulated.', count=at('overloaded_cases')),
                    data['tables'].get('overloaded_hosts'), say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), run)
     report.section('Results per algorithm',
                    'The objective score is what the searches minimize; it has no unit. Simulated energy is measured afterwards in the '
