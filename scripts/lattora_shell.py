@@ -22,6 +22,7 @@ import lattora_picture as picture
 from lattora_screen import Terminal
 from lattora_run_text import assumed, bar, BEYOND, checked, comparison, headline, lengths, method, trouble, trouble_text, working
 import lattora_runs as runs
+import lattora_terminal as terminal
 import research_runner as shared
 
 THEMES = {'dark': 'cloudsim', 'light': 'cloudsim-paper'}
@@ -34,7 +35,7 @@ OTHER = str.maketrans(BLOCKS, ' ▄▀▐▌▟▙▜▛▗▖▝▘▞▚█')
 class Shell(shared.Dashboard):
     """What the runner reports goes to its log as always. The terminal gets a line that this class makes from the files of the run."""
     def __init__(self, options, out):
-        super().__init__(open(os.devnull, 'w'), plain=True, heap_mib=options.heap_mib)
+        super().__init__(terminal.Nowhere(), plain=True, heap_mib=options.heap_mib)
         self.out, self.options, self.now, self.last, self.lines, self.drawn_width = out, options, None, 0, [], 0
         self.woken = self.asked = self.broken = self.noted = self.closed = False
         self.screen = Console(file=out, highlight=False, no_color='NO_COLOR' in os.environ)
@@ -90,6 +91,8 @@ class Shell(shared.Dashboard):
             return
         try:
             work(*values)
+            if gone := terminal.lost(self.out):
+                raise gone
         except (shared.Interrupted, shared.DeadlineExceeded):
             raise
         except Exception as error:
@@ -167,14 +170,6 @@ class Shell(shared.Dashboard):
             self.closed = True
             with suppress(Exception):
                 self.clear()
-
-    def silence(self):
-        """Python writes what is left when it ends, and would end with an error of its own if the terminal is gone."""
-        try:
-            self.out.flush()
-        except (OSError, ValueError):
-            with suppress(OSError, ValueError):
-                os.dup2(os.open(os.devnull, os.O_WRONLY), self.out.fileno())
 
     # At the end
 
@@ -265,5 +260,4 @@ def run(options):
     except Exception as error:
         with suppress(OSError, ValueError):
             shell.say(f'The result cannot be shown here ({shared.sanitize(error)}). Its files are in {at_home(folder)}.')
-    shell.silence()
     return code

@@ -17,6 +17,7 @@ import lattora_context as context
 import lattora_install as install
 import lattora_json
 import lattora_screen as screen
+import lattora_terminal as terminal
 import placement_comparison
 import run_report
 
@@ -199,6 +200,15 @@ def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
     options = arguments[:arguments.index('--') if '--' in arguments else None]
     as_json = any(argument.split('=')[0] == '--json' for argument in options)
+    if arguments and arguments[0] not in ('update','rollback','_install'): terminal.keep()       # The app and these have their own way.
+    try: code = ended(arguments,options,as_json)
+    finally: written = terminal.settle()
+    # The code of a run is that of its work, never of its words.
+    runs = arguments and (arguments[0] in ('run','_start') or arguments[0].startswith('-') and any(argument.split('=')[0] == '--profile' for argument in options))
+    return code if written or runs else code or 1
+
+
+def ended(arguments, options, as_json):
     if not as_json: return answer(arguments,options,False)
     with lattora_json.one_answer():
         try: return answer(arguments,options,True)

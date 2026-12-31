@@ -23,20 +23,26 @@ import test_lattora_json
 import test_lattora_runs
 
 # The program `lattora` without Java. HANG names a stage that never ends, and BROKEN a way to die early, or `wait`: for the file `go` before the engine.
+# TOLD is a file for everything that this program cannot say when its terminal is gone.
+# GONE is `stage error`: at this stage it waits until the test has closed its terminal. From then on, unless the error is `none`, what it does with
+# that terminal fails as on macOS: a write with this error, what asks about it too, and a child that gets it as its stdin ends with 1.
 PROGRAM = '''
-import errno, os, sys, time
+import atexit, errno, faulthandler, io, os, subprocess, sys, termios, time, traceback
 from pathlib import Path
 sys.path.insert(0, {scripts!r})
 import lattora, lattora_commands, research_runner as shared
 lattora_commands.PROGRAM = Path(__file__)
 if os.environ.get('BROKEN') == 'silent' and sys.argv[1] == 'start':
     lattora_commands.runs.row = lambda run: time.sleep(60)      # It knows the folder, but it never answers.
-run, broken = shared.ProcessControl.run, os.environ.get('BROKEN')
+run, broken, told = shared.ProcessControl.run, os.environ.get('BROKEN'), open(os.environ.get('TOLD') or os.devnull, 'a', buffering=1)
 
 def hang(self, command, log, stage, **keywords):
     if stage == os.environ.get('HANG'):
         command = [sys.executable, '-c', 'import time; time.sleep(60)']
-    return run(self, command, log, stage, **keywords)
+    try:
+        return run(self, command, log, stage, **keywords)
+    finally:
+        print(stage, 'has ended:', self.last_exit_code if hasattr(self, 'last_exit_code') else sys.exception(), file=told)
 
 def environment(control, heap):
     if broken == 'java':
@@ -56,6 +62,85 @@ def full(**keywords):
 shared.ProcessControl.run, shared.check_environment, shared.prepare_artifact = hang, environment, artifact
 shared.require_memory = lambda heap: None
 shared.capture_provenance = lambda control, metadata, outer, root: metadata.update(source_dirty=False, source_revision='a' * 40)
+if os.environ.get('TOLD'):
+    sys.unraisablehook = lambda found: traceback.print_exception(found.exc_value, file=told)
+    faulthandler.enable(told)
+    faulthandler.dump_traceback_later(50, file=told)
+    command = lattora._main
+
+    def explained(*given):
+        try:
+            code = command(*given)
+            print('the command ends with', code, file=told)
+            return code
+        except BaseException:
+            traceback.print_exc(file=told)
+            raise
+    lattora._main = explained
+if os.environ.get('GONE'):
+    import cloudsim, lattora_shell
+    point, error = os.environ['GONE'].split()
+    device, usual = os.fstat(0).st_rdev, dict(write=os.write, isatty=os.isatty, get_terminal_size=os.get_terminal_size, fstat=os.fstat)
+    popen = subprocess.Popen.__init__
+
+    class Plainly(io.RawIOBase):        # So that the errors below also reach what is printed.
+        name, mode = '<terminal>', 'wb'
+        def __init__(self, number): self.number = number
+        def fileno(self): return self.number
+        def isatty(self): return os.isatty(self.number)
+        def writable(self): return True
+        def write(self, data): return os.write(self.number, data)
+
+    sys.stdout, sys.stderr = (io.TextIOWrapper(io.BufferedWriter(Plainly(number)), 'utf-8', line_buffering=True) for number in (1, 2))
+
+    def dead(number):
+        return usual['fstat'](number).st_rdev == device
+
+    def failing(name, kind, *wrong):
+        def ask(number=1, *given):
+            if dead(number):
+                raise kind(*wrong)
+            return usual[name](number, *given)
+        return ask
+
+    def child(self, command, *given, **keywords):
+        if keywords.get('stdin') is None and dead(0):
+            command = [sys.executable, '-c', 'raise SystemExit("this process got the terminal that is gone")']
+        popen(self, command, *given, **keywords)
+
+    def close():
+        Path(os.environ['TOLD'] + ' there').touch()
+        end = time.monotonic() + 40
+        while not Path(os.environ['TOLD'] + ' gone').exists() and time.monotonic() < end:
+            time.sleep(.02)
+        if error != 'none':
+            os.write = failing('write', OSError, getattr(errno, error), os.strerror(getattr(errno, error)))
+            os.get_terminal_size = failing('get_terminal_size', OSError, errno.ENXIO, 'Device not configured')
+            os.fstat = failing('fstat', OSError, errno.EBADF, 'Bad file descriptor')
+            os.isatty = lambda number: not dead(number) and usual['isatty'](number)
+            for name in ('tcgetattr', 'tcsetattr', 'tcdrain', 'tcflow', 'tcflush'):
+                usual[name] = getattr(termios, name)
+                setattr(termios, name, failing(name, termios.error, errno.ENXIO, 'Device not configured'))
+            subprocess.Popen.__init__ = child
+
+    def before(owner, name, wanted=None, after=False):
+        work = getattr(owner, name)
+        def do(*given, **keywords):
+            if wanted is not None and wanted not in given:
+                return work(*given, **keywords)
+            setattr(owner, name, work)
+            if after:
+                found = work(*given, **keywords)
+                close()
+                return found
+            close()
+            return work(*given, **keywords)
+        setattr(owner, name, do)
+    if point == 'exit':
+        atexit.register(close)          # Only Python itself works after this.
+    else:
+        before(*dict(start=(cloudsim, 'execute'), engine=(shared.ProcessControl, 'run', 'production'), check=(shared.ProcessControl, 'run', 'production-validation'),
+                     finish=(shared, 'finish'), result=(lattora_shell.Shell, 'result'), flush=(lattora_shell.Shell, 'result', None, True))[point])
 if sys.argv[1] == '_start':
     Path({pid!r}).write_text(str(os.getpid()))
     if broken == 'full':
@@ -169,24 +254,89 @@ class BackgroundTest(unittest.TestCase):
         self.assertEqual((3, 'running'), (lambda code, found: (code, found['data']['runs'][0]['state']))(*self.ask('wait', folder, '--timeout', '0')))
         self.assertEqual(0, self.ask('cancel', folder)[0])
 
+    def in_window(self, name, *more, **settings):
+        """`lattora run` with nohup in a window. Return its process, the other side of the window, and the folder of its results."""
+        output, (master, slave) = self.base/name, pty.openpty()
+        process = subprocess.Popen([sys.executable, '-B', self.program, 'run', *map(str, self.dynamic), '--output-dir', output, *more], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                                   env={**os.environ, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', 'TOLD': str(output) + '.told', **settings}, preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        os.close(slave)
+        self.addCleanup(lambda: (process.kill(), process.wait(20)))
+        return process, master, output
+
+    def drawn(self, master, seconds=.02):
+        try:
+            return os.read(master, 65536) if select.select([master], [], [], seconds)[0] else b''
+        except OSError:         # On Linux this is the end: the program has ended.
+            return b''
+
+    def everything(self, process, output, text=b''):
+        """All that a run without its window has left, so that a failure on another computer explains itself."""
+        said = [f'exit code: {process.poll()}', f'last on the terminal: {text[-600:]!r}']
+        for path in (Path(str(output) + '.told'), *sorted(output.glob('*/runner.json')), *sorted(output.glob('**/*.log'))):
+            said.append(f'--- {path.name}\n' + (path.read_text(errors='replace')[-6000:] if path.exists() else 'is not there'))
+        return '\n'.join(said)
+
+    def ends(self, process, output, code=0, text=b''):
+        try:
+            process.wait(60)
+        except subprocess.TimeoutExpired:
+            pass
+        self.assertEqual(process.poll(), code, self.everything(process, output, text))
+        record = json.loads(next(output.glob('*/runner.json')).read_text())
+        self.assertEqual((record['status'], record['exit_code'], record['validation']), ('failed', 1, 'NOT_RUN') if code else ('complete', 0, 'PASS'), self.everything(process, output, text))
+        return next(output.glob('*/console.log')).read_text()
+
     def test_a_run_goes_on_when_its_terminal_is_gone(self):
         """`lattora run` with nohup, whose window somebody closes: the run ends well, and its exit code says so."""
-        master, slave = pty.openpty()
-        process = subprocess.Popen([sys.executable, '-B', self.program, 'run', *map(str, self.dynamic), '--output-dir', self.output], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
-                                   env={**os.environ, 'BROKEN': 'wait', 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8'}, preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
-        self.addCleanup(lambda: (process.kill(), process.wait(20)))
-        os.close(slave)
+        process, master, output = self.in_window('gone', BROKEN='wait')
         text = b''
         while b'ctrl+c stops it' not in text:
-            self.assertTrue(select.select([master], [], [], 30)[0], text)
-            text += os.read(master, 65536)
-        folder = self.until(lambda: next(self.output.glob('dynamic-*/runner.json'), None)).parent
+            self.assertTrue(more := self.drawn(master, 30), self.everything(process, output, text))
+            text += more
+        self.until(lambda: next(output.glob('dynamic-*/runner.json'), None))
         os.close(master)
         (self.base/'go').touch()
-        self.assertEqual(process.wait(60), 0)
-        record = json.loads((folder/'runner.json').read_text())
-        self.assertEqual((record['status'], record['exit_code'], record['validation']), ('complete', 0, 'PASS'))
-        self.assertEqual((folder/'console.log').read_text().count('UI_WARNING'), 1)
+        self.assertEqual(self.ends(process, output, text=text).count('UI_WARNING'), 1, self.everything(process, output, text))
+
+    def test_a_terminal_that_is_gone_never_changes_the_exit_code(self):
+        """At each step of a run, with the errors of Linux and of macOS, also for a run that fails."""
+        steps = ('start', 'engine', 'check', 'finish', 'result', 'flush', 'exit')
+        for code, error, *more in ((0, 'none'), (0, 'EIO'), (0, 'ENXIO'), (0, 'EPIPE'), (0, 'EIO', '--plain'), (1, 'EIO')):
+            if code:
+                engine = self.base/'engine.py'
+                engine.write_text(engine.read_text().replace("mode = 'complete'", "mode = 'broken'"))
+            with self.subTest(code=code, error=error, more=more):
+                running = {step: self.in_window(f'{step} {error} {code}{more}', *more, GONE=f'{step} {error}') for step in steps if not (code and step == 'check' or more and step in ('result', 'flush'))}
+                text = dict.fromkeys(running, b'')
+                waiting, end = dict(running), time.monotonic() + 60
+                while waiting and time.monotonic() < end:
+                    for step, (process, master, output) in list(waiting.items()):
+                        text[step] += self.drawn(master)
+                        if process.poll() is not None or Path(str(output) + '.told there').exists():
+                            os.close(master)
+                            Path(str(output) + '.told gone').touch()
+                            del waiting[step]
+                self.assertFalse(waiting)
+                for step, (process, master, output) in running.items():
+                    with self.subTest(step=step):
+                        self.assertTrue(Path(str(output) + '.told there').exists(), self.everything(process, output, text[step]))
+                        log = self.ends(process, output, code, text[step])
+                        self.assertLessEqual(log.count('UI_WARNING'), 1)
+
+    def test_nobody_reads_the_other_end_of_the_pipe(self):
+        """The code of a run stays that of its work. Another command could not give its answer, so it says 1 and never the 120 of Python."""
+        for command, code in ((['run', *self.dynamic, '--plain', '--output-dir', self.output], 0), (['--version'], 1), (['presets'], 1)):
+            with self.subTest(command=command[0]):
+                read, write = os.pipe()
+                os.close(read)
+                errors = self.base/'errors'
+                with errors.open('wb') as said:
+                    process = subprocess.Popen([sys.executable, '-B', self.program, *map(str, command)], stdin=subprocess.DEVNULL, stdout=write, stderr=said)
+                os.close(write)
+                self.addCleanup(lambda process=process: (process.kill(), process.wait(20)))
+                self.assertEqual(process.wait(60), code, errors.read_text())
+                self.assertNotIn('Traceback', errors.read_text())
+        self.assertEqual(json.loads(next(self.output.glob('*/runner.json')).read_text())['validation'], 'PASS')
 
     def test_two_wait_and_two_cancel(self):
         folder, _ = self.start(HANG='production')

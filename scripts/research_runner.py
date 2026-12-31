@@ -373,9 +373,10 @@ class ProcessControl:
         with ExitStack() as files:
             output = files.enter_context(log.open('wb'))
             errors = files.enter_context(stderr_log.open('wb')) if stderr_log else subprocess.STDOUT
+            # No child asks anything, and one that got the terminal could not even start when that is closed.
             # The child keeps the lock if this runner is killed. Not for git, which can start a service that never ends.
             files_kept = (self.lock.fileno(),) if self.lock and stage!='provenance' else ()
-            child = subprocess.Popen(command,cwd=cwd or self.root,stdout=output,stderr=errors,start_new_session=True,env=self.env,pass_fds=files_kept)
+            child = subprocess.Popen(command,cwd=cwd or self.root,stdin=subprocess.DEVNULL,stdout=output,stderr=errors,start_new_session=True,env=self.env,pass_fds=files_kept)
             self.active_pid = child.pid
             started = time.monotonic()
             observed = 0
