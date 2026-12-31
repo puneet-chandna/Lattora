@@ -98,7 +98,7 @@ In the exact terms of the project, configured campaigns are descriptive: they me
 predicted components and simulated observed outcomes on the configured instance. They do
 not change, extend or re-interpret the [frozen research profiles](EXPERIMENTS.md#frozen-profiles);
 they record their own protocol identity (`static_scenario_v3`, `scenario_schema_version=3`,
-`objective_version=1`).
+`objective_version=1`). Only runs with [CPU overcommit](#cpu-overcommit-hosts-that-promised-more-cores-than-they-have) or with less than full CPU use have `scenario_schema_version=4`.
 
 ## Configuration document
 
@@ -159,7 +159,7 @@ optional; unknown and duplicate keys are rejected.
 | `vms.ram_mib`, `vms.bw_mbps`, `vms.storage_mib` | MiB, Mb/s, MiB | yes | same shape |
 | `vms` as an array | – | instead of `vms.*` above | the VMs themselves, 1..100000 in total; see [your own VMs and hosts](#your-own-vms-and-hosts) |
 | `workload.length_seconds` | seconds | yes, unless `vms` is an array | non-empty non-decreasing integer list or `{"min":a,"max":b}` from 1 to 1440, at most 4096 values |
-| `workload.utilization` | – | yes | 0.01..1 with at most 2 decimals: the part of its CPU that every VM uses all the time. `mips_per_pe` times this must be a multiple of 8 for every VM, which is always so if `mips_per_pe` is a multiple of 800 |
+| `workload.utilization` | – | yes | 0.01..1 with at most 2 decimals: the part of its CPU that every VM uses all the time. Not every `mips_per_pe` fits every part, because the simulated times must stay exact. The message names the nearest speed that does; a multiple of 800 always fits |
 | `workload.release_seconds` | seconds | yes | `0.0` exactly |
 
 A declared `vms.<field>` maximum larger than every host class value for that field is
@@ -390,8 +390,10 @@ lattora compare latest
 **Which numbers fit your servers**
 
 * **`overcommit.cpu`** is the most that you allow on one host. To see what you have today, add up the virtual cores of the VMs on a host and
-  divide by its real cores. Do not count hyper-threads as cores. OpenStack calls this limit `cpu_allocation_ratio`.
-  If your own placement needs more than you allow, the message says how much. Keep the ratio of your most crowded host, or the limit
+  divide by its real cores. Do not count hyper-threads as cores. OpenStack calls this limit `cpu_allocation_ratio`, but it
+  [counts every hyper-thread as a CPU](https://docs.openstack.org/nova/latest/admin/cpu-topologies.html). With two threads for each core, multiply it by 2:
+  a `cpu_allocation_ratio` of 4 is `overcommit.cpu` 8.
+  If your own placement needs more than you allow, the message says how much, and also what a higher ratio cannot solve. Keep the ratio of your most crowded host, or the limit
   that your company uses. From 1 to 16 is possible. Above 4 you get a warning.
 * **`workload.utilization`** is the part of their CPU that your VMs really use. Your monitoring has it: used MHz of all VMs divided by
   (virtual cores x MHz of a core). **Take the busiest hour of a week, not the average.** With 0.4, a VM with 4 cores of
@@ -475,7 +477,8 @@ and the energy use the CPU that the VMs really use. `BestFit` measures the free 
 the repeated searches and the independent check use the same two numbers. Runs without them have the same files, numbers and hashes as before 2.12.0.
 
 The simulator gives every VM the speed that it uses, on `VmSchedulerTimeShared` hosts. A dynamic experiment refuses `overcommit`.
-The key is only recorded when it is above 1, and a run with it needs Lattora 2.12.0 or newer to be checked.
+The key is only recorded when it is above 1. A run with overcommit, or with less than full CPU use, has `scenario_schema_version` 4 instead of 3.
+Older versions than 2.12.0 refuse to show or check it, because they would call its CPU use full.
 
 ### Draw order and seed identity
 
@@ -989,7 +992,7 @@ A run directory `scenario-<uuid>` contains:
 | `analysis/summary.csv` | per-algorithm means over placed cases, with the count of cases without a placement |
 | `run.json`, `progress.json` | manifest with provenance, `resolved_config`, `effective_config`, `feasibility`, counters and hash-bound `files`; atomic progress snapshot |
 
-`run.json` records `protocol=static_scenario_v3`, `scenario_schema_version=3`,
+`run.json` records `protocol=static_scenario_v3`, `scenario_schema_version` 3 (4 with CPU overcommit or less than full use),
 `config_name`, `config_sha256`, `algorithm_definitions`, `expected_cases`, `expected_evaluations`, case counters,
 `model_limits`, `evidence_limit` and `allocation_timing`. `files` lists every hash-bound
 artifact; the run is reproducible from `config/requested.json` alone, or together with
@@ -1000,7 +1003,7 @@ document, the effective map, each replication's specification and hash, the feas
 classes, placements, the constructive rules, `Given` against `config/placement.csv`, objective version/weights, every predicted component and normalization,
 the observed energy/SLA/horizon/counters, scalar trace order and the eligible-best chain,
 and compares them with the recorded bytes and hashes. It prints
-`VALID static_scenario scenario_schema_version=3; ` followed by the replay status below, or
+`VALID static_scenario scenario_schema_version=3; ` (or `4`) followed by the replay status below, or
 `INVALID: ...`.
 
 ### Replaying the searches
