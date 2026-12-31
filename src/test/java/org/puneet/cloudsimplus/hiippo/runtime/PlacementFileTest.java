@@ -31,6 +31,9 @@ class PlacementFileTest {
             var config=load(test.getAsJsonObject());
             assertEquals(expected,config.given().hostIds(),test.getAsJsonObject().get("name").getAsString());
             assertEquals(RunOutput.sha256(temp.resolve("now.csv")),config.placement().sha256());
+            var overloads=config.placement().overloads().stream().map(host->"["+host.host()+","+host.neededMips()+","+host.capacityMips()+","+host.exactNeed()+"]").toList();
+            assertEquals(test.getAsJsonObject().has("overloads")?test.getAsJsonObject().get("overloads").toString():"[]",overloads.toString().replace(" ",""),test.getAsJsonObject().get("name").getAsString());
+            assertEquals(!overloads.isEmpty(),config.givenOverloads()); assertEquals(config.cpuOverload()>100,config.canonicalJson().contains("cpu_overload"));
         }
     }
     @Test void wrongFilesAndConfigurations() {

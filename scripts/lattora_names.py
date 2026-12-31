@@ -94,6 +94,12 @@ def at_home(path):
     return '~' + path[len(home):] if len(home) > 1 and path.startswith(home + '/') else path
 
 
+def both_ends(name, width):
+    """The name of a host in this width. The end stays, because names such as datacenter-east-01 and datacenter-east-02 differ there."""
+    end = (width - 1) * 2 // 3
+    return name if len(name) <= width else f'{name[:width - 1 - end]}…{name[-end:]}'
+
+
 def shortened(text, width):
     return text if len(text) <= width else text[:max(1, width - 1)].rstrip() + '…'
 

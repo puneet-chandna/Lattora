@@ -4,7 +4,6 @@ Reading commands write nothing, so they work in a read-only sandbox.
 """
 import argparse
 from contextlib import redirect_stdout, suppress
-import difflib
 import json
 import os
 from pathlib import Path
@@ -23,11 +22,12 @@ import dynamic_runner as dynamic
 import lattora_agent as skill
 import lattora_config
 import lattora_context as context
-from lattora_json import CODES, JSON_HELP, Answer, Failure, add_json, clip, command, failure, from_stdin, parsed, show, table
+from lattora_json import CODES, JSON_HELP, Answer, Failure, add_json, asked, clip, command, did_you_mean, failure, from_stdin, parsed, show, table
 from lattora_names import presets_table, results_table, WRONG
 import lattora_placement
 import lattora_runs as runs
 import placement_comparison
+import placement_file
 import research_runner as shared
 import run_report
 import scenario_runner as scenario
@@ -156,7 +156,7 @@ def where(options):
 def planned(options):
     """({data, warnings} of a run that has not started, the reasons why it needs care). Proven impossible work is a Failure."""
     preview = cloudsim.preview(options)
-    feasible = lattora_config.feasible(preview.get('feasibility', ()), preview.get('resolved_config'))
+    feasible = lattora_config.feasible(preview.get('feasibility', ()), preview.get('resolved_config'), crowd := scenario.planned_overload(options.scenario_options) if options.profile == 'scenario' else None)
     work = planned_work(options, preview)
     free = preview['memory_evidence']['usable_memory_bytes']
     folder = options.output_dir
@@ -181,7 +181,7 @@ def planned(options):
     data = {'profile': options.profile, 'name': name, 'source': preview['effective_config'].get('config') or 'options',
             'changes': [clip(change)[:200] for change in options.changes[:runs.SHOWN]], 'work': work, 'feasible': feasible, 'needs': needs,
             'needs_care': bool(reasons), 'needs_care_because': reasons, 'output_dir': str(options.output_dir),
-            **(cpu_sharing.answer(scenario.cpu_of(preview['resolved_config'])) if options.profile == 'scenario' else {})}
+            **(cpu_sharing.answer(scenario.cpu_of(preview['resolved_config'])) if options.profile == 'scenario' else {}), **(crowd.facts() if crowd else {})}
     return {'data': data, 'warnings': warnings}, reasons
 
 
@@ -292,7 +292,7 @@ def show_text(data, found):
         # A scenario has only one workload, and its name is above.
         extra = ('Hosts in use', lambda row: hosts_range(row['hosts_in_use'])) if data['profile'] == 'scenario' else ('Workload', lambda row: row['workload'])
         lines += ['', *table([('Algorithm', extra[0], 'Cases', 'Mean energy kJ', 'SLA %', 'Mean time ms'), *(
-            (row['name'], extra[1](row), row['cases'], cell(row['energy_kj_mean'], 2), cell(row['sla_percent'], 2), cell(row['time_ms_mean'], 2))
+            (row['name'], extra[1](row), placement_file.called(found['your_placement']) if 'overloaded_cases' in row else row['cases'], cell(row['energy_kj_mean'], 2), cell(row['sla_percent'], 2), cell(row['time_ms_mean'], 2))
             for row in found['algorithms'])]), '', *found['notes']]
         if (options := runs.placement_options(data)) is not None:
             lines += ['', 'Which VM goes where: ' + command('placement', run['directory'], *options)]
@@ -428,12 +428,12 @@ def inputs(options):
                        len(options.stdin or b'')])
 
 
-def launch(checked, arguments, stdin=b''):
+def launch(checked, arguments, stdin=b'', begin=lambda start: start()):
     """Start a runner in its own session, so that it outlives this command, its terminal and the agent. Return the folder of the run
     and a function that tells the runner that its run is known. If this command ends without that, the run stops: see `Started`.
-    `stdin` is the configuration that this command has read, because the runner cannot read it again."""
-    process = subprocess.Popen([sys.executable, '-B', str(PROGRAM), '_start', checked, *arguments],
-                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    `stdin` is the configuration that this command has read, because the runner cannot read it again. `begin` calls what starts the process, or refuses."""
+    process = begin(lambda: subprocess.Popen([sys.executable, '-B', str(PROGRAM), '_start', checked, *arguments],
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True))
     with suppress(BrokenPipeError):     # A runner that ends at once says why.
         while stdin:
             stdin = stdin[os.write(process.stdin.fileno(), stdin):]
@@ -455,7 +455,9 @@ def launch(checked, arguments, stdin=b''):
                 return folder, known
             process.wait()
             raise Failure(**found)
-    raise Failure('FAILED', f'The runner ended with exit code {process.wait()} before the run had a folder: ' + ' '.join(said[-3:]))
+    if process.wait() == -signal.SIGTERM:       # It came before the runner could write that down.
+        raise Failure('CANCELLED', 'The run was stopped before it had a folder.', exit=128 + signal.SIGTERM)
+    raise Failure('FAILED', f'The runner ended with exit code {process.returncode} before the run had a folder: ' + ' '.join(said[-3:]))
 
 
 def background(checked, *arguments):
@@ -546,8 +548,8 @@ def cancel(arguments, parse):
     return cancelled(data, data['state'] == 'cancelled')
 
 
-def ask_to_stop(data):
-    """Leave a request that the runner finds in its loop, and give it time to stop Java."""
+def leave_request(data):
+    """The file that asks a run to stop. The runner finds it in its loop, also when the program that left it has ended."""
     request = Path(data['output_directory'])/shared.CANCEL
     try:
         request.touch()
@@ -556,6 +558,12 @@ def ask_to_stop(data):
             raise
         raise Failure('DATA_FOLDER_READ_ONLY', f'The run cannot be asked to stop, because its folder {request.parent} is read-only here.',
                       fix='Run the command where the folder can be written, for example outside the sandbox.', run=request.parent.name) from error
+    return request
+
+
+def ask_to_stop(data):
+    """Leave the request, and give the runner time to stop Java."""
+    request = leave_request(data)
     data = runs.follow(data, STOP_SECONDS)
     if not runs.works(data):
         request.unlink(missing_ok=True)
@@ -606,9 +614,9 @@ def preset_row(profile, name):
 
 
 def unknown_preset(name, known):
-    close = difflib.get_close_matches(name, known, 3)
+    close, better = did_you_mean(name, known, 3, .6)
     return Failure('PRESET_UNKNOWN', f'No preset is called "{name}".', value=name, allowed=close or None,
-                   fix='Did you mean ' + ' or '.join(close) + '?' if close else None)
+                   fix=better or None)
 
 
 # JSON of the commands that also have their own text
@@ -632,12 +640,13 @@ def compare(arguments):
     output, result = placement_comparison.compare(options, ctx.results if ctx.bundled else None)
     # A run directory on its own has no record of the build.
     data = runs.around(options.directory) or {'state': 'complete', 'validation': 'PASS', 'profile': 'scenario'}
-    claims = runs.claims(data, unplaced=any(row['placed'] < row['cases'] for row in result['algorithms']), resolved=result['resolved'])
+    crowded = 'overloaded_hosts' in (result['your_placement'] or {})
+    claims = runs.claims(data, unplaced=any(row['no_placement'] for row in result['algorithms']), resolved=result['resolved'], crowded=crowded and placement_file.called(result['your_placement']))
     percent = lambda value: None if value is None else runs.number(100 * value)
     proven = sum(entry['status'] == 'PROVEN' for entry in result['references'])
     return Answer('compare', {
         'run': str(options.directory), 'validation': 'PASS', 'workloads': len(result['references']), 'proven_workloads': proven, **cpu_sharing.answer(scenario.cpu_of(result['resolved'])),
-        'algorithms': [{'name': row['algorithm'], 'cases': row['cases'], 'placed': row['placed'], 'proven_placed': row['proven_placed'], 'optimal': row['optimal'],
+        'algorithms': [{'name': row['algorithm'], 'cases': row['cases'], 'placed': row['placed'], **({'overloaded_cases': row['cases']} if crowded and row['algorithm'] == algorithm_table.GIVEN else {}), 'proven_placed': row['proven_placed'], 'optimal': row['optimal'],
                         'mean_gap_percent': percent(row['mean_gap']), 'worst_gap_percent': percent(row['max_gap']), 'evaluations': row['evaluations_per_case'],
                         'time_ms_mean': None if row['algorithm'] == algorithm_table.GIVEN else runs.number(row['mean_allocation_wall_ns'] / 1e6)} for row in result['algorithms']],
         'pairs': [{'a': row['algorithm_a'], 'b': row['algorithm_b'], **{key: row[key] for key in placement_comparison.PAIRS[3:]}} for row in result['pairs']],
@@ -798,7 +807,7 @@ def blamed(error, arguments):
 def main(name, arguments, as_json):
     """Answer one command. Without an answer it has written its result itself. The caller turns every error into text or JSON."""
     if name in READERS:
-        parse = lambda parser, given: parsed(parser.parse_args, given) if as_json else parser.parse_args(given)
+        parse = lambda parser, given: (parsed if as_json else asked)(parser.parse_args, given)
         answer = {'start': start, 'wait': wait, 'logs': logs, 'cancel': cancel, 'results': results, 'status': status, 'explain': explain, 'presets': presets,
                   'config': lattora_config.config, 'inventory': lattora_config.inventory, 'placement': placement, 'agent': agent}[name](arguments, parse)
     else:

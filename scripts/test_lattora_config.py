@@ -71,6 +71,8 @@ class SchemaTest(test_lattora_json.Call):
             document['hosts'][0].update({key: BIG for key in SIZE}, pes=scenario.LIMITS['MAX_HOST_PES'])
         if path.startswith('vms[]'):
             document.update(vms=[{**SIZE, 'length_seconds': 1}], workload={'utilization': 1.0, 'release_seconds': 0.0})
+        if path == 'placement.cpu_overload':
+            document.update(algorithms=['Given'], placement={'file': 'now.csv'})
         if path == 'workload.utilization':      # Every percent of this speed is a multiple of 8.
             document['hosts'][0]['mips_per_pe'], document['vms']['mips_per_pe'] = 800, [800]
         if path.startswith('objective.weights'):
@@ -107,7 +109,7 @@ class SchemaTest(test_lattora_json.Call):
         return accepts(profile, document, key.path != 'generate.gap_ms')
 
     def test_every_key_of_the_readers_is_listed(self):
-        for profile, places in (('scenario', {'': scenario.TOP_KEYS, 'placement': ('file',), 'overcommit': ('cpu',), 'hosts[]': (*scenario.HOST_KEYS, 'names'), 'objective': scenario.OBJECTIVE_KEYS, 'objective.weights': scenario.WEIGHT_KEYS,
+        for profile, places in (('scenario', {'': scenario.TOP_KEYS, 'placement': ('file', 'cpu_overload'), 'overcommit': ('cpu',), 'hosts[]': (*scenario.HOST_KEYS, 'names'), 'objective': scenario.OBJECTIVE_KEYS, 'objective.weights': scenario.WEIGHT_KEYS,
                                               'optimizer': scenario.OPTIMIZER_KEYS, 'vms': ('count', *scenario.DEMANDS), 'vms[]': scenario.LISTED_KEYS, 'workload': scenario.WORKLOAD_KEYS}),
                                 ('dynamic', {'': model.TOP_KEYS, 'hosts[]': (*model.HOST_BOUNDS, *model.BOOT_BOUNDS), 'optimizer': scenario.OPTIMIZER_KEYS, 'trace': ('file',),
                                              'generate': ('vms', *model.DRAWS)})):
@@ -455,6 +457,56 @@ class NewTest(test_lattora_json.Call):
                 self.assertNotIn('Or', error['message'])
                 if advice:
                     self.assertEqual('yes', self.frame(*own, '--replace', '--vm', f'{vm},{VM_OPTION}', *(word for change in (*changes, 'workload.utilization=0.4', 'overcommit.cpu=1.25') for word in ('--set', change)))[1]['data']['feasible'])
+
+    def test_an_overload_is_named_before_any_run(self):
+        host = 'count=2,pes=4,mips_per_pe=1000,ram_mib=8192,bw_mbps=1000,storage_mib=10000,idle_w=100,max_w=200'
+        (self.folder/'now.csv').write_text('vm_id,host_id\n0,1\n1,1\n')
+        own = ['config', 'new', 'scenario', '--host', host, '--vm', 'count=2,pes=3,mips_per_pe=1000,ram_mib=1024,bw_mbps=100,storage_mib=1000,length_seconds=60', '--placement', 'now.csv', '--replace', '--output', 'a.json']
+        text = ('Your placement (Given) overloads 1 of 2 hosts: the VMs on host 1 need 150 % of its CPU. They get 66 % of what they need, and work that runs all the time takes up to 1.5 times as long, '
+                'if all of them slow down equally.')
+        refused = self.refused('CONFIG_INVALID', *own)['error']['message']
+        self.assertIn('set overcommit.cpu to at least 1.5 and placement.cpu_overload to at least 1.5', refused)
+        allowed = [*own, '--set', 'overcommit.cpu=1.5', '--set', 'placement.cpu_overload=1.5']
+        self.assertIn(text, self.frame(*allowed)[1]['warnings'])
+        self.assertIn('Warning: ' + text, self.call(*allowed)[1])
+        self.assertEqual({'file': 'now.csv', 'cpu_overload': 1.5}, json.loads((self.folder/'a.json').read_text())['placement'])
+        self.assertIn(text, self.plan('--profile', 'scenario', '--config', 'a.json')['warnings'])
+        planned = self.plan('--profile', 'scenario', '--config', 'a.json')['data']
+        self.assertEqual((1, 150), (planned['overloaded_hosts_total'], planned['overloaded_hosts'][0]['cpu_percent']))
+        self.assertIn(text, scenario.preview(scenario.parse_args(['--config', 'a.json', '--dry-run']))['warnings'])
+        # All hosts together have too little CPU, so no algorithm could do better, but the user still learns how bad it is.
+        (self.folder/'now.csv').write_text('vm_id,host_id\n0,0\n1,0\n2,1\n')
+        crowded = [word.replace('count=2,pes=3', 'count=3,pes=4') for word in allowed]
+        crowded[-1] = 'placement.cpu_overload=2'
+        crowded[-3] = 'overcommit.cpu=2'
+        error = self.refused('INFEASIBLE', *crowded)['error']
+        self.assertIn('total mips demand 12000 exceeds total host mips capacity 8000', error['message'])
+        self.assertTrue(error['message'].startswith('No placement without overload can exist: replication 0 total mips'))
+        self.assertIn('Use more or larger hosts, or fewer or smaller VMs. Your placement (Given) overloads 1 of 2 hosts: the VMs on host 0 need 200 % of its CPU.', error['fix'])
+        self.assertEqual((1, [(0, 200, 50)]), (error['overloaded_hosts_total'], [(host['id'], host['cpu_percent'], host['vms_get_percent']) for host in error['overloaded_hosts']]))
+        # The refusal without the key says it before, and the file that the text command writes comes with the truth instead of a next step.
+        self.assertIn('All hosts together have too little CPU, so no placement without overload can exist: Lattora will then only name the overloaded hosts, and run nothing',
+                      self.refused('CONFIG_INVALID', *crowded[:-2])['error']['message'])
+        (self.folder/'hosts.csv').write_text('pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w\n' + '4,1000,8192,1000,10000,100,200\n' * 25)
+        (self.folder/'vms.csv').write_text('pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds\n' + '4,1000,64,1,1,60\n' * 50)
+        (self.folder/'now.csv').write_text('vm_id,host_id\n' + ''.join(f'{vm},{vm % 25}\n' for vm in range(50)))
+        both = ['--set', 'overcommit.cpu=2', '--set', 'placement.cpu_overload=2', '--replace']
+        code, text, _ = self.call('inventory', '--vms', 'vms.csv', '--hosts', 'hosts.csv', '--placement', 'now.csv', *both, '--output', 'full.json')
+        self.assertEqual((0, 20), (code, text.count(': 200 %, 50 %\n')))
+        self.assertIn('  and 5 more: add --json to see all\n', text)
+        self.assertIn('no placement without overload can exist. "lattora run" will not start. Use more or larger hosts', text)
+        self.assertNotIn('Next: ', text)
+        code, _, errors = self.call('config', 'new', 'scenario', '--host', host.replace('count=2', 'count=25'), '--vm', 'count=50,pes=4,mips_per_pe=1000,ram_mib=64,bw_mbps=1,storage_mib=1,length_seconds=60',
+                                    '--placement', 'now.csv', *both, '--output', 'other.json')
+        self.assertEqual((1, 20, 1), (code, errors.count(': 200 %, 50 %\n'), errors.count('  and 5 more: add --json to see all\n')))
+        for command in (['run', '--profile', 'scenario', '--config', 'full.json'], ['run', '--profile', 'scenario', '--config', 'full.json', '--dry-run'],
+                        ['run', '--profile', 'scenario', '--config', 'full.json', '--set', 'algorithms=["Given"]', '--set', 'optimizer=null']):
+            error = self.refused('INFEASIBLE', *command)['error']
+            self.assertEqual((25, 25), (len(error['overloaded_hosts']), error['overloaded_hosts_total']))
+
+    def test_a_dynamic_experiment_has_no_overload(self):
+        error = self.refused('CONFIG_INVALID', 'config', 'new', 'dynamic', '--preset', 'day-hosts-off', '--set', 'placement.cpu_overload=2', '--output', 'b.json')['error']
+        self.assertIn('placement.cpu_overload is only possible in a scenario: in a dynamic experiment Lattora chooses every host', error['message'])
 
     def test_a_ratio_that_nobody_tried_is_no_solution(self):
         """Memory allows one VM for each host, but the sum of it would do."""

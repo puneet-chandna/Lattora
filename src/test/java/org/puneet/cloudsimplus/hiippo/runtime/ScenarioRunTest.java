@@ -148,6 +148,34 @@ class ScenarioRunTest {
         assertFalse(Files.exists(plain.resolve("config/placement.csv")));
         assertFalse(json(plain.resolve("run.json")).getAsJsonObject("files").has("config/placement.csv")); assertFalse(json(plain.resolve("config/resolved.json")).has("placement"));
     }
+    /** 24 cores at 2400 MIPS on a host with 40000 MIPS: a result with a placement and the numbers of the host, and nothing that looks like a saving. */
+    @Test void anOverloadedPlacementIsRecordedAndNeverSimulated() throws Exception {
+        Files.createDirectory(temp.resolve("data")); var rows=new StringBuilder("vm_id,host_id\n"); for(int vm=0;vm<7;vm++) rows.append(vm).append(",2\n");
+        Files.writeString(temp.resolve("data/now.csv"),rows);
+        String json=GIVEN.replace("\"file\": \"data/now.csv\"","\"file\": \"data/now.csv\", \"cpu_overload\": 1.44").replace("\"workload\"","\"overcommit\": {\"cpu\": 1.5}, \"workload\"").replace("\"ram_mib\":32768","\"ram_mib\":1024");
+        for(String workers:List.of("1","3")) {
+            Path dir; System.setProperty("cloudsim.workers",workers);
+            try { dir=run(config("crowded"+workers,json),temp.resolve("crowded"+workers)); } finally { System.clearProperty("cloudsim.workers"); }
+            var manifest=json(dir.resolve("run.json"));
+            assertEquals("COMPLETE",manifest.get("state").getAsString());
+            for(var count:Map.of("scenario_schema_version",5,"attempted_cases",4,"successful_cases",2,"no_placement_cases",0,"overloaded_cases",2,"failed_cases",0,"completed_simulations",2).entrySet())
+                assertEquals(count.getValue(),manifest.get(count.getKey()).getAsInt(),count.getKey());
+            assertTrue(manifest.get("model_limits").getAsString().endsWith("it has no simulation, watts, energy or objective."));
+            assertEquals(2,json(dir.resolve("progress.json")).get("overloaded_cases").getAsInt());
+            var given=rows(dir,"raw/cases.csv",CASE).stream().filter(row->row.get("algorithm").equals("Given")).toList(); assertEquals(2,given.size());
+            for(var row:given) {
+                assertEquals("OVERLOADED",row.get("status")); assertEquals("0",row.get("simulations"));
+                for(String field:List.of("error_code","error_message","objective_score","predicted_power_w","observed_energy_j","observed_sla_rate","observed_horizon_s")) assertEquals("",row.get(field),field);
+            }
+            assertEquals(14,rows(dir,"raw/placements.csv",PLACE).stream().filter(row->row.get("algorithm").equals("Given") && row.get("host_id").equals("2")).count());
+            var hosts=rows(dir,"analysis/overloaded_hosts.csv","scenario_schema_version,run_id,host_id,needed_mips,capacity_mips,exact_need_hundredths"); assertEquals(1,hosts.size());
+            assertEquals(List.of("2","57600","40000","5760000"),List.of(hosts.get(0).get("host_id"),hosts.get(0).get("needed_mips"),hosts.get(0).get("capacity_mips"),hosts.get(0).get("exact_need_hundredths")));
+            assertEquals(RunOutput.sha256(dir.resolve("analysis/overloaded_hosts.csv")),manifest.getAsJsonObject("files").get("analysis/overloaded_hosts.csv").getAsString());
+            var summary=rows(dir,"analysis/summary.csv",SUMMARY).stream().filter(row->row.get("algorithm").equals("Given")).findFirst().orElseThrow();
+            assertEquals(List.of("0","0",""),List.of(summary.get("n"),summary.get("no_placement"),summary.get("observed_energy_mean_j")));
+        }
+        assertThrows(IllegalArgumentException.class,()->ScenarioConfig.load(config("less",json.replace("1.44","1.43"))));
+    }
     @Test void knownAnswerFeasibleAndTightRunsReproduceTheirOptima() throws Exception {
         for(var expectation:List.of(Map.entry(FEASIBLE,125.0),Map.entry(TIGHT,400.0))) {
             String json=expectation.getKey(); boolean tight=json.equals(TIGHT);

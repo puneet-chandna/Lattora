@@ -15,6 +15,14 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
+# The computer comes first: the installer of an older release may not know what to say about Windows.
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64|Linux/amd64) target=linux-x86_64 ;;
+  Linux/aarch64|Linux/arm64) target=linux-arm64 ;;
+  Darwin/arm64|Darwin/aarch64) target=macos-arm64 ;;
+  MINGW*|MSYS*|CYGWIN*) echo 'On Windows, Lattora runs in WSL. Run "wsl --install" once in PowerShell as administrator, restart, open Ubuntu, and use this command there.' >&2; exit 1 ;;
+  *) echo 'Unsupported platform. Use Linux x86-64/ARM64 or Apple Silicon macOS.' >&2; exit 1 ;;
+esac
 # Empty positional parameters are safe with nounset on macOS Bash 3.2.
 set --
 if [[ "$modify_path" == false ]]; then set -- --no-modify-path; fi
@@ -23,12 +31,6 @@ if [[ -n "$requested_version" && "$requested_version" != "$version" ]]; then
   curl -fsSL "https://github.com/$repository/releases/download/v$requested_version/install.sh" | bash -s -- "$@"
   exit
 fi
-case "$(uname -s)/$(uname -m)" in
-  Linux/x86_64|Linux/amd64) target=linux-x86_64 ;;
-  Linux/aarch64|Linux/arm64) target=linux-arm64 ;;
-  Darwin/arm64|Darwin/aarch64) target=macos-arm64 ;;
-  *) echo 'Unsupported platform. Use Linux x86-64/ARM64 or Apple Silicon macOS.' >&2; exit 1 ;;
-esac
 if [[ "$target" == linux-* ]] && ! getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
   echo 'Unsupported libc: Lattora requires glibc; Alpine/musl is not supported.' >&2; exit 1
 fi

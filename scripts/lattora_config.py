@@ -24,6 +24,7 @@ import dynamic_model as model
 import dynamic_runner as dynamic
 from lattora_json import Answer, CODES, Failure, add_json, command, failure, table
 import lattora_terminal as terminal
+import placement_file
 import scenario_inventory
 import scenario_runner as scenario
 
@@ -75,6 +76,8 @@ def _scenario_keys():
         Key('placement', 'object', required='if algorithms has Given, else an error', meaning='where your VMs run now, or any other placement that you made'),
         Key('placement.file', TEXT, required='if there is a placement',
             meaning='CSV file with the columns vm (the name of the VM) or vm_id, and host (the name of the host), or host_id if the hosts have no names, relative to the folder of the configuration'),
+        Key('placement.cpu_overload', 'number', low=1.0, high=float(cpu_sharing.MAX_OVERLOAD), required='no',
+            meaning='how many times its CPU the VMs of your placement may need from a host, at most 2 decimals; 1 allows no overload. An overloaded host is calculated, not simulated'),
         Key('objective', 'object', required='no', default={'kind': 'power'}, meaning='what the search makes small'),
         Key('objective.kind', TEXT, values=('power', 'utilization', 'weighted'), required='if there is an objective', meaning='power, highest CPU use of a host, or both'),
         Key('objective.weights', 'object', required=weighted, meaning='share of each in the score'),
@@ -205,6 +208,8 @@ def put(document, profile, path, text, option, chosen):
             names = _below(profile, pattern) if isinstance(here, dict) else ()
             if profile == 'dynamic' and part == 'overcommit' and not pattern:
                 raise scenario.ConfigError(model.NO_OVERCOMMIT)
+            if profile == 'dynamic' and path == 'placement.cpu_overload':
+                raise scenario.ConfigError(model.NO_OVERLOAD)
             if part not in names:
                 known = ', '.join(names)
                 raise WrongKey(f'{option}: {place or "the configuration"} has no key "{part}". ' + (f'Keys there: {known}' if known else 'It is a single value'),
@@ -296,7 +301,8 @@ def use_placement(document, options, chosen):
         names = document.get('algorithms') or list(scenario.DEFAULT_ALGORITHMS)
         if isinstance(names, list) and GIVEN not in names:
             document['algorithms'] = [*names, GIVEN]
-        document['placement'] = {'file': beside(options.placement, options.output)}
+        entry = document.get('placement')       # --set can have put placement.cpu_overload there.
+        document['placement'] = {**(entry if isinstance(entry, dict) else {}), 'file': beside(options.placement, options.output)}
         chosen.add(('placement', 'file'))
     return document
 
@@ -505,6 +511,7 @@ def finish(profile, document, options, chosen, inputs=(), check=True, named=True
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(options.output))
     if piped and (options.json or options.replace):
         raise Failure('USAGE', '--output - writes the configuration itself, so it cannot be used with ' + ('--json.' if options.json else '--replace.'))
+    crowd = None
     if profile == 'scenario':
         try:
             resolved = scenario.resolve_config(scenario.parse_request(data))
@@ -512,16 +519,16 @@ def finish(profile, document, options, chosen, inputs=(), check=True, named=True
             raise scenario.ConfigError(scenario_inventory.with_nearest(error, document.get('hosts'))) from error
         if 'placement' in resolved:
             folder = Path() if piped else options.output.parent
-            scenario.read_placement(resolved, folder)
+            crowd = placement_file.planned_overload(scenario.read_placement(resolved, folder), resolved, scenario.generated_spec(resolved, 0)['inputs'])
             inputs = [*inputs, folder/resolved['placement']['file']]
-        vms, possible = scenario.vm_count(resolved), feasible(scenario.feasibilities(resolved), resolved) if check else None
+        vms, possible = scenario.vm_count(resolved), feasible(scenario.feasibilities(resolved), resolved, crowd) if check else None
     else:
         resolved, folder = model.resolve_request(data), Path() if piped else options.output.parent
         vms, possible = dynamic.check_traces(resolved, folder)[0], 'not_checked'
         if 'trace' in resolved:
             inputs = [folder/resolved['trace']['file']]
     cpu = scenario.cpu_of(resolved) if profile == 'scenario' else None
-    warnings = cpu_sharing.warnings(cpu)
+    warnings = [*cpu_sharing.warnings(cpu), *([crowd.text()] if crowd else [])]
     unknown = not_given(profile, document, resolved, chosen) if named or piped else {}
     note = 'Not given, so these values were used: ' + ', '.join(f'{key}={json.dumps(value)}' for key, value in unknown.items()) if unknown else ''
     if piped:
@@ -532,10 +539,12 @@ def finish(profile, document, options, chosen, inputs=(), check=True, named=True
     save(data, options.output, options.replace, inputs)
     hosts, path = sum(host['count'] for host in resolved['hosts']), str(options.output)
     text = [f'Wrote {path}: {vms} VMs, {hosts} hosts.', *([note] if note else []), *([cpu_sharing.sentence(cpu)] if cpu else []),
+            *(crowd.lines('add --json to see all') if crowd else []),
+            f'{placement_file.why_too_small(crowd.small)}. "lattora run" will not start. ' + CODES['INFEASIBLE'].fix if crowd and crowd.small else
             'Next: ' + shlex.join(['lattora', 'run', '--profile', profile, '--config', path, '--dry-run'])]
     path = str(options.output.absolute())
     return Answer('config', {'file': path, 'profile': profile, 'name': resolved['name'], 'vms': vms, 'hosts': hosts, 'config_sha256': hashlib.sha256(data).hexdigest(),
-                             'feasible': possible, 'not_given': unknown, **cpu_sharing.answer(cpu)}, '\n'.join(text), warnings, next=[command('run', '--profile', profile, '--config', path, '--dry-run', '--json')])
+                             'feasible': possible, 'not_given': unknown, **cpu_sharing.answer(cpu), **(crowd.facts() if crowd else {})}, '\n'.join(text), warnings, next=[command('run', '--profile', profile, '--config', path, '--dry-run', '--json')])
 
 
 def write_out(data):
@@ -545,12 +554,12 @@ def write_out(data):
         raise SystemExit(128 + signal.SIGPIPE)
 
 
-def feasible(entries, resolved):
-    """Can all VMs be placed? Proven impossible work is a Failure."""
+def feasible(entries, resolved, crowd=None):
+    """Can all VMs be placed? Proven impossible work is a Failure. `crowd`: the hosts that the placement of the user overloads."""
     kinds = [entry['kind'] for entry in entries]
     if 'INFEASIBLE_PROVED' in kinds:
-        raise Failure('INFEASIBLE', 'No placement can exist: ' + entries[kinds.index('INFEASIBLE_PROVED')]['reason'], field='hosts',
-                      fix=scenario.infeasible_fix(CODES['INFEASIBLE'].fix, resolved))
+        raise Failure('INFEASIBLE', scenario.infeasible_text(resolved, entries[kinds.index('INFEASIBLE_PROVED')], bool(crowd)), field='hosts',
+                      fix=' '.join((scenario.infeasible_fix(CODES['INFEASIBLE'].fix, resolved), *([crowd.text()] if crowd else []))), more=crowd and crowd.facts(), lines=crowd.lines('add --json to see all') if crowd else ())
     return 'not_checked' if not kinds else 'unknown' if 'UNPROVED' in kinds else 'yes'
 
 

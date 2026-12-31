@@ -14,14 +14,17 @@ import static org.puneet.cloudsimplus.hiippo.runtime.StrictJson.*;
  * Versioned static scenario configuration: strict JSON in, resolved document and generation spec out.
  * Every rejection is a single JSON-path-addressed sentence shared verbatim with the Python model.
  * {@code placementFile} is the path as written, or null without {@code Given}; {@code placement} is null until that file was read.
+ * {@code cpuOverload} is how much of its CPU a host may be asked for by {@code Given}, in percent; 100 allows no overload.
  */
 public record ScenarioConfig(String name,long masterSeed,int replications,List<String> algorithms,
                              PlacementAlgorithm.Effort optimizer,Objective objective,long powerMaxWSum,
                              GenerationSpec generationSpec,Request request,
-                             String configSha256,String canonicalJson,String placementFile,PlacementFile placement) implements StaticCampaign {
+                             String configSha256,String canonicalJson,String placementFile,int cpuOverload,PlacementFile placement) implements StaticCampaign {
     public static final int CONFIG_VERSION=1;
     /** A run with {@link CpuSharing} has another version, because an older reader would call its CPU use full. */
     public static final int SCHEMA_VERSION=3, SHARED_CPU_SCHEMA_VERSION=4;
+    /** With {@code placement.cpu_overload} a case can end without a simulation although it has a placement. */
+    public static final int OVERLOAD_SCHEMA_VERSION=5, MAX_CPU_OVERLOAD=4;
     public static final String PHASE="scenario";
     public static final String PROTOCOL="static_scenario_v3";
     public static final String CONFIG_NAME="[a-z][a-z0-9._-]{0,63}", VM_LABEL="[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}",
@@ -38,6 +41,9 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         +"of switching between VMs are not simulated, so real VMs may be slower. Only one cloudlet per VM, CloudletSchedulerSpaceShared, no migrations, a single "
         +"simultaneous release and a linear idle-to-max power curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are "
         +"static reservation admission checks; they are not simulated network or storage contention.";
+    /** Follows the other limits if {@code placement.cpu_overload} is set. */
+    public static final String OVERLOAD_LIMITS=" Only Given may need more CPU than a host has, up to placement.cpu_overload times. Then its overloaded hosts are calculated, "
+        +"and it has no simulation, watts, energy or objective.";
     public static final String EVIDENCE_LIMIT="Scalar traces check order, budgets and eligible-best consistency; they cannot "
         +"independently replay discarded candidates or guarantee detection of coherent non-best scalar tampering.";
     public static final String ALLOCATION_TIMING="End-to-end search including synchronous buffered scalar trace writing; "
@@ -88,9 +94,9 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         if(checked!=null && config.placementFile==null) throw new IllegalArgumentException("--placement is unused: algorithms has no Given");
         if(config.placementFile==null) return config;
         var inputs=ScenarioGenerator.configuredInputs(config.masterSeed,PHASE,config.name,0,config.generationSpec);
-        var placement=PlacementFile.load(checked,file.toAbsolutePath().getParent(),config.placementFile,config.generationSpec,inputs);
+        var placement=PlacementFile.load(checked,file.toAbsolutePath().getParent(),config.placementFile,config.cpuOverload,config.generationSpec,inputs);
         return new ScenarioConfig(config.name,config.masterSeed,config.replications,config.algorithms,config.optimizer,config.objective,config.powerMaxWSum,
-            config.generationSpec,config.request,config.configSha256,config.canonicalJson,config.placementFile,placement);
+            config.generationSpec,config.request,config.configSha256,config.canonicalJson,config.placementFile,config.cpuOverload,placement);
     }
     /** Resolve an already-read request document without the placement file that it can name; used by {@link #load} and by exact-parity tests. */
     static ScenarioConfig resolve(byte[] bytes) {
@@ -160,12 +166,12 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             if((long)replications*(search*budget+baseline)>Integer.MAX_VALUE)
                 throw new IllegalArgumentException("total expected evaluations must not exceed "+Integer.MAX_VALUE);
         }
-        String placement=placement(document.get("placement"),algorithms);
+        String placement=placement(document.get("placement"),algorithms); int overload=placement==null?100:overload(cast((Map<?,?>)document.get("placement")).get("cpu_overload"));
         if(placement!=null && !list && replications!=1)
             throw new IllegalArgumentException("placement needs the same VMs in every replication: list your own VMs or set replications to 1");
         return new ScenarioConfig(name,seed.longValueExact(),replications,algorithms,optimizer,objective,powerMaxWSum,
             spec,request,sha256,canonical(name,seed.longValueExact(),replications,algorithms,optimizer,objective,
-            powerMaxWSum,spec,placement),placement,null);
+            powerMaxWSum,spec,placement,overload),placement,overload,null);
     }
     private static String placement(Object value,List<String> algorithms) {
         boolean used=algorithms.contains(Algorithms.GIVEN.name());
@@ -174,9 +180,15 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             return null;
         }
         if(!used) throw new IllegalArgumentException("placement is unused: algorithms has no Given");
-        String file=value instanceof Map<?,?> declared?string(unknown(declared,List.of("file"),"placement").get("file")):null;
+        String file=value instanceof Map<?,?> declared?string(unknown(declared,List.of("file","cpu_overload"),"placement").get("file")):null;
         if(file==null || !file.matches("[^\\x00\\ud800-\\udfff]+")) throw new IllegalArgumentException("placement.file must be the name of a file");
         return file;
+    }
+    private static int overload(Object value) {
+        if(value==null) return 100;
+        int percent=percent(value,100,100*MAX_CPU_OVERLOAD);
+        if(percent<0) throw new IllegalArgumentException("placement.cpu_overload must be a number from 1 to "+MAX_CPU_OVERLOAD+" with at most 2 decimals");
+        return percent;
     }
 
     /** Hosts without a VM are powered off by default; {@code idle} keeps them on for the whole run. */
@@ -418,11 +430,15 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         };
     }
     private static String canonical(String name,long masterSeed,int replications,List<String> algorithms,PlacementAlgorithm.Effort optimizer,
-                                    Objective objective,long powerMaxWSum,GenerationSpec spec,String placement) {
+                                    Objective objective,long powerMaxWSum,GenerationSpec spec,String placement,int overload) {
         var document=new LinkedHashMap<String,Object>();
         document.put("config_version",CONFIG_VERSION); document.put("name",name); document.put("master_seed",masterSeed);
         document.put("replications",replications); document.put("algorithms",algorithms);
-        if(placement!=null) document.put("placement",Map.of("file",placement));
+        if(placement!=null) {
+            var given=new LinkedHashMap<String,Object>(); given.put("file",placement);
+            if(overload>100) given.put("cpu_overload",overload/100.0);
+            document.put("placement",given);
+        }
         var objectiveRecord=new LinkedHashMap<String,Object>();
         objectiveRecord.put("kind",objective.kindName()); objectiveRecord.put("version",OBJECTIVE_VERSION);
         var weights=new LinkedHashMap<String,Object>();
@@ -477,6 +493,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     @Override public Integer searchPopulation() { return optimizer==null?null:optimizer.population(); }
     @Override public Integer searchIterations() { return optimizer==null?null:optimizer.iterations(); }
     @Override public PlacementPlan given() { return placement==null?null:placement.plan(); }
+    @Override public boolean givenOverloads() { return placement!=null && !placement.overloads().isEmpty(); }
     @Override public boolean recordsNoPlacement() { return true; }
     /** Definition and evaluation budget of every configured competitor, in canonical order. */
     public Map<String,Object> algorithmDefinitions() {
@@ -493,8 +510,8 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     public Integer iterations() { return searchIterations(); }
     /** Null without overcommit and with full CPU use. */
     public CpuSharing cpu() { return generationSpec.cpu(); }
-    public int schemaVersion() { return cpu()==null?SCHEMA_VERSION:SHARED_CPU_SCHEMA_VERSION; }
-    public String modelLimits() { return cpu()==null?MODEL_LIMITS:SHARED_MODEL_LIMITS; }
+    public int schemaVersion() { return cpuOverload>100?OVERLOAD_SCHEMA_VERSION:cpu()==null?SCHEMA_VERSION:SHARED_CPU_SCHEMA_VERSION; }
+    public String modelLimits() { return (cpu()==null?MODEL_LIMITS:SHARED_MODEL_LIMITS)+(cpuOverload>100?OVERLOAD_LIMITS:""); }
     public int vmCount() { return generationSpec.vmCount(); }
     public int hostClassCount() { return generationSpec.hostClasses().size(); }
     public int hostCount() {
@@ -547,6 +564,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         map.put("expected.cases",Integer.toString(expectedCases())); map.put("expected.evaluations",Integer.toString(expectedEvaluations()));
         map.put("utilization.model",cpu()==null?"constant_full":"constant");
         map.put("utilization.value",cpu()==null?"1.0":Double.toString(cpu().utilization()));
+        if(cpuOverload>100) map.put("placement.cpu_overload",Double.toString(cpuOverload/100.0));
         if(cpu()!=null) map.put("overcommit.cpu",Double.toString(cpu().overcommit()));
         map.put("workload.length.seconds",generationSpec.shortestSeconds()+","+generationSpec.longestSeconds());
         if(optimizer!=null) {

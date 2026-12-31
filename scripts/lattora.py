@@ -16,6 +16,7 @@ import lattora_commands as commands
 import lattora_context as context
 import lattora_install as install
 import lattora_json
+from lattora_json import asked
 import lattora_screen as screen
 import lattora_terminal as terminal
 import placement_comparison
@@ -113,11 +114,11 @@ def _main(arguments, as_json):
     if arguments and arguments[0] == 'completion':
         parser = argparse.ArgumentParser(prog='lattora completion',allow_abbrev=False)
         parser.add_argument('shell',choices=('bash','zsh','fish'))
-        options = parser.parse_args(arguments[1:]); print(completion(options.shell)); return 0
+        options = asked(parser.parse_args,arguments[1:]); print(completion(options.shell)); return 0
     if arguments and arguments[0] == 'update':
         parser = argparse.ArgumentParser(prog='lattora update',allow_abbrev=False)
         parser.add_argument('version',nargs='?'); parser.add_argument('--check',action='store_true')
-        options = parser.parse_args(arguments[1:])
+        options = asked(parser.parse_args,arguments[1:])
         again = shlex.join(['lattora','update',*([options.version] if options.version else [])])
         with screen.show('check' if options.check else 'update',install.active_version,retry=again+(' --check' if options.check else '')) as steps, working(ctx,not options.check):
             install.update(options.version,check=options.check,steps=steps)
@@ -134,7 +135,7 @@ def _main(arguments, as_json):
         return steps.code
     if arguments and arguments[0] == 'uninstall':
         parser = argparse.ArgumentParser(prog='lattora uninstall',allow_abbrev=False)
-        parser.add_argument('--yes',action='store_true'); options = parser.parse_args(arguments[1:])
+        parser.add_argument('--yes',action='store_true'); options = asked(parser.parse_args,arguments[1:])
         if not options.yes:
             if not sys.stdin.isatty(): raise ValueError('Use --yes for noninteractive uninstall; experiments and settings are retained.')
             if input('Remove Lattora? Results and settings will be retained. [y/N] ').strip().lower() not in ('y','yes'): return 0
@@ -142,7 +143,7 @@ def _main(arguments, as_json):
     if arguments and arguments[0] == '_install':
         if not ctx.bundled: raise ValueError('Internal installation requires a standalone bundle')
         parser = argparse.ArgumentParser(allow_abbrev=False)
-        parser.add_argument('--no-modify-path',action='store_true'); options = parser.parse_args(arguments[1:])
+        parser.add_argument('--no-modify-path',action='store_true'); options = asked(parser.parse_args,arguments[1:])
         folder = str(install.command_path().parent); path = 'export PATH="'+folder+':$PATH"'
         with screen.show('install',install.active_version,retry='the same installer',new=ctx.version) as steps:
             destination, config = install.install_staged(ctx.root,modify_path=not options.no_modify_path,steps=steps)
@@ -162,6 +163,7 @@ def _main(arguments, as_json):
     # Help reads nothing that an update could take away.
     with nullcontext() if wants_help else working(ctx):
         if arguments and arguments[0] == 'doctor':
+            checks = ['--check','--plain',*arguments[1:]]; checked = None if as_json else asked(cloudsim.parse_args,checks)       # Before it says anything.
             with redirect_stdout(sys.stderr) if as_json else nullcontext():
                 ctx.verify()
                 print('Lattora '+ctx.version+' ('+('installed' if ctx.bundled else 'source')+')')
@@ -171,25 +173,34 @@ def _main(arguments, as_json):
         if arguments and (arguments[0] in commands.READERS or as_json and not wants_help):
             return commands.main(arguments[0],arguments[1:],as_json)
         if arguments and arguments[0] == 'doctor':
-            return cloudsim.main(['--check','--plain',*arguments[1:]])
+            return cloudsim.main(checks,checked)
         if arguments and arguments[0] == 'run':
             if not any(arg == '--profile' or arg.startswith('--profile=') for arg in arguments[1:]) and not {'--help','-h'} & set(arguments[1:]):
+                if wrong := next((word for word in (arg.partition('=')[0] for arg in arguments[1:]) if word[0:1] == '-' and lattora_json.did_you_mean(word,['--profile'])[0]),None):
+                    raise lattora_json.Failure('USAGE',f'"lattora run" has no option {wrong}.',fix='Did you mean --profile? Run "lattora run --help" for all options.',exit=1)
                 raise ValueError('Select --profile smoke|explore|research|stress|scenario|dynamic; use lattora run --help.')
-            return cloudsim.main(arguments[1:])
+            return engine(arguments[1:])
         if arguments and arguments[0] == 'compare':
-            options = placement_comparison.parse_args(arguments[1:])
+            options = asked(placement_comparison.parse_args,arguments[1:])
             if planners := commands.planners(options,arguments[1:]): return lattora_json.show(planners,False)
             return placement_comparison.main(options=options,default_output=ctx.results if ctx.bundled else None)
         if arguments and arguments[0] == 'report':
-            options = run_report.parse_args(arguments[1:]); options.directory = commands.named(options.directory)
+            options = asked(run_report.parse_args,arguments[1:]); options.directory = commands.named(options.directory)
             return run_report.main(options=options)
         if arguments and arguments[0] == 'validate':
-            given = ['--validate',*arguments[1:]]; options = cloudsim.parse_args(given)
+            if not arguments[1:]: raise lattora_json.Failure('USAGE','"lattora validate" needs the run that shall be checked again.',fix='For example: lattora validate latest')
+            given = ['--validate',*arguments[1:]]; options = asked(cloudsim.parse_args,given)
             run = commands.named(context.given_run(given[1]),*commands.where(options)[1:])
             if run.is_dir() and run.resolve() != options.validate.resolve(): given[1] = str(run)
-            return cloudsim.main(given)
-        if arguments and not arguments[0].startswith('-'): raise ValueError('Unknown command: '+arguments[0])
-        return cloudsim.main(arguments)
+            return engine(given)
+        if arguments and not arguments[0].startswith('-'):
+            raise lattora_json.Failure('USAGE','Unknown command: '+arguments[0],fix=(lattora_json.did_you_mean(arguments[0],COMMANDS.split())[1]+' Run "lattora --help" for all commands.').strip(),exit=1)
+        return engine(arguments)
+
+
+def engine(arguments):
+    """The commands whose options `cloudsim` reads."""
+    return cloudsim.main(arguments,asked(cloudsim.parse_args,arguments))
 
 
 def working(ctx, changing=False):

@@ -5,6 +5,7 @@ reserve, in the same way as lattora_placement does it.
 """
 import csv
 from dataclasses import dataclass, field
+from fractions import Fraction
 from itertools import groupby
 import json
 from operator import itemgetter
@@ -17,7 +18,7 @@ import dynamic_runner as dynamic
 from lattora_names import DAMAGED, RULES, titled
 import lattora_runs as runs
 import scenario_runner as scenario
-from placement_file import host_names, vm_names
+from placement_file import cpu_percent, host_names, overloads, real_percent, vm_names
 import report_stats as stats
 
 CPU_USE = 'CPU use'
@@ -53,6 +54,25 @@ class Case:
         self.hosts = inputs['hosts'] if inputs else [None] * possible(hosts or max(places) + 1)
         self.used = len(set(places))
         self.cpu = inputs.get('cpu') if inputs else None        # The entry of cpu_sharing: how the VMs share the cores.
+        self.load, self.worst, self.full, self.real, self.cpu_first = [], [], [], '', False
+        if self.algorithm == GIVEN and inputs and (over := overloads(places, inputs)):
+            self.measure_load(over)
+
+    def measure_load(self, over):
+        """An overloaded placement has no watts. It has this instead: `load`, what the VMs of each host need of its CPU, as (percent, the percent of that which they
+        get), `worst`, the hosts above 100 %, the worst first, and `full`, those that only the rounding of a run puts there. The percent is without that rounding,
+        as everywhere where people read it. `real` is the exact one of the first full host."""
+        need, has = [0] * len(self.hosts), [host['pes'] * host['mipsPerPe'] for host in self.hosts]
+        for vm, host in zip(self.inputs['vms'], self.places):
+            need[host] += vm['pes'] * vm['mipsPerPe'] * (self.cpu['utilizationPercent'] if self.cpu else 100)
+        self.load = [(cpu_percent(exact, room), min(100, 10_000 * room // exact) if exact else 100) for exact, room in zip(need, has)]
+        order = sorted(over, key=lambda host: (-Fraction(need[host], has[host]), host))
+        self.worst, self.full, self.cpu_first = [host for host in order if self.load[host][0] > 100], [host for host in order if self.load[host][0] <= 100], True
+        self.real = real_percent(need[self.full[0]], has[self.full[0]]) if self.full else ''
+
+    def called(self, host):
+        """Hosts without a name have a number in the picture. An overloaded one is looked for in the file of the user, where the first is 0."""
+        return self.named[host] if self.named else f'Host {host + 1}' + (f' (id {host})' if self.load else '')
 
     def amounts(self, name):
         """(what each VM takes of a resource, what each host may give of it). These are the limits that the engine uses."""
@@ -65,13 +85,15 @@ class Case:
             return ['VMs']
         need = {}
         for name in RESOURCES:
-            if name != CPU_USE or self.cpu:         # With full use of real cores it says the same as the cores.
+            if name != CPU_USE or self.cpu or self.cpu_first:         # With full use of real cores it says the same as the cores.
                 takes, gives = self.amounts(name)
                 need[name] = sum(takes) / sum(gives)
-        return sorted(need, key=need.get, reverse=True)
+        return sorted(need, key=lambda name: (self.cpu_first and name == CPU_USE, need[name]), reverse=True)
 
     def watts(self):
-        """The power of each host as the model predicts it: idle power, and the rest in proportion to the CPU that its VMs use."""
+        """The power of each host as the model predicts it: idle power, and the rest in proportion to the CPU that its VMs use. Nothing for an overloaded placement."""
+        if self.load:
+            return []
         load = [0] * len(self.hosts)
         for used, host in zip(self.amounts(CPU_USE)[0], self.places):
             load[host] += used
@@ -88,14 +110,14 @@ class Case:
         low, high, watts = min(speed), max(speed), self.watts()
         return Placement(gives, takes, self.places,
                          [.75 - .75 * (value - low) / (high - low) if high > low else .5 for value in speed],
-                         list(self.names), watts, max(watts), self.empty, list(self.named), real)
+                         list(self.names), watts, max(watts, default=1), self.empty, list(self.named), real, [percent for percent, _ in self.load], self.load != [] and resource == CPU_USE)
 
     def overcommitted(self):
         return bool(self.cpu) and self.cpu['overcommitPercent'] > 100
 
     def host(self, index):
         """What is on one host, as text."""
-        inside, name = [vm for vm, host in enumerate(self.places) if host == index], self.named[index] if self.named else f'Host {index + 1}'
+        inside, name = [vm for vm, host in enumerate(self.places) if host == index], self.called(index)
         if not self.inputs:
             return f'{name}: {len(inside)} VMs'
         if not inside:
@@ -109,6 +131,9 @@ class Case:
             if what == 'cores' and self.overcommitted():
                 return f'{held:,} cores promised, {self.hosts[index]["pes"]:,} real'
             return f'{what} {held / unit:,.4g} of {most / unit:,.4g}{" " + word if word != what else ""}'
+        if self.load:
+            percent, get = self.load[index]
+            return f'{name}   CPU {percent:,} %' + (f', the VMs get {get} % of that' if percent > 100 else '') + '   ' + '   '.join(map(amount, ('cores', 'memory')))
         return f'{name}   {self.watts()[index]:,.0f} W   ' + '   '.join(map(amount, (CPU_USE, 'cores', 'memory') if self.cpu else ('memory', 'cores', 'network')))
 
     def on_host(self, index):
@@ -166,7 +191,7 @@ class Scene:
         self.data, self.folder = data, Path(data['output_directory'])
         self.profile, self.name = data['profile'], titled(data)
         self.cases, self.result, self.problem, self.energy, self.improved = {}, None, None, {}, {}
-        self.day, self.found, self.cpu = None, {}, None
+        self.day, self.found, self.cpu, self.crowded = None, {}, None, False       # `crowded`: the placement of the user overloads a host.
         try:
             self.cpu = scenario.cpu_of(data.get('resolved_config') or {}) if self.profile == 'scenario' else None
             self.problem = None if runs.works(data) else runs.problem(data)
@@ -194,7 +219,8 @@ class Scene:
         main = 'raw/cases.csv' if (run/'raw/cases.csv').is_file() else 'raw/main_results.csv'
         runs.unchanged(self.data, 'raw/placements.csv', main)
         with (run/main).open(encoding='utf-8', newline='') as file:
-            self.energy = {(row['scenario'], int(row['replication']), row['algorithm']): row for row in csv.DictReader(file) if row['status'] == 'RUN_OK'}
+            rows = {(row['scenario'], int(row['replication']), row['algorithm']): row for row in csv.DictReader(file)}
+        self.energy = {key: row for key, row in rows.items() if row['status'] == 'RUN_OK'}
         for row in self.energy.values():        # All of them now, not while a page is drawn.
             energy(row), watts(row)
         inputs = {}
@@ -208,6 +234,12 @@ class Scene:
             count = int(self.energy.get(key, {}).get('host_count') or 0) or None
             names = vm_names(config, len(places)) if config else [f'vm-{vm}' for vm in range(len(places))]
             self.cases[key] = Case(key, places, inputs[replication], (config or {}).get('unused_hosts', 'off'), names, count, host_names(config) if config else None)
+        for key, case in self.cases.items():
+            if bool(case.load) != (rows.get(key, {}).get('status') == 'OVERLOADED'):
+                raise ValueError('the placement and what the run says about it do not agree')
+        self.crowded = any(case.load for case in self.cases.values())
+        for case in self.cases.values():        # The same picture for every algorithm, so that they can be compared.
+            case.cpu_first = self.crowded
         tries = run/'raw/evaluations.csv'
         if tries.is_file() and tries.stat().st_size <= MOST_TRIES:
             runs.unchanged(self.data, 'raw/evaluations.csv')
@@ -231,7 +263,7 @@ class Scene:
         if self.day:
             return self.day.fair
         if workload not in self.found:
-            of = max((row['cases'] + row['without_placement'] for row in self.result['algorithms'] if row['workload'] == workload), default=0)
+            of = max((row['cases'] + row['without_placement'] + row.get('overloaded_cases', 0) for row in self.result['algorithms'] if row['workload'] == workload), default=0)
             self.found[workload] = compared(self.values(workload, energy), of)
         return self.found[workload]
 

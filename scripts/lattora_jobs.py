@@ -5,18 +5,20 @@ computer, a validation, a build, its tests, the installation of Java) is of no u
 worker end with the app.
 """
 import asyncio
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
 import signal
 import sys
+import threading
 
 from textual import work
 
 import cloudsim
 import cloudsim_runtime as runtime
 import lattora_commands as commands
-from lattora_json import Failure
+from lattora_json import Failure, parsed
 import lattora_runs as runs
 import lattora_splash as splash
 import research_runner as shared
@@ -45,7 +47,7 @@ def prepare(options):
     try:
         plan, reasons = commands.planned(options)
     except Failure as error:
-        if error.code != 'INFEASIBLE':
+        if error.code != 'INFEASIBLE' or error.more:        # `more` are the hosts that the placement of the user overloads. Such a run stops before it has a folder.
             raise
         return None, []         # The run records the proof, so that it can be looked at later.
     options.yes = True
@@ -56,11 +58,42 @@ def prepare(options):
                   *([f'{others} other {"run works" if others == 1 else "runs work"} now. Two at the same time are slower, and each one needs its own memory.'] if others else [])]
 
 
-def launch(options, arguments):
-    """The folder of a run that has started. It goes on without this process."""
-    folder, known = commands.launch(commands.inputs(options), [argument for argument in arguments if argument != '--plain'])
-    known()
-    return folder
+class Order:
+    """A run that somebody has asked for, until it has a folder. It can be stopped in every moment of that time, and at once: nothing waits for the folder, so the
+    stop also holds if this app is closed or killed directly after it."""
+    def __init__(self):
+        self.lock, self.stopped, self.process = threading.Lock(), False, None
+
+    def begin(self, start):
+        with self.lock:
+            if self.stopped:
+                raise Failure('CANCELLED', 'The run was stopped before it started.')
+            self.process = start()
+        return self.process
+
+    def stop(self):
+        with self.lock:
+            self.stopped = True
+            if self.process:
+                self.process.send_signal(signal.SIGTERM)
+
+
+def launch(options, arguments, order):
+    """The folder of a run that has started. It goes on without this process, and that from the first moment: the user has asked for it here, so nobody
+    has to hear its name first. The byte that says so follows the configuration at once, see `Started`."""
+    return commands.launch(commands.inputs(options), [argument for argument in arguments if argument != '--plain'], (options.stdin or b'') + b'1', order.begin)[0]
+
+
+def ask_to_stop(data):
+    """Ask a run to stop, also one that this app has not started. This takes no time, and nothing after it depends on this app. `cancel` says why it did not work."""
+    if runs.here(data) and runs.locked(Path(data['output_directory']), 'runner.lock'):
+        with suppress(Failure, OSError):
+            commands.leave_request(data)
+
+
+def cancel(folder):
+    """Stop a run, and wait until it has ended."""
+    commands.cancel([str(folder)], lambda parser, given: parsed(parser.parse_args, given))
 
 
 class Jobs:

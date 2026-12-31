@@ -299,6 +299,17 @@ class ReplayedRunTest(unittest.TestCase):
             del replay.SEARCHES['GA']
             self.assertRegex(validator.validate(self.directory, replay=True), 'NOT FULLY REPLAYED: 4 of 5 .*GA.*no replay exists')
 
+    def test_the_rows_of_an_overloaded_placement_belong_to_no_search(self):
+        self.fixture.build({**fixtures.ScenarioValidatorTest.EXAMPLE, **fixtures.ScenarioValidatorTest.CROWDED, 'algorithms': ['GA', 'Given'], 'optimizer': {'population': 2, 'iterations': 1}},
+                           replayed=replayed, given=b'vm_id,host_id\n' + b''.join(b'%d,0\n' % vm for vm in range(7)))
+        self.assertRegex(validator.validate(self.directory, replay=True), '^REPLAYED: all 1 searches')
+
+        def given_first(rows):      # As in a second replication, where searches follow it.
+            rows[1:] = sorted(rows[1:], key=lambda row: row[5] != 'Given')
+        for file in ('raw/cases.csv', 'raw/placements.csv'):
+            self.fixture.mutate_csv(file, given_first)
+        self.assertRegex(replay.replay_run(self.directory, self.fixture.resolved, True), '^REPLAYED: all 1 searches')
+
     def test_the_status_reaches_the_command_line_and_the_validation_result(self):
         logs = Path(self.fixture.temp.name) / 'logs'
 

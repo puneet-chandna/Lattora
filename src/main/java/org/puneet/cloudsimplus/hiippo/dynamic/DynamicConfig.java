@@ -49,6 +49,8 @@ public record DynamicConfig(String name,long masterSeed,int replications,long ho
     private static DynamicConfig resolve(byte[] bytes,Path folder) throws IOException {
         var given=parse(bytes);
         if(given.containsKey("overcommit")) throw new IllegalArgumentException("overcommit is only possible in a scenario: in a dynamic experiment every VM uses all of its CPU");
+        if(given.get("placement") instanceof Map<?,?> placement && placement.containsKey("cpu_overload"))
+            throw new IllegalArgumentException("placement.cpu_overload is only possible in a scenario: in a dynamic experiment Lattora chooses every host and never overloads one");
         var document=unknown(given,TOP,"");
         document.values().removeIf(Objects::isNull);
         var resolved=new LinkedHashMap<String,Object>();

@@ -551,7 +551,7 @@ def replay_run(directory, resolved, force=False):
         placed, evaluations = csv.DictReader(placed), csv.DictReader(evaluations)
         replication = placements = None
         for case in csv.DictReader(cases):
-            final = [int(row['host_id']) for row in islice(placed, size)] if case['status'] == 'RUN_OK' else None
+            final = [int(row['host_id']) for row in islice(placed, size)] if case['status'] in ('RUN_OK', 'OVERLOADED') else None
             if case['algorithm'] not in names:
                 continue
             if case['replication'] != replication:

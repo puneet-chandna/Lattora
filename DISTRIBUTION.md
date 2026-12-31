@@ -19,7 +19,7 @@ Python 3.14.8 so the commands below use that interpreter:
 ./lattora.sh --test --plain
 .cloudsim/venv/bin/python -B scripts/build_lattora.py --target linux-x86_64
 .cloudsim/venv/bin/python -B scripts/accept_lattora.py \
-  --archive target/distribution/lattora-2.13.0-linux-x86_64.tar.gz \
+  --archive target/distribution/lattora-2.14.0-linux-x86_64.tar.gz \
   --report target/distribution/acceptance-linux-x86_64.json
 ```
 
@@ -84,7 +84,7 @@ Once the stable release is published, choose a pinned version or leave shell
 configuration untouched by passing options after `bash -s --`:
 
 ```sh
-curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --version 2.13.0
+curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --version 2.14.0
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --no-modify-path
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --no-agent-skill
 ```
@@ -175,6 +175,7 @@ archive before activating it, or activate another retained healthy version.
 
 Lattora needs Linux with glibc on x86-64 or ARM64, or macOS on Apple Silicon, and at least 3 GiB of usable memory.
 A larger Java heap needs more. After the installation, `lattora doctor` checks your computer.
+On Windows it runs in WSL 2, with the Linux package: [how to set it up](README.md#on-windows). There is no package for Windows itself.
 
 Linux packages require glibc and the existing readable `/proc` and
 cgroup-v2 memory view. macOS requires a native ARM64 terminal. Memory preflight,

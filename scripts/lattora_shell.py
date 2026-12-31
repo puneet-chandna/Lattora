@@ -20,13 +20,13 @@ from lattora_names import at_home, called, TITLES
 from lattora_palette import COLOURS, EITHER, abilities, ground, mix, number, plain
 import lattora_picture as picture
 from lattora_screen import Terminal
-from lattora_run_text import assumed, bar, BEYOND, checked, comparison, headline, lengths, method, trouble, trouble_text, working
+from lattora_run_text import OVER, assumed, bar, BEYOND, checked, comparison, headline, lengths, load_bar, method, overloaded, trouble, trouble_text, working
 import lattora_runs as runs
 import lattora_terminal as terminal
 import research_runner as shared
 
 THEMES = {'dark': 'cloudsim', 'light': 'cloudsim-paper'}
-WIDEST, STEP = 100, .12
+WIDEST, STEP, MOST = 100, .12, 8      # `MOST`: so many overloaded hosts stand below the picture.
 # The same picture with its two colours exchanged, so that the ground of the terminal is never painted.
 BLOCKS = '█▀▄▌▐▘▝▖▗▛▜▙▟▚▞ '
 OTHER = str.maketrans(BLOCKS, ' ▄▀▐▌▟▙▜▛▗▖▝▘▞▚█')
@@ -47,6 +47,7 @@ class Shell(shared.Dashboard):
         self.fit = lambda colour: colour and (f'color({number(colour, depth, theme)})' if depth in (4, 8) else colour)
         self.true, self.c = c, {name: self.fit(colour) or 'default' for name, colour in c.items()}
         self.signs = 'halves' if self.unicode and depth else 'shades' if self.unicode else 'colours' if depth else 'letters'
+        self.c['signs'] = self.signs
 
     @property
     def width(self):
@@ -203,6 +204,8 @@ class Shell(shared.Dashboard):
             yield found
         if not scene.day and drawn.now.real and drawn.beside():
             yield Text('  ' + BEYOND, self.c['muted'])
+        if not scene.day and case.worst and drawn.towers:
+            yield Text.assemble((f'  {picture.missing_sign(self.c)}', self.c['error']), (f' {OVER}', self.c['muted']))
         if scene.day and (each := picture.day_lines(count, canvas.height, canvas.signs)[1]) > 1:
             yield Text(f'  Each line is {each} hosts.', self.c['muted'])
         if scene.day:
@@ -229,12 +232,18 @@ class Shell(shared.Dashboard):
         heading, rows, lost, warned = comparison(scene, key)
         self.say(Text(title, 'bold'), Text(facts, c['muted']), *(Text(text, '' if warning else c['muted']) for text, warning in assumed(scene.cpu)), '')
         room = max(10, self.width - 65)
+        if key and scene.cases and scene.cases[key].load:
+            said, hosts = overloaded(scene.cases[key])
+            self.say(Text(said, c['muted']))
+            for name_, percent in hosts[:MOST]:
+                self.say(Text.assemble(f'{name_[:16]:<17}', load_bar(percent, hosts[0][1], room, c), (f'{percent:>10,} %', f'bold {c["error"]}' if percent > 100 else c['muted']), no_wrap=True, overflow='crop'))
+            self.say(*([Text(f'and {len(hosts) - MOST:,} more', c['muted'])] if len(hosts) > MOST else []), '')
         self.say(Text(heading, c['muted']))
         for (name_, _, amount, more, note), size in zip(rows, lengths([row[1] for row in rows], room, 2)):
             chosen = bool(key) and name_ == key[-1]
             self.say(Text.assemble((f'{called(name_):<17}', 'bold' if chosen else ''), bar(size, room, c, chosen, thin=True), (f'{amount:>12}', c['warm'] if chosen else ''), f'{more:>8}', (f'   {note}' if self.width >= 90 else '', c['muted']), no_wrap=True, overflow='crop'))
         self.say(*(Text(f'{called(name_):<17}{why}', c['muted']) for name_, why in lost), *warned, '')
-        first, *others = checked(scene)
+        first, *others = checked(scene, key)
         self.say(*([method(scene, key)] if key else []), Text.assemble(('✓ ', c['high']), first + '. ', (' '.join(others), c['muted'])), '',
                  Text.assemble(('See it move   ', c['muted']), 'lattora'), Text.assemble(('All numbers   ', c['muted']), f'lattora results show {short}'), Text.assemble(('Files         ', c['muted']), at_home(data['output_directory'])))
 
@@ -256,7 +265,7 @@ def run(options):
             shell.result(data)
         elif ended:
             problem = runs.problem({'exit_code': code, 'error': '', **ended[0], 'state': runs.ENDED.get(ended[0].get('status'), 'failed')})
-            shell.say(Text(trouble(problem).title, f'bold {shell.c["error"]}'), problem.message, '', Text.assemble(('What helps  ', shell.c['muted']), problem.fix))
+            shell.say(Text(trouble(problem).title, f'bold {shell.c["error"]}'), problem.message, '', Text.assemble(('What helps  ', shell.c['muted']), problem.fix), *(['', *hosts] if (hosts := ended[0].get('your_hosts')) else []))
     except Exception as error:
         with suppress(OSError, ValueError):
             shell.say(f'The result cannot be shown here ({shared.sanitize(error)}). Its files are in {at_home(folder)}.')

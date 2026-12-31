@@ -14,9 +14,11 @@ public final class ScenarioOutput implements CampaignEvidence {
     private static final Gson JSON=new GsonBuilder().serializeNulls().setPrettyPrinting().create();
     private static final String ID="scenario_schema_version,run_id,phase,scenario,replication,algorithm,population,iterations";
     private static final String CASE=ID+",scenario_seed,workload_seed,optimizer_seed,scenario_sha256,status,error_code,error_message,vm_count,host_count,evaluations,objective_kind,objective_version,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,observed_utilization,observed_energy_j,observed_energy_kwh,observed_sla_violations,observed_sla_rate,observed_completed_cloudlets,observed_failed_cloudlets,observed_censored_cloudlets,observed_horizon_s,release_s,simulations,search_simulations,allocation_wall_ns";
+    private static final String OVERLOAD="scenario_schema_version,run_id,host_id,needed_mips,capacity_mips,exact_need_hundredths";
     private static final String PLACE=ID+",vm_id,host_id";
     private static final String TRACE=ID+",evaluation,iteration,stage,candidate_index,feasible,objective_score,predicted_power_w,predicted_reserved_peak_utilization,normalized_power,normalized_utilization,accepted,best_objective_score,best_power_w";
     private static final String SUMMARY="scenario_schema_version,run_id,phase,scenario,algorithm,n,no_placement,objective_kind,objective_version,objective_mean,predicted_power_mean_w,predicted_reserved_peak_utilization_mean,normalized_power_mean,normalized_utilization_mean,observed_utilization_mean,observed_energy_mean_j,observed_sla_mean,allocation_mean_ns";
+    private static final List<String> PROGRESS=List.of("experiment_kind","scenario_schema_version","run_id","state","expected_cases","attempted_cases","successful_cases","no_placement_cases","overloaded_cases","failed_cases","unattempted_cases","expected_evaluations","completed_evaluations","expected_simulations","completed_simulations","search_simulations","error");
     private final ScenarioConfig config;
     private final Path directory;
     private final Map<String,Object> manifest=new LinkedHashMap<>();
@@ -24,7 +26,7 @@ public final class ScenarioOutput implements CampaignEvidence {
     private final Map<String,double[]> summaries=new LinkedHashMap<>();
     private CSVPrinter cases,placements,evaluations;
     private Profile.CaseKey current;
-    private int attempted,successful,unplaced,failed,caseEvaluations;
+    private int attempted,successful,unplaced,overloaded,failed,caseEvaluations;
     private long completedEvaluations,completedSimulations,lastProgress;
     private Double best,bestPower;
     private String computingPhase;
@@ -190,6 +192,18 @@ public final class ScenarioOutput implements CampaignEvidence {
         if(current.population()==null) completedEvaluations++;
         unplaced++; current=null; publish();
     }
+    /** The placement is evidence like any other, but an overloaded host would look cheaper than it is, so there is no score and no energy. */
+    @Override public void overloaded(ScenarioSpec spec,PlacementPlan plan,long nanos) throws IOException {
+        if(current==null || !current.algorithm().equals(Algorithms.GIVEN.name()) || !config.givenOverloads() || !plan.equals(config.given()) || caseEvaluations!=0 || nanos<0)
+            throw new IllegalArgumentException("Invalid overloaded scenario result");
+        for(int vm=0;vm<plan.hostIds().size();vm++) { var row=identity(); row.addAll(List.of(vm,plan.hostIds().get(vm))); placements.printRecord(row); }
+        var row=caseRow(spec,"OVERLOADED",null,null);
+        row.addAll(Arrays.asList(1,config.objective().kindName(),ScenarioConfig.OBJECTIVE_VERSION));
+        while(row.size()<CASE.split(",").length-3) row.add(null);
+        row.addAll(List.of(0,0,nanos));
+        cases.printRecord(row); flush();
+        completedEvaluations++; overloaded++; current=null; publish();
+    }
     public void failed(ScenarioSpec spec,String code,String message) throws IOException {
         if(current==null) throw new IllegalStateException("No active case");
         var row=caseRow(spec,"RUN_ERROR",code,message); row.add(caseEvaluations);
@@ -202,7 +216,7 @@ public final class ScenarioOutput implements CampaignEvidence {
         try { flush(); hashRaw(); } finally { publish(); }
     }
     public void complete() throws IOException {
-        if(successful+unplaced!=config.expectedCases() || failed!=0 || current!=null) throw new IllegalStateException("Incomplete scenario matrix");
+        if(successful+unplaced+overloaded!=config.expectedCases() || failed!=0 || current!=null) throw new IllegalStateException("Incomplete scenario matrix");
         Files.createDirectory(directory.resolve("analysis"));
         try(var summary=writer("analysis/summary.csv",SUMMARY)) {
             for(var entry:summaries.entrySet()) {
@@ -213,6 +227,12 @@ public final class ScenarioOutput implements CampaignEvidence {
                 summary.printRecord(row);
             }
         }
+        if(config.givenOverloads()) {
+            try(var table=writer("analysis/overloaded_hosts.csv",OVERLOAD)) {
+                for(var host:config.placement().overloads()) table.printRecord(config.schemaVersion(),manifest.get("run_id"),host.host(),host.neededMips(),host.capacityMips(),host.exactNeed());
+            }
+            hash("analysis/overloaded_hosts.csv");
+        }
         flush(); hashRaw(); hash("analysis/summary.csv");
         manifest.put("state","COMPLETE"); manifest.put("finished_at",Instant.now().toString()); publish();
     }
@@ -221,12 +241,12 @@ public final class ScenarioOutput implements CampaignEvidence {
     }
     private void flush() throws IOException { if(evaluations!=null)evaluations.flush(); if(placements!=null)placements.flush(); if(cases!=null)cases.flush(); }
     private void publish() throws IOException {
-        manifest.put("attempted_cases",attempted); manifest.put("successful_cases",successful); manifest.put("no_placement_cases",unplaced); manifest.put("failed_cases",failed);
+        manifest.put("attempted_cases",attempted); manifest.put("successful_cases",successful); manifest.put("no_placement_cases",unplaced); if(config.cpuOverload()>100) manifest.put("overloaded_cases",overloaded); manifest.put("failed_cases",failed);
         manifest.put("unattempted_cases",config.expectedCases()-attempted); manifest.put("completed_evaluations",completedEvaluations);
         manifest.put("completed_simulations",completedSimulations);
         atomic("run.json",manifest);
         var progress=new LinkedHashMap<String,Object>();
-        for(String key:List.of("experiment_kind","scenario_schema_version","run_id","state","expected_cases","attempted_cases","successful_cases","no_placement_cases","failed_cases","unattempted_cases","expected_evaluations","completed_evaluations","expected_simulations","completed_simulations","search_simulations","error")) progress.put(key,manifest.get(key));
+        for(String key:PROGRESS) if(manifest.containsKey(key)) progress.put(key,manifest.get(key));
         Map<String,Object> active=null;
         if(current!=null) {
             active=new LinkedHashMap<>(); active.put("phase",current.phase()); active.put("scenario",current.scenario()); active.put("replication",current.replication());

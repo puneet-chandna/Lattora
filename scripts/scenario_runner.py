@@ -25,7 +25,7 @@ import time
 
 import algorithm_table
 import cpu_sharing
-from lattora_context import CodedError, error_code
+from lattora_context import CodedError, error_code, option_errors
 import placement_file
 import research_runner as shared
 from statistics_validator import JavaRandom, seed
@@ -36,6 +36,8 @@ PHASE = 'scenario'
 SCENARIO_SCHEMA_VERSION = 3
 # A run with overcommit or with less than full CPU use, because an older reader would call its CPU use full.
 SHARED_CPU_SCHEMA_VERSION = 4
+# With placement.cpu_overload a case can end without a simulation although it has a placement.
+OVERLOAD_SCHEMA_VERSION = 5
 PROTOCOL = 'static_scenario_v3'
 OBJECTIVE_VERSION = 1
 POWER_NORMALIZATION = 'sum_host_max_w'
@@ -70,12 +72,15 @@ SHARED_MODEL_LIMITS = ('Every VM uses the same constant part of its CPU (workloa
                        'CloudletSchedulerSpaceShared, no migrations, a single simultaneous release and a linear idle-to-max power curve over the '
                        "host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation admission checks; "
                        'they are not simulated network or storage contention.')
+# Follows the other limits if placement.cpu_overload is set.
+OVERLOAD_LIMITS = (' Only Given may need more CPU than a host has, up to placement.cpu_overload times. Then its overloaded hosts are calculated, '
+                   'and it has no simulation, watts, energy or objective.')
 EVIDENCE_LIMIT = ('Scalar traces check order, budgets and eligible-best consistency; they cannot '
                   'independently replay discarded candidates or guarantee detection of coherent non-best scalar tampering.')
 ALLOCATION_TIMING = ('End-to-end search including synchronous buffered scalar trace writing; '
                      'not pure CPU or directly comparable to frozen allocation timing.')
 # First words of a passed validation; the rest of that line says whether the searches were replayed.
-VALID_PREFIXES = tuple(f'VALID static_scenario scenario_schema_version={version}; ' for version in (SCENARIO_SCHEMA_VERSION, SHARED_CPU_SCHEMA_VERSION))
+VALID_PREFIXES = tuple(f'VALID static_scenario scenario_schema_version={version}; ' for version in (SCENARIO_SCHEMA_VERSION, SHARED_CPU_SCHEMA_VERSION, OVERLOAD_SCHEMA_VERSION))
 NAME_PATTERN = re.compile(CONFIG_NAME)
 NUMBER_PATTERN = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?')
 # Engine field order; every JSON path and rejection message follows it.
@@ -702,11 +707,11 @@ def cpu_of(resolved):
 
 
 def schema_version(resolved):
-    return SHARED_CPU_SCHEMA_VERSION if cpu_of(resolved) else SCENARIO_SCHEMA_VERSION
+    return OVERLOAD_SCHEMA_VERSION if placement_file.allowed_load(resolved) > 100 else SHARED_CPU_SCHEMA_VERSION if cpu_of(resolved) else SCENARIO_SCHEMA_VERSION
 
 
 def model_limits(resolved):
-    return SHARED_MODEL_LIMITS if cpu_of(resolved) else MODEL_LIMITS
+    return (SHARED_MODEL_LIMITS if cpu_of(resolved) else MODEL_LIMITS) + (OVERLOAD_LIMITS if placement_file.allowed_load(resolved) > 100 else '')
 
 
 def unused_idle(resolved):
@@ -730,17 +735,22 @@ def _workload(value):
 
 
 def _placement(value, algorithms):
-    """The path of the placement file as written, or None without Given. The file is not read here."""
+    """The resolved entry, or None without Given. The file is not read here."""
     if algorithm_table.GIVEN not in algorithms:
         if value is not None:
             raise ConfigError('placement is unused: algorithms has no Given')
         return None
     if value is None:
         raise ConfigError('placement is required when algorithms has Given')
-    file = _unknown(value, ('file',), 'placement').get('file') if isinstance(value, dict) else None
+    file = _unknown(value, ('file', 'cpu_overload'), 'placement').get('file') if isinstance(value, dict) else None
     if not isinstance(file, str) or not file or re.search('[\0\ud800-\udfff]', file):
         raise ConfigError('placement.file must be the name of a file')
-    return file
+    if value.get('cpu_overload') is None:
+        return {'file': file}
+    percent = cpu_sharing.percent(value['cpu_overload'], 100, 100 * cpu_sharing.MAX_OVERLOAD)
+    if percent is None:
+        raise ConfigError(f'placement.cpu_overload must be a number from 1 to {cpu_sharing.MAX_OVERLOAD} with at most 2 decimals')
+    return {'file': file, **({'cpu_overload': percent / 100} if percent > 100 else {})}
 
 
 def _resolve(document):
@@ -797,7 +807,7 @@ def _resolve(document):
         raise ConfigError('placement needs the same VMs in every replication: list your own VMs or set replications to 1')
     resolved = {'config_version': CONFIG_VERSION, 'name': name, 'master_seed': master_seed,
                 'replications': replications, 'algorithms': algorithms,
-                **({} if placement is None else {'placement': {'file': placement}}),
+                **({} if placement is None else {'placement': placement}),
                 'objective': {'kind': objective['kind'], 'version': OBJECTIVE_VERSION,
                               'weights': {'power': objective['power'], 'utilization': objective['utilization']},
                               'normalization': {'power': POWER_NORMALIZATION,
@@ -995,6 +1005,13 @@ def feasibilities(resolved):
             for replication in range(resolved['replications'])]
 
 
+def infeasible_text(resolved, entry, crowd=False):
+    """Why nothing can run, from the record of a proof. The proof counts what a run counts, so if only the rounding is too much, this says so. `crowd`: the user has
+    a placement that overloads hosts, and it exists."""
+    small = placement_file.too_small(*map(generated_spec(resolved, entry['replication'])['inputs'].get, ('vms', 'hosts', 'cpu'))) if f'total {DIMENSIONS[1]} demand' in entry['reason'] else 'yes'
+    return (f'No placement {"without overload " if crowd else ""}can exist: ' if small == 'yes' else placement_file.why_too_small(small) + ': ') + entry['reason']
+
+
 def infeasible_fix(fix, resolved):
     """What to do about work that is proven impossible: `fix`, and more CPU overcommit if only the number of cores is in the way."""
     if not resolved:
@@ -1078,6 +1095,8 @@ def effective(resolved, config_sha256):
               'host.classes': str(len(resolved['hosts'])), 'expected.cases': str(plan['expected_cases']),
               'expected.evaluations': str(plan['expected_evaluations']), 'utilization.model': 'constant' if cpu else 'constant_full',
               'utilization.value': str(resolved['workload']['utilization']), 'workload.length.seconds': f'{min(seconds)},{max(seconds)}'}
+    if placement_file.allowed_load(resolved) > 100:
+        result['placement.cpu_overload'] = str(resolved['placement']['cpu_overload'])
     if cpu:
         result['overcommit.cpu'] = str(cpu['overcommitPercent'] / 100)
     if optimizer is not None:
@@ -1115,7 +1134,7 @@ STRESS_FLAGS = ('--vms', '--hosts', '--population', '--iterations', '--seed', '-
 
 
 def unreadable(error):
-    print(f'IO_ERROR: {shared.sanitize(error)}', file=sys.stderr)
+    print(f'IO_ERROR: {shared.sanitize(error)}', file=option_errors())
     raise SystemExit(1) from error
 
 
@@ -1259,8 +1278,18 @@ def cpu_lines(resolved):
     return [cpu_sharing.sentence(cpu), *('Warning: ' + text for text in cpu_sharing.warnings(cpu))] if cpu else []
 
 
+def overload_note(args):
+    """What the placement of the user overloads, in a list, so that everybody sees it before a run. Empty without an overload."""
+    crowd = planned_overload(args)
+    return [crowd.text()] if crowd else []
+
+
+def planned_overload(args):
+    return None if args.placement is None else placement_file.planned_overload(args.placement, args.resolved, generated_spec(args.resolved, 0)['inputs'])
+
+
 def warnings(args):
-    return [*(['No --time-limit: production and its validation may run unbounded.'] if args.time_limit is None else []), *cpu_warnings(args.resolved)]
+    return [*(['No --time-limit: production and its validation may run unbounded.'] if args.time_limit is None else []), *cpu_warnings(args.resolved), *overload_note(args)]
 
 
 def preview(args):
@@ -1287,8 +1316,8 @@ def progress(parent, resolved, deadline):
         if len(paths) != 1:
             raise ValueError('progress unavailable')
         data = json.loads(paths[0].read_text())
-        # A case that ends without a placement is finished work too.
-        counts = data['successful_cases'], data['no_placement_cases']
+        # A case that ends without a placement or without a simulation is finished work too.
+        counts = data['successful_cases'], data['no_placement_cases'], data.get('overloaded_cases', 0)
         if any(type(count) is not int or count < 0 for count in counts) or sum(counts) > total:
             raise ValueError('invalid progress')
         done = sum(counts)
@@ -1333,11 +1362,14 @@ def completed_run(parent, digest, resolved, config_sha256, placement_sha256=None
         raise ValueError('Scenario artifact is incomplete, unsuccessful or mismatched')
     plan = planned_work(resolved)
     # An algorithm that finds no feasible placement is a recorded result; the validator re-derives the split.
-    placed = data.get('successful_cases')
+    placed, overload = data.get('successful_cases'), placement_file.allowed_load(resolved) > 100
+    overloaded = data.get('overloaded_cases') if overload else 0
+    if overloaded not in (0, resolved['replications']) or ('overloaded_cases' in data) != overload:
+        raise ValueError('Incorrect scenario completion counters')
     if type(placed) is not int or not 0 <= placed <= plan['expected_cases']:
         raise ValueError('Incorrect scenario completion counters')
     for name, value in [('expected_cases', plan['expected_cases']), ('attempted_cases', plan['expected_cases']),
-                        ('successful_cases', placed), ('no_placement_cases', plan['expected_cases'] - placed),
+                        ('successful_cases', placed), ('no_placement_cases', plan['expected_cases'] - placed - overloaded),
                         ('failed_cases', 0), ('unattempted_cases', 0),
                         ('expected_evaluations', plan['expected_evaluations']),
                         ('completed_evaluations', plan['expected_evaluations']),
@@ -1413,6 +1445,8 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
     metadata['execution'] = shared.execution_settings(args.workers, args.heap_mib)
     if args.placement is not None:
         metadata['placement_sha256'] = args.placement_sha256
+    if crowd := planned_overload(args):
+        metadata['your_placement'] = crowd.text()
     if args.changes:
         metadata['changes'] = args.changes
     if invocation is not None:
@@ -1441,6 +1475,13 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
             code = 1
             metadata.update(status='failed', error=shared.sanitize(error))
         return shared.finish(control, metadata, code, on_complete=on_complete)
+    impossible = next((entry for entry in metadata['feasibility'] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
+    if crowd and impossible:        # The engine could only say the same, without the hosts.
+        shared.failed(metadata, CodedError('INFEASIBLE', f'{infeasible_text(resolved, impossible, True)}. {crowd.text()}'))
+        metadata['your_hosts'] = crowd.lines('add --json to see all')       # For a dashboard: this run has no folder where they could be read.
+        if not supplied_dashboard:
+            print('\n'.join(['Lattora: ' + metadata['error'], *crowd.lines('add --json to see all'), infeasible_fix('Use more or larger hosts, or fewer or smaller VMs.', resolved)]), file=sys.stderr)
+        return shared.finish(control, metadata, 1, on_complete=on_complete)
     control.install()
     outer = console = None
     code = 1
@@ -1475,11 +1516,14 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         control.render('configuration', {'detail': f"R{resolved['replications']} x {len(resolved['algorithms'])} algorithms; "
                                                      f"V{vm_count(resolved)}/H{sum(h['count'] for h in resolved['hosts'])}; "
                                                      f"seed {resolved['master_seed']}",
-                                         'extra_lines': [f'Time limit: {args.time_limit if args.time_limit is not None else "none"} seconds; heap {args.heap_mib} MiB',
+                                         'extra_lines': [*overload_note(args), *cpu_lines(resolved),       # First, because plain output shows only three lines.
+                                                         f'Time limit: {args.time_limit if args.time_limit is not None else "none"} seconds; heap {args.heap_mib} MiB',
                                                          'Deadline: production + validation; excludes build/tests',
                                                          f'Production workers: {metadata["execution"]["workers"]}; shared heap {args.heap_mib} MiB.',
-                                                         *[f'Replication {entry["replication"]}: {entry["kind"]}' for entry in metadata['feasibility']], *cpu_lines(resolved)]},
+                                                         *[f'Replication {entry["replication"]}: {entry["kind"]}' for entry in metadata['feasibility']]]},
                        force=True)
+        if crowd and not supplied_dashboard:
+            print('\n'.join(crowd.lines('all are in analysis/overloaded_hosts.csv of the run')), end='\n' if len(crowd.hosts) > 3 else '')
         metadata.update(artifact_sha256=digest, artifact_source=str(artifact_source), deadline_started_at=shared.stamp())
         deadline = time.monotonic() + args.time_limit if args.time_limit is not None else None
         shared.require_memory(args.heap_mib)
@@ -1530,7 +1574,8 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
             or record['artifact_revision'] != metadata['source_revision']
         metadata.update(status='complete', validation='PASS', diagnostic=diagnostic,
                         artifact_revision=record['artifact_revision'], artifact_dirty=record['artifact_dirty'])
-        unplaced = f'{artifact["no_placement_cases"]} found no placement; ' if artifact['no_placement_cases'] else ''
+        unplaced = (f'{artifact["no_placement_cases"]} found no placement; ' if artifact['no_placement_cases'] else '') + (
+            f'{artifact["overloaded_cases"]} of Given, calculated and not simulated; ' if artifact.get('overloaded_cases') else '')
         control.render('complete', {'done': args.expected_cases,
                                     'detail': f'VALIDATED: {args.expected_cases} configured static scenario cases; '
                                               f'{unplaced}retained: {outer}', 'extra_lines': last_lines(run, resolved, record['replay'])}, force=True)

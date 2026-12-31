@@ -389,8 +389,9 @@ def cpu_of(data, resolved=None):
     return scenario.cpu_of(resolved or {})
 
 
-def claims(data, pairs=(), overall=(), unplaced=False, resolved=None):
-    """What may be said about a run. It travels with the numbers. `unplaced`: an algorithm found no placement for some workload."""
+def claims(data, pairs=(), overall=(), unplaced=False, resolved=None, crowded=False):
+    """What may be said about a run. It travels with the numbers. `unplaced`: an algorithm found no placement for some workload.
+    `crowded`: what `placement_file.called` says if Given has no numbers."""
     if data['state'] != 'complete' or data.get('validation') != 'PASS':
         return {'kind': 'none', 'validation': data.get('validation'), 'replay': 'none', 'say': ['This run is not valid evidence.'],
                 'do_not_say': ['Any number of this run as a result']}
@@ -415,6 +416,10 @@ def claims(data, pairs=(), overall=(), unplaced=False, resolved=None):
         forbidden.append('A difference between the means of algorithms that did not place the same workloads')
     if algorithm_table.GIVEN in ((resolved or data.get('resolved_config') or {}).get('algorithms') or ()):
         forbidden.append('Given is faster or needs less effort than an algorithm: it was made before the run, and nobody measured how')
+    if crowded:
+        say.append('Which hosts Given overloads and by how much. What the VMs get and how much longer their work takes only with: if all VMs of a host slow down equally' if crowded == 'overloaded' else
+                   'Which hosts are at their limit with Given only through the rounding, and what their VMs really need')
+        forbidden.append('Watts, energy or a saving of Given, or that it is better or worse in them: ' + ('an overloaded host would look cheaper than it is' if crowded == 'overloaded' else 'it was not simulated'))
     if cpu := cpu_of(data, resolved):
         say.append(f'With every watt and joule: {cpu_sharing.sentence(cpu)}')
         forbidden.append('Real VMs stay as fast with this placement: nobody simulated how they wait for a core')
@@ -453,8 +458,9 @@ def result(data, shown=SHOWN):
     found['workload'].update(cpu_sharing.facts(cpu_of(data)))
     found.update(cpu_sharing.answer(cpu_of(data)))
     cases = found['workload']['replications'] if data['profile'] in ('scenario', 'stress') else None
+    crowded = [algorithm_table.GIVEN] if 'overloaded_hosts' in summary.get('your_placement', {}) else []
     found['algorithms'] = [{'name': entry['algorithm'], 'workload': entry['scenario'], 'cases': entry['cases'],
-                            'without_placement': cases - entry['cases'] if cases else 0,
+                            'without_placement': cases - entry['cases'] if cases and entry['algorithm'] not in crowded else 0, **({'overloaded_cases': cases} if entry['algorithm'] in crowded else {}),
                             'energy_kj_mean': number(entry['energy_j'] and entry['energy_j'] / 1000),
                             'sla_percent': number(entry['sla'] and 100 * entry['sla']), 'time_ms_mean': number(entry['runtime_ms'])}
                            for entry in summary['algorithms']]
@@ -466,7 +472,7 @@ def result(data, shown=SHOWN):
             entry['hosts_in_use'] = used.get(entry['name'])
         if 'your_placement' in summary:
             found['your_placement'] = summary['your_placement']
-    return {**found, 'notes': summary['notes'], 'claims': claims(data, unplaced=any(entry['without_placement'] for entry in found['algorithms']))}
+    return {**found, 'notes': summary['notes'], 'claims': claims(data, unplaced=any(entry['without_placement'] for entry in found['algorithms']), crowded=crowded and placement_file.called(summary['your_placement']))}
 
 
 def diagnostic_warnings(data, resolved=None):
@@ -490,11 +496,11 @@ def recorded_config(data):
     return json.loads((Path(data['run_directory'])/'config/resolved.json').read_text(encoding='utf-8'))
 
 
-def scenario_cases(data):
-    """The rows of the cases of a scenario run that have a placement, in the order of the run."""
+def scenario_cases(data, status='RUN_OK'):
+    """The rows of the cases of a scenario run that have a placement, in the order of the run. `OVERLOADED`: that of the user, on hosts with too little CPU."""
     unchanged(data, 'raw/cases.csv')
     with (Path(data['run_directory'])/'raw/cases.csv').open(encoding='utf-8', newline='') as file:
-        return [case for case in csv.DictReader(file) if case['status'] == 'RUN_OK']
+        return [case for case in csv.DictReader(file) if case['status'] == status]
 
 
 def placement_options(data):
@@ -502,7 +508,7 @@ def placement_options(data):
     replication 0, so a run that placed nothing there needs another one."""
     placed = {int(case['replication']) for case in scenario_cases(data)} if data['profile'] == 'scenario' else ()
     if not placed:
-        return None
+        return [] if data['profile'] == 'scenario' and scenario_cases(data, 'OVERLOADED') else None
     return [] if 0 in placed or scenario.is_listed(recorded_config(data)) else ['--replication', min(placed)]
 
 
@@ -602,8 +608,12 @@ def reason(data):
     if code not in CODES:       # An older version records no code, and a newer one may have others.
         code = code_of(text)
     if code == 'INFEASIBLE':
-        reason = next((entry['reason'] for entry in data.get('feasibility') or [] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
-        text, more = reason or text, {'field': 'hosts', 'fix': scenario.infeasible_fix(CODES[code].fix, data['profile'] == 'scenario' and data.get('resolved_config'))}
+        proof = next((entry for entry in data.get('feasibility') or [] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
+        resolved = data['profile'] == 'scenario' and data.get('resolved_config')
+        more = {'field': 'hosts', 'fix': ' '.join(filter(None, (scenario.infeasible_fix(CODES[code].fix, resolved), data.get('your_placement'))))}
+        if proof:
+            said = scenario.infeasible_text(resolved, proof) if resolved else ''
+            text = said if placement_file.ROUNDED in said else proof['reason']
     if code == 'MEMORY_LOW':
         more = memory(text)
     if code == 'ENGINE_FAILED' and re.search(r'OutOfMemoryError|failed with exit 3\b', text):       # Java ends with 3 only then.

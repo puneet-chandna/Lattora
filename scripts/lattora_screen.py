@@ -147,7 +147,7 @@ class Terminal(Steps):
         self.change = self.headed = True; self.erased = False
         self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = self.woken = self.asked = self.stopping = False
         self.depth, unicode = abilities(stream,env); self.signs = UNICODE if unicode else ASCII
-        self.drawn = []; self.cells = []; self.hurry = False; self.lit = None
+        self.drawn = []; self.cells = []; self.hurry = self.warned = self.left = False; self.lit = None
         self.speeds = deque(maxlen=10); self.speed = 0
         self.began = self.last = time.monotonic()
         self.drawing = threading.Lock(); self.stop = threading.Event(); self.thread = threading.Thread(target=self.animate,daemon=True)
@@ -204,6 +204,7 @@ class Terminal(Steps):
 
     def write(self, text):
         """One picture at once, and the cursor is hidden only inside it: whatever ends or stops the program, nothing has to be given back.
+        Only a second Ctrl+C on a terminal that stands still ends inside one, and then nothing can be written that gives it back.
         Not through the stream: its lock would stop the end of the program while the terminal stands still."""
         data = ('\x1b[?2026h\x1b[?25l'+text+'\x1b[?25h\x1b[?2026l').encode(self.stream.encoding or 'ascii','replace')
         while data: data = data[os.write(self.stream.fileno(),data):]
@@ -318,25 +319,40 @@ class Terminal(Steps):
         self.stop.set(); stopped = isinstance(error,KeyboardInterrupt)
         self.code = 130 if stopped else 1 if error else 0
         if stopped: self.asked = False
+        usual = signal.getsignal(signal.SIGINT); quicker = usual is signal.default_int_handler
         try:
+            if quicker: signal.signal(signal.SIGINT,self.quicker)
             # On a terminal that stands still nothing more can be said.
-            if stopped and not select.select([],[self.stream.fileno()],[],.5)[1]: return True
+            if stopped and not select.select([],[self.stream.fileno()],[],.5)[1]: self.left = True; return True
             while self.thread.is_alive(): self.thread.join(.1)
+            known = stopped or isinstance(error,(type(None),*EXPECTED))
             if error is None: self.finish()
-            elif stopped or isinstance(error,EXPECTED): self.fail(error,stopped)
-            else: return False
+            elif known: self.fail(error,stopped)
+            self.left = True
+            if not known: return False
         except KeyboardInterrupt: pass
-        except (OSError,ValueError): return self.code != 1     # The terminal is gone, so an error is told in the usual way.
+        except (OSError,ValueError): self.left = True; return self.code != 1     # The terminal is gone, so an error is told in the usual way.
         finally:
+            if quicker: signal.signal(signal.SIGINT,usual)
             signal.signal(signal.SIGTSTP,self.usual)
             if self.asked: signal.raise_signal(signal.SIGTSTP)
         return True
+
+    def quicker(self, *_):
+        """At the end, the first Ctrl+C ends only the movement, at every moment: the last lines still come, also when the terminal is busy just now.
+        Nobody has to wait for them: not after a second Ctrl+C, and not on a terminal that stands still. It raises once, so `__exit__` always gets to its end."""
+        if self.left: return
+        first = not self.warned; self.warned = self.hurry = True
+        if first and select.select([],[self.stream.fileno()],[],.5)[1]: return
+        self.left = True; raise KeyboardInterrupt
 
     def pause(self, wait):
         try:
             if not self.hurry: time.sleep(wait)
             if self.asked: self.suspend()
-        except KeyboardInterrupt: self.hurry = True     # Only the animation ends.
+        except KeyboardInterrupt:
+            if self.left: raise
+            self.hurry = True     # Only the animation ends.
 
     def print(self, *line, lit=None):
         """A last line, which may be long. `lit` is the text that a light runs over."""

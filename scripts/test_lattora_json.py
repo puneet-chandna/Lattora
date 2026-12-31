@@ -1,4 +1,5 @@
 """The commands with --json: one object on stdout for every end, exact error codes, and nothing changed without --json."""
+import argparse
 from argparse import Namespace
 from contextlib import redirect_stderr, redirect_stdout
 import errno
@@ -9,7 +10,9 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -51,7 +54,7 @@ class Call(unittest.TestCase):
         self.assertEqual(code == 0 or found['kind'] == 'status' and code == commands.STILL_WORKS, found['ok'])
         self.assertLess(len(output.encode()), 20 * 1024 if found['ok'] else 8 * 1024)
         if not found['ok']:
-            self.assertEqual({'code', 'message', 'field', 'value', 'allowed', 'fix', 'retry', 'run'}, found['error'].keys())
+            self.assertEqual({'code', 'message', 'field', 'value', 'allowed', 'fix', 'retry', 'run'}, found['error'].keys() - {'overloaded_hosts', 'overloaded_hosts_total'})
             self.assertIn('Lattora: ' + found['error']['message'], errors)
         return code, found, errors
 
@@ -62,6 +65,46 @@ class Call(unittest.TestCase):
 
 
 class ErrorTest(Call):
+    def test_two_threads_that_read_options_get_their_own_errors(self):
+        """Nobody waits for the other: a slow file in the settings must not stop the rest of the app."""
+        before, said = sys.stderr, {}
+        inside = {name: threading.Event() for name in ('first', 'second')}
+        def parse(name):
+            inside[name].set()
+            self.assertTrue(inside['second' if name == 'first' else 'first'].wait(10))
+            argparse.ArgumentParser(prog=name).error(name + ' is wrong')
+        def ask(name):
+            try:
+                lattora_json.parsed(parse, name)
+            except lattora_json.Failure as error:
+                said[name] = error.message, error.usage
+        threads = [threading.Thread(target=ask, args=[name]) for name in inside]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(20)
+        self.assertEqual(said, {name: (f'{name} is wrong', f'usage: {name} [-h]\n{name}: error: {name} is wrong') for name in inside})
+        self.assertIs(sys.stderr, before)
+
+    def test_outside_of_a_command_an_option_error_is_the_usual_one(self):
+        with redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as caught:
+            argparse.ArgumentParser(prog='tool').error('no')
+        self.assertEqual((caught.exception.code, said.getvalue()), (2, 'usage: tool [-h]\ntool: error: no\n'))
+
+    def test_a_file_that_cannot_be_read_is_told_once(self):
+        folder = self.folder_for_files()
+        for profile in ('scenario', 'dynamic'):
+            for path in (folder/'no.json', folder):
+                with self.subTest(profile=profile, path=path):
+                    code, _, errors = self.call('run', '--profile', profile, '--config', path)
+                    self.assertEqual((code, errors.count('unreadable')), (1, 1), errors)
+                    self.assertNotIn('IO_ERROR', errors)
+                    code, output, errors = self.call('run', '--profile', profile, '--config', path, '--json')
+                    error = json.loads(output)['error']
+                    self.assertEqual((code, error['code']), (1, 'CONFIG_UNREADABLE'))
+                    self.assertIn(str(path), error['message'])
+                    self.assertNotIn('IO_ERROR', errors)
+
     def test_wrong_commands(self):
         for code, arguments in (('USAGE', ['nonsense']), ('USAGE', []), ('USAGE', ['--version']), ('USAGE', ['run']), ('USAGE', ['run', '--profile', 'wrong']),
                                 ('USAGE', ['run', '--profile', 'smoke', '--vms', '3']), ('USAGE', ['run', '--check']), ('USAGE', ['results', '--limit', '0']),
@@ -72,6 +115,45 @@ class ErrorTest(Call):
                                 ('RUN_NOT_FOUND', ['validate', 'nope']), ('RUN_NOT_FOUND', ['explain', 'NO_SUCH_CODE'])):
             with self.subTest(arguments=arguments):
                 self.refused(code, *arguments)
+
+    def test_a_wrong_option_gets_two_lines_and_not_all_options(self):
+        """What is wrong, and the right name or the command that lists them. Every command, with its own name, and the exit code that it always had."""
+        scenario_run = 'run', '--profile', 'scenario'
+        for arguments, wrong, helps, exit in (
+                ((*scenario_run, '--preset', 'provable-optimm'), 'No preset is called "provable-optimm".', 'Did you mean provable-optimum? Run "lattora presets" for all names.', 2),
+                ((*scenario_run, '--preset', 'small-exact'), 'No preset is called "small-exact".', 'Run "lattora presets" for all names.', 2),
+                (('start', '--profile', 'scenario', '--preset', "it's"), 'No preset is called "it\'s".', 'Run "lattora presets" for all names.', 2),
+                (('run', '--profile', 'scenari'), '--profile cannot be "scenari".', 'Did you mean scenario?', 2),
+                (('run', '--profile', 'x'), '--profile cannot be "x".', 'Use one of these: smoke, explore, research, stress, scenario, dynamic.', 2),
+                ((*scenario_run, '--preest', 'tiny'), '"lattora run" has no option --preest.', 'Did you mean --preset? Run "lattora run --help" for all options.', 2),
+                (('--preest=tiny',), '"lattora run" has no option --preest.', 'Did you mean --preset? Run "lattora run --help" for all options.', 2),
+                (scenario_run, 'The scenario profile requires exactly one of --config or --preset.', 'Run "lattora run --help" for all options.', 2),
+                (('run', '--profile', 'stress', '--vms'), '--vms needs a value.', 'Run "lattora run --help" for all options.', 2),
+                (('run', '--check', '--profile', 'smoke'), '--profile is not allowed with argument --check.', 'Run "lattora run --help" for all options.', 2),
+                (('doctor', '--x'), '"lattora doctor" has no option --x.', 'Run "lattora doctor --help" for all options.', 2),
+                (('validate',), '"lattora validate" needs the run that shall be checked again.', 'For example: lattora validate latest', 2),
+                (('validate', '--bad'), '"lattora validate" has no option --bad.', 'Run "lattora validate --help" for all options.', 2),
+                (('validate', '--replya', 'latest'), '"lattora validate" has no option --replya.', 'Did you mean --replay? Run "lattora validate --help" for all options.', 2),
+                (('validate', '--replay', 'latest'), '"lattora validate" needs the run before its options.', 'For example: lattora validate latest --replay', 2),
+                (('run', '--profle', 'smoke'), '"lattora run" has no option --profle.', 'Did you mean --profile? Run "lattora run --help" for all options.', 1),
+                (('run', '--profle=smoke'), '"lattora run" has no option --profle.', 'Did you mean --profile? Run "lattora run --help" for all options.', 1),
+                (('validate', 'latest', '--x'), '"lattora validate" has no option --x.', 'Run "lattora validate --help" for all options.', 2),
+                (('wait',), '"lattora wait" needs RUN.', 'Run "lattora wait --help" for all options.', 2),
+                (('results', 'shw'), '"lattora results" does not know "shw".', 'Run "lattora results --help" for all options.', 2),
+                (('compare',), '"lattora compare" needs DIRECTORY.', 'Run "lattora compare --help" for all options.', 2),
+                (('report', 'x', '--y'), '"lattora report" has no option --y.', 'Run "lattora report --help" for all options.', 2),
+                (('config',), '"lattora config" needs schema or new.', 'Run "lattora config --help" for all options.', 2),
+                (('config', 'nw'), '"lattora config" does not know "nw".', 'Did you mean new?', 2),
+                (('inventory',), '"lattora inventory" needs --vms, --hosts, --output.', 'Run "lattora inventory --help" for all options.', 2),
+                (('completion', 'x'), '"lattora completion" does not know "x".', 'Use one of these: bash, zsh, fish.', 2),
+                (('agent', 'instal'), '"lattora agent" does not know "instal".', 'Did you mean install?', 2),
+                (('update', '--chek'), '"lattora update" has no option --chek.', 'Did you mean --check? Run "lattora update --help" for all options.', 2),
+                (('runn',), 'Unknown command: runn', 'Did you mean run? Run "lattora --help" for all commands.', 1)):
+            with self.subTest(arguments):
+                code, output, errors = self.call(*arguments)
+                self.assertEqual((exit, ''), (code, output))
+                first, second = errors.splitlines()
+                self.assertEqual(('Lattora: ' + wrong, helps), (first, second))
 
     def test_wrong_configurations_name_the_field(self):
         folder = self.folder_for_files()
@@ -168,7 +250,7 @@ class PlanTest(Call):
         self.assertEqual(2, self.call('run', '--profile', 'smoke', '--yes')[0])
         with patch.object(cloudsim, 'main', return_value=0) as main:
             self.assertEqual(0, self.call('run', '--profile', 'stress', '--preset', 'large')[0])
-        main.assert_called_once_with(['--profile', 'stress', '--preset', 'large'])
+        self.assertEqual(['--profile', 'stress', '--preset', 'large'], main.call_args.args[0])
 
 
 class RunTest(Call, test_lattora_runs.RunFolder):
@@ -351,12 +433,25 @@ class RunTest(Call, test_lattora_runs.RunFolder):
                         self.assertEqual(bool(ratio), 'waiting for a core' in ' '.join(found['data']['claims']['say']))
                         self.assertEqual(bool(ratio), 'Real VMs stay as fast' in ' '.join(found['data']['claims']['do_not_say']))
                         self.assertIn('Given is faster', ' '.join(found['data']['claims']['do_not_say']))
+                        self.assertNotIn('Watts, energy or a saving of Given', ' '.join(found['data']['claims']['do_not_say']))
             text = self.call('compare', example.directory, '--output-dir', place)[1]
             self.assertEqual((bool(ratio), warned), ('waiting for a core' in text, 'Above 4' in text))
 
+    def test_compare_says_what_an_overload_does_not_mean(self):
+        example = test_scenario_validator.ScenarioValidatorTest('test_synthesized_fixture_validates')
+        example.setUp()
+        self.addCleanup(example.doCleanups)
+        example.example((0,) * 7, **example.CROWDED)
+        found = self.frame('compare', example.directory, '--output-dir', self.folder_for_files())[1]['data']
+        self.assertIn('Watts, energy or a saving of Given', ' '.join(found['claims']['do_not_say']))
+        self.assertIn('Which hosts Given overloads and by how much', ' '.join(found['claims']['say']))
+        self.assertNotIn('could not place', ' '.join(found['claims']['say']))
+        self.assertEqual([None, 1], [row.get('overloaded_cases') for row in found['algorithms']])
+        self.assertEqual(144, found['your_placement']['overloaded_hosts'][0]['cpu_percent'])
+
     def test_compare_gives_the_answer_about_the_placement_of_the_user(self):
         self.save(profile='scenario')
-        row = {'cases': 1, 'placed': 1, 'proven_placed': 1, 'optimal': 1, 'mean_gap': 0, 'max_gap': 0, 'evaluations_per_case': 1, 'mean_allocation_wall_ns': 2e6}
+        row = {'cases': 1, 'placed': 1, 'no_placement': 0, 'proven_placed': 1, 'optimal': 1, 'mean_gap': 0, 'max_gap': 0, 'evaluations_per_case': 1, 'mean_allocation_wall_ns': 2e6}
         result = {'resolved': {}, 'references': [], 'algorithms': [{'algorithm': name, **row} for name in ('FirstFit', 'Given')], 'pairs': []}
         for own in (None, {'text': 'It is the best possible one.', 'proven': True}):
             with patch.object(placement_comparison, 'compare', return_value=(self.output, {**result, 'your_placement': own})), \

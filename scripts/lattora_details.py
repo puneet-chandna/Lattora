@@ -1,5 +1,6 @@
 """Everything that is known about one run: its numbers, what was checked, what may be said, its files and how to repeat it."""
 import json
+from pathlib import Path
 
 from rich.console import Group
 from rich.padding import Padding
@@ -19,6 +20,9 @@ import scenario_runner as scenario
 from lattora_run_text import trouble
 from lattora_widgets import Keys
 import lattora_words as words
+import placement_file
+
+MOST_HOSTS = 200        # So many overloaded hosts are listed. The rest is in a file.
 
 
 def facts(rows, c):
@@ -30,8 +34,8 @@ def facts(rows, c):
     return table
 
 
-def numbers(algorithms, c, planners):
-    """The means of every algorithm. A run without a value has none: a dash, never a zero."""
+def numbers(algorithms, c, planners, crowded=''):
+    """The means of every algorithm. A run without a value has none: a dash, never a zero. `crowded`: what is said about Given if it has none."""
     shown = lambda value, digits: '–' if value is None else f'{value:,.{digits}f}'
     many = len({row['scenario'] for row in algorithms}) > 1
     timed = any(row['runtime_ms'] is not None for row in algorithms)
@@ -41,9 +45,21 @@ def numbers(algorithms, c, planners):
     for row in algorithms:
         late = row.get('sla_text') or shown(None if row['sla'] is None else 100 * row['sla'], 3)
         table.add_row(Text(clean(called(row['algorithm'])), c['text']), *([Text(clean(row['scenario']), c['muted'])] if many else []), Text(f'{row["cases"]:,}', c['text']),
-                      Text('no placement' if row['energy_j'] is None else shown(row['energy_j'] / 1000, 2) + ' kJ', c['warm'] if row['energy_j'] is not None else c['muted']),
+                      Text((crowded if row['algorithm'] == GIVEN and not row['cases'] and crowded else 'no placement') if row['energy_j'] is None else shown(row['energy_j'] / 1000, 2) + ' kJ', c['warm'] if row['energy_j'] is not None else c['muted']),
                       Text(late + (' %' if late != '–' else ''), c['text']), *([Text('–' if row['algorithm'] == GIVEN else shown(row['runtime_ms'], 1) + ' ms', c['text'])] if timed else []))
     return table
+
+
+def hosts_table(crowd, c):
+    """What the VMs of each host need of its CPU, and what they get."""
+    table = Table(box=None, padding=(0, 2, 0, 0), pad_edge=False, show_edge=False, header_style=c['muted'])
+    for name in ('Host', 'VMs need', 'They get of that'):
+        table.add_column(name, justify='left' if name == 'Host' else 'right', no_wrap=True)
+    hosts = [*crowd.hosts, *crowd.at_limit]
+    for host in hosts[:MOST_HOSTS]:
+        over = host['cpu_percent'] > 100
+        table.add_row(Text(clean(host.get('name') or f'Host {host["id"] + 1} (id {host["id"]})'), c['text']), Text(f'{host["cpu_percent"]:,} %' if over else f'{crowd.real[host["id"]]} %', c['error' if over else 'text']), Text(f'{host["vms_get_percent"]} %' if over else 'at its limit', c['text']))
+    return Group(table, *([Text(f'and {len(hosts) - MOST_HOSTS:,} more, in analysis/overloaded_hosts.csv', c['muted'])] if len(hosts) > MOST_HOSTS else []))
 
 
 class Details(Reading):
@@ -108,12 +124,15 @@ class Details(Reading):
         told = [words.fact(*entry) for entry in summary['overview']]
         parts.append(facts([('Name', real(data)), ('Run', files['log'].rpartition('/')[0].rpartition('/')[2]), ('Started', str(data.get('started_at', '')).replace('T', ' ')[:19] + ' UTC'),
                             *([] if any(name == 'Took' for name, _ in told) else [('Took', lasted(runs.seconds(data)) or 'unknown')]), *told], c))
+        crowd = placement_file.recorded_overload(Path(data['run_directory'])) if 'overloaded_hosts' in summary.get('your_placement', {}) and not summary['error'] else None
         unplaced = any('found no feasible placement' in str(note) for note in summary['notes'])
         if summary['algorithms'] and not summary['error']:
-            parts += [heading('Averages of all cases'), numbers(summary['algorithms'], c, data['profile'] == 'dynamic'), Text('Energy is simulated. ' + ('"Late" are the VMs that needed more than 1.1 times their time since they came. It is a range, because some VMs still ran at the end.' if data['profile'] == 'dynamic'
+            parts += [heading('Averages of all cases'), numbers(summary['algorithms'], c, data['profile'] == 'dynamic', placement_file.called(summary['your_placement']) if crowd else ''), Text('Energy is simulated. ' + ('"Late" are the VMs that needed more than 1.1 times their time since they came. It is a range, because some VMs still ran at the end.' if data['profile'] == 'dynamic'
                                                          else '"Late" are the VMs that failed, or needed more than 1.1 times as long as alone.'), c['muted'])]
             if unplaced:
                 parts.append(Text('Not every algorithm placed every set of VMs. These averages are over different VMs, so do not compare them.', c['text']))
+        if crowd:
+            parts += [heading('Overloaded hosts of your placement, the worst first' if crowd.hosts else 'Hosts of your placement at their limit, only through the rounding'), hosts_table(crowd, c)]
         if summary['checks'] and not summary['error']:
             parts.append(heading('What was checked'))
             for title, text, passed in map(words.check, summary['checks']):

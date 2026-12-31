@@ -22,6 +22,8 @@ interface StaticCampaign {
     default Objective objective() { return Objective.power(); }
     /** The placement that {@link Algorithms#GIVEN} stands for; null when the campaign does not have it. */
     default PlacementPlan given() { return null; }
+    /** True if that placement needs more CPU than a host has. Then it is evidence, but nothing simulates or scores it. */
+    default boolean givenOverloads() { return false; }
     ScenarioSpec specFor(Profile.CaseKey key);
     default boolean search(String algorithm) { return Algorithms.named(algorithm).searches(); }
     /** When true, an algorithm that finds no feasible placement is a recorded result instead of a campaign failure. */

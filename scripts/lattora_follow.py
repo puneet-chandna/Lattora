@@ -8,6 +8,7 @@ from lattora_names import DAMAGED
 from placement_file import host_names, vm_names
 
 TAIL, MOST = 1 << 20, 1 << 53
+ALSO_DONE = 'no_placement_cases', 'overloaded_cases'          # Finished without a simulation.
 COUNTS = ('evaluation', 'computing_evaluation', 'population', 'iterations', 'time_ms', 'horizon_ms', 'replication')
 
 
@@ -16,6 +17,8 @@ def whole(data, names):
     found = {name: data[name] for name in names if data.get(name) is not None}
     if not all(type(value) is int and 0 <= value < MOST for value in found.values()):
         raise ValueError('a count is wrong')
+    if found.get('successful_cases', 0) + sum(found.get(name, 0) for name in ALSO_DONE) > found.get('expected_cases', MOST):
+        raise ValueError('more is done than there is to do')
     for done, of in (('successful_cases', 'expected_cases'), ('completed_cases', 'expected_cases'), ('completed_evaluations', 'expected_evaluations'), ('time_ms', 'horizon_ms')):
         if found.get(done, 0) > found.get(of, MOST):
             raise ValueError('more is done than there is to do')
@@ -34,7 +37,7 @@ def told(path):
     data = json.loads(path.read_text(encoding='utf-8'))
     active = data.get('current_case')
     active = active if isinstance(active, dict) else {}
-    return {**whole(data, ('successful_cases', 'completed_cases', 'expected_cases', 'expected_evaluations', 'completed_evaluations')),
+    return {**whole(data, ('successful_cases', *ALSO_DONE, 'completed_cases', 'expected_cases', 'expected_evaluations', 'completed_evaluations')),
             'current_case': {**{name: active[name] for name in ('phase', 'scenario', 'algorithm', 'replanner') if isinstance(active.get(name), str)}, **whole(active, COUNTS)}}
 
 
@@ -89,7 +92,7 @@ class Following:
             self.tables = {kind: Table(self.part/f'raw/{name}.csv') for kind, name in zip(('evaluations', 'placements', 'cases'), names)}
         try:
             self.now = told(self.part/'progress.json')
-            self.done = self.now.get('successful_cases', self.now.get('completed_cases', 0))
+            self.done = self.now.get('successful_cases', self.now.get('completed_cases', 0)) + sum(self.now.get(name, 0) for name in ALSO_DONE)
             self.total, self.expected = self.now.get('expected_cases'), self.now.get('expected_evaluations')
         except DAMAGED:
             pass
@@ -117,6 +120,8 @@ class Following:
         for row in self.tables['cases'].rows():
             if row.get('status') == 'RUN_OK':
                 self.power[row['scenario'], int(row['replication']), row['algorithm']] = power(row.get('predicted_power_w') or row.get('objective_w'))
+            elif row.get('status') == 'OVERLOADED':
+                self.power[row['scenario'], int(row['replication']), row['algorithm']] = None         # A placement without watts.
 
     def case(self, key):
         """A finished case that can be drawn, or None."""

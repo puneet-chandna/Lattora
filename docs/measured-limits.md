@@ -8,8 +8,8 @@ priority with a Java heap of 512 MiB (4,096 MiB in one run, see below), while so
 whole process, as Windows reports it.
 
 Every row is one run, only the largest static one was started twice. Its first try stopped with an error after 23 minutes, because Windows refused
-to replace a file. Probably another program had it open. Lattora supports Linux and macOS, where this does not happen; Windows was
-only used here to measure.
+to replace a file. Probably another program had it open. Lattora runs on Linux and macOS, where this does not happen, and on
+Windows in WSL. Windows itself was only used here to measure.
 
 ## Static runs (`stress`)
 

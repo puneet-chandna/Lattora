@@ -12,7 +12,7 @@
 
 <h3 align="center">Which server should each virtual machine run on?</h3>
 <p align="center">
-  2.13.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
+  2.14.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon · Windows with WSL
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
@@ -41,7 +41,7 @@ servers and moves no real VM.
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash
 ```
 
-This works on Linux (x86-64 and ARM64, but not Alpine) and on Macs with Apple Silicon, not on Windows. See the
+This works on Linux (x86-64 and ARM64, but not Alpine), on Macs with Apple Silicon, and [on Windows with WSL](#on-windows). See the
 [requirements](DISTRIBUTION.md#requirements). You need no Python, Java or Git. The download is 100 to 134 MB. The installer
 checks it and puts the app in your home folder.
 
@@ -52,6 +52,19 @@ Then open a new terminal. If it does not find `lattora`, run this first:
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
+
+### On Windows
+
+On Windows 11, or 10 from version 2004, Lattora runs in WSL, the Linux that Microsoft offers for Windows. If you do not have it yet,
+open PowerShell as administrator, run this once, and restart the computer:
+
+```powershell
+wsl --install
+```
+
+Then open **Ubuntu** from the start menu. The first time, it asks you to choose a user name and a password; you do not see the password while
+you type it. Use the `curl` command from above in this window, not in PowerShell, and everything else in this guide too. To open a report,
+run `explorer.exe .` in the folder that contains it, and double-click `report.html`.
 
 <p align="center">
   <picture>
@@ -213,7 +226,7 @@ used 3.2 to 6.1 % *more*. These are three generated days each, too few for a gen
 | Dynamic, one day | 100,000 / 1,000 | 5 s | 289 MiB |
 
 These are times of the simulation alone, without the check, with versions 2.2.0 and 2.5.1. They come from a Windows laptop that was also in use,
-so they are rough. Lattora itself does not support Windows. [All measurements and their limits](docs/measured-limits.md) ·
+so they are rough. [All measurements and their limits](docs/measured-limits.md) ·
 [Study of the search methods](docs/ho-improvement.md) · [Study of the rules that move VMs](docs/dynamic-planners.md)
 
 <a name="results-and-interpretation"></a>
@@ -225,7 +238,8 @@ so they are rough. Lattora itself does not support Windows. [All measurements an
 
 <br>
 
-- Linux on x86-64 or ARM64 with glibc, or macOS on Apple Silicon. Windows, Intel Macs, 32-bit ARM and Alpine (musl) are not supported.
+- Linux on x86-64 or ARM64 with glibc, or macOS on Apple Silicon. On Windows it runs in [WSL 2](#on-windows), not in PowerShell itself.
+  Intel Macs, 32-bit ARM and Alpine (musl) are not supported.
 - At least 3 GiB of usable memory, and enough for the Java heap you choose. `lattora doctor` checks your computer.
 - The installer adds `~/.local/bin` to the settings of Bash, Zsh or Fish once. [Installer options](DISTRIBUTION.md#installer-options) can stop
   this with `--no-modify-path`, or install one fixed version.

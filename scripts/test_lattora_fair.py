@@ -27,7 +27,7 @@ class StaticTests(Call):
         """A scene with these energies in J, or scores: {algorithm: {set: value}}."""
         scene = Scene.__new__(Scene)
         of = 1 + max((number for found in values.values() for number in found), default=0)
-        scene.day, scene.found, scene.improved, scene.data = None, {}, {}, {'resolved_config': {'objective': {'kind': goal}}}
+        scene.day, scene.found, scene.improved, scene.crowded, scene.data = None, {}, {}, False, {'resolved_config': {'objective': {'kind': goal}}}
         scene.energy = {('s', number, name): {'observed_energy_j': value * 1000, 'objective_score': value, 'evaluations': 1 if name == 'FirstFit' else 90} for name, found in values.items() for number, value in found.items()}
         scene.result = {'algorithms': [{'name': name, 'workload': 's', 'cases': len(found), 'without_placement': of - len(found)} for name, found in values.items()]}
         scene.cases = {key: SimpleNamespace(used=2) for key in scene.energy}

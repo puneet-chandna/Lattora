@@ -54,10 +54,11 @@ public final class StaticCampaignRunner {
         return new Profile.CaseKey(campaign.phase(),campaign.scenarioName(),replication,algorithm,
             search?campaign.searchPopulation():null,search?campaign.searchIterations():null);
     }
-    /** {@code plan}, {@code score} and {@code metrics} are null together when the algorithm found no feasible placement. */
+    /** {@code plan}, {@code score} and {@code metrics} are null together when the algorithm found no feasible placement. Only the plan is there if it overloads a host. */
     record CaseResult(PlacementPlan plan,PlacementObjective.Score score,int evaluations,NativeMetrics.Result metrics,long nanos) {}
     private static void publish(CampaignEvidence output,ScenarioSpec spec,CaseResult result) throws java.io.IOException {
         if(result.plan()==null) output.noPlacement(spec,result.evaluations(),result.nanos());
+        else if(result.metrics()==null) output.overloaded(spec,result.plan(),result.nanos());
         else output.success(spec,result.plan(),result.score(),result.evaluations(),result.metrics(),result.nanos());
     }
     @FunctionalInterface interface CaseRunner {
@@ -85,6 +86,7 @@ public final class StaticCampaignRunner {
     static CaseResult evaluate(Algorithms.Entry algorithm,StaticCampaign campaign,ScenarioSpec spec,Profile.CaseKey key,Search.EvaluationSink sink,Consumer<String> phase) throws Exception {
         String code="RUN_ERROR";
         try {
+            if(algorithm==Algorithms.GIVEN && campaign.givenOverloads()) return new CaseResult(campaign.given(),null,1,null,0);
             PlacementAlgorithm.Effort effort=null; Long seed=null; long start=System.nanoTime();
             if(key.population()!=null) {
                 phase.accept("optimizing");

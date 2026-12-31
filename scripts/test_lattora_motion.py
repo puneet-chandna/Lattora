@@ -164,8 +164,10 @@ class UpdateTests(screens.ScreenTests):
         for sizes, listed in ((((100,30),(60,20),(80,24)),False),(((100,30),(40,10),(80,24)),True)):
             process, got, slave = self.child('health_check')
             for columns, lines in sizes:
-                had = len(b''.join(got)); fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',lines,columns,0,0))
-                self.until(lambda: len(b''.join(got)) > had); time.sleep(.2)
+                # Until it has seen this window: then it clears what it drew for the other one. A list stays as it is.
+                cleared = b''.join(got).count(b'\x1b[J'); fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',lines,columns,0,0))
+                if not (listed and columns == 80): self.until(lambda: b''.join(got).count(b'\x1b[J') > cleared)
+                time.sleep(.2)
             (self.folder/'go').touch(); self.assertEnd(process,0); self.until(lambda: b'Go back' in b''.join(got)); self.back(); written = b''.join(got).decode(); self.assertCursor(written)
             self.assertEqual(listed,'✓ Installed and tested' in re.sub(r'\x1b\[[^m]*m','',written))
 

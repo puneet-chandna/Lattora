@@ -92,7 +92,7 @@ class ScreenTests(unittest.TestCase):
             finally:
                 for item in reversed(patches): item.stop()
 
-    def terminal(self, *arguments, columns=80, lines=24, env=(), animation=False, live=True, **options):
+    def terminal(self, *arguments, columns=80, lines=24, env=(), animation=False, live=True, whole=True, **options):
         """(exit code, everything written, the rows at the end) of a command in a terminal."""
         master, slave = pty.openpty(); kept = os.dup(slave); fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',lines,columns,0,0)); got = []
         def read():
@@ -102,8 +102,9 @@ class ScreenTests(unittest.TestCase):
         try:
             with patch.object(motion.Motion if self.picture else screen.Terminal,'finish',quick), open(slave,'w',encoding='utf-8',newline='') as stream: code = self.run_in(stream,list(arguments),env,**options)
         finally: os.write(kept,b'\0'); reader.join(10); os.close(kept); os.close(master)     # macOS may drop what is unread at the last close.
-        written = b''.join(got).decode().removesuffix('\0')
-        self.assertCursor(written); self.assertEqual(live,'\x1b' in written)
+        written = b''.join(got).decode(errors='strict' if whole else 'replace').removesuffix('\0')
+        if whole: self.assertCursor(written)
+        self.assertEqual(live,'\x1b' in written)
         # A busy computer can need some seconds.
         return code, written, [re.sub(r'(, in)? +\d+ s$','',row) for row in shown(written,columns,lines)]
 
@@ -226,6 +227,95 @@ class ScreenTests(unittest.TestCase):
         with patch.object(screen.Terminal,'draw',interrupted): code, _, rows = self.terminal('update',animation=True)
         self.assertTrue(keys); keys[0].join()
         self.assertEqual((0,'2.10.0'),(code,self.active())); self.assertIn('  Go back with: lattora rollback',rows)
+
+    def test_ctrl_c_at_the_end_loses_no_line_wherever_it_comes(self):
+        """In the middle of drawing, and between the last lines."""
+        kind = motion.Motion if self.picture else screen.Terminal
+        for name in ('draw','print'):
+            method = getattr(kind,name); keys = []
+            def interrupted(steps, *given, **more):
+                if threading.current_thread() is threading.main_thread() and not steps.now and not keys: keys.append(1); signal.raise_signal(signal.SIGINT)
+                method(steps,*given,**more)
+            with self.subTest(at=name), patch.object(kind,name,interrupted): code, _, rows = self.terminal('update',animation=True)
+            self.assertTrue(keys); self.assertEqual((0,'2.10.0'),(code,self.active()))
+            self.assertIn('  Go back with: lattora rollback',rows); self.assertIs(signal.getsignal(signal.SIGINT),signal.default_int_handler)
+            install.rollback(env=self.env,health=lambda root: None)
+
+    def ending(self, during, whole=True):
+        """The end of an update that calls `during(presses, terminal)` once in its first pause. (what it said, the handler of Ctrl+C is back)"""
+        kind = motion.Motion if self.picture else screen.Terminal; pause = kind.pause; called = []
+        def pressed(steps, wait):
+            if steps.now or called: return pause(steps,wait)
+            called.append(1)
+            # Both come while it waits, as from a hand.
+            with patch.object(screen.time,'sleep',lambda _: during(lambda: signal.raise_signal(signal.SIGINT),steps.stream)): pause(steps,wait)
+        with patch.object(kind,'pause',pressed): code, _, rows = self.terminal('update',animation=True,whole=whole)
+        self.assertTrue(called); self.assertEqual((0,'2.10.0'),(code,self.active())); self.assertIs(signal.getsignal(signal.SIGINT),signal.default_int_handler)
+        install.rollback(env=self.env,health=lambda root: None); return '  Go back with: lattora rollback' in rows
+
+    def test_ctrl_c_in_a_pause_of_the_end(self):
+        """The first one leaves only the movement out, the second one the lines too."""
+        self.assertTrue(self.ending(lambda press, _: press())); self.assertFalse(self.ending(lambda press, _: (press(),press())))
+
+    def stopped_at_the_end(self, *then):
+        """Stops the terminal in a pause of the end, presses Ctrl+C, and does `then` (seconds, what) as long as the end has not come. (it said the last lines, what it did)"""
+        self.stopped_now = False; kept = []; did = []; timers = []; leave = screen.Terminal.__exit__; main = threading.get_ident()
+        what = {'on':lambda: termios.tcflow(kept[0],termios.TCOON),'press':lambda: signal.pthread_kill(main,signal.SIGINT)}
+        def still(press, terminal):
+            kept.append(os.dup(terminal.fileno())); termios.tcflow(kept[0],termios.TCOOFF); self.stopped_now = True
+            for seconds, name in (*then,(8,'on')): timers.append(threading.Timer(seconds,lambda name=name: did.append(name) or what[name]())); timers[-1].start()
+            press()
+        def left(steps, *error):
+            try: return leave(steps,*error)
+            finally:
+                for timer in timers: timer.cancel(); timer.join()
+                self.stopped_now = False; what['on']()
+        with patch.object(screen.Terminal,'__exit__',left): said = self.ending(still,whole=False)       # It can end inside a picture.
+        os.close(kept[0]); return said, did
+
+    def test_one_ctrl_c_keeps_the_lines_on_a_terminal_that_is_only_busy(self):
+        said, did = self.stopped_at_the_end((.2,'on')); self.assertTrue(said); self.assertLessEqual(len(did),1)
+
+    def test_ctrl_c_at_the_end_on_a_terminal_that_stands_still(self):
+        """One is enough where the system says that nothing can be written. macOS still takes some lines and then waits: there the second one ends it."""
+        said, did = self.stopped_at_the_end((2,'press'))
+        if sys.platform == 'darwin': self.assertNotIn('on',did); return
+        self.assertEqual((False,[]),(said,did))
+        write = os.write
+        for more in (0,60,300,1000):
+            left = [more]
+            def some(number, data):
+                # A terminal that is stopped, and takes this many more.
+                if not self.stopped_now or not left[0]: return write(number,data)
+                part = data[:left[0]]; left[0] -= len(part); termios.tcflow(number,termios.TCOON)
+                try: return write(number,part)
+                finally: termios.tcflow(number,termios.TCOOFF)
+            with self.subTest(more=more), patch.object(screen.os,'write',some), patch.object(screen.select,'select',lambda _, files, *__: ([],files,[])):
+                self.assertNotIn('on',self.stopped_at_the_end((.5,'press'))[1])
+
+    def test_nothing_moves_after_ctrl_c_at_the_end(self):
+        """Not even the light over the version in the last lines."""
+        kind = motion.Motion if self.picture else screen.Terminal; pause = kind.pause; light = kind.light; pressed = []; after = []
+        def paused(steps, wait):
+            if steps.stop.is_set() and not pressed: pressed.append(1); signal.raise_signal(signal.SIGINT)
+            pause(steps,wait)
+        def lit(steps, *given): after.extend(pressed); return light(steps,*given)
+        for arguments in (['update','--check'],['update']):
+            pressed.clear(); after.clear()
+            with self.subTest(arguments), patch.object(kind,'pause',paused), patch.object(kind,'light',lit):
+                self.assertEqual(0,self.terminal(*arguments,animation=True)[0]); self.assertTrue(pressed); self.assertLessEqual(len(after),1)        # The list once more, standing still.
+        install.rollback(env=self.env,health=lambda root: None)
+
+    def test_ctrl_c_always_gets_its_usual_meaning_back(self):
+        """Also when it comes on a terminal that stands still, directly after its meaning has changed."""
+        steps = screen.Terminal('update',lambda: '2.10.0','again','2.10.0',io.StringIO(),self.env); steps.thread = threading.Thread(); usual = signal.signal; changes = []
+        def set_signal(number, handler):
+            before = usual(number,handler)
+            if number == signal.SIGINT: changes.append(handler); len(changes) == 1 and os.kill(os.getpid(),signal.SIGINT)
+            return before
+        steps.usual = signal.getsignal(signal.SIGTSTP); steps.stream = open(os.devnull,'w'); self.addCleanup(steps.stream.close)
+        with patch.object(screen.signal,'signal',set_signal), patch.object(screen.select,'select',lambda *_: ([],[],[])): self.assertTrue(steps.__exit__(None,None,None))
+        self.assertEqual(2,len(changes)); self.assertIs(signal.getsignal(signal.SIGINT),signal.default_int_handler)
 
     def test_without_a_terminal_the_lines_stay_plain(self):
         for arguments, lines in ((['update','--check'],['Installed: 2.8.0; available: 2.10.0']),

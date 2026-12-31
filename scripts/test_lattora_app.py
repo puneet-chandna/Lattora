@@ -1,5 +1,6 @@
 """The screens of the app: what the keys do, what starts, and what stays when something fails."""
 from argparse import Namespace
+import asyncio
 import hashlib
 import io
 import json
@@ -21,6 +22,7 @@ import cloudsim
 from lattora_cases import Scene
 from lattora_computer import Computer
 from lattora_details import Details
+from lattora_follow import Following
 from lattora_jobs import Jobs
 from lattora_json import Failure
 from lattora_names import called, RULES
@@ -140,7 +142,7 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 await self.until(pilot, lambda: page.problem)
                 self.assertEqual(page.problem.code, 'DISK_LOW')
                 self.assertIn('The disk is full', words(page, '#w-title'))
-        options, arguments = launch.call_args.args
+        options, arguments, _ = launch.call_args.args
         self.assertEqual((options.profile, options.preset), ('scenario', 'heterogeneous-hosts'))
         self.assertEqual(cloudsim.parse_args(arguments).output_dir, self.root/'results')
         prepare.assert_called_once()
@@ -163,7 +165,7 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_start_that_fails_after_somebody_left_is_told(self):
         go = threading.Event()
 
-        def launch(options, arguments):
+        def launch(options, arguments, order):
             go.wait(20)
             raise Failure('DISK_LOW', 'No space left')
         with patch('lattora_workbench.prepare', return_value=(None, [])), patch('lattora_workbench.launch', side_effect=launch):
@@ -275,6 +277,75 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(list(self.app.screen.data), [str(folder)])
                 self.assertEqual(runs_words(self.app).count('cannot be listed'), 1)
                 self.assertIsNone(self.app.return_code)
+
+    async def test_the_list_of_runs_can_be_left_before_its_run_is_read(self):
+        """The reader goes on in the short moment when the list has gone and nobody has stopped its threads yet."""
+        folder, output = self.dynamic_run()
+        self.app = Workbench(output)
+        asleep, gone = threading.Event(), threading.Event()
+        def until_the_list_is_gone(seconds):
+            page, end = self.app.screen, time.monotonic() + 20
+            asleep.set()
+            while page.query('#w-list'):
+                if time.monotonic() > end:
+                    return
+                time.sleep(.001)        # Without it this loop slows down the app that it waits for.
+            gone.set()
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            home = await self.until_page(pilot, Home)
+            await self.until(pilot, lambda: home.found)
+            with patch('lattora_pages.Scene') as read, patch('lattora_pages.time', Namespace(**{**vars(time), 'sleep': until_the_list_is_gone})):
+                await pilot.press('r')
+                await self.until(pilot, asleep.is_set)
+                self.assertEqual(self.app.screen.wanted, str(folder))
+                await pilot.press('escape')
+                await self.until(pilot, gone.is_set)
+                await pilot.pause(.1)
+            read.assert_not_called()         # Reading a large run takes a while, and the app would wait for it when it closes.
+            self.assertEqual((self.app.return_code, self.app.screen), (None, home))
+
+    async def test_the_page_of_a_run_can_be_left_while_the_run_is_asked_to_stop(self):
+        folder, output = self.dynamic_run()
+        self.app = Workbench(output)
+        asked, left = threading.Event(), threading.Event()
+        def cancel(folder):
+            asked.set()
+            left.wait(20)
+            raise Failure('RUN_LOST', 'Nobody works on it.')
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            home = await self.until_page(pilot, Home)
+            self.app.open_run(str(folder))
+            page = await self.until_page(pilot, Run)
+            await self.until(pilot, lambda: page.scene)
+            page.live = page.stopping = True          # As if it had ended by itself at this moment.
+            page.following = Following(str(folder), 'dynamic')
+            with patch('lattora_workbench.cancel', cancel):
+                self.app.follow_stop(page.data, page)
+                await self.until(pilot, asked.is_set)
+                await pilot.press('escape')
+                await self.until(pilot, lambda: self.app.screen is home and not page.query('#w-title'))
+                left.set()
+                await self.until(pilot, lambda: not page.stopping)
+            await pilot.pause(.1)
+            self.assertIsNone(self.app.return_code)
+            self.assertEqual([message.message for message in self.app._notifications], ['Nobody works on it.'])
+
+    async def test_a_thread_that_brings_something_while_the_app_closes_does_no_harm(self):
+        brought = []
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            await self.until_page(pilot, Home)
+            loop, main = self.app._loop, threading.current_thread()
+            def closing(app):
+                """Still open for the thread that asks. Then the app has closed, and has forgotten its loop."""
+                app._loop = None
+                return threading.current_thread() is not main
+            try:
+                with patch.object(Workbench, 'is_running', property(closing)):
+                    await asyncio.wait_for(asyncio.to_thread(self.app.hand_over, brought.append, 1), 20)
+            finally:
+                self.app._loop = loop
+            await asyncio.wait_for(asyncio.to_thread(self.app.hand_over, brought.append, 2), 20)
+        self.assertEqual(brought, [2])
 
     async def test_a_file_with_a_mistake_gets_a_page_and_no_run(self):
         path = self.root/'mine.json'
@@ -570,6 +641,25 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('FirstFit: no placement', words(page, '#w-side-text'))
             await pilot.press('left', 'down', 'm', 'x', 'full_stop')
             self.assertIsNone(self.app.return_code)
+
+    async def test_up_and_down_show_the_other_workloads(self):
+        still = self.scenario_run({(number, 'FirstFit'): [0, 1] for number in range(2)}, algorithms=['FirstFit'], replications=2)
+        for folder, days in ((still, False), (self.dynamic_run()[0], True)):
+            self.app = Workbench(folder.parent)
+            with self.subTest(days=days):
+                async with self.app.run_test(size=(120, 34)) as pilot:
+                    await self.until_page(pilot, Home)
+                    self.app.open_run(folder)
+                    page = await self.until_page(pilot, Run)
+                    await self.until(pilot, lambda: page.scene)
+                    many = page.workloads()
+                    where = lambda: many.index(page.key[0] if days else page.key[:2])
+                    first = where()
+                    for key, by in (('down', 1), ('up', 0), ('up', -1), ('pagedown', -1), ('home', -1)):
+                        await pilot.press(key)
+                        self.assertEqual(where(), (first + by) % len(many), key)
+                    if not days:
+                        self.assertEqual(len(many), 2)
 
     async def test_a_small_window_cuts_nothing_that_belongs_to_the_result(self):
         names = ['GreedyDecreasing', 'BestFit', 'RuleStartHO', 'HO', 'GA', 'RandomSearch', 'RandomRepair', 'FirstFit', 'Greedy']

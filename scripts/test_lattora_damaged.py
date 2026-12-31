@@ -90,6 +90,9 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         """(the folder of a real finished run, its record)."""
         if kind == 'dynamic':
             folder = test_lattora_app.ScreenTests.dynamic_run(self)[0]
+        elif kind.startswith('overloaded'):
+            folder = test_lattora_app.ScreenTests.scenario_run(self, {(0, 'FirstFit'): [0, 1], (0, 'Given'): [0, 0]}, [{'label': name, 'pes': 8, 'mips_per_pe': 2000} for name in ('db', 'web')],
+                                                               algorithms=['FirstFit', 'Given'], placement={'file': 'now.csv', 'cpu_overload': 2}, overcommit={'cpu': 2}, workload={'utilization': .8, 'release_seconds': 0.0})
         else:
             more = {'overcommit': {'cpu': 1.5}, 'workload': {'utilization': .4, 'release_seconds': 0.0}} if kind.startswith('shared') else {}
             folder = test_lattora_app.ScreenTests.scenario_run(self, {(0, 'FirstFit'): [0, 0], (0, 'BestFit'): [1, 1]}, **more)
@@ -109,9 +112,10 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         """The same run, but its VMs were proven not to fit."""
         config = json.loads(json.dumps(record['resolved_config']))
         config['hosts'] = [{**config['hosts'][0], 'pes': 2, 'count': 1}]        # Only the cores are too few.
-        record = {**record, 'resolved_config': config, 'status': 'failed', 'exit_code': 1, 'validation': 'NOT_RUN', 'error': 'x', 'error_code': 'INFEASIBLE'}
+        record = {**record, 'resolved_config': config, 'status': 'failed', 'exit_code': 1, 'validation': 'NOT_RUN', 'error': 'x', 'error_code': 'INFEASIBLE',
+                  **({'your_placement': 'Your placement (Given) overloads 1 of 1 hosts: ...'} if 'placement' in config else {})}
         (folder/'runner.json').write_text(json.dumps(record))
-        self.assertIn('overcommit', runs.problem(runs.read(folder)).fix, 'the help comes from the configuration')
+        self.assertIn('Your placement' if 'placement' in config else 'overcommit', runs.problem(runs.read(folder)).fix, 'the help comes from the configuration')
         return record
 
     async def rest(self, pilot):
@@ -200,6 +204,12 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
     async def test_any_value_of_a_scenario_that_cannot_fit(self):
         await self.any_value('shared that cannot fit')
 
+    async def test_any_value_of_an_overloaded_placement(self):
+        await self.any_value('overloaded')
+
+    async def test_any_value_of_an_overloaded_placement_that_cannot_fit(self):
+        await self.any_value('overloaded that cannot fit')
+
     async def test_any_value_of_a_day(self):
         await self.any_value('dynamic')
 
@@ -239,13 +249,16 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
     async def test_any_value_in_the_other_files_of_a_scenario(self):
         await self.any_file('shared')
 
+    async def test_any_value_in_the_other_files_of_an_overloaded_placement(self):
+        await self.any_file('overloaded')
+
     async def test_any_value_in_the_other_files_of_a_day(self):
         await self.any_file('dynamic')
 
     async def test_every_page_in_any_size_of_the_window(self):
         """Also in one that is too small for a word: nothing is wrong with the run then, and the same page is there again when the window is large again."""
         chance = random.Random(f'windows {SEED}')
-        for kind in ('shared', 'dynamic'):
+        for kind in ('shared', 'dynamic', 'overloaded'):
             folder = self.made(kind)[0]
             self.app = app = Workbench(folder.parent)
             app.motion = False
@@ -435,7 +448,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         def late(*_):
             raise TimeoutError
         self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, late))
-        for kind in ('scenario', 'shared', 'dynamic', 'scenario that cannot fit', 'shared that cannot fit'):
+        for kind in ('scenario', 'shared', 'dynamic', 'scenario that cannot fit', 'shared that cannot fit', 'overloaded'):
             folder, record = self.made(kind)
             for way in places(record):
                 found = json.loads(json.dumps(record))
@@ -467,7 +480,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         """In text and in JSON: an answer, or an error that a person and an agent can read. Never a traceback, and never a bug of Lattora."""
         self.addCleanup(signal.signal, signal.SIGHUP, signal.getsignal(signal.SIGHUP))
         usual = {number: signal.getsignal(number) for number in lattora_json.SIGNALS}
-        for kind in ('shared', 'dynamic', 'shared that cannot fit'):
+        for kind in ('shared', 'dynamic', 'shared that cannot fit', 'overloaded'):
             folder, record = self.made(kind)
             run, chance = Path(record['run_directory']), random.Random(f'{kind} commands {SEED}')
             files = [path for path in sorted(run.rglob('*')) if path.suffix in ('.csv', '.json')]

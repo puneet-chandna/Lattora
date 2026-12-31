@@ -8,6 +8,7 @@ from pathlib import Path
 
 from algorithm_table import GIVEN, RULES
 import cpu_sharing
+from lattora_context import CodedError
 import placement_file
 import report_stats as stats
 from report_tables import AUTO, Column, Table
@@ -82,7 +83,14 @@ def collect(run, baseline=None, validation=None):
     """Every table of the report, in a dictionary by name, plus the facts about the run the text needs."""
     run = Path(run)
     resolved, manifest = load(run/'config/resolved.json'), load(run/'run.json')
-    names = resolved['algorithms']
+    # An overloaded host would look cheaper than it is, so Given has no numbers then, and nothing is compared with it. It has none either if its hosts are only at their limit.
+    crowd = placement_file.recorded_overload(run) if any(row['status'] == 'OVERLOADED' for row in rows(run/'raw/cases.csv')) else None
+    names = [name for name in resolved['algorithms'] if not crowd or name != GIVEN]
+    if not names:
+        raise CodedError('NOT_SUPPORTED', f'This run has only Given, and it {crowd.short()}, so there are no numbers for a report. "lattora results show RUN" names these hosts. '
+                         'Add an algorithm, such as FirstFit or HO, to get a report.')
+    if crowd and baseline == GIVEN:
+        raise CodedError('NOT_SUPPORTED', f'Given {crowd.short()}, so it has no watts and energy to compare with. Choose another baseline: ' + ', '.join(names))
     default = default_baseline(names)
     baseline = baseline or default
     if baseline not in names:
@@ -93,6 +101,8 @@ def collect(run, baseline=None, validation=None):
     cases = []
     for row in rows(run/'raw/cases.csv'):
         key = int(row['replication']), row['algorithm']
+        if row['status'] == 'OVERLOADED':
+            continue
         cases.append({'replication': key[0], 'algorithm': key[1], 'workload': row['scenario_sha256'], 'status': row['status'],
                       'error_code': row['error_code'] or None, 'error_message': row['error_message'] or None,
                       **{name: float(row[column]) if row[column] else None for name, column in CASE_VALUES.items()},
@@ -110,21 +120,26 @@ def collect(run, baseline=None, validation=None):
         tables.append(pair_table(names, baseline, by_key, resolved['replications']))
     if searches:
         tables.append(convergence_table(searches, points, traces, by_key, resolved['replications']))
+    if crowd:
+        found = [*crowd.hosts, *crowd.at_limit]
+        tables.append(Table('overloaded_hosts', 'Hosts at their limit with Given only through the rounding' if not crowd.hosts else 'Hosts that Given overloads' + (', and hosts at their limit only through the rounding' if crowd.at_limit else ''), ('id',), [
+            Column('id', 'Host ID'), *([Column('name', 'Host')] if 'name' in found[0] else []), Column('class', 'Kind'), Column('needed_mips', 'MIPS that the VMs need, rounded up'),
+            Column('capacity_mips', 'MIPS of the host'), Column('cpu_percent', 'CPU needed (%), without the rounding'), Column('vms_get_percent', 'VMs get (%)')], found))
     failed = [case for case in cases if case['status'] != 'RUN_OK']
     if failed:
         tables.append(Table('failures', 'Cases without a placement', ('replication', 'algorithm'), [
             Column('replication', 'Replication'), Column('algorithm', 'Algorithm'), Column('status', 'Status'),
             Column('error_code', 'Code'), Column('error_message', 'Message')], failed))
     return {'tables': {table.name: table for table in tables}, 'resolved': resolved, 'manifest': manifest, 'names': names,
-            'baseline': baseline, 'default_baseline': default, 'searches': searches, 'budget': budget, 'workloads': workloads,
+            'crowd': crowd, 'baseline': baseline, 'default_baseline': default, 'searches': searches, 'budget': budget, 'workloads': workloads,
             'listed': scenario.is_listed(resolved), 'unused_idle': scenario.unused_idle(resolved),
-            'your_placement': placement_file.compared(run, rows(run/'raw/cases.csv'), resolved['objective']['kind'], resolved['unused_hosts'], scenario.cpu_of(resolved)) if GIVEN in names else None}
+            'your_placement': placement_file.compared(run, rows(run/'raw/cases.csv'), resolved['objective']['kind'], resolved['unused_hosts'], scenario.cpu_of(resolved)) if GIVEN in resolved['algorithms'] else None}
 
 
 def run_table(resolved, manifest, workloads, baseline, budget, validation):
     feasibility = [entry['kind'] for entry in manifest['feasibility']]
-    values = {'cases': manifest['expected_cases'], 'placed_cases': manifest['successful_cases'],
-              'cases_without_placement': manifest['no_placement_cases'], 'replications': resolved['replications'],
+    values = {'cases': manifest['expected_cases'], 'simulated_cases' if manifest.get('overloaded_cases') else 'placed_cases': manifest['successful_cases'],
+              'cases_without_placement': manifest['no_placement_cases'], **({'calculated_cases': manifest['overloaded_cases']} if manifest.get('overloaded_cases') else {}), 'replications': resolved['replications'],
               'independent_workloads': workloads, 'vms': scenario.vm_count(resolved),
               'hosts': sum(host['count'] for host in resolved['hosts']), 'evaluation_budget': budget,
               'replications_with_a_known_placement': feasibility.count('CONSTRUCTIBLE'), 'replications_unproved': feasibility.count('UNPROVED'),

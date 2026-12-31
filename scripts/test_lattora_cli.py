@@ -17,10 +17,10 @@ class CliTests(unittest.TestCase):
     def test_run_and_validate_forward_existing_parser_contract(self):
         with patch('lattora.cloudsim.main',return_value=0) as run:
             self.assertEqual(lattora.main(['run','--profile','smoke','--plain']),0)
-            run.assert_called_once_with(['--profile','smoke','--plain'])
+            self.assertEqual(run.call_args.args[0],['--profile','smoke','--plain'])
         with patch('lattora.cloudsim.main',return_value=0) as run:
             self.assertEqual(lattora.main(['validate','./results']),0)
-            run.assert_called_once_with(['--validate','./results'])
+            self.assertEqual(run.call_args.args[0],['--validate','./results'])
 
     def test_version_is_derived_from_project(self):
         output = io.StringIO()

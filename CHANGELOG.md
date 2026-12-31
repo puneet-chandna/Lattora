@@ -3,6 +3,28 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.14.0 (2026-12-31)
+
+**New: which of your hosts are overloaded today, and by how much**
+
+- If the VMs on a host really use more CPU than it has, Lattora still refuses the placement, but now names one more number that allows it: `--set placement.cpu_overload=1.3`, up to 4. It is only for your own placement (`Given`). No algorithm ever overloads a host.
+- `lattora inventory` then says at once which hosts are too full, the worst first, how much of their CPU the VMs get and how much longer their work takes. The run adds what the best placement without overload needs, and `lattora compare` can prove it. See [the guide](SCENARIOS.md#an-overloaded-host-in-your-own-placement) with an example to copy.
+- The app and the picture of `lattora run` show it: the overloaded hosts with their percent, the worst first, and on each host the part of the CPU that it does not have. In the app, `e` on your own file opens its settings, with the new number.
+- If all hosts together have too little CPU, `lattora run` stops before anything runs, and the message lists the overloaded hosts. The app shows all of them.
+- A host that is above 100 % only because Lattora rounds up what each core needs is never called overloaded. The text says what its VMs really need.
+- An overloaded placement has no watts and no energy, and is not compared with the algorithms. It does its work more slowly, and that would look like a saving.
+- Memory, network, disk and the promised cores (`overcommit.cpu`) stay limits, and the message names the smallest numbers that work.
+- Versions before 2.14.0 refuse to show or check a run with this number. Runs without it have the same files, numbers and hashes as before.
+
+**Fixed**
+
+- `--set` with a key of `placement` now also works together with `--placement`.
+- The guide says how to use Lattora on Windows: in WSL, where it works since 2.11.1. The installer says so too if somebody starts it in Git Bash.
+- In the app, a run goes on from the moment when you press Enter. Before, closing the window in the first second cancelled it.
+- The app no longer ends with an error in the rare moments when you leave a page while something still works for it: the list of runs while it reads the selected one, and the page of a run while that is asked to stop.
+- `Ctrl+C` during the last movement of an update or installation ends only the movement; a second `Ctrl+C` always stops. Before, the last lines, such as how to go back, could be missing in rare cases. The update itself was complete.
+- A wrong option, preset or command gets two lines instead of a list of all options: what is wrong, and the nearest right name or the command that lists them. Exit codes and `--json` are the same as before.
+
 ## 2.13.0 (2026-12-31)
 
 **New: the app shows your servers**

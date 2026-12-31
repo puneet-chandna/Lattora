@@ -1,4 +1,5 @@
 """The app: a home screen, the choice of an experiment, a run while it works, and its result as a picture."""
+import asyncio
 from contextlib import contextmanager, suppress
 import fcntl
 import json
@@ -27,7 +28,7 @@ from lattora_cases import waiting
 from lattora_computer import Computer
 from lattora_details import Details
 import lattora_install as install
-from lattora_jobs import Jobs, clean, launch, prepare
+from lattora_jobs import Jobs, ask_to_stop, cancel, clean, launch, prepare
 from lattora_json import Failure, failure, parsed
 from lattora_names import TITLES, titled
 from lattora_page import Job, Page, Reading
@@ -109,6 +110,7 @@ class Workbench(Jobs, App):
     Ask Static { height: auto; } .ask-title { text-style: bold; } .ask-text { color: $text-muted; margin: 1 0; }
     Ask Horizontal { height: 1; align-horizontal: right; } Ask Button { height: 1; min-width: 10; margin-left: 2; padding: 0 2; background: $panel; } Ask Input { margin-bottom: 1; background: $background; }
     Ask Button:focus { background: $primary; color: $background; text-style: bold; } Ask Button.-error { color: $error; } Ask Button.-error:focus { background: $error; color: $background; }
+    #w-over { height: 1fr; margin-top: 0; scrollbar-size-vertical: 1; scrollbar-background: $background; scrollbar-color: $panel; }
     #w-paper { height: 1fr; margin-bottom: 1; scrollbar-size-vertical: 1; scrollbar-background: $background; scrollbar-color: $panel; }
     .row { height: 1; } .label { width: 17; } .row Input, .row Option { width: 1fr; height: 1; padding: 0; background: $surface; } .row Option { background: $background; }
     .row Input:focus { background: $panel; } Input > .input--placeholder { color: $text-muted; } Input > .input--cursor { background: $foreground; color: $background; }
@@ -164,7 +166,7 @@ class Workbench(Jobs, App):
     def colours(self):
         if self.theme not in self.palettes:
             c = COLOURS.get(self.theme, COLOURS['cloudsim'])
-            self.palettes[self.theme] = {**c, 'faint': mix(c['ground'], c['warm'], .45), 'signs': 'halves' if self.unicode else 'colours'}
+            self.palettes[self.theme] = {**c, 'faint': mix(c['ground'], c['warm'], .45), 'signs': 'halves' if self.unicode else 'colours', 'grey': self.no_color}
         return self.palettes[self.theme]
 
     def remember(self, folder=None, **values):
@@ -189,9 +191,14 @@ class Workbench(Jobs, App):
             self.notify('The settings could not be saved: ' + clean(error), severity='warning')
 
     def hand_over(self, function, *values, **more):
-        """From a thread: call this in the app, if it is still open."""
-        if self.is_running:
-            self.call_from_thread(function, *values, **more)
+        """From a thread: call this in the app, if it is still open. It can close at any moment, and then `call_from_thread` fails."""
+        async def call():
+            if self.is_running:
+                with self._context():
+                    function(*values, **more)
+        loop = self._loop       # The app forgets it at its end, but it works until the last thread has ended.
+        if self.is_running and loop:
+            asyncio.run_coroutine_threadsafe(call(), loop).result()
 
     def notify(self, message, **more):
         """A message can have words of a file or a program in it, so it is never read as markup."""
@@ -333,7 +340,7 @@ class Workbench(Jobs, App):
         """Everything that can stop a run or needs a question comes before it writes anything."""
         try:
             reasons = [] if agreed else prepare(options)[1]
-            folder = None if reasons else launch(options, page.arguments)
+            folder = None if reasons else launch(options, page.arguments, page.order)
         except (Failure, ValueError, OSError) as error:
             self.hand_over(page.fail, failure(error))
             return
@@ -350,16 +357,20 @@ class Workbench(Jobs, App):
                 return
             while page in self.screen_stack:
                 self.pop_screen()
-        if page in self.screen_stack:
+        if page.stopping:
+            self.prepare_run(page, options, True)       # It has been answered already: this starts nothing, and says so.
+        elif page in self.screen_stack:
             self.push_screen(Ask(page.place, ' '.join(reasons) + ' You can stop it at any time.', 'Start'), answer)
         else:
             self.notify(f'{page.place} was not started, because you left before its question. {" ".join(reasons)}', severity='warning', timeout=20)
 
-    def action_own(self, profile='own', preset=''):
+    def action_own(self, profile='own', preset='', adjust=False):
         def start(path):
             if not path:
                 return
             path = Path(path).expanduser()
+            if adjust and self.adjust_file(path):
+                return
             try:
                 chosen = 'dynamic' if 'replanners' in json.loads(path.read_text(encoding='utf-8')) else 'scenario'
             except (OSError, ValueError, TypeError):
@@ -368,7 +379,15 @@ class Workbench(Jobs, App):
         text = 'Give the path of a JSON file with hosts, VMs and algorithms.'
         if preset:
             text += f' To change this example, first save it: lattora config new {profile} --preset {preset} --output my-datacenter.json'
-        self.push_screen(Ask('Your own VMs and hosts', text, 'Start', field='/path/to/my-datacenter.json'), start)
+        self.push_screen(Ask('Your own VMs and hosts', text, 'Show its settings' if adjust else 'Start', field='/path/to/my-datacenter.json'), start)
+
+    def adjust_file(self, path):
+        """The settings of a scenario of the user. Anything else, and a file that cannot be read, has none."""
+        with suppress(OSError, ValueError, RecursionError):
+            own = json.loads(path.read_text(encoding='utf-8'))
+            if isinstance(own, dict) and 'replanners' not in own:
+                self.push_screen(Settings('scenario', '', path, own))
+                return True
 
     def adjust(self, profile, preset):
         self.push_screen(Settings(profile, preset))
@@ -394,10 +413,14 @@ class Workbench(Jobs, App):
         else:
             page.dismiss(None)
 
-    @work(thread=True, group='stop')
     def stop_run(self, data, page):
+        ask_to_stop(data)
+        self.follow_stop(data, page)
+
+    @work(thread=True, group='stop')
+    def follow_stop(self, data, page):
         try:
-            commands.cancel([data['output_directory']], lambda parser, given: parsed(parser.parse_args, given))
+            cancel(data['output_directory'])
         except (Failure, OSError, ValueError) as error:
             self.hand_over(self.notify, clean(error), severity='error')
             self.hand_over(page.not_stopped)

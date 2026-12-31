@@ -152,12 +152,14 @@ class Placement:
     empty: str = 'off'                              # What a host without a VM does: off, idle or waits.
     named: list = field(default_factory=list)       # The names of the hosts, or empty.
     real: list = field(default_factory=list)        # The part of each host that it really has, when it may promise more; else empty.
+    load: list = field(default_factory=list)        # What the VMs of each host need of its CPU, in percent, if a host is overloaded. Then there is no power.
+    crowded: bool = False                           # This resource is the CPU of such hosts, so what they do not have is drawn.
 
     def __post_init__(self):
         """What comes from a damaged file must fail here, where the run is read, and not while the window is drawn."""
         if not all(value > 0 for value in self.capacity):
             raise ValueError('a host has no room')
-        numbers = *self.capacity, *self.sizes, *self.shade, *self.power, *self.real, self.peak
+        numbers = *self.capacity, *self.sizes, *self.shade, *self.power, *self.real, *self.load, self.peak
         if not all(type(value) in (int, float) and 0 <= value < 1e18 for value in numbers) or not all(isinstance(name, str) for name in (*self.names, *self.named)):
             raise ValueError('a size or a name of a host or VM is wrong')
         if self.places is not None and (len(self.places) != len(self.sizes) or not all(type(host) is int and 0 <= host < len(self.capacity) for host in self.places)):
@@ -169,7 +171,7 @@ class Picture:
     def __init__(self):
         self.now, self.towers, self.floor = None, None, 3          # The floor of a host in eighths of a row.
         self.boxes, self.used, self.tiled = {}, set(), False
-        self.moves, self.switches, self.begin, self.end = [], {}, 0, 0
+        self.moves, self.switches, self.begin, self.landed, self.end = [], {}, 0, 0, 0
         self.size = None
 
     def show(self, placement, columns, rows, at, motion=True):
@@ -177,7 +179,7 @@ class Picture:
         before, used, resized, known = self.boxes, self.used, self.size != (columns, rows), self.now is placement
         self.now, self.size = placement, (columns, rows)
         self.towers = towers(placement.capacity, columns, rows)
-        self.boxes, self.used, self.moves, self.switches, self.begin, self.end = {}, set(), [], {}, at, at
+        self.boxes, self.used, self.moves, self.switches, self.begin, self.landed, self.end = {}, set(), [], {}, at, at, at
         if placement.places is None or not self.towers:
             if placement.places is not None:
                 self.used = set(placement.places)
@@ -203,7 +205,7 @@ class Picture:
                 self.moves.append((vm, None, new, start, FIT))
             elif old[:4] != new[:4]:
                 self.moves.append((vm, old, new, start, MOVE))
-        self.end = max((start + length for *_, start, length in self.moves), default=at) + .12
+        self.landed = self.end = max((start + length for *_, start, length in self.moves), default=at) + .12
         for host in range(len(self.towers)):
             if before and (host in used) != (host in self.used):
                 times = [start + length for vm, old, new, start, length in self.moves if (old if host in used else new) and (old if host in used else new)[5] == host]
@@ -229,7 +231,8 @@ class Picture:
             canvas.box(tower.x, tower.foot - tower.height, tower.width, tower.height, mix(slab, c['line'], .6) if host == marked else slab)
             watts = now.power[host] if now.power else 0
             power = .3 + .7 * watts / now.peak if host in self.used else .3         # The power of a host goes out with its light.
-            canvas.box(tower.x, tower.foot, tower.width, self.floor if canvas.signs == 'halves' else 5, mix(c['off'], c['warm'], power * life if now.places is not None else 0))
+            canvas.box(tower.x, tower.foot, tower.width, self.floor if canvas.signs == 'halves' else 5, c['error' if now.load[host] > 100 else 'line'] if now.load else
+                       mix(c['off'], c['warm'], power * life if now.places is not None else 0))
             if now.real and self.beside():          # The part of the host above its real cores, in the gap beside it.
                 beyond = round(tower.height * (1 - now.real[host]) / 4) * 4
                 canvas.box(tower.x + tower.width, tower.foot - tower.height, 1, beyond, mix(c['line'], c['muted'], life))
@@ -245,7 +248,19 @@ class Picture:
                 flying.append((move[0], box))
         for vm, box in flying:
             self.block(canvas, c, vm, box, marked)
+        for host in range(len(self.towers)) if now.crowded and at >= self.landed else ():         # When the VMs have landed.
+            self.missing(canvas, c, host)
         return canvas
+
+    def missing(self, canvas, c, host):
+        """A host is never drawn higher than it is. If its VMs need more CPU than it has, the top of the stack is that part of what they need, in rows of a sign, so that it is
+        also seen without colours."""
+        tower, load = self.towers[host], self.now.load[host]
+        if load > 100:
+            first, rows = (tower.foot - tower.height) // 8, max(1, ceil(tower.height / 8))
+            for row in range(first, first + max(1, min(rows - 1, round(rows * (1 - 100 / load))))):
+                canvas.box(tower.x, 8 * row, tower.width, 8, c['off'])
+                canvas.write(tower.x // 2, row, missing_sign(c) * max(1, tower.width // 2), c['error'])
 
     def beside(self):
         return apart(self.towers)
@@ -295,14 +310,19 @@ class Picture:
         columns, column = tower.width // 2, tower.x // 2
         waiting = self.now.places is None
         value = '' if waiting or host not in self.used and at < self.switches.get(host, at) else f'{watts:,.0f} W' if host in self.used or self.now.empty == 'idle' else 'off'
+        load = self.now.load[host] if self.now.load and host in self.used else 0
+        value, over = f'{load:,} %' if load else value, load > 100
+        short = value.removesuffix(' W').replace(' %', '%')
         named, name = self.now.named[host] if self.now.named else '', str(host + 1)
-        if named and len(named) + len(value.removesuffix(' W')) < columns:
+        if named and len(named) + len(short) < columns:
             name = named
         if len(name) + len(value) + 2 > columns:
-            value = value.removesuffix(' W')
+            value = short
+        if over and len(name) + len(value) >= columns:          # What is wrong counts more than where: the mouse and the list say that.
+            name = ''
         canvas.write(column, tower.label, name[:columns], c['muted'] if host in self.used else c['dim'])
-        if len(name) + len(value) < columns and self.now.power:
-            canvas.write(column + columns - len(value), tower.label, value, c['warm'] if value != 'off' and life == 1 else c['dim'])
+        if len(name) + len(value) < columns + over and (self.now.power or self.now.load):
+            canvas.write(column + columns - len(value), tower.label, value, c['error'] if over else c['muted'] if load else c['warm'] if value != 'off' and life == 1 else c['dim'], over)
 
     def tiles(self, canvas, c):
         """More hosts than towers fit: one tile for each host, the brighter the fuller."""
@@ -313,11 +333,13 @@ class Picture:
             most[host // shared] += capacity
         for vm, host in enumerate(now.places or ()):
             held[host // shared] += now.sizes[vm]
-        used = {host // shared for host in now.places or ()}
+        used, over = {host // shared for host in now.places or ()}, {host // shared for host, load in enumerate(now.load) if now.crowded and load > 100}
         for tile in range(len(held)):
             row, place = divmod(tile, each)
             colour = mix(c['low'], c['high'], held[tile] / most[tile] if most[tile] else 0) if tile in used else c['off']
-            canvas.box(place * wide, row * high, wide - gap, high - (4 if wide > 2 else 0), mix(c['off'], c['panel'], .6) if now.places is None else colour)
+            canvas.box(place * wide, row * high, wide - gap, high - (4 if wide > 2 else 0), mix(c['off'], c['panel'], .6) if now.places is None else c['error'] if tile in over else colour)
+            if tile in over and high == 8:
+                canvas.write(place * wide // 2, row, '!' * max(1, (wide - gap) // 2), c['ink'], True)
 
     def host_at(self, column, row):
         """The host under a character cell, or None."""
@@ -325,6 +347,11 @@ class Picture:
             if tower.x <= 2 * column + 1 and 2 * column < tower.x + tower.width and tower.foot - tower.height <= 8 * row + 4 and 8 * row < tower.foot + 16:
                 return host
         return None
+
+
+def missing_sign(c):
+    """What stands for CPU that a host does not have. Without colours it needs a sign that is no shade."""
+    return '!' if c.get('grey') or c.get('signs') in ('shades', 'letters') else '▒'
 
 
 def tile_size(count, width, height, signs='halves'):
