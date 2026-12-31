@@ -3,7 +3,7 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
-## 2.14.1 (2026-12-31)
+## 2.14.1 (2027-01-01)
 
 **Fixed: the pictures look right in more terminals**
 
