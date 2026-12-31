@@ -469,9 +469,9 @@ class RunTest(Call, test_lattora_runs.RunFolder):
         self.assertTrue(self.frame('validate', link, *logs)[1]['ok'])
         moved = self.output.parent/'archive'/self.folder.name
         shutil.copytree(self.folder, moved)
-        for command in (['validate', moved, *logs], ['report', moved], ['results', 'show', moved]):
+        for command in (['validate', moved, *logs], ['report', moved], ['results', 'show', moved], ['explain', moved], ['wait', moved], ['compare', moved]):
             with self.subTest(command=command):
-                self.refused('RUN_MOVED', *command)
+                self.assertEqual(self.refused('RUN_MOVED', *command)['error']['message'], f'This run was made in {self.folder} and then moved or copied.')
 
     def test_a_run_that_cannot_make_its_folder_says_why(self):
         (self.output/'file').write_text('')

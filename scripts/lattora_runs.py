@@ -34,6 +34,7 @@ import research_runner as shared
 import scenario_runner as scenario
 import stress_runner as stress
 import tuning_runner as tuning
+import tuning_text
 
 ENDED = {'complete': 'complete', 'failed': 'failed', 'timeout': 'time_limit', 'interrupted': 'cancelled'}
 STATES = (*ENDED.values(), 'preparing', 'running', 'validating', 'lost', 'unknown')
@@ -79,7 +80,8 @@ def metadata(folder):
         if value is not None and name in KIND and (type(value) is not KIND[name] or name == 'arguments' and not all(isinstance(argument, str) for argument in value)):
             damaged.append(name)
             data[name] = 1 if name == 'exit_code' else None         # It has ended, so it is not lost.
-    return {**data, 'output_directory': str(folder), 'damaged': bool(damaged)}
+    made = data.get('output_directory')
+    return {**data, 'output_directory': str(folder), 'made_in': made if isinstance(made, str) else None, 'damaged': bool(damaged)}
 
 
 def locked(folder, name='run.lock'):
@@ -193,7 +195,8 @@ def seconds(data):
     try:
         start = datetime.fromisoformat(data['started_at'])
         end = datetime.fromisoformat(data['finished_at']) if data.get('finished_at') else datetime.now(timezone.utc) if data['state'] in WORKING else None
-        return end and round((end - start).total_seconds(), 1)
+        took = end and round((end - start).total_seconds(), 1)
+        return took if took is None or took >= 0 else None          # Somebody has set the clock back.
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -415,6 +418,8 @@ def claims(data, pairs=(), overall=(), unplaced=False, resolved=None, crowded=Fa
                       'A number of the choice (candidates) as a result: the choice was made with these numbers, so they look too good']
         if data.get('tested_before'):
             say.append('With the recommendation: another tuning run has tested on the same workloads before, so the test is not new')
+        if data.get('not_checked'):
+            say.append('With the recommendation: ' + ' '.join(tuning_text.not_known(data['not_checked'])))
         if data.get('same_experiment_as'):
             say.append(f'This is the same experiment as {data["same_experiment_as"][0]}: the same plan and the same engine')
             forbidden.append('Two runs agree, so it is surer: a repeated experiment is no second proof')
@@ -450,6 +455,15 @@ def damaged(data, error=None):
     return Failure('VALIDATION_FAILED', 'A part of its record is missing or damaged' + (f' ({type(error).__name__}: {shared.sanitize(error)[:200]})' if error else ' in runner.json') + '.', run=Path(data['output_directory']).name)
 
 
+def moved(data):
+    """The Failure of a finished run that is no longer where it was made, or None. Its record names the files of its parts, and they are not here."""
+    folder, parts = Path(data['output_directory']), data.get('parts') or ()
+    inner = data.get('run_directory') or (data['profile'] == 'tuning' and parts and isinstance(parts[0], dict) and parts[0].get('run_directory')) or folder
+    if Path(inner).resolve().is_relative_to(folder.resolve()):
+        return None
+    return Failure('RUN_MOVED', str(shared.moved(data.get('made_in') or inner)), run=folder.name)
+
+
 def result(data, shown=SHOWN):
     """Everything about one run, with so many comparisons. A finished run without checked numbers is a Failure, never a result."""
     run = {**row(data), 'exit_code': data.get('exit_code'), 'elapsed_s': seconds(data)}
@@ -460,9 +474,8 @@ def result(data, shown=SHOWN):
         return {**found, 'claims': claims(data)}
     if data.get('damaged'):
         raise damaged(data)
-    made = data.get('run_directory') or (((data.get('parts') or [{}])[0]).get('run_directory') if data['profile'] == 'tuning' else None) or run['directory']
-    if not Path(made).resolve().is_relative_to(Path(run['directory']).resolve()):
-        raise Failure('RUN_MOVED', f'This run was made in {Path(made)} and then moved or copied.', run=run['id'])
+    if failure := moved(data):
+        raise failure
     summary = build_result_summary(data)
     if summary['error'] or not summary['algorithms']:
         raise Failure('VALIDATION_FAILED', summary['error'] or 'The run has no checked result.', run=run['id'])

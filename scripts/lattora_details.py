@@ -123,12 +123,12 @@ class Details(Reading):
                                  *[('v', 'check again', 'validate')] if data['state'] == 'complete' else (), ('esc', 'back', 'back'))
         if self.whole:
             exact = [f'{name}: {value}' for name, value in summary['overview']] + [f'{check["label"]} [{check["status"]}]: {check.get("detail", "")}' for check in summary['checks']] + [str(note) for note in summary['notes']]
-            record = json.dumps({key: value for key, value in data.items() if key not in ('damaged', 'abandoned')}, indent=2, ensure_ascii=False)
+            record = json.dumps({key: value for key, value in data.items() if key not in ('damaged', 'abandoned', 'made_in')}, indent=2, ensure_ascii=False)
             self.query_one('#w-words').update(Group(*([Text('In exact terms', f'bold {c["text"]}'), Text(clean('\n'.join(exact)) + '\n', c['text'])] if exact else []),
                                                     Text('The record of the run', f'bold {c["text"]}'), Text(clean(record), c['text'])))
             return
         heading = lambda text: Text('\n' + text, f'bold {c["text"]}')
-        problem, parts = runs.problem(data), []
+        problem, parts = runs.moved(data) if data['state'] == 'complete' and not data['damaged'] else runs.problem(data), []
         if problem:
             failed = trouble(problem, data)
             parts += [Text(failed.title, f'bold {c["text" if failed.calm else "error"]}'), Text(clean(problem.message), c['text']), Text(clean(problem.fix), c['muted'])]

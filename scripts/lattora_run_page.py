@@ -151,7 +151,7 @@ class Run(Page):
     def draw_work(self, now, again):
         """`again`: also what usually stays until there is something new, because the colours are others now."""
         c = self.app.colours
-        elapsed = runs.seconds({**self.data, 'state': 'running'}) if self.data else time.monotonic() - self.started
+        elapsed = runs.seconds({**self.data, 'state': 'running'}) or 0 if self.data else time.monotonic() - self.started
         title, facts, share, step = working(now, elapsed)
         self.query_one('#w-title').update(Text('Stopping the run' if self.stopping else title, f'bold {c["text"]}'))
         self.query_one('#w-text').update(Text('   '.join(facts), c['muted']))

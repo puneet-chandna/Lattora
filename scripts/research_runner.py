@@ -547,6 +547,11 @@ def check_environment(control, heap_mib: int) -> tuple[Path, int]:
     return java,require_memory(heap_mib)
 
 
+def moved(made):
+    """The error for a run that is no longer in the folder where it was made. `made` is that folder, never a part of it."""
+    return CodedError('RUN_MOVED', f'This run was made in {sanitize(made)} and then moved or copied.')
+
+
 def finish(control, metadata, code, outer=None, console=None, on_complete=None, seal=None):
     """Restore presentation/signals and publish a detached copy of the retained outcome. `seal` adds a last entry about all others."""
     try: control.restore()

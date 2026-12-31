@@ -168,6 +168,8 @@ def _inspect(directory):
         raise CodedError('RUN_NOT_COMPLETE' if unfinished else 'NOT_SUPPORTED', selection_error)
     require(metadata.get('status')=='complete' and type(metadata.get('exit_code')) is int
             and metadata['exit_code']==0 and metadata.get('validation')=='PASS', 'Campaign is incomplete or unsuccessful')
+    made=metadata.get('output_directory')
+    if isinstance(made,str) and os.path.isabs(made) and Path(made).resolve()!=root: raise shared.moved(made)
     profile=metadata.get('profile')
     require(profile in PROFILES, 'Unsupported campaign profile')
     digest=metadata.get('artifact_sha256')
