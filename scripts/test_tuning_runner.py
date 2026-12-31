@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -19,6 +20,7 @@ import run_validation
 import research_runner as shared
 import scenario_runner as scenario
 import tuning_runner as runner
+import tuning_record
 import tuning_text
 import tuning_validator as validator
 
@@ -65,7 +67,7 @@ def write_run(parent, document, score, jar):
         'expected_evaluations': work['expected_evaluations'], 'completed_evaluations': work['expected_evaluations'], 'expected_simulations': work['expected_cases'],
         'completed_simulations': placed, 'search_simulations': 0, 'objective': resolved['objective'], 'config_sha256': digest, 'effective_config': scenario.effective(resolved, digest),
         'feasibility': scenario.feasibilities(resolved), 'resolved_config': resolved, 'git_dirty': False, 'git_revision': 'a' * 40,
-        'source_version': '1.0', 'java_version': '21', 'cloudsim_version': '8.5.7', 'run_id': run.name,
+        'source_version': '1.0', 'execution_workers': shared.execution_settings('auto', 1024)['workers'], 'java_version': '21', 'cloudsim_version': '8.5.7', 'run_id': run.name,
         'files': {path.relative_to(run).as_posix(): shared.sha256(path) for path in sorted(run.rglob('*')) if path.is_file()}}))
     return run
 
@@ -121,7 +123,7 @@ class RunTest(unittest.TestCase):
                 ('method', {'GA18': .8, 'FirstFit': 2.}, ('GA', 18, 'BETTER_METHOD'), 'Use GA with population 18 and 5 iterations', '% less power than HO with its default'),
                 ('rule', {'BestFit': .7}, ('BestFit', None, 'RULE_BETTER'), 'Use BestFit', 'It needs no search'),
                 ('placed', {'HO10': None, 'HO2': None, 'HO4': None, 'HO18': None}, ('GA', None, 'PLACED_MORE'), 'Use GA', 'HO with its default left 10'),
-                ('no search placed', {'HO': None, 'GA': None, 'BestFit': 1.5, 'Greedy': 1.5, 'GreedyDecreasing': 1.5}, ('FirstFit', None, 'RULE_PLACED_MORE'), 'Use FirstFit', 'it left 0 without a placement'),
+                ('no search placed', {'HO': None, 'GA': None, 'BestFit': 1.5, 'Greedy': 1.5, 'GreedyDecreasing': 1.5}, ('FirstFit', None, 'RULE_PLACED_MORE'), 'Use FirstFit', 'it left none without a placement'),
                 ('nobody', dict.fromkeys(('HO', 'GA', *runner.RULES)), ('HO', 10, 'NOTHING_BETTER'), 'No placement found', 'All 10 workloads')):
             with self.subTest(name):
                 code, folder, data, printed = make(self.base/name, score=level(**levels))
@@ -183,9 +185,38 @@ class RunTest(unittest.TestCase):
         self.assertIn('This test is not new', found)
         self.assertNotIn('Very sure', found)
         _, _, data, _ = make(self.base/'x', request(master_seed=2))
-        self.assertEqual(data['tested_before'], [])
-        _, _, data, _ = make(self.base/'x', request(master_seed=2))         # The same experiment again is no new choice.
-        self.assertEqual(data['tested_before'], [])
+        self.assertEqual((data['tested_before'], data['same_experiment_as']), ([], []))
+
+    def test_the_same_experiment_again_is_no_new_evidence_and_keeps_every_warning(self):
+        def stop(stage, command):
+            if stage == 'evaluation-validation':
+                raise shared.Interrupted(signal.SIGINT)
+        def again(*options, **others):
+            _, folder, data, printed = make(self.base/'x', score=level(HO4=.8, FirstFit=2.), options=options, **others)
+            return folder, data, printed, answer(folder)[1] if data['status'] == 'complete' else None
+        make(self.base/'x', before=stop)            # It has no answer, so it is no evidence.
+        first, data, _, said = again()
+        self.assertEqual((data['tested_before'], data['same_experiment_as']), ([], []))
+        sure = said['how_sure']
+        self.assertIn('Very sure', sure)
+        second, data, printed, said = again()
+        self.assertEqual((data['tested_before'], data['same_experiment_as']), ([], [first.name]))
+        same = f'This is the same experiment as {first.name}; it adds no new evidence.'
+        self.assertEqual(said['how_sure'], f'{same} {sure}')            # The numbers stay as good as they were.
+        for text in printed.split('Use HO with population 4'):        # Before the start and in the answer at the end.
+            self.assertIn(''.join(same.split()), ''.join(text.split()))
+        self.assertEqual(again()[1]['same_experiment_as'], [first.name, second.name])
+        # The next one has seen all of them, and the one after that is the same as it. The warning stays, also if the first runs are gone.
+        other, data, _, _ = again('--populations', '4')
+        self.assertEqual((len(data['tested_before']), data['same_experiment_as']), (4, []))
+        warned = data['tested_before']
+        for folder in {path for path in (self.base/'x').iterdir()} - {other}:
+            shutil.rmtree(folder)
+        _, data, _, said = again('--populations', '4')
+        self.assertEqual((data['tested_before'], data['same_experiment_as']), (warned, [other.name]))
+        self.assertIn('This test is not new', said['how_sure'])
+        self.assertIn(f'the same experiment as {other.name}', said['how_sure'])
+        validator.validate(next(path for path in (self.base/'x').iterdir() if path != other), parts=False)
 
     def test_a_run_that_does_not_reach_its_end_has_no_result(self):
         def stop(where, how):
@@ -287,15 +318,16 @@ class CheckerTest(unittest.TestCase):
                 self.refused(words)
 
     def test_a_run_must_say_which_others_have_tested_on_its_workloads(self):
-        self.assertEqual(json.loads((self.folder/'runner.json').read_text())['tested_before'], [])
-        for value in (None, 'tuning-x', [1], [''], ['tuning-x'] * 2, {}):
-            self.change('runner.json', lambda document: document.update(tested_before=value))
-            with self.subTest(value=value):
-                self.refused('tested_before')
-        self.change('runner.json', lambda document: document.pop('tested_before'))
-        self.refused('tested_before')
-        self.change('runner.json', lambda document: document.update(tested_before=['tuning-x']))
-        validator.validate(self.folder, parts=False)
+        for name in tuning_text.EARLIER:
+            self.assertEqual(json.loads((self.folder/'runner.json').read_text())[name], [])
+            for value in (None, 'tuning-x', [1], [''], ['tuning-x'] * 2, {}):
+                self.change('runner.json', lambda document: document.update({name: value}))
+                with self.subTest(name=name, value=value):
+                    self.refused(name)
+            self.change('runner.json', lambda document: document.pop(name))
+            self.refused(name)
+            self.change('runner.json', lambda document: document.update({name: ['tuning-x']}))
+            validator.validate(self.folder, parts=False)
 
     def test_another_configuration_is_refused(self):
         self.change('tuning-request.json', lambda document: document.update(master_seed=7))
@@ -375,11 +407,20 @@ class CheckerTest(unittest.TestCase):
 
     def test_lattora_validate_needs_the_files_and_every_part(self):
         self.change('runner.json', lambda document: [entry.update(run_directory=str(self.part(entry['directory']))) for entry in document['parts']])
-        self.change('runner.json', lambda document: document.update(output_directory=str(self.folder)))
+        self.change('runner.json', lambda document: document.update(output_directory=str(self.folder), request_file=str(self.folder/'tuning-request.json')))
+        self.change('runner.json', tuning_record.seal)
         with patch.object(cloudsim_results, 'build_result_summary'):
             targets = run_validation._inspect(self.folder)
         self.assertIn('tuning', str(targets))
         self.assertEqual(str(targets).count('scenario-made-up'), 7)
+        self.change('runner.json', lambda document: document['parts'][0].update(cases=90001))
+        with self.assertRaisesRegex(ValueError, 'runner.json has changed'):
+            run_validation._inspect(self.folder)
+        self.change('runner.json', tuning_record.seal)
+        with self.assertRaisesRegex(ValueError, 'tuning/N2T51: cases is 90001, but must be 20'):
+            run_validation._inspect(self.folder)
+        self.change('runner.json', lambda document: document['parts'][0].update(cases=20))
+        self.change('runner.json', tuning_record.seal)
         self.change(runner.RESULT, lambda document: document['use'].update(population=18))
         with self.assertRaisesRegex(ValueError, 'the choice or the result has changed'):
             run_validation._inspect(self.folder)
@@ -388,7 +429,7 @@ class CheckerTest(unittest.TestCase):
 class PlanTest(unittest.TestCase):
     def refused(self, document, words, *populations):
         with self.assertRaisesRegex(scenario.ConfigError, words):
-            runner.make_plan(document, list(populations) or None)
+            runner.look(runner.make_plan(document, list(populations) or None))
 
     def test_the_populations_around_the_default_use_the_same_work(self):
         for optimizer, expected in (((20, 20), [4, 10, 20, 38, 122]), ((10, 4), None), ((2, 100), None), ((50, 100), None)):
@@ -403,7 +444,7 @@ class PlanTest(unittest.TestCase):
                 self.assertTrue(.9 * most <= setting['tries'] <= most, setting)
 
     def test_no_workload_of_the_choice_is_in_the_test(self):
-        plan = runner.make_plan(request(replications=12))
+        plan, _ = runner.look(runner.make_plan(request(replications=12)))
         both = [value for part in runner.SETS for value in plan['sets'][part]['workloads']]
         self.assertEqual(len(set(both)), 24)
         self.assertEqual([runs['name'] for runs in plan['sets'].values()], ['mine.tuning', 'mine.evaluation'])
@@ -422,6 +463,67 @@ class PlanTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(runner.argparse.ArgumentTypeError):
                 runner.population_list(text)
 
+    def test_the_nearest_population_that_can_be_used_is_found_without_a_search(self):
+        for tries in (*range(7, 200, 13), 411):
+            for population in range(2, tries + 40, 2):
+                around = [number for number in range(2, tries // 4 + 2, 2) if runner.usable(number, tries)]
+                expected = max((number for number in around if number < population), default=None), min((number for number in around if number > population), default=None)
+                self.assertEqual(runner.nearest(population, tries), expected, (population, tries))
+        begun = time.monotonic()
+        for population in (2, 10 ** 6, 3 * 10 ** 8, 10 ** 10 - 2):
+            runner.nearest(population, 2 ** 31 - 1)
+        self.assertLess(time.monotonic() - begun, 1)
+
+    def test_a_very_large_plan_is_only_looked_at_before_the_start(self):
+        """However many workloads there are, only a few VMs are drawn. The number is counted here, because a time depends on the computer."""
+        host = scenario.preset_config('heterogeneous-hosts')['hosts'][0]
+        vms = scenario.preset_config('heterogeneous-hosts')['vms']
+        for replications, count, hosts in ((10000, 9999, 5000), (10000, 100000, 21000), (10000, 21000, 99000), (10000, 40, 20), (10000, 1000, 1000)):
+            with self.subTest(vms=count, hosts=hosts), patch.object(scenario, '_vm_values', side_effect=scenario._vm_values) as draws, patch.object(scenario, 'witness', side_effect=scenario.witness) as tried:
+                plan, seen = runner.look(runner.make_plan(request(replications=replications, hosts=[{**host, 'count': hosts}], vms={**vms, 'count': count})))
+                self.assertFalse(runner.is_drawn(plan))
+                self.assertLessEqual(draws.call_count * (count + hosts), 3 * max(runner.LOOK_ITEMS, count + hosts))
+                self.assertLessEqual(tried.call_count * count * hosts, runner.LOOK_PAIRS)
+                self.assertEqual(seen, {'proof': None, 'feasible': 'unknown'})
+                self.assertIn('10,000 workloads for the choice', tuning_text.plan_line(runner.planned_work(plan)))
+        _, seen = runner.look(runner.make_plan(request(replications=10000, hosts=[host], vms={**vms, 'count': 100000})))
+        self.assertIn('exceeds total host pes capacity', seen['proof']['reason'])
+
+    def test_a_plan_that_is_drawn_in_the_run_is_the_same(self):
+        with tempfile.TemporaryDirectory() as folder:
+            _, before, _, _ = make(Path(folder)/'x')
+            states = []
+            with patch.object(runner, 'LOOK_ITEMS', 1):
+                options = runner.parse_args(['--config', str(before/'tuning-request.json')])
+                self.assertFalse(runner.is_drawn(options.plan))
+                self.assertEqual(runner.warnings(options), [])
+                options.output_dir = Path(folder)/'x'
+                self.assertIn('the same experiment as ' + before.name, ' '.join(runner.warnings(options)))        # It is known although the workloads are not.
+                _, folder_of_other, _, _ = make(Path(folder)/'x', options=('--populations', '4'))
+                self.assertIn(f'{folder_of_other.name} has tested', ' '.join(runner.warnings(options)))
+                _, after, data, _ = make(Path(folder)/'y')
+                self.assertEqual((before/runner.PLAN).read_bytes(), (after/runner.PLAN).read_bytes())
+                self.assertEqual((before/runner.RESULT).read_bytes(), (after/runner.RESULT).read_bytes())
+                # It can be stopped there, and what is only found there has the same code as before the start.
+                real = shared.ProcessControl.check
+                def cancelled(control, deadline=None):
+                    states.append(json.loads((control.root/'runner.json').read_text())['status'])
+                    if len(states) > 3:
+                        control.signum = signal.SIGINT
+                    real(control, deadline)
+                with patch.object(shared.ProcessControl, 'check', cancelled):
+                    code, stopped, data, _ = make(Path(folder)/'z')
+                self.assertEqual((code, data['status'], states, (stopped/runner.PLAN).exists()), (130, 'interrupted', ['workloads'] * 4, False))
+                code, _, data, _ = make(Path(folder)/'v', scenario.preset_config('known-answer-tight') | {'replications': 10})
+                self.assertEqual((code, data['error_code'], 'draws the same VMs twice' in data['error']), (1, 'CONFIG_INVALID', True))
+                needed = [sum(vm['pes'] for vm in scenario.generated_inputs(scenario.resolve_config(request(name='mine.tuning', master_seed=1)), number)[0]['vms']) for number in range(10)]
+                self.assertLess(needed[0], max(needed))
+                small = request(master_seed=1, hosts=[{**request()['hosts'][0], 'count': 1, 'pes': needed[0], 'ram_mib': 10 ** 6, 'bw_mbps': 10 ** 6}])          # Only the first workload fits.
+                _, seen = runner.look(runner.make_plan(small))
+                self.assertIsNone(seen['proof'])
+                code, _, data, _ = make(Path(folder)/'w', small)
+                self.assertEqual((data['error_code'], data['feasibility'][0]['kind'], data['parts']), ('INFEASIBLE', 'INFEASIBLE_PROVED', []))
+
     def test_the_work_in_the_preview_is_never_exceeded(self):
         plan = runner.make_plan(request())
         work = runner.planned_work(plan)
@@ -431,7 +533,7 @@ class PlanTest(unittest.TestCase):
                 for name in ('expected_runs', 'expected_cases', 'expected_evaluations'):
                     self.assertLessEqual(data['planned_work'][name], work[name])
         self.assertEqual(data['planned_work']['expected_runs'], work['expected_runs'])
-        self.assertRegex(tuning_text.plan_line(work), r'^7 runs at most, [0-9,]+ tries at most, roughly [0-9]+ s: 10 workloads for the choice and 10 others for the test$')
+        self.assertRegex(tuning_text.plan_line(work), r'^7 runs at most, [0-9,]+ tries at most, roughly [0-9]+ s and [0-9]+ MiB of disk: 10 workloads for the choice and 10 others for the test$')
 
 
 if __name__ == '__main__':

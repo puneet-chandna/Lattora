@@ -15,6 +15,7 @@ import lattora
 from lattora_cases import Scene
 from lattora_details import Details
 from lattora_follow import Following
+import lattora_commands
 import lattora_json
 from lattora_pages import Runs
 from lattora_run_page import Run
@@ -26,6 +27,7 @@ import run_report
 from test_apart import setUpModule
 import test_lattora_app
 from test_tuning_runner import level, make, request, runner
+import tuning_record
 import tuning_text
 import tuning_validator
 
@@ -115,10 +117,25 @@ class CommandTest(unittest.TestCase):
         self.assertEqual((code, found['planned_work']['expected_runs'], found['planned_work']['workloads_for_the_test']), (0, 7, 10))
         self.assertNotIn('expected.cases', found['effective_config'])           # Those of one part would look like those of all.
         self.assertIn('population 10, iterations 10 (default)', text)
+        disk = answered('run', *arguments, '--dry-run')[1]['data']['needs']['disk_mib']
+        self.assertIn(f' and {disk} MiB of disk: 10 workloads for the choice', found['summary'])
         with patch('lattora_commands.shutil.disk_usage', return_value=shutil._ntuple_diskusage(1 << 50, 0, 1 << 50)):
             code, found = answered('start', *arguments, '--set', 'optimizer.population=50', '--set', 'optimizer.iterations=1000', '--set', 'replications=100')
         self.assertEqual((code != 0, found['error']['code']), (True, 'CONFIRMATION_NEEDED'))
         self.assertIn('--yes', found['error']['fix'])
+        self.assertFalse((self.base/'none').exists())
+
+    def test_a_very_large_plan_is_asked_about_before_its_workloads_are_drawn(self):
+        arguments = ('--profile', 'tuning', '--preset', 'heterogeneous-hosts', '--set', 'replications=10000', '--set', 'vms.count=9999', '--set', 'hosts.0.count=5000',
+                     '--output-dir', self.base/'none', '--skip-build')
+        with patch('lattora_commands.shutil.disk_usage', return_value=shutil._ntuple_diskusage(1 << 50, 0, 1 << 50)), patch.object(runner.scenario, 'generated_inputs', side_effect=runner.scenario.generated_inputs) as drawn:
+            code, found = answered('start', *arguments)
+            self.assertEqual((code, found['error']['code']), (2, 'CONFIRMATION_NEEDED'))
+            code, found = answered('run', *arguments, '--dry-run')
+            self.assertEqual((code, found['data']['feasible'], found['data']['work']['workloads_for_the_choice']), (0, 'unknown', 10000))
+            code, text, _ = lattora_says('run', *arguments, '--dry-run')
+            self.assertRegex(json.loads(text)['summary'], '193,663 MiB of disk')
+        self.assertLess(drawn.call_count, 10)
         self.assertFalse((self.base/'none').exists())
 
     def test_wrong_options_are_refused_before_the_start(self):
@@ -128,6 +145,59 @@ class CommandTest(unittest.TestCase):
             code, text, errors = lattora_says('run', *arguments)
             self.assertEqual(code, 2)
             self.assertIn(words, errors)
+
+    def test_no_single_value_of_the_record_can_change_what_is_said(self):
+        """Each value of runner.json is changed once. A command then either refuses the run or says what it said before. If somebody also makes the hash again, what follows from the other
+        files is still compared. What only this file knows can then change: times, settings of the command and what it says about earlier runs."""
+        def leaves(value, path=()):
+            entries = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+            found = [leaf for key, entry in entries for leaf in leaves(entry, (*path, key))]
+            return found or [path]
+
+        def other(value):
+            return not value if isinstance(value, bool) else value + 90001 if isinstance(value, int) else value * 7 + 1 if isinstance(value, float) else 'x' if value is None else value + 'x' if isinstance(
+                value, str) else ['x'] if isinstance(value, list) else {'x': 1}
+
+        def said():
+            data = runs.read(folder)
+            if data is None:            # No run of Lattora any more.
+                return None
+            try:
+                found = runs.result(data)
+                return json.dumps([found.get('answer'), {key: value for key, value in found.items() if key not in ('run', 'answer')}]), lattora_commands.show_text(data, {**found, 'repeat': 'x', 'no_repeat_because': None})
+            except runs.Failure as error:
+                self.assertIn(error.code, ('VALIDATION_FAILED', 'RUN_MOVED'))
+                return None
+        folder = self.base/'changed values'/self.folder.name
+        shutil.copytree(self.folder, folder)
+        path = folder/'runner.json'
+        good = json.loads(path.read_text().replace(str(self.folder), str(folder)))
+        tuning_record.seal(good)
+        path.write_text(json.dumps(good))
+        first, shown = said(), set()
+        self.assertIsNotNone(first)
+        one_part = [leaf for leaf in leaves(good) if leaf[0] not in ('parts', 'invocation') or leaf[1] in (0, 'arguments')]        # The parts are all alike.
+        self.assertGreater(len(one_part), 150)
+        for leaf in one_part:
+            for sealed in (False, True):
+                changed = json.loads(json.dumps(good))
+                inner = changed
+                for key in leaf[:-1]:
+                    inner = inner[key]
+                inner[leaf[-1]] = other(inner[leaf[-1]])
+                if sealed and leaf != (tuning_record.SEAL,):
+                    tuning_record.seal(changed)
+                path.write_text(json.dumps(changed))
+                found = said()
+                with self.subTest(leaf=leaf, sealed=sealed):
+                    if not sealed and leaf != ('status',):
+                        self.assertIsNone(found)
+                    elif found not in (None, first):
+                        shown.add(leaf[0])
+        self.assertLessEqual(shown, {'status', 'started_at', 'finished_at', 'arguments', 'changes', 'tested_before', 'same_experiment_as'})
+        changed = {**good, 'status': 'completex'}
+        path.write_text(json.dumps(changed))
+        self.assertNotIn('answer', runs.result(runs.read(folder)))          # A run that does not say it is complete has no answer.
 
     def test_the_report_has_the_answer_and_every_comparison(self):
         whole = tuning_validator.validate

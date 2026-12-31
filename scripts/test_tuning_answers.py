@@ -22,7 +22,7 @@ NOTHING = '0' * 64
 BASES = [80 + 7 * (number * number % 11) for number in range(COUNT)]
 METHOD = '(?:RuleStartHO|HO|GA|FirstFit|BestFit|GreedyDecreasing|Greedy)(?: with its default| with population [0-9]+ and [0-9]+ iterations?)?'
 NEEDS = re.compile(rf'\b([Ii]t|{METHOD}|population [0-9]+ with [0-9]+ iterations?) needs ([0-9.]+) % (less|more) power(?: than (its default|it\b|(?:the best simple rule )?{METHOD}))?(?: \((just above 0|[0-9.]+) to ([0-9.]+) %\))?')
-LEFT = re.compile(rf'\b(it|{METHOD}|population [0-9]+ with [0-9]+ iterations?) left ([0-9]+)(?: of {COUNT} workloads)? without a placement, and (its default|(?:the best simple rule )?{METHOD}) left ([0-9]+)')
+LEFT = re.compile(rf'\b(it|{METHOD}|population [0-9]+ with [0-9]+ iterations?) left ([0-9]+|none)(?: of {COUNT} workloads)? without a placement, and (its default|(?:the best simple rule )?{METHOD}) left ([0-9]+|none)')
 UNCLEAR = re.compile(rf'(?:(?:^|\. )({METHOD}) )?(cannot be compared with|gave the same result as|differs from|is not reliably better or worse than) (its default|(?:the best simple rule )?{METHOD})')
 BETTER = re.compile(r'better(?: than (' + METHOD + r'))? on ([0-9]+) of ([0-9]+)(?: and equal on ([0-9]+))?,.*?(just above 0|[0-9.]+) to ([0-9.]+) %')
 
@@ -47,8 +47,8 @@ CHOICES = {'nothing else': {('HO', 10): 1.}, 'setting': {('HO', 4): 1., ('HO', 1
            'both': {('GA', 4): 1., ('HO', 4): 1.1, ('HO', 10): 1.2}, 'both, method with default': {('GA', 10): 1., ('HO', 4): 1.1, ('HO', 10): 1.2}, 'setting of another': {('HO', 10): 1., ('GA', 4): 1.2, ('GA', 10): 1.3},
            'two settings': {('HO', 4): 1., ('HO', 10): 1.1, ('GA', 4): 1.2, ('GA', 10): 1.3}, 'nothing else, but a rule and a control are better': {('HO', 10): 1., (RULE, None): .99, ('RandomSearch', 10): .9},
            'setting, but a rule and a control are better': {('HO', 4): 1., ('HO', 10): 1.1, (RULE, None): .9, ('RandomSearch', 10): .8}}
-PLAN = runner.make_plan({**scenario.preset_config('heterogeneous-hosts'), 'name': 'mine', 'replications': COUNT, 'algorithms': ['HO', 'GA', 'RandomSearch'],
-                         'optimizer': {'population': DEFAULT, 'iterations': 10}}, [OTHER])
+PLAN, _ = runner.look(runner.make_plan({**scenario.preset_config('heterogeneous-hosts'), 'name': 'mine', 'replications': COUNT, 'algorithms': ['HO', 'GA', 'RandomSearch'],
+                         'optimizer': {'population': DEFAULT, 'iterations': 10}}, [OTHER]))
 KEYS = [(name, number) for name in ('HO', 'GA') for number in (OTHER, DEFAULT)] + [('RandomSearch', DEFAULT)] + [(name, None) for name in runner.RULES]
 
 
@@ -123,7 +123,7 @@ class Reader:
             count += 1
         for subject, mine, against, theirs in LEFT.findall(text):
             one, base = self.meant(subject, it), self.meant(against, it)
-            self.test.assertEqual((int(mine), int(theirs)), (self.missing[one], self.missing[base]), text)
+            self.test.assertEqual((mine, theirs), tuple(str(self.missing[key] or 'none') for key in (one, base)), text)
             count += 1
         for subject, how, against in UNCLEAR.findall(text):
             row = self.rows[self.meant(subject or None, it), self.meant(against, it)]
@@ -165,7 +165,8 @@ class Reader:
         control, use = self.scores['RandomSearch', DEFAULT], self.scores[self.use]
         lost, left = control.count(None), use.count(None)
         lower = None if lost or left else 100 - 100 * stats.average(control) / stats.average(use)
-        test.assertEqual('But in the test RandomSearch left only' in method, lost < left, method)
+        said = re.search('But in the test RandomSearch left (only 1 workload|only [0-9]+ workloads|none) without a placement, and (.*?) left ([0-9]+)[.]', method)
+        test.assertEqual(said and (said[1], self.meant(said[2], None), int(said[3])), (f'only {lost} workload{"s" * (lost > 1)}' if lost else 'none', self.use, left) if lost < left else None, method)
         test.assertEqual('But in the test RandomSearch had a mean score' in method, lower is not None and lower > .05, method)
         if lower and lower > .05:
             test.assertIn(f'that was {lower:.1f} % lower than that of', method)
@@ -254,7 +255,9 @@ def look(test, name, kinds, number, selections):
     result = runner.evaluate(PLAN, selection, NOTHING, scores)
     validator.check_result(PLAN, NOTHING, selection, NOTHING, result, scores, (DEFAULT, 10))
     before = ('tuning-x',) if number % 5 == 0 else ()
-    Reader(test, selection, result, tuning_text.answer(PLAN, selection, result, before=before), scores, first).check(bool(before))
+    said = tuning_text.answer(PLAN, selection, result, earlier={'tested_before': before, 'same_experiment_as': ('tuning-y',) * (number % 7 == 0)})
+    Reader(test, selection, result, said, scores, first).check(bool(before))
+    test.assertEqual('This is the same experiment as tuning-y; it adds no new evidence.' in said['how_sure'], number % 7 == 0)
     return result
 
 
