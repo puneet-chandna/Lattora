@@ -152,6 +152,13 @@ class TextTests(Base):
                 self.assertEqual(words.checked(scene, scene.best())[2], 'Your placement is not simulated.')
         self.assertEqual((case.worst, case.full, case.load[0]), ([], [0], (100, 100)))
 
+    def test_only_a_run_with_a_search_says_that_it_was_repeated(self):
+        for algorithm, said, more in (('BestFit', 'Every placement was checked again.', {}), ('HO', 'Every search was repeated.', {'optimizer': {'population': 4, 'iterations': 2}})):
+            with self.subTest(algorithm=algorithm):
+                scene, _ = self.seen(test_lattora_app.ScreenTests.scenario_run(self, {(0, 'FirstFit'): [0, 0], (0, algorithm): [0, 0]}, algorithms=['FirstFit', algorithm], **more))
+                scene.result['claims']['replay'] = 'full'
+                self.assertEqual(words.checked(scene)[1], said)
+
     def test_bars_show_the_same_part_that_every_host_has(self):
         for worst in (101, 160, 400):
             for percent in (100, 101, 140, worst):

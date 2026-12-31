@@ -9,7 +9,7 @@ from rich.text import Text
 import cpu_sharing
 from lattora_cases import waiting
 from lattora_json import CODES
-from algorithm_table import GIVEN
+from algorithm_table import GIVEN, SEARCHES
 from lattora_names import called, METHODS, PLANNERS, RULES, lasted, spoken
 from lattora_picture import missing_sign
 import lattora_runs as runs
@@ -157,7 +157,8 @@ def change(percent):
 def checked(scene, key=None):
     """What the second program did, and what the result is not."""
     replay = scene.result['claims'].get('replay')
-    return ('Checked by a second program', ('Every plan was made again.' if scene.day else 'Every search was repeated.') if replay == 'full' else
+    again = 'Every plan was made again.' if scene.day else 'Every search was repeated.' if any(algorithm in SEARCHES for *_, algorithm in scene.cases) else 'Every placement was checked again.'
+    return ('Checked by a second program', again if replay == 'full' else
             'The recorded rows were checked.' if replay == 'partial' else 'The recorded numbers agree.', 'Your placement is not simulated.' if scene.cases and key and scene.cases[key].load else 'A simulation of these VMs only.')
 
 
