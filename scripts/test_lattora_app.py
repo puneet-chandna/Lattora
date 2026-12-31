@@ -191,6 +191,25 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 self.app.app_resume_signal.publish(self.app)
                 await self.until(pilot, lambda: any(call.kwargs.get('layout') for call in refresh.call_args_list))
 
+    async def test_keys_that_come_before_the_parts_of_a_page_do_no_harm(self):
+        """For example the rest of a command that somebody has typed while the app was loaded."""
+        folder, output = self.dynamic_run()
+        data = runs.read(folder)
+        pages = New, Runs, Computer, lambda: Run(data), lambda: Details(data), lambda: Reading('x'), lambda: Log('x', folder/'console.log'), lambda: Settings('stress', 'tiny')
+        self.app = Workbench(output)
+        async with self.app.run_test(size=(120, 34)) as pilot:
+            await self.until_page(pilot, Home)
+            for make in pages:
+                page = make()
+                self.app.push_screen(page)
+                self.assertFalse(page.complete)
+                for binding in page.BINDINGS:
+                    if not binding.action.startswith('app.') and binding.action != 'back':
+                        await page.run_action(binding.action)
+                await self.until(pilot, lambda: page.ready_for_keys)
+                self.assertEqual([type(one) for one in self.app.pages()], [Home, type(page)])
+                self.app.pop_screen()
+
     async def test_a_page_that_somebody_leaves_at_once_does_no_harm(self):
         async with self.app.run_test(size=(80, 24)) as pilot:
             home = await self.until_page(pilot, Home)
