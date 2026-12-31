@@ -72,13 +72,13 @@ class Shell(shared.Dashboard):
 
     # While it works
 
-    def render(self, stage, progress=None, pid=None, force=False):
-        super().render(stage, progress, pid, force)
+    def render(self, stage, progress=None, pid=None, force=False, quiet=False):
+        super().render(stage, progress, pid, force, quiet)
         self.poll()
 
     def poll(self, control=None):
         self.note()
-        if time.monotonic() - self.last < STEP:
+        if self.closed or time.monotonic() - self.last < STEP:
             return
         self.last = time.monotonic()
         self.safely(self.follow)

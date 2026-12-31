@@ -16,6 +16,7 @@ import dynamic_model
 import lattora_context as context
 import research_runner as shared
 import scenario_runner as scenario
+import lattora_terminal as terminal
 
 SCHEMA_VERSION = '1.0'
 ROOM = 1000
@@ -213,7 +214,10 @@ def show(answer, as_json):
     else:
         print('\n'.join(shared.sanitize(line) for line in [*answer.text.split('\n'), *('Warning: ' + text for text in answer.warnings)]), flush=bool(answer.shown))
     if answer.shown:
-        answer.shown()
+        if terminal.undelivered():
+            print('Lattora: nobody was told where the run is, so it stops again.', file=sys.stderr)
+        else:
+            answer.shown()
     return answer.exit
 
 

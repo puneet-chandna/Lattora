@@ -1,33 +1,49 @@
-"""The terminal of a command that has to reach its end, whatever happens to the window.
+"""What Lattora writes on stdout and stderr. One rule holds for every command, and it is kept here:
 
-If somebody closes the window, every write to it is an error, of a kind that depends on the system, and Python would even end with an exit code
-of its own (120) for the text that it could not write. So this is handled where the text leaves the program, and nowhere else: from the first
-error on, the terminal is replaced by /dev/null for this program and for all that it starts.
+**Words never decide about work.** A write to stdout or stderr never raises, whatever is behind it: a window, a file or a pipe. The first error
+is kept, and later words are dropped. Only the files of a run are evidence, and there an error ends the run. At the end, `settle` asks once:
+did the answer arrive? A run keeps its own exit code, also if nobody could read its answer. For every other command the answer is the work, so
+it ends with an error if a file or a pipe did not take it. A window that was closed is not an error: nobody was there to read.
+
+Python itself would raise in the middle of the work, and would even end with an exit code of its own (120) for text that it could not write. When
+a window is gone, /dev/null replaces it for this program and for all that it starts.
 """
+import errno
 import io
 import os
+import select
+import stat
 import sys
+import termios
+
+NEVER = errno.ENOTTY, errno.EINVAL, errno.ENODEV        # What /dev/null and other devices say that never were a terminal.
+GONE = errno.EIO, errno.ENXIO, errno.EBADF              # What a closed terminal says. With another error, such as that of a sandbox, it may still show text.
 
 
 class Output(io.RawIOBase):
-    """stdout or stderr on a terminal. `lost` has the error once the terminal is gone."""
-    def __init__(self, number, name):
-        self.number, self.name, self.mode, self.lost = number, name, 'wb', None
-        self.device = os.fstat(number).st_rdev
+    """stdout or stderr. `lost` has the error once nothing arrives any more. `window`: this is a terminal, or was one."""
+    def __init__(self, number, name, window, lost=None):
+        self.number, self.name, self.mode, self.window, self.lost = number, name, 'wb', window, lost
+        try:
+            self.device = os.fstat(number).st_rdev
+        except OSError:
+            self.device = None
 
     def fileno(self): return self.number
     def isatty(self): return not self.lost and os.isatty(self.number)
     def writable(self): return True
 
     def write(self, data):
-        try:
-            return os.write(self.number, data)
-        except BlockingIOError:
-            return None
-        except OSError as error:
-            self.lost = error
-            forget(number for number in range(3) if same(number, self.device))
-            return len(data)
+        while not self.lost:
+            try:
+                return os.write(self.number, data)
+            except BlockingIOError:         # Somebody has made it so, and reads slowly.
+                select.select([], [self.number], [])
+            except OSError as error:
+                self.lost = error
+                if self.window:
+                    forget(number for number in range(3) if same(number, self.device))
+        return len(data)
 
 
 class Nowhere(io.TextIOBase):
@@ -44,44 +60,78 @@ def same(number, device):
 
 
 def forget(numbers):
+    if not (numbers := list(numbers)):
+        return
     nothing = os.open(os.devnull, os.O_RDWR)
     for number in numbers:
         os.dup2(nothing, number)
+        os.set_inheritable(number, True)        # `dup2` does not do it if this number was free and is `nothing` itself.
     if nothing > 2:
         os.close(nothing)
 
 
 def lost(stream):
-    """The error with which this stream lost its terminal, or None."""
-    return getattr(getattr(getattr(stream, 'buffer', None), 'raw', None), 'lost', None)
+    """The error since which nothing arrives at this stream, or None."""
+    return getattr(raw(stream), 'lost', None)
+
+
+def raw(stream):
+    buffer = getattr(stream, 'buffer', None)
+    return getattr(buffer, 'raw', buffer)           # With PYTHONUNBUFFERED there is nothing between them.
+
+
+def undelivered():
+    """The error if a file or a pipe did not take the answer, else None. For a command that must know it before its end."""
+    return lost(sys.stdout) if getattr(raw(sys.stdout), 'window', None) is False else None
+
+
+def terminal(number):
+    """True for a terminal that works, None for a file or a pipe, and the error of a terminal that cannot be used, for example because it was
+    closed before this program started: `isatty` calls that a file."""
+    try:
+        if not stat.S_ISCHR(os.fstat(number).st_mode):
+            return None
+        termios.tcgetattr(number)
+    except OSError as error:            # On macOS a closed terminal may not even tell what it is.
+        return error
+    except termios.error as error:
+        return None if error.args[0] in NEVER else OSError(*error.args)
+    return True
 
 
 def keep():
-    """From now on this program works on without its terminal. A file or a pipe stays what it is: there an error is an error."""
-    for name in ('stdout', 'stderr'):
+    """From now on nothing that is said can stop the work."""
+    found = {number: terminal(number) for number in range(3)}
+    closed = {number: error for number, error in found.items() if isinstance(error, OSError) and error.errno in GONE}
+    forget(closed)          # First, so that no process that this one starts gets such a terminal.
+    for name, number in (('stdout', 1), ('stderr', 2)):
         stream = getattr(sys, name)
+        if stream is None and number in closed:         # Python has seen it, too.
+            setattr(sys, name, Nowhere())
         try:
-            number = stream.fileno()
-            if isinstance(stream.buffer.raw, Output) or not os.isatty(number):
+            number, below = stream.fileno(), raw(stream)
+            if below is None or isinstance(below, Output):
                 continue
+            window = bool(found[number] if number in found else terminal(number))
             stream.flush()
-            setattr(sys, name, io.TextIOWrapper(io.BufferedWriter(Output(number, stream.name)), stream.encoding, stream.errors, line_buffering=True))
+            setattr(sys, name, io.TextIOWrapper(io.BufferedWriter(Output(number, stream.name, window, closed.get(number))), stream.encoding, stream.errors,
+                                                line_buffering=window or stream.line_buffering or stream.write_through))
         except (AttributeError, OSError, ValueError):       # No stream at all, or one that a test has put there.
             continue
 
 
 def settle():
-    """Write what is left. False if a file or a pipe did not take it: then it is dropped, because Python would try it again and end with 120."""
-    good = True
+    """Write what is left. Return the error if a file or a pipe did not take all of the answer."""
+    error = None
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
         except AttributeError:
             continue
-        except (OSError, ValueError):
-            good = False
+        except (OSError, ValueError) as problem:            # A command without `keep`. Python would try it again and end with 120.
+            error = error or (problem if stream is sys.stdout else None)
             try:
                 forget([stream.fileno()])
             except (OSError, ValueError):
                 continue
-    return good
+    return error or undelivered()

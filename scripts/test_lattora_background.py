@@ -56,7 +56,7 @@ def artifact(args, metadata, control, outer, profile, root):
     (outer/(profile + '.jar')).write_bytes(b'engine')
     return outer/(profile + '.jar'), outer/(profile + '.jar')
 
-def full(**keywords):
+def full(*given, **keywords):
     raise OSError(errno.ENOSPC, 'No space left on device')
 
 shared.ProcessControl.run, shared.check_environment, shared.prepare_artifact = hang, environment, artifact
@@ -141,6 +141,11 @@ if os.environ.get('GONE'):
     else:
         before(*dict(start=(cloudsim, 'execute'), engine=(shared.ProcessControl, 'run', 'production'), check=(shared.ProcessControl, 'run', 'production-validation'),
                      finish=(shared, 'finish'), result=(lattora_shell.Shell, 'result'), flush=(lattora_shell.Shell, 'result', None, True))[point])
+if broken == 'last':        # The disk is full when the run is over.
+    save = shared.save_metadata
+    shared.save_metadata = lambda outer, metadata: full() if metadata['exit_code'] is not None else save(outer, metadata)
+if broken == 'log':         # It is full for the log of the run, which is evidence.
+    shared.Dashboard.log_line = shared.ProcessControl.log_line = full
 if sys.argv[1] == '_start':
     Path({pid!r}).write_text(str(os.getpid()))
     if broken == 'full':
@@ -331,20 +336,162 @@ class BackgroundTest(unittest.TestCase):
                         log = self.ends(process, output, code, text[step])
                         self.assertLessEqual(log.count('UI_WARNING'), 1)
 
-    def test_nobody_reads_the_other_end_of_the_pipe(self):
-        """The code of a run stays that of its work. Another command could not give its answer, so it says 1 and never the 120 of Python."""
-        for command, code in ((['run', *self.dynamic, '--plain', '--output-dir', self.output], 0), (['--version'], 1), (['presets'], 1)):
-            with self.subTest(command=command[0]):
-                read, write = os.pipe()
-                os.close(read)
-                errors = self.base/'errors'
-                with errors.open('wb') as said:
-                    process = subprocess.Popen([sys.executable, '-B', self.program, *map(str, command)], stdin=subprocess.DEVNULL, stdout=write, stderr=said)
-                os.close(write)
+    def test_a_terminal_that_was_closed_before_the_start(self):
+        """`nohup sh -c "lattora run …; lattora run …"` in a window that is closed during the first run: the second starts in a closed terminal.
+        It works and says so, `start` too. What only shows something ends well, as in a window that is closed a moment later."""
+        def begin(name, *command, only=None, **settings):
+            master, slave = pty.openpty()
+            os.close(master)
+            process = subprocess.Popen([sys.executable, '-B', self.program, *map(str, command)], start_new_session=True, preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN),
+                                       env={**os.environ, 'TERM': 'xterm-256color', 'TOLD': f'{self.base/name}.told', **settings},
+                                       **{stream: slave if only in (None, stream) else subprocess.DEVNULL for stream in ('stdin', 'stdout', 'stderr')})
+            os.close(slave)
+            self.addCleanup(lambda: (process.kill(), process.wait(20)))
+            return process, self.base/name
+        runs = [begin(f'{number}', 'run', *self.dynamic, *more, '--output-dir', self.base/f'{number}', only=only)
+                for number, (only, *more) in enumerate(((None,), (None, '--json'), (None, '--plain'), ('stdin', '--json'), ('stdout', '--json'), ('stderr', '--json')))]
+        for process, output in runs:
+            with self.subTest(command=process.args[3:]):
+                self.ends(process, output)
+        started, output = begin('started', 'start', *self.dynamic, '--json', '--output-dir', self.base/'started')
+        self.assertEqual(started.wait(60), 0, self.everything(started, output))
+        folder, = output.glob('dynamic-*')
+        self.assertEqual(self.ask('wait', folder)[0], 0, self.everything(started, output))
+        for command in (['results', 'show', folder, '--json'], ['results', 'show', folder], ['presets'], ['--version']):
+            with self.subTest(command=command):
+                process, output = begin('shown', *command)
+                self.assertEqual(process.wait(60), 0, self.everything(process, output))
+        self.assertEqual(begin('wrong', 'results', 'show', 'nothing', '--json')[0].wait(60), 2)
+
+    def test_a_command_forgets_a_terminal_that_was_closed_before(self):
+        """The first three files are /dev/null then, also for the programs that it starts, and no file that it opens takes their place.
+        On macOS such a terminal may not even tell what it is. With an error that says nothing about a window, the text must still arrive."""
+        program = '''
+import errno, os, sys, termios
+sys.path.insert(0, sys.argv[1])
+import lattora_terminal as terminal
+said, fstat, nothing = int(sys.argv[2]), os.fstat, os.stat(os.devnull).st_rdev
+def dead(number):
+    if number < 3 and fstat(number).st_rdev != nothing: raise OSError(errno.EBADF, 'Bad file descriptor')
+    return fstat(number)
+def refused(number): raise termios.error(errno.EPERM, 'Operation not permitted')
+if sys.argv[3] == 'dead': os.fstat = dead
+if sys.argv[3] == 'refused': termios.tcgetattr = refused
+terminal.keep()
+print('text')
+lost = terminal.settle()
+os.write(said, str([fstat(number).st_rdev == nothing and os.get_inheritable(number) for number in range(3)]).encode())
+sys.exit(bool(lost))
+'''
+        for how, expected in (('none', True), ('closed', True), ('dead', True), ('refused', False)):
+            with self.subTest(how=how):
+                (read, write), (master, slave) = os.pipe(), pty.openpty()
+                if how != 'refused':
+                    os.close(master)
+                command = [sys.executable, '-B', '-c', program, str(Path(__file__).parent), str(write), how]
+                if how == 'none':
+                    command = ['/bin/sh', '-c', 'exec "$@" <&- >&- 2>&-', 'sh', *command]
+                process = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave, pass_fds=[write], start_new_session=True)
                 self.addCleanup(lambda process=process: (process.kill(), process.wait(20)))
-                self.assertEqual(process.wait(60), code, errors.read_text())
-                self.assertNotIn('Traceback', errors.read_text())
-        self.assertEqual(json.loads(next(self.output.glob('*/runner.json')).read_text())['validation'], 'PASS')
+                os.close(slave)
+                os.close(write)
+                if how == 'refused':
+                    self.assertIn(b'text', self.drawn(master, 60))
+                    os.close(master)
+                self.assertEqual((process.wait(60), os.read(read, 100).decode()), (0, str([expected] * 3)))
+                os.close(read)
+
+    def unread(self, *command, lost='stdout', how='closed', **settings):
+        """The exit code of a command, and what arrived at its other stream: nobody reads this one (`closed`), or its disk is full (`full`)."""
+        if how == 'closed':
+            read, write = os.pipe()
+            os.close(read)
+        else:
+            write = os.open('/dev/full', os.O_WRONLY)
+        other = {'stdout': 'stderr', 'stderr': 'stdout'}[lost]
+        process = subprocess.Popen([sys.executable, '-B', self.program, *map(str, command)], stdin=subprocess.DEVNULL, env={**os.environ, **settings}, start_new_session=True,
+                                   **{lost: write, other: subprocess.PIPE})
+        os.close(write)
+        self.addCleanup(lambda: (process.kill(), process.wait(20), getattr(process, other).close()))
+        return process
+
+    def said(self, process):
+        text = ''.join(part.decode() for part in process.communicate(timeout=60) if part)
+        self.assertNotIn('Traceback', text)
+        return process.returncode, text
+
+    def ways(self):
+        """macOS has no /dev/full."""
+        return [how for how in ('closed', 'full') if how == 'closed' or Path('/dev/full').exists()]
+
+    def test_a_run_keeps_its_exit_code_when_nobody_can_read_its_answer(self):
+        """The code is that of the record, and one line on stderr says where the run is."""
+        engine = self.base/'engine.py'
+        for how in self.ways():
+            for more, settings in ((['--json'], {}), (['--plain'], {}), (['--json'], {'PYTHONUNBUFFERED': '1'}), (['--json', 'broken'], {})):
+                with self.subTest(how=how, more=more, settings=settings):
+                    output, good = self.base/f'{how}{more}{len(settings)}', 'broken' not in more
+                    if not good:
+                        engine.write_text(engine.read_text().replace("mode = 'complete'", "mode = 'broken'"))
+                    code, text = self.said(self.unread('run', *self.dynamic, more[0], '--output-dir', output, how=how, **settings))
+                    engine.write_text(engine.read_text().replace("mode = 'broken'", "mode = 'complete'"))
+                    folder, = output.iterdir()
+                    record = json.loads((folder/'runner.json').read_text())
+                    self.assertEqual((code, record['exit_code'], record['validation']), (0, 0, 'PASS') if good else (1, 1, 'NOT_RUN'), text)
+                    said = [line for line in text.splitlines() if 'could not be written' in line]
+                    self.assertEqual(len(said), 1, text)
+                    self.assertIn(str(folder), said[0])
+            output = self.base/f'{how} stopped'
+            process = self.unread('run', *self.dynamic, '--json', '--output-dir', output, how=how, HANG='production')
+            self.at(self.until(lambda: next(output.glob('*/runner.json'), None)).parent, 'production')
+            self.end(process.pid, signal.SIGTERM)
+            code, text = self.said(process)
+            self.assertEqual((code, json.loads(next(output.glob('*/runner.json')).read_text())['exit_code'], text.count('could not be written')), (143, 143, 1), text)
+
+    def test_a_command_whose_answer_is_all_it_does_fails_without_it(self):
+        """--dry-run and --help belong to `run`, but nothing has run."""
+        folder, _ = self.start()
+        self.ask('wait', folder)
+        for how in self.ways():
+            for command in (['--version'], ['presets'], ['presets', '--json'], ['results', 'show', folder], ['results', 'show', folder, '--json'], ['run', '--help'], ['run', '--help', '--json'],
+                            ['run', *self.dynamic, '--dry-run'], ['run', *self.dynamic, '--dry-run', '--json'], ['--profile', 'smoke', '--dry-run'], ['wait', folder, '--json']):
+                with self.subTest(how=how, command=command):
+                    code, text = self.said(self.unread(*command, how=how))
+                    self.assertEqual((code, text.count('could not be written')), (1, how == 'full'), text)
+        self.assertEqual(self.said(self.unread('results', 'show', 'nothing', '--json'))[0], 2, 'a worse code stays')
+
+    def test_a_run_is_not_started_if_nobody_hears_of_it(self):
+        for how in self.ways():
+            with self.subTest(how=how):
+                output = self.base/how
+                code, text = self.said(self.unread('start', *self.dynamic, '--json', '--output-dir', output, how=how, HANG='production'))
+                self.assertEqual((code, 'stops again' in text), (1, True), text)
+                record, = output.glob('*/runner.json')
+                self.assertEqual(self.until(lambda: json.loads(record.read_text())['exit_code']), 143)
+
+    def test_the_progress_of_a_run_never_stops_it(self):
+        """Its evidence does: a disk that is really full is an error."""
+        for how in self.ways():
+            with self.subTest(how=how):
+                code, text = self.said(self.unread('run', *self.dynamic, '--json', '--output-dir', self.base/how, lost='stderr', how=how))
+                found = json.loads(text)
+                self.assertEqual((code, found['ok'], found['data']['run']['validation']), (0, True, 'PASS'), text)
+        for broken in ('log', 'last'):
+            with self.subTest(broken=broken):
+                code, found = self.ask('run', *self.dynamic, '--output-dir', self.base/broken, BROKEN=broken)
+                self.assertEqual((code, found['ok'], found['error']['code']), (1, False, 'DISK_LOW'), found)
+
+    def test_a_run_says_that_it_is_valid_only_after_its_record_says_so(self):
+        for more in (['--plain'], ['--json']):
+            for broken in ('', 'last'):
+                with self.subTest(more=more, broken=broken):
+                    output = self.base/f'{more}{broken}'
+                    done = subprocess.run([sys.executable, '-B', self.program, 'run', *map(str, self.dynamic), *more, '--output-dir', output], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                          timeout=60, env={**os.environ, 'BROKEN': broken})
+                    folder, = output.iterdir()
+                    record = json.loads((folder/'runner.json').read_text())
+                    self.assertEqual((done.returncode, record['status'], 'VALIDATED' in done.stdout + done.stderr), (1, 'production-validation', False) if broken else (0, 'complete', True), done)
+                    self.assertEqual((folder/'console.log').read_text().count('VALIDATED'), 1, 'the log has it once, before the record is saved')
 
     def test_two_wait_and_two_cancel(self):
         folder, _ = self.start(HANG='production')

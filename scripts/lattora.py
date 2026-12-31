@@ -19,6 +19,7 @@ import lattora_json
 import lattora_screen as screen
 import lattora_terminal as terminal
 import placement_comparison
+import research_runner as shared
 import run_report
 
 COMMANDS = 'run start wait logs cancel results status explain presets config validate placement compare report inventory agent doctor update rollback uninstall completion'
@@ -201,11 +202,23 @@ def main(argv=None):
     options = arguments[:arguments.index('--') if '--' in arguments else None]
     as_json = any(argument.split('=')[0] == '--json' for argument in options)
     if arguments and arguments[0] not in ('update','rollback','_install'): terminal.keep()       # The app and these have their own way.
+    shared.last_run = stop = None
     try: code = ended(arguments,options,as_json)
-    finally: written = terminal.settle()
-    # The code of a run is that of its work, never of its words.
-    runs = arguments and (arguments[0] in ('run','_start') or arguments[0].startswith('-') and any(argument.split('=')[0] == '--profile' for argument in options))
-    return code if written or runs else code or 1
+    except SystemExit as end: code, stop = end.code, end            # --help, or a wrong option.
+    finally: error = terminal.settle()
+    if error: code = unread(error,code)
+    if stop:
+        stop.code = code
+        raise stop
+    return code
+
+
+def unread(error, code):
+    """The exit code of a command whose answer did not arrive: see lattora_terminal for the rule."""
+    run = shared.last_run
+    if run or not isinstance(error,BrokenPipeError):        # "lattora results | head" is no reason for words.
+        print(f'Lattora: the answer could not be written ({shared.sanitize(error)}).'+(f' The run is in {shared.sanitize(run)}' if run else ''),file=sys.stderr)
+    return code if run else code or 1
 
 
 def ended(arguments, options, as_json):
