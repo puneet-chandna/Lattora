@@ -8,6 +8,7 @@ from fractions import Fraction
 from math import gcd, lcm
 
 import algorithm_table
+import cpu_sharing
 
 CONSTRUCTIVE = algorithm_table.RULES
 # RuleStartHO starts from these, in this order; a new rule does not change that search.
@@ -19,27 +20,19 @@ MAX_REFERENCE_CELLS = 20_000
 ENUMERATION_LIMIT = 100_000
 
 
-def _demand(vm):
-    return vm['pes'], vm['pes'] * vm['mipsPerPe'], vm['ramMiB'], vm['bwMbps'], vm['storageMiB']
-
-
-def _capacity(host):
-    return host['pes'], host['pes'] * host['mipsPerPe'], host['ramMiB'], host['bwMbps'], host['storageMiB']
-
-
 def constructive_placement(algorithm, inputs, objective, unused_idle=False):
     """Host id per VM id, or None when the rule cannot place a VM. Mirrors the engine's float evaluation order.
 
     With unused_idle, a host without a VM already draws its idle power, so using it adds none.
     """
-    hosts, vms = inputs['hosts'], inputs['vms']
-    capacity = [_capacity(host) for host in hosts]
+    hosts, vms, cpu = inputs['hosts'], inputs['vms'], inputs.get('cpu')
+    capacity = [cpu_sharing.capacity(host, cpu) for host in hosts]
     used = [[0] * 5 for _ in hosts]
     normalizer = float(sum(host['maxW'] for host in hosts))
     weights = objective['weights']
 
     def fits(vm, demand, index):
-        return (vm['mipsPerPe'] <= hosts[index]['mipsPerPe']
+        return (cpu_sharing.suits(vm, hosts[index])
                 and all(need <= cap - taken for need, cap, taken in zip(demand, capacity[index], used[index])))
 
     def residual(demand, index):
@@ -65,7 +58,7 @@ def constructive_placement(algorithm, inputs, objective, unused_idle=False):
         order.sort(key=lambda vm: (-vm['pes'] * vm['mipsPerPe'], -vm['ramMiB'], vm['id']))
     result = [None] * len(vms)
     for vm in order:
-        demand = _demand(vm)
+        demand = cpu_sharing.demand(vm, cpu)
         choices = (index for index in range(len(hosts)) if fits(vm, demand, index))
         if algorithm == 'FirstFit':
             selected = next(choices, None)
@@ -83,9 +76,10 @@ class ExactModel:
     """The declared objective in integers: score = scaled / denominator, with no rounding."""
 
     def __init__(self, inputs, objective, unused_idle=False):
-        self.hosts, self.vms = inputs['hosts'], inputs['vms']
-        self.capacity = [_capacity(host) for host in self.hosts]
-        self.demand = [_demand(vm) for vm in self.vms]
+        self.hosts, self.vms, cpu = inputs['hosts'], inputs['vms'], inputs.get('cpu')
+        # Cores can be promised more than once, MIPS cannot: they are what the VMs use and what costs power.
+        self.capacity = [cpu_sharing.capacity(host, cpu) for host in self.hosts]
+        self.demand = [cpu_sharing.demand(vm, cpu) for vm in self.vms]
         power, utilization = (Fraction(str(objective['weights'][key])) for key in ('power', 'utilization'))
         weight_scale = lcm(power.denominator, utilization.denominator)
         mips_scale = lcm(*(capacity[1] for capacity in self.capacity))
@@ -102,7 +96,7 @@ class ExactModel:
         self.denominator = weight_scale * mips_scale * normalizer
 
     def fits(self, vm, host, used):
-        return (self.vms[vm]['mipsPerPe'] <= self.hosts[host]['mipsPerPe']
+        return (cpu_sharing.suits(self.vms[vm], self.hosts[host])
                 and all(taken + need <= cap for taken, need, cap in zip(used, self.demand[vm], self.capacity[host])))
 
     def scaled(self, placement):
@@ -162,7 +156,7 @@ def optimum(inputs, objective, state_limit=DEFAULT_STATE_LIMIT, unused_idle=Fals
     order.sort(key=lambda vm: -model.demand[vm][1])
     host_count, vm_count = len(model.hosts), len(model.vms)
     kinds = {}
-    kind = [kinds.setdefault((model.hosts[h]['mipsPerPe'], model.capacity[h], model.idle[h], model.slope[h],
+    kind = [kinds.setdefault((model.hosts[h]['pes'], model.hosts[h]['mipsPerPe'], model.capacity[h], model.idle[h], model.slope[h],
                               model.peak[h]), len(kinds)) for h in range(host_count)]
     # Per remaining suffix: total demand, and the least MIPS cost with every VM on its cheapest admissible host.
     rest = [(0,) * 5] * (vm_count + 1)

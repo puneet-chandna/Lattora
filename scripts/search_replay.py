@@ -18,6 +18,7 @@ import math
 from pathlib import Path
 import struct
 
+import cpu_sharing
 from placement_reference import START_RULES, constructive_placement
 from scenario_runner import SEARCH_ALGORITHMS, generated_spec, planned_work, unused_idle, vm_count
 from statistics_validator import JavaRandom, require
@@ -92,11 +93,10 @@ class Placements:
     def __init__(self, inputs, objective, idle_hosts=False):
         self.inputs, self.objective, self.idle_hosts = inputs, objective, idle_hosts
         self.hosts = inputs['hosts']
-        self.vms = [(vm['pes'], vm['pes'] * vm['mipsPerPe'], vm['ramMiB'], vm['bwMbps'], vm['storageMiB'], vm['mipsPerPe'])
-                    for vm in inputs['vms']]
-        # The per-PE speed is a limit rather than a reservation, so it is compared but never consumed.
-        self.capacity = [(host['pes'], host['pes'] * host['mipsPerPe'], host['ramMiB'], host['bwMbps'], host['storageMiB'],
-                          host['mipsPerPe']) for host in self.hosts]
+        cpu = inputs.get('cpu')
+        self.vms = [(*cpu_sharing.demand(vm, cpu), vm['mipsPerPe']) for vm in inputs['vms']]
+        # The per-PE speed and the real number of cores are limits for one VM, so they are compared but never consumed.
+        self.capacity = [(*cpu_sharing.capacity(host, cpu), host['mipsPerPe'], host['pes']) for host in self.hosts]
         self.normalizer = float(sum(host['maxW'] for host in self.hosts))
         self.by_power = objective['kind'] == 'power'
         self.weights = objective['weights']['power'], objective['weights']['utilization']
@@ -132,9 +132,9 @@ class Placements:
             host = wanted_host(lowest, highest, count)
             left = free[host]
             if not (pes <= left[0] and mips <= left[1] and ram <= left[2] and bandwidth <= left[3] and storage <= left[4]
-                    and speed <= left[5]):
-                choices = [index for index, (a, b, c, d, e, f) in enumerate(free)
-                           if ram <= c and pes <= a and mips <= b and bandwidth <= d and storage <= e and speed <= f]
+                    and speed <= left[5] and pes <= left[6]):
+                choices = [index for index, (a, b, c, d, e, f, g) in enumerate(free)
+                           if ram <= c and pes <= a and mips <= b and bandwidth <= d and storage <= e and speed <= f and pes <= g]
                 if not choices:
                     return None
                 host = choices[choose(len(choices))] if choose else self._cheapest(choices, mips, free)

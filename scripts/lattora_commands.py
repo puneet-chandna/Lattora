@@ -18,6 +18,7 @@ import time
 
 import algorithm_table
 import cloudsim
+import cpu_sharing
 import dynamic_runner as dynamic
 import lattora_agent as skill
 import lattora_config
@@ -154,7 +155,7 @@ def where(options):
 def planned(options):
     """({data, warnings} of a run that has not started, the reasons why it needs care). Proven impossible work is a Failure."""
     preview = cloudsim.preview(options)
-    feasible = lattora_config.feasible(preview.get('feasibility', ()))
+    feasible = lattora_config.feasible(preview.get('feasibility', ()), preview.get('resolved_config'))
     work = planned_work(options, preview)
     free = preview['memory_evidence']['usable_memory_bytes']
     folder = options.output_dir
@@ -178,7 +179,8 @@ def planned(options):
             else not options.changes and options.preset or (preview.get('resolved_config') or {}).get('name'))
     data = {'profile': options.profile, 'name': name, 'source': preview['effective_config'].get('config') or 'options',
             'changes': [clip(change)[:200] for change in options.changes[:runs.SHOWN]], 'work': work, 'feasible': feasible, 'needs': needs,
-            'needs_care': bool(reasons), 'needs_care_because': reasons, 'output_dir': str(options.output_dir)}
+            'needs_care': bool(reasons), 'needs_care_because': reasons, 'output_dir': str(options.output_dir),
+            **(cpu_sharing.answer(scenario.cpu_of(preview['resolved_config'])) if options.profile == 'scenario' else {})}
     return {'data': data, 'warnings': warnings}, reasons
 
 
@@ -344,10 +346,10 @@ def explain(arguments, parse):
     problem = runs.problem(data)
     name = Path(data['output_directory']).name
     if problem is None:
-        claims = runs.result(data)['claims']
-        return Answer('explain.run', {'run': name, 'state': data['state'], 'error': None, 'claims': claims},
+        claims, cpu = runs.result(data)['claims'], runs.cpu_of(data)
+        return Answer('explain.run', {'run': name, 'state': data['state'], 'error': None, 'claims': claims, **cpu_sharing.answer(cpu)},
                       '\n'.join([f'{name}: complete, check: PASS', 'You may say:', *('- ' + line for line in claims['say']),
-                                 'Do not say:', *('- ' + line for line in claims['do_not_say'])]),
+                                 'Do not say:', *('- ' + line for line in claims['do_not_say'])]), cpu_sharing.warnings(cpu),
                       next=[command('results', 'show', data['output_directory'], '--json')])
     _, file, lines, _ = runs.log(data, problem.code)
     again = runs.repeat(data)[0] if CODES[problem.code].retry or problem.code == 'CANCELLED' else None
@@ -622,11 +624,11 @@ def compare(arguments):
     output, result = placement_comparison.compare(options, ctx.results if ctx.bundled else None)
     # A run directory on its own has no record of the build.
     data = runs.around(options.directory) or {'state': 'complete', 'validation': 'PASS', 'profile': 'scenario'}
-    claims = runs.claims(data, unplaced=any(row['placed'] < row['cases'] for row in result['algorithms']))
+    claims = runs.claims(data, unplaced=any(row['placed'] < row['cases'] for row in result['algorithms']), resolved=result['resolved'])
     percent = lambda value: None if value is None else runs.number(100 * value)
     proven = sum(entry['status'] == 'PROVEN' for entry in result['references'])
     return Answer('compare', {
-        'run': str(options.directory), 'validation': 'PASS', 'workloads': len(result['references']), 'proven_workloads': proven,
+        'run': str(options.directory), 'validation': 'PASS', 'workloads': len(result['references']), 'proven_workloads': proven, **cpu_sharing.answer(scenario.cpu_of(result['resolved'])),
         'algorithms': [{'name': row['algorithm'], 'cases': row['cases'], 'placed': row['placed'], 'proven_placed': row['proven_placed'], 'optimal': row['optimal'],
                         'mean_gap_percent': percent(row['mean_gap']), 'worst_gap_percent': percent(row['max_gap']), 'evaluations': row['evaluations_per_case'],
                         'time_ms_mean': None if row['algorithm'] == algorithm_table.GIVEN else runs.number(row['mean_allocation_wall_ns'] / 1e6)} for row in result['algorithms']],
@@ -634,7 +636,7 @@ def compare(arguments):
         **({'your_placement': result['your_placement']} if result['your_placement'] else {}),
         'findings': placement_comparison.findings(result),
         'claims': {**claims, 'say': [*claims['say'], 'A gap is the distance to a proven optimum; null is unknown']},
-        'directory': str(output)}, warnings=runs.diagnostic_warnings(data))
+        'directory': str(output)}, warnings=runs.diagnostic_warnings(data, result['resolved']))
 
 
 def planners(options, arguments, as_json=False):
@@ -664,9 +666,12 @@ def report(arguments):
     options = parsed(run_report.parse_args, arguments)
     options.directory = existing(options.directory)
     output = run_report.make(options, say=lambda text: print(text, file=sys.stderr, flush=True))
-    return Answer('report', {'run': str(options.directory), 'directory': str(output),
+    run, kind, _ = run_report.locate(options.directory)
+    data = {**(runs.around(options.directory) or {}), 'profile': kind}
+    resolved = json.loads((run/'config/resolved.json').read_text(encoding='utf-8')) if kind == 'scenario' else {}      # The report has just checked it.
+    return Answer('report', {'run': str(options.directory), 'directory': str(output), **cpu_sharing.answer(runs.cpu_of(data, resolved)),
                              'files': {'html': str(output/'report.html'), 'markdown': str(output/'report.md'), 'evidence': str(output/'evidence.json'),
-                                       'tables': str(output/'tables')}}, warnings=runs.diagnostic_warnings(runs.around(options.directory) or {}))
+                                       'tables': str(output/'tables')}}, warnings=runs.diagnostic_warnings(data, resolved))
 
 
 def doctor(arguments):

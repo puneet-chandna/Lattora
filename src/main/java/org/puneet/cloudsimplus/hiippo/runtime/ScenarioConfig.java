@@ -20,7 +20,8 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
                              GenerationSpec generationSpec,Request request,
                              String configSha256,String canonicalJson,String placementFile,PlacementFile placement) implements StaticCampaign {
     public static final int CONFIG_VERSION=1;
-    public static final int SCHEMA_VERSION=3;
+    /** A run with {@link CpuSharing} has another version, because an older reader would call its CPU use full. */
+    public static final int SCHEMA_VERSION=3, SHARED_CPU_SCHEMA_VERSION=4;
     public static final String PHASE="scenario";
     public static final String PROTOCOL="static_scenario_v3";
     public static final String CONFIG_NAME="[a-z][a-z0-9._-]{0,63}", VM_LABEL="[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}",
@@ -31,6 +32,12 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         +"CloudletSchedulerSpaceShared, no migrations, no overcommit, a single simultaneous release and a linear idle-to-max power "
         +"curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation "
         +"admission checks; they are not simulated network or storage contention.";
+    /** The same for a run with overcommit or with less than full CPU use. */
+    public static final String SHARED_MODEL_LIMITS="Every VM uses the same constant part of its CPU (workload.utilization) all the time, rounded up to a multiple of 8 MIPS for each core. A host may promise up to "
+        +"overcommit.cpu times its cores to VMs (VmSchedulerTimeShared), but they never need more CPU than it has. Short peaks, waiting for a core and the cost "
+        +"of switching between VMs are not simulated, so real VMs may be slower. Only one cloudlet per VM, CloudletSchedulerSpaceShared, no migrations, a single "
+        +"simultaneous release and a linear idle-to-max power curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are "
+        +"static reservation admission checks; they are not simulated network or storage contention.";
     public static final String EVIDENCE_LIMIT="Scalar traces check order, budgets and eligible-best consistency; they cannot "
         +"independently replay discarded candidates or guarantee detection of coherent non-best scalar tampering.";
     public static final String ALLOCATION_TIMING="End-to-end search including synchronous buffered scalar trace writing; "
@@ -38,7 +45,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     public static final int OBJECTIVE_VERSION=Objective.VERSION;
     public static final String SLA_UNSUPPORTED="objective.kind sla is unsupported: constant full utilization predicts zero SLA violations for every feasible placement; use power, utilization or weighted until a contention model is supported";
     public static final int MAX_HOST_CLASSES=16, MAX_HOSTS=100000, MAX_HOST_PES=4000000, MAX_VMS=100000, MAX_REPLICATIONS=10000,
-        MAX_DECLARED_VALUES=4096, MIN_SECONDS=1, MAX_SECONDS=1440, EXACT_EVENT_DIVISOR=8;
+        MAX_DECLARED_VALUES=4096, MIN_SECONDS=1, MAX_SECONDS=1440, EXACT_EVENT_DIVISOR=CpuSharing.SPEED_STEP;
 
     /** The exact request document that was resolved; compared by content, never by identity. */
     public record Request(byte[] bytes) {
@@ -56,7 +63,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         Map.entry("bw_mbps",new int[]{1,Integer.MAX_VALUE}), Map.entry("storage_mib",new int[]{1,Integer.MAX_VALUE}),
         Map.entry("idle_w",new int[]{1,Integer.MAX_VALUE}));
     private static final List<String> HOST_KEYS=List.of("count","pes","mips_per_pe","ram_mib","bw_mbps","storage_mib","idle_w","max_w");
-    private static final List<String> TOP_KEYS=List.of("config_version","name","master_seed","replications","algorithms","placement","objective","unused_hosts","optimizer","hosts","vms","workload");
+    private static final List<String> TOP_KEYS=List.of("config_version","name","master_seed","replications","algorithms","placement","objective","unused_hosts","optimizer","hosts","overcommit","vms","workload");
     private static final List<String> OPTIMIZER_KEYS=List.of("population","iterations");
     private static final List<String> OBJECTIVE_KEYS=List.of("kind","weights");
     private static final List<String> WEIGHT_KEYS=List.of("power","utilization");
@@ -122,23 +129,27 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         // CloudSim Plus holds one object per PE; four million fit in a 512 MiB heap.
         if(hostPes>MAX_HOST_PES)
             throw new IllegalArgumentException("total host PE count must not exceed "+MAX_HOST_PES);
+        int overcommit=overcommit(document.get("overcommit"));
         boolean list=document.get("vms") instanceof List<?> entries && !entries.isEmpty();
         final GenerationSpec spec;
         if(list) {
-            spec=new GenerationSpec(hostClasses,null,null,listed((List<?>)document.get("vms"),hostClasses));
+            var listed=listed((List<?>)document.get("vms"),hostClasses);
             if(!(document.get("workload") instanceof Map<?,?> raw)) throw new IllegalArgumentException("workload must be an object with utilization and release_seconds");
             var declared=unknown(raw,WORKLOAD_KEYS,"workload");
             if(declared.get("length_seconds")!=null) throw new IllegalArgumentException("workload.length_seconds is unused: every listed VM declares its own length_seconds");
-            constants(declared);
-        } else spec=new GenerationSpec(hostClasses,demands(document.get("vms"),hostClasses),workload(document.get("workload")));
+            spec=new GenerationSpec(hostClasses,null,null,listed,CpuSharing.of(overcommit,utilization(declared)));
+        } else {
+            var demands=demands(document.get("vms"),hostClasses); var workload=workload(document.get("workload"));
+            spec=new GenerationSpec(hostClasses,demands,workload,List.of(),CpuSharing.of(overcommit,utilization(cast((Map<?,?>)document.get("workload")))));
+        }
         if((long)spec.vmCount()*hostCount>Integer.MAX_VALUE)
             throw new IllegalArgumentException("vms.count multiplied by total host count must not exceed "+Integer.MAX_VALUE);
         if((long)replications*algorithms.size()>Integer.MAX_VALUE)
             throw new IllegalArgumentException("replications multiplied by algorithms must not exceed "+Integer.MAX_VALUE);
         try {
             // Values are ascending, so the last of each sampled field is the largest demand any VM can draw.
-            if(!list) Math.multiplyExact((long)spec.vms().pes().getLast(),Math.multiplyExact(spec.vms().mipsPerPe().getLast(),spec.longestSeconds()));
-            for(var vm:spec.listed()) Math.multiplyExact((long)vm.pes(),Math.multiplyExact(vm.mipsPerPe(),vm.lengthSeconds()));
+            if(!list) Math.multiplyExact((long)spec.vms().pes().getLast(),ScenarioGenerator.work(spec.vms().mipsPerPe().getLast(),spec.longestSeconds(),spec.cpu()));
+            for(var vm:spec.listed()) Math.multiplyExact((long)vm.pes(),ScenarioGenerator.work(vm.mipsPerPe(),vm.lengthSeconds(),spec.cpu()));
         } catch(ArithmeticException error) {
             throw new IllegalArgumentException("a VM's workload length in MI does not fit a signed 64-bit integer",error);
         }
@@ -347,14 +358,30 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         var seconds=new ArrayList<Integer>();
         for(long drawn:values(declared.get("length_seconds"),MIN_SECONDS,MAX_SECONDS,"workload.length_seconds",message,message))
             seconds.add((int)drawn);
-        constants(declared);
         return new GenerationSpec.Workload(List.copyOf(seconds));
     }
-    private static void constants(Map<String,Object> declared) {
-        if(!equalsNumber(declared.get("utilization"),1))
-            throw new IllegalArgumentException("workload.utilization must be 1.0: constant full utilization is the only simulated model");
+    /** The ratio in percent. The limit keeps out what nobody runs; {@link CpuSharing} keeps the real need within the host. */
+    private static int overcommit(Object value) {
+        if(value==null) return 100;
+        if(!(value instanceof Map<?,?> declared)) throw new IllegalArgumentException("overcommit must be an object with cpu");
+        int percent=percent(unknown(declared,List.of("cpu"),"overcommit").get("cpu"),100,100*CpuSharing.MAX_OVERCOMMIT);
+        if(percent<0) throw new IllegalArgumentException("overcommit.cpu must be a number from 1 to "+CpuSharing.MAX_OVERCOMMIT+" with at most 2 decimals");
+        return percent;
+    }
+    /** A number with at most two decimals as whole percent, or -1 if it is anything else. */
+    private static int percent(Object value,int minimum,int maximum) {
+        BigDecimal declared=number(value);
+        if(declared==null || declared.signum()<=0 || declared.compareTo(BigDecimal.valueOf(maximum,2))>0) return -1;
+        var percent=declared.movePointRight(2);
+        return integer(percent,minimum,maximum)?percent.intValueExact():-1;
+    }
+    /** The part of its CPU that every VM uses, in percent. */
+    private static int utilization(Map<String,Object> declared) {
+        int percent=percent(declared.get("utilization"),1,100);
+        if(percent<0) throw new IllegalArgumentException("workload.utilization must be a number from 0.01 to 1 with at most 2 decimals: the part of its CPU that every VM uses all the time");
         if(!equalsNumber(declared.get("release_seconds"),0))
             throw new IllegalArgumentException("workload.release_seconds must be 0.0: a single simultaneous release is the only simulated model");
+        return percent;
     }
     private static boolean equalsNumber(Object value,long expected) {
         return value instanceof BigDecimal declared && declared.compareTo(BigDecimal.valueOf(expected))==0;
@@ -419,7 +446,8 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             if(hostClass.names()!=null) record.put("names",hostClass.names());
             hosts.add(record);
         }
-        document.put("hosts",hosts);
+        document.put("hosts",hosts); var cpu=spec.cpu();
+        if(cpu!=null && cpu.overcommitPercent()>100) document.put("overcommit",Map.of("cpu",cpu.overcommit()));
         var length=new LinkedHashMap<String,Object>(); var vms=spec.vms();
         if(vms!=null) {
             var demands=new LinkedHashMap<String,Object>();
@@ -438,7 +466,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             }
             document.put("vms",entries);
         }
-        length.put("utilization",1.0); length.put("release_seconds",0.0);
+        length.put("utilization",cpu==null?1.0:cpu.utilization()); length.put("release_seconds",0.0);
         document.put("workload",length);
         return new com.google.gson.GsonBuilder().serializeNulls().setPrettyPrinting().create().toJson(document)+"\n";
     }
@@ -463,6 +491,10 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     }
     public Integer population() { return searchPopulation(); }
     public Integer iterations() { return searchIterations(); }
+    /** Null without overcommit and with full CPU use. */
+    public CpuSharing cpu() { return generationSpec.cpu(); }
+    public int schemaVersion() { return cpu()==null?SCHEMA_VERSION:SHARED_CPU_SCHEMA_VERSION; }
+    public String modelLimits() { return cpu()==null?MODEL_LIMITS:SHARED_MODEL_LIMITS; }
     public int vmCount() { return generationSpec.vmCount(); }
     public int hostClassCount() { return generationSpec.hostClasses().size(); }
     public int hostCount() {
@@ -499,7 +531,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     }
     @Override public SortedMap<String,String> effective() {
         var map=new TreeMap<String,String>();
-        map.put("profile","scenario"); map.put("experiment.kind","static_scenario"); map.put("scenario.schema.version",Integer.toString(SCHEMA_VERSION));
+        map.put("profile","scenario"); map.put("experiment.kind","static_scenario"); map.put("scenario.schema.version",Integer.toString(schemaVersion()));
         map.put("experiment.phase",PHASE); map.put("config.name",name); map.put("config.sha256",configSha256);
         map.put("master.seed",Long.toString(masterSeed)); map.put("replication.count",Integer.toString(replications));
         map.put("algorithms",String.join(",",algorithms)); map.put("objective.kind",objective.kindName());
@@ -513,7 +545,9 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         map.put("vm.count",Integer.toString(vmCount()));
         map.put("host.count",Integer.toString(hostCount())); map.put("host.classes",Integer.toString(hostClassCount()));
         map.put("expected.cases",Integer.toString(expectedCases())); map.put("expected.evaluations",Integer.toString(expectedEvaluations()));
-        map.put("utilization.model","constant_full"); map.put("utilization.value","1.0");
+        map.put("utilization.model",cpu()==null?"constant_full":"constant");
+        map.put("utilization.value",cpu()==null?"1.0":Double.toString(cpu().utilization()));
+        if(cpu()!=null) map.put("overcommit.cpu",Double.toString(cpu().overcommit()));
         map.put("workload.length.seconds",generationSpec.shortestSeconds()+","+generationSpec.longestSeconds());
         if(optimizer!=null) {
             map.put("evaluation.budget",Integer.toString(evaluationBudget()));

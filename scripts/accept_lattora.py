@@ -107,6 +107,7 @@ def agent_session(command, env, cwd, logs):
     ask(command,['run','--profile','research'],env,cwd,logs,error='CONFIRMATION_NEEDED')
     ask(command,['results','show','no-such-run'],env,cwd,logs,error='RUN_NOT_FOUND')
     configured_session(command,env,cwd,logs,place)
+    overcommit_session(command,env,cwd,logs,place)
     background_session(command,env,cwd,logs,place)
     killed_runner(command,env,cwd,logs,place)
 
@@ -125,6 +126,20 @@ def configured_session(command, env, cwd, logs, place):
     repeat=shlex.split(ask(command,['results','show',done['run']['directory']],env,cwd,logs)['data']['repeat'])
     energy=lambda data: {row['name']:row['energy_kj_mean'] for row in data['algorithms']}
     require(energy(ask(command,repeat[1:-1],env,cwd,logs)['data'])==energy(done),'The repeated run has other results')
+
+
+def overcommit_session(command, env, cwd, logs, place):
+    """Hosts that have promised twice their cores. Worked out by hand: four, four and two VMs use 100, 100 and 50 % of three hosts, so 550 W for 60 s."""
+    ask(command,['config','new','scenario','--output','crowded.json','--set','overcommit.cpu=2','--set','workload.utilization=0.5',
+                 '--host','count=5,pes=8,mips_per_pe=2400,ram_mib=65536,bw_mbps=10000,storage_mib=500000,idle_w=100,max_w=200',
+                 '--vm','count=10,pes=4,mips_per_pe=2400,ram_mib=4096,bw_mbps=100,storage_mib=10000,length_seconds=60'],env,cwd,logs)
+    run([command,'run','--profile','scenario','--config','crowded.json',*place,'--plain'],env,cwd,logs/'overcommit.log')
+    require('waiting for a core' in (logs/'overcommit.log').read_text(),'The run does not say what it assumes')
+    shown=ask(command,['results','show','latest',*place],env,cwd,logs)['data']; directory=shown['run']['directory']
+    require(shown['run']['validation']=='PASS' and shown['claims']['replay']=='full' and shown['workload']['overcommit_cpu']==2
+            and [(row['energy_kj_mean'],row['hosts_in_use']['max']) for row in shown['algorithms']]==[(33,3)]*4,'Wrong result with overcommit')
+    require(ask(command,['validate',directory,*place],env,cwd,logs)['data']['validation']=='PASS','Validation of overcommit failed')
+    require(ask(command,['compare',directory,*place],env,cwd,logs)['data']['proven_workloads']==1,'No proof with overcommit')
 
 
 LONG=['--profile','stress','--vms','500','--hosts','100','--population','30','--iterations','40','--replications','2']
@@ -380,6 +395,7 @@ def accept(archive, report):
                 evidence['checks'].append(profile+' offline execution and independent validation')
             agent_session(command,env,cwd,logs)
             evidence['checks'].append('JSON output of a whole agent session, a run in the background, and a killed runner')
+            evidence['checks'].append('CPU overcommit: known energy, repeated searches and a proven optimum')
             # A small dynamic run on a supplied trace; its path is relative to the configuration, not to the caller.
             workload=cwd/'dynamic workload'; workload.mkdir()
             (workload/'vms.csv').write_text('vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib\n'

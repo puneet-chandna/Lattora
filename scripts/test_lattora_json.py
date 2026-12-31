@@ -23,6 +23,7 @@ import placement_comparison
 import scenario_runner as scenario
 import test_lattora_cli
 import test_lattora_runs
+import test_scenario_validator
 
 
 class Call(unittest.TestCase):
@@ -324,14 +325,38 @@ class RunTest(Call, test_lattora_runs.RunFolder):
             self.assertEqual(diagnostic, warned('compare', self.folder))
             self.assertEqual(diagnostic, warned('report', self.folder, '--overwrite'))
             self.save(profile='scenario')
-            with patch.object(placement_comparison, 'compare', return_value=(self.output, {'references': [], 'algorithms': [], 'pairs': [], 'your_placement': None})), \
+            with patch.object(placement_comparison, 'compare', return_value=(self.output, {'resolved': {}, 'references': [], 'algorithms': [], 'pairs': [], 'your_placement': None})), \
                  patch.object(placement_comparison, 'findings', return_value=[]):
                 self.assertEqual(diagnostic, warned('compare', self.folder))
+
+    def test_a_run_without_lattora_says_what_its_numbers_assume(self):
+        """The engine alone writes no runner.json. What counts is the configuration that the check has read."""
+        example = test_scenario_validator.ScenarioValidatorTest('test_synthesized_fixture_validates')
+        example.setUp()
+        self.addCleanup(example.doCleanups)
+        for ratio, warned in ((4.01, True), (1.5, False), (None, False)):
+            shared = {'overcommit': {'cpu': ratio}, 'workload': {'utilization': 0.4, 'release_seconds': 0.0}} if ratio else {}
+            example.example((0, 1, 1, 2, 2, 3, 3), **shared)
+            place = self.folder_for_files()
+            for command in (('compare', example.directory, '--output-dir', place), ('report', example.directory, '--output', place/'report'), ('run', '--profile', 'scenario', '--config',
+                            example.directory/'config/requested.json', '--placement', example.directory/'config/placement.csv', '--dry-run')):
+                with self.subTest(ratio=ratio, command=command[0]):
+                    found = self.frame(*command)[1]
+                    self.assertEqual(warned, any(text.startswith('overcommit.cpu is 4.01. Above 4') for text in found['warnings']), found['warnings'])
+                    self.assertEqual(ratio, found['data'].get('overcommit_cpu'))
+                    self.assertEqual(bool(ratio), 'waiting for a core' in found['data'].get('cpu_note', ''))
+                    if command[0] == 'compare':
+                        self.assertEqual(1, found['data']['proven_workloads'])
+                        self.assertEqual(bool(ratio), 'waiting for a core' in ' '.join(found['data']['claims']['say']))
+                        self.assertEqual(bool(ratio), 'Real VMs stay as fast' in ' '.join(found['data']['claims']['do_not_say']))
+                        self.assertIn('Given is faster', ' '.join(found['data']['claims']['do_not_say']))
+            text = self.call('compare', example.directory, '--output-dir', place)[1]
+            self.assertEqual((bool(ratio), warned), ('waiting for a core' in text, 'Above 4' in text))
 
     def test_compare_gives_the_answer_about_the_placement_of_the_user(self):
         self.save(profile='scenario')
         row = {'cases': 1, 'placed': 1, 'proven_placed': 1, 'optimal': 1, 'mean_gap': 0, 'max_gap': 0, 'evaluations_per_case': 1, 'mean_allocation_wall_ns': 2e6}
-        result = {'references': [], 'algorithms': [{'algorithm': name, **row} for name in ('FirstFit', 'Given')], 'pairs': []}
+        result = {'resolved': {}, 'references': [], 'algorithms': [{'algorithm': name, **row} for name in ('FirstFit', 'Given')], 'pairs': []}
         for own in (None, {'text': 'It is the best possible one.', 'proven': True}):
             with patch.object(placement_comparison, 'compare', return_value=(self.output, {**result, 'your_placement': own})), \
                  patch.object(placement_comparison, 'findings', return_value=[]):

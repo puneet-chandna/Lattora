@@ -12,7 +12,7 @@
 
 <h3 align="center">Which server should each virtual machine run on?</h3>
 <p align="center">
-  2.11.2 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
+  2.12.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
@@ -146,6 +146,7 @@ work and at full load: the result is only as good as these two numbers.
 | --- | --- |
 | [Compare rules on a fixed set of VMs](SCENARIOS.md) | `lattora run --profile scenario --preset provable-optimum` |
 | [See if your placement of today is a good one](SCENARIOS.md#compare-where-your-vms-run-now) | `lattora inventory --vms vms.csv --hosts hosts.csv --placement now.csv --output mine.json` |
+| [Plan servers that promised more cores than they have](SCENARIOS.md#cpu-overcommit-hosts-that-promised-more-cores-than-they-have) | the line above, with `--set overcommit.cpu=1.5 --set workload.utilization=0.4` |
 | [See which VM goes on which server](SCENARIOS.md#which-vm-goes-on-which-host) | `lattora placement latest` |
 | [Let VMs come, go and move during a day](EXPERIMENTS.md#dynamic-workloads) | `lattora run --profile dynamic --preset day-hosts-off` |
 | [Get a report with charts, tables and data](EXPERIMENTS.md#turn-a-run-into-a-report) | `lattora report latest` |
@@ -176,8 +177,9 @@ Experiments and reports work offline. Only the installation, updates and the dow
 
 **What it cannot tell you.** These are simulations with generated or listed VMs, not measurements in a datacenter. Lattora
 does not say how much you would really save, and it names no best method in general. With equal servers, packing saves power
-only if you really switch the empty ones off, and static runs do not count the time or energy to start them again. Static runs give
-every VM all its cores all the time, and keep no room free for a server that fails. The assumptions are in
+only if you really switch the empty ones off, and static runs do not count the time or energy to start them again. Static runs
+let every VM use the same part of its CPU all the time, all of it unless you say otherwise, and keep no room free for a server that
+fails. The assumptions are in
 [Scenarios](SCENARIOS.md#supported-simulator-models) and [the dynamic model](docs/dynamic-model.md).
 
 ## What we measured

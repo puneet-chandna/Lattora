@@ -6,7 +6,7 @@ import org.cloudsimplus.hosts.*;
 import org.cloudsimplus.vms.*;
 import org.cloudsimplus.cloudlets.*;
 import org.cloudsimplus.resources.*;
-import org.cloudsimplus.schedulers.vm.VmSchedulerSpaceShared;
+import org.cloudsimplus.schedulers.vm.*;
 import org.cloudsimplus.schedulers.cloudlet.CloudletSchedulerSpaceShared;
 import org.cloudsimplus.utilizationmodels.UtilizationModelFull;
 import org.cloudsimplus.power.models.PowerModelHostSimple;
@@ -19,8 +19,8 @@ public record ScenarioObjects(CloudSimPlus simulation,List<Host> hosts,List<Vm> 
     public static final double MIN_EVENT_INTERVAL_SECONDS=0.125;
     public static ScenarioObjects create(ScenarioSpec.Inputs inputs) {
         var hosts=new ArrayList<Host>(); var vms=new ArrayList<Vm>(); var cloudlets=new ArrayList<Cloudlet>();
-        for(var h:inputs.hosts()) hosts.add(host(h));
-        for(var v:inputs.vms()) vms.add(vm(v));
+        for(var h:inputs.hosts()) hosts.add(host(h,inputs.cpu()!=null));
+        for(var v:inputs.vms()) vms.add(vm(v,inputs.neededMipsPerPe(v)));
         for(var c:inputs.cloudlets()) {
             var cloudlet=new CloudletSimple(c.id(),c.lengthMi(),c.pes());
             cloudlet.setUtilizationModel(new UtilizationModelFull());
@@ -30,15 +30,16 @@ public record ScenarioObjects(CloudSimPlus simulation,List<Host> hosts,List<Vm> 
         // Exact binary time prevents integer-MI truncation at integer-duration completion events.
         return new ScenarioObjects(new CloudSimPlus(MIN_EVENT_INTERVAL_SECONDS),List.copyOf(hosts),List.copyOf(vms),List.copyOf(cloudlets));
     }
-    private static Host host(ScenarioSpec.HostSpec spec) {
+    /** {@code shared}: a core can serve several VMs in turn. Otherwise each VM has its own cores. */
+    private static Host host(ScenarioSpec.HostSpec spec,boolean shared) {
         var pes=new ArrayList<Pe>(); for(int i=0;i<spec.pes();i++) pes.add(new PeSimple(spec.mipsPerPe()));
         var host=new HostSimple(spec.ramMiB(),spec.bwMbps(),spec.storageMiB(),pes);
-        host.setId(spec.id()); host.setVmScheduler(new VmSchedulerSpaceShared());
+        host.setId(spec.id()); host.setVmScheduler(shared?new VmSchedulerTimeShared():new VmSchedulerSpaceShared());
         host.setPowerModel(new PowerModelHostSimple(spec.maxW(),spec.idleW()));
         return host;
     }
-    private static Vm vm(ScenarioSpec.VmSpec spec) {
-        var vm=new VmSimple(spec.id(),spec.mipsPerPe(),spec.pes());
+    private static Vm vm(ScenarioSpec.VmSpec spec,long mipsPerPe) {
+        var vm=new VmSimple(spec.id(),mipsPerPe,spec.pes());
         vm.setRam(spec.ramMiB()).setBw(spec.bwMbps()).setSize(spec.storageMiB());
         vm.setCloudletScheduler(new CloudletSchedulerSpaceShared());
         return vm;
@@ -51,7 +52,7 @@ public record ScenarioObjects(CloudSimPlus simulation,List<Host> hosts,List<Vm> 
     }
     /** Reference hosts must be one per VM, indexed by VM id; capacity never affects an isolated reference. */
     public static List<Double> measureReferences(ScenarioSpec.Inputs inputs,List<ScenarioSpec.HostSpec> hosts) {
-        var objects=create(new ScenarioSpec.Inputs(inputs.seeds(),hosts,inputs.vms(),inputs.cloudlets()));
+        var objects=create(new ScenarioSpec.Inputs(inputs.seeds(),hosts,inputs.vms(),inputs.cloudlets(),inputs.cpu()));
         var policy=new VmAllocationPolicySimple((p,vm)->Optional.of(objects.hosts().get((int)vm.getId())));
         new DatacenterSimple(objects.simulation(),objects.hosts(),policy);
         var broker=new DatacenterBrokerSimple(objects.simulation());

@@ -43,7 +43,7 @@ public final class ScenarioOutput implements CampaignEvidence {
         output.workers=workers;
         try {
             var m=output.manifest;
-            m.put("experiment_kind","static_scenario"); m.put("scenario_schema_version",ScenarioConfig.SCHEMA_VERSION);
+            m.put("experiment_kind","static_scenario"); m.put("scenario_schema_version",config.schemaVersion());
             m.put("protocol",ScenarioConfig.PROTOCOL); m.put("profile","scenario");
             m.put("run_id",output.directory.getFileName().toString());
             m.put("config_name",config.name()); m.put("config_sha256",config.configSha256());
@@ -60,7 +60,7 @@ public final class ScenarioOutput implements CampaignEvidence {
             m.put("files",output.hashes); m.put("error",null);
             m.put("evidence_limit",ScenarioConfig.EVIDENCE_LIMIT);
             m.put("allocation_timing",ScenarioConfig.ALLOCATION_TIMING);
-            m.put("model_limits",ScenarioConfig.MODEL_LIMITS);
+            m.put("model_limits",config.modelLimits());
             StringBuilder effective=new StringBuilder(); config.effective().forEach((k,v)->effective.append(k).append('=').append(v).append('\n'));
             Files.writeString(output.directory.resolve("effective.properties"),effective,StandardOpenOption.CREATE_NEW);
             output.hash("effective.properties");
@@ -98,7 +98,7 @@ public final class ScenarioOutput implements CampaignEvidence {
     }
     private void hash(String path) throws IOException { hashes.put(path,RunOutput.sha256(directory.resolve(path))); }
     private List<Object> identity() {
-        return new ArrayList<>(Arrays.asList(ScenarioConfig.SCHEMA_VERSION,manifest.get("run_id"),current.phase(),current.scenario(),current.replication(),current.algorithm(),current.population(),current.iterations()));
+        return new ArrayList<>(Arrays.asList(config.schemaVersion(),manifest.get("run_id"),current.phase(),current.scenario(),current.replication(),current.algorithm(),current.population(),current.iterations()));
     }
     public void begin(Profile.CaseKey key) throws IOException {
         if(current!=null || failed!=0 || !"RUNNING".equals(manifest.get("state")) || attempted>=config.expectedCases()) throw new IllegalStateException("Invalid scenario lifecycle");
@@ -207,7 +207,7 @@ public final class ScenarioOutput implements CampaignEvidence {
         try(var summary=writer("analysis/summary.csv",SUMMARY)) {
             for(var entry:summaries.entrySet()) {
                 // Means cover placed cases only; an algorithm without one keeps empty means.
-                var t=entry.getValue(); var row=new ArrayList<Object>(Arrays.asList(ScenarioConfig.SCHEMA_VERSION,manifest.get("run_id"),
+                var t=entry.getValue(); var row=new ArrayList<Object>(Arrays.asList(config.schemaVersion(),manifest.get("run_id"),
                     ScenarioConfig.PHASE,config.name(),entry.getKey(),(int)t[0],(int)t[10],config.objective().kindName(),ScenarioConfig.OBJECTIVE_VERSION));
                 for(int column=1;column<=9;column++) row.add(t[0]==0?null:t[column]/t[0]);
                 summary.printRecord(row);

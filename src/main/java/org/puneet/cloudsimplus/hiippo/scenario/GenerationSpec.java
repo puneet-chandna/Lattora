@@ -5,8 +5,10 @@ import java.util.*;
 /**
  * Resolved, RNG-free generation inputs for configured static scenarios: what to emit, not how to draw it.
  * VMs are either sampled ({@code vms} and {@code workload}) or listed one by one; the other form is null or empty.
+ * {@code cpu} is null without CPU overcommit and with full CPU use.
  */
-public record GenerationSpec(List<HostClass> hostClasses,VmDemands vms,Workload workload,List<ListedVm> listed) {
+public record GenerationSpec(List<HostClass> hostClasses,VmDemands vms,Workload workload,List<ListedVm> listed,CpuSharing cpu) {
+    public GenerationSpec(List<HostClass> hostClasses,VmDemands vms,Workload workload,List<ListedVm> listed) { this(hostClasses,vms,workload,listed,null); }
     public GenerationSpec(List<HostClass> hostClasses,VmDemands vms,Workload workload) { this(hostClasses,vms,workload,List.of()); }
     public GenerationSpec {
         hostClasses=List.copyOf(hostClasses); listed=List.copyOf(listed);

@@ -16,6 +16,7 @@ import tempfile
 import lattora_context
 from algorithm_table import GIVEN
 from lattora_context import CodedError, error_code
+import cpu_sharing
 import placement_file
 import placement_reference
 import run_validation
@@ -127,7 +128,7 @@ def analyze(run, state_limit=placement_reference.DEFAULT_STATE_LIMIT):
 def _your_placement(run, resolved, spec, optimum, scores):
     """What `lattora run` says about the user's placement, but against the proven optimum if there is one."""
     kind = resolved['objective']['kind']
-    found = placement_file.compared(run, _rows(run/'raw/cases.csv'), kind, resolved['unused_hosts'])
+    found = placement_file.compared(run, _rows(run/'raw/cases.csv'), kind, resolved['unused_hosts'], scenario_runner.cpu_of(resolved))
     if optimum['status'] != 'PROVEN':
         return found
     better = None
@@ -135,7 +136,7 @@ def _your_placement(run, resolved, spec, optimum, scores):
         metrics = scenario_validator.placement_metrics(spec, list(optimum['placement']), resolved['objective'], scenario_runner.unused_idle(resolved))
         better = {'algorithm': None, 'equally_good': [], 'hosts_in_use': len(set(optimum['placement'])), 'power_w': metrics['power'],
                   'objective_value': metrics['objective']}
-    return {**found, 'better': better, 'proven': True, 'text': placement_file.verdict(found, better, kind, resolved['unused_hosts'], proven=True)}
+    return {**found, 'better': better, 'proven': True, 'text': placement_file.verdict(found, better, kind, resolved['unused_hosts'], scenario_runner.cpu_of(resolved), proven=True)}
 
 
 def _versus(pairs, a, b):
@@ -213,6 +214,7 @@ def report(result, run_id):
              + ('Gaps use only those.' if proven else 'No gap is reported, because no optimum is known.'), '',
              *(['Unused hosts count as powered on and idle, so emptying a host saves no idle power.', '']
                if scenario_runner.unused_idle(resolved) else []),
+             *(['\n\n'.join((cpu_sharing.sentence(cpu), *cpu_sharing.warnings(cpu))), ''] if (cpu := scenario_runner.cpu_of(resolved)) else []),
              *(_unsolved(result)),
              *(['The VMs are an explicit list, so every replication is the same workload; only the search seed differs.', '']
                if scenario_runner.is_listed(resolved) else []), '## Findings', '', *['- ' + line for line in findings(result)], '', '## Algorithms', '',

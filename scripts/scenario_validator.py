@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 
 from algorithm_table import GIVEN
+import cpu_sharing
 import placement_file
 import placement_reference
 import scenario_runner
@@ -33,6 +34,7 @@ from statistics_validator import close, finite, require, seed
 from stress_validator import digest, integer, load, rows, take, trace_order
 
 SCENARIO_SCHEMA_VERSION = 3
+SHARED_CPU_SCHEMA_VERSION = 4
 PROTOCOL = 'static_scenario_v3'
 PHASE = 'scenario'
 OBJECTIVE_VERSION = 1
@@ -52,10 +54,17 @@ EVIDENCE_LIMIT = ('Scalar traces check order, budgets and eligible-best consiste
                   'independently replay discarded candidates or guarantee detection of coherent non-best scalar tampering.')
 ALLOCATION_TIMING = ('End-to-end search including synchronous buffered scalar trace writing; '
                      'not pure CPU or directly comparable to frozen allocation timing.')
+# These two texts are written again here, so that a run cannot claim other limits than the checker knows.
 MODEL_LIMITS = ('Only constant full utilization (1.0), one cloudlet per VM, VmSchedulerSpaceShared, '
                 'CloudletSchedulerSpaceShared, no migrations, no overcommit, a single simultaneous release and a linear '
                 "idle-to-max power curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage "
                 'limits are static reservation admission checks; they are not simulated network or storage contention.')
+SHARED_MODEL_LIMITS = ('Every VM uses the same constant part of its CPU (workload.utilization) all the time, rounded up to a multiple of 8 MIPS for each core. A host may promise up to '
+                       'overcommit.cpu times its cores to VMs (VmSchedulerTimeShared), but they never need more CPU than it has. Short peaks, waiting '
+                       'for a core and the cost of switching between VMs are not simulated, so real VMs may be slower. Only one cloudlet per VM, '
+                       'CloudletSchedulerSpaceShared, no migrations, a single simultaneous release and a linear idle-to-max power curve over the '
+                       "host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation admission checks; "
+                       'they are not simulated network or storage contention.')
 
 
 def placement_metrics(spec, placements, objective, unused_idle=False):
@@ -64,7 +73,7 @@ def placement_metrics(spec, placements, objective, unused_idle=False):
     With unused_idle, a host without a VM draws its idle power until the horizon instead of nothing.
     """
     inputs = spec['inputs']
-    hosts, vms, references = inputs['hosts'], inputs['vms'], spec['reference_seconds']
+    hosts, vms, references, cpu = inputs['hosts'], inputs['vms'], spec['reference_seconds'], inputs.get('cpu')
     require(len(placements) == len(vms), 'Wrong final placement count')
     used = [[0] * 5 for _ in hosts]
     work = [0.0] * len(hosts)
@@ -72,8 +81,9 @@ def placement_metrics(spec, placements, objective, unused_idle=False):
         require(0 <= host_id < len(hosts), 'Unknown final host')
         host = hosts[host_id]
         require(vm['mipsPerPe'] <= host['mipsPerPe'], 'Final per-PE MIPS infeasible')
-        demand = [vm['pes'], vm['pes'] * vm['mipsPerPe'], vm['ramMiB'], vm['bwMbps'], vm['storageMiB']]
-        capacity = [host['pes'], host['pes'] * host['mipsPerPe'], host['ramMiB'], host['bwMbps'], host['storageMiB']]
+        require(vm['pes'] <= host['pes'], 'Final VM has more cores than its host')
+        # `reserved` below is the CPU that the VMs use: with overcommit less than the speed that they were promised.
+        demand, capacity = cpu_sharing.demand(vm, cpu), cpu_sharing.capacity(host, cpu)
         for dimension in range(5):
             used[host_id][dimension] += demand[dimension]
             require(used[host_id][dimension] <= capacity[dimension], 'Final placement infeasible')
@@ -125,6 +135,11 @@ def rule_members(algorithm, spec, objective, population, unused_idle=False):
     return members
 
 
+def same(left, right):
+    """Equal as JSON. With == alone, true would pass for 1."""
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
 def identity(row, expected):
     require([row[key] for key in ID.split(',')] == expected, 'Wrong/duplicate/reordered case identity')
 
@@ -168,11 +183,11 @@ def validate(directory, replay=False):
 
 
 def _validate(directory):
-    require((scenario_runner.PROTOCOL, scenario_runner.SCENARIO_SCHEMA_VERSION, scenario_runner.PHASE)
-            == (PROTOCOL, SCENARIO_SCHEMA_VERSION, PHASE), 'Scenario protocol drifted from the configuration model')
+    require((scenario_runner.PROTOCOL, scenario_runner.SCENARIO_SCHEMA_VERSION, scenario_runner.SHARED_CPU_SCHEMA_VERSION, scenario_runner.PHASE)
+            == (PROTOCOL, SCENARIO_SCHEMA_VERSION, SHARED_CPU_SCHEMA_VERSION, PHASE), 'Scenario protocol drifted from the configuration model')
     m = load(directory / 'run.json')
-    require(m.get('experiment_kind') == 'static_scenario' and m.get('scenario_schema_version') == SCENARIO_SCHEMA_VERSION
-            and not ({'schema_version', 'stress_schema_version'} & m.keys()), 'Requires isolated scenario schema 3')
+    require(m.get('experiment_kind') == 'static_scenario' and m.get('scenario_schema_version') in (SCENARIO_SCHEMA_VERSION, SHARED_CPU_SCHEMA_VERSION)
+            and not ({'schema_version', 'stress_schema_version'} & m.keys()), 'Requires isolated scenario schema 3 or 4')
     require(m.get('protocol') == PROTOCOL and m.get('profile') == PHASE, 'Wrong scenario protocol or profile')
     require(m['state'] == 'COMPLETE' and m['error'] is None, 'Requires COMPLETE successful scenario run')
     run_id = m['run_id']
@@ -181,8 +196,12 @@ def _validate(directory):
     config_sha256 = hashlib.sha256(requested).hexdigest()
     require(m['config_sha256'] == config_sha256, 'Configuration digest does not match config/requested.json')
     resolved = scenario_runner.resolve_config(scenario_runner.load_config(directory / 'config/requested.json'))
-    require(m['resolved_config'] == resolved, 'Recorded resolution differs from the requested configuration')
-    require(load(directory / 'config/resolved.json') == resolved, 'config/resolved.json differs from the requested configuration')
+    cpu = scenario_runner.cpu_of(resolved)
+    version = SHARED_CPU_SCHEMA_VERSION if cpu else SCENARIO_SCHEMA_VERSION
+    require(same(m['scenario_schema_version'], version), f'A run with this CPU use has scenario schema {version}')
+    equal = same if cpu else lambda left, right: left == right      # Runs from before overcommit stay as valid as they were.
+    require(equal(m['resolved_config'], resolved), 'Recorded resolution differs from the requested configuration')
+    require(equal(load(directory / 'config/resolved.json'), resolved), 'config/resolved.json differs from the requested configuration')
     name, master, replications = resolved['name'], resolved['master_seed'], resolved['replications']
     algorithms, objective = resolved['algorithms'], resolved['objective']
     unused_idle = scenario_runner.unused_idle(resolved)
@@ -216,7 +235,7 @@ def _validate(directory):
     require(m['expected_cases'] == replications * len(algorithms), 'Wrong expected case count')
     require(m['feasibility'] == scenario_runner.feasibilities(resolved), 'Recorded feasibility differs from the derived classification')
     require(m['evidence_limit'] == EVIDENCE_LIMIT and m['allocation_timing'] == ALLOCATION_TIMING
-            and m['model_limits'] == MODEL_LIMITS, 'Missing evidence/timing/model limits')
+            and m['model_limits'] == (SHARED_MODEL_LIMITS if cpu else MODEL_LIMITS), 'Missing evidence/timing/model limits')
     progress = load(directory / 'progress.json')
     progress_expected = {key: m[key] for key in ['experiment_kind', 'scenario_schema_version', 'run_id', 'state', 'error']
                          + list(counters)}
@@ -264,7 +283,7 @@ def _validate(directory):
     try:
         for replication in range(replications):
             spec = scenario_runner.generated_spec(resolved, replication)
-            require(load(directory / f'scenarios/replication-{replication}.json') == spec,
+            require(equal(load(directory / f'scenarios/replication-{replication}.json'), spec),
                     'Seed/dimension/canonical specification mismatch')
             require(spec['scenario_sha256'] == hashlib.sha256(spec['canonical_text'].encode('utf-8')).hexdigest(),
                     'Scenario fingerprint does not match its canonical text')
@@ -277,7 +296,7 @@ def _validate(directory):
             v, h = len(spec['inputs']['vms']), len(spec['inputs']['hosts'])
             for algorithm in algorithms:
                 search = algorithm in scenario_runner.SEARCH_ALGORITHMS
-                expected_id = ['3', run_id, PHASE, name, str(replication), algorithm,
+                expected_id = [str(version), run_id, PHASE, name, str(replication), algorithm,
                                str(resolved['optimizer']['population']) if search else '',
                                str(resolved['optimizer']['iterations']) if search else '']
                 row = take(case_rows, 'case')
@@ -398,7 +417,7 @@ def _validate(directory):
             row = take(summary_rows, 'summary')
             totals = summaries[algorithm]
             require([row[key] for key in ['scenario_schema_version', 'run_id', 'phase', 'scenario', 'algorithm', 'n', 'no_placement']]
-                    == ['3', run_id, PHASE, name, algorithm, str(totals[0]), str(replications - totals[0])], 'Wrong summary identity/count/order')
+                    == [str(version), run_id, PHASE, name, algorithm, str(totals[0]), str(replications - totals[0])], 'Wrong summary identity/count/order')
             require(row['objective_kind'] == objective['kind']
                     and integer(row['objective_version'], 'objective_version') == OBJECTIVE_VERSION,
                     'Wrong summary objective')
@@ -427,7 +446,7 @@ def main():
     except ValueError as error:
         print(f'INVALID: {error}', file=sys.stderr)
         return 1
-    print(scenario_runner.VALID_PREFIX + status)
+    print(f'VALID static_scenario scenario_schema_version={load(args.run_directory / "run.json")["scenario_schema_version"]}; {status}')
     if not status.startswith('REPLAYED'):
         print(EVIDENCE_LIMIT)
     return 0

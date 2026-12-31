@@ -89,7 +89,7 @@ class ScenarioConfigTest {
         rejectsListed("vms[0] must be an object",d->d.put("vms",List.of(5)));
         rejectsListed("workload.length_seconds is unused: every listed VM declares its own length_seconds",d->map(d,"workload").put("length_seconds",List.of(60)));
         rejectsListed("workload must be an object with utilization and release_seconds",d->d.remove("workload"));
-        rejectsListed("workload.utilization must be 1.0: constant full utilization is the only simulated model",d->map(d,"workload").put("utilization",0.5));
+        rejectsListed("workload.utilization must be a number from 0.01 to 1 with at most 2 decimals: the part of its CPU that every VM uses all the time",d->map(d,"workload").put("utilization",1.5));
     }
     @Test void listedVmsReachTheScenarioUnchangedAndUseNoRandomness() {
         var document=listed(); document.put("replications",2); var config=resolve(document);
@@ -156,8 +156,8 @@ class ScenarioConfigTest {
         rejects("workload.length_seconds must be a non-empty non-decreasing integer list or a min/max integer range from 1 to 1440",d->map(d,"workload").put("length_seconds",new ArrayList<>(List.of(0))));
         rejects("workload.length_seconds must be a non-empty non-decreasing integer list or a min/max integer range from 1 to 1440",d->map(d,"workload").put("length_seconds",new ArrayList<>(List.of(1441))));
         rejects("workload.length_seconds must be a non-empty non-decreasing integer list or a min/max integer range from 1 to 1440",d->map(d,"workload").put("length_seconds",new LinkedHashMap<String,Object>(Map.of("min",120,"max",30))));
-        rejects("workload.utilization must be 1.0: constant full utilization is the only simulated model",d->map(d,"workload").put("utilization",0.5));
-        rejects("workload.utilization must be 1.0: constant full utilization is the only simulated model",d->map(d,"workload").remove("utilization"));
+        rejects("workload.utilization must be a number from 0.01 to 1 with at most 2 decimals: the part of its CPU that every VM uses all the time",d->map(d,"workload").put("utilization",1.5));
+        rejects("workload.utilization must be a number from 0.01 to 1 with at most 2 decimals: the part of its CPU that every VM uses all the time",d->map(d,"workload").remove("utilization"));
         rejects("workload.release_seconds must be 0.0: a single simultaneous release is the only simulated model",d->map(d,"workload").put("release_seconds",1.0));
         rejects("workload.release_seconds must be 0.0: a single simultaneous release is the only simulated model",d->map(d,"workload").remove("release_seconds"));
         rejects("vms.count multiplied by total host count must not exceed 2147483647",d->{

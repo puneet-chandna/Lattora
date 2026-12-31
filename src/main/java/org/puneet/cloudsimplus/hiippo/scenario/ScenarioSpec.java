@@ -1,5 +1,6 @@
 package org.puneet.cloudsimplus.hiippo.scenario;
 
+import com.google.gson.annotations.JsonAdapter;
 import java.util.*;
 
 /** Immutable inputs only; CloudSim objects must never be retained here. {@code unusedHostsIdle} keeps hosts without a VM powered on. */
@@ -43,7 +44,10 @@ public record ScenarioSpec(Inputs inputs, List<Double> referenceSeconds, boolean
             Math.multiplyExact(pes,lengthMi);
         }
     }
-    public record Inputs(SeedMetadata seeds,List<HostSpec> hosts,List<VmSpec> vms,List<CloudletSpec> cloudlets) {
+    /** {@code cpu} is null without overcommit and with full CPU use. Every CPU limit goes through the methods here. */
+    public record Inputs(SeedMetadata seeds,List<HostSpec> hosts,List<VmSpec> vms,List<CloudletSpec> cloudlets,
+                         @JsonAdapter(value=CpuSharing.LeftOutIfNull.class,nullSafe=false) CpuSharing cpu) {
+        public Inputs(SeedMetadata seeds,List<HostSpec> hosts,List<VmSpec> vms,List<CloudletSpec> cloudlets) { this(seeds,hosts,vms,cloudlets,null); }
         public Inputs {
             Objects.requireNonNull(seeds);
             hosts=List.copyOf(hosts); vms=List.copyOf(vms); cloudlets=List.copyOf(cloudlets);
@@ -54,6 +58,13 @@ public record ScenarioSpec(Inputs inputs, List<Double> referenceSeconds, boolean
                 if(v.id()!=i || c.id()!=i || c.vmId()!=i || c.pes()!=v.pes()) throw new IllegalArgumentException("VM/cloudlet ID or PE mismatch");
             }
         }
+        /** The cores that a host may give to its VMs together. A single VM never gets more than {@link HostSpec#pes}. */
+        public long allowedPes(HostSpec host) { return cpu==null?host.pes():(long)host.pes()*cpu.overcommitPercent()/100; }
+        /** The CPU that one core of a VM uses all the time. Its {@link VmSpec#mipsPerPe} is what it was promised. */
+        public long neededMipsPerPe(VmSpec vm) { return CpuSharing.used(vm.mipsPerPe(),cpu); }
+        public long neededMips(VmSpec vm) { return Math.multiplyExact(vm.pes(),neededMipsPerPe(vm)); }
+        /** Is this host large and fast enough for the VM alone? Without overcommit, the limit for all cores says the same about the size. */
+        public boolean hostSuits(VmSpec vm,HostSpec host) { return vm.mipsPerPe()<=host.mipsPerPe() && vm.pes()<=host.pes(); }
     }
     private static void resources(int id,int pes,long mips,long ram,long bw,long storage) {
         if(id<0 || pes<=0 || mips<=0 || ram<=0 || bw<=0 || storage<=0) throw new IllegalArgumentException("Invalid resources");
@@ -70,6 +81,10 @@ public record ScenarioSpec(Inputs inputs, List<Double> referenceSeconds, boolean
         keys.put("min_event_interval_s",Double.toString(ScenarioObjects.MIN_EVENT_INTERVAL_SECONDS));
         keys.put("power_policy",unusedHostsIdle?"all_on_until_horizon":"used_on_until_horizon"); keys.put("power_curve","linear");
         keys.put("release_s","0.0"); keys.put("utilization_model","constant_full"); keys.put("censor_s",Double.toString(censorSeconds()));
+        if(inputs.cpu()!=null) {
+            keys.put("host_scheduler","VmSchedulerTimeShared"); keys.put("utilization_model","constant");
+            keys.put("utilization",Double.toString(inputs.cpu().utilization())); keys.put("overcommit_cpu",Double.toString(inputs.cpu().overcommit()));
+        }
         for(int i=0;i<referenceSeconds.size();i++) keys.put("reference."+i,Double.toString(referenceSeconds.get(i)));
         text.append("key,value\n"); keys.forEach((k,v)->text.append(k).append(',').append(v).append('\n'));
         return text.toString();

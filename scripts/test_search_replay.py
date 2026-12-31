@@ -60,9 +60,21 @@ def listed(objective):
     return config
 
 
-RUNS = {'scarce': scarce, 'mixed': mixed, 'tiny': tiny, 'idle': idle, 'listed': listed}
+def shared(objective):
+    """Hosts that have promised more cores than they have, and VMs larger than the smallest host."""
+    config = mixed(objective)
+    config.update(name='shared', replications=1, overcommit={'cpu': 1.45}, workload={**config['workload'], 'utilization': 0.92})
+    config['hosts'] = [{**host, 'count': 1} for host in config['hosts']]
+    config['vms'].update(count=16, pes=[1, 2, 10], mips_per_pe=[1000, 1400])
+    return config
+
+
+RUNS = {'shared': shared, 'scarce': scarce, 'mixed': mixed, 'tiny': tiny, 'idle': idle, 'listed': listed}
 # SHA-256 over every scientific trace field and final placement of a real engine run (JDK 21, Linux x86-64).
 ENGINE_DIGESTS = {
+    ('shared', 'power'): '05c9197864bf7b351e046b506afa2200cc9b3f33fa057f94cab0fb81398cf11d',
+    ('shared', 'utilization'): '86534f6c5b531c8f39e05c5ed259ee6760f5c1f3f082655351d58e26f2c64671',
+    ('shared', 'weighted'): '57a27b9bdb134623e07e486c3e9e646d19600f472473780e0f1a9d80a701df93',
     ('scarce', 'power'): 'fc11b046d9715a21470bc00cd7e85bab74ddf34f02589cefce9f6d28f6f11500',
     ('scarce', 'utilization'): '7652e398d416d55dc2622a8f2e1e8a2943b785cb08fae8e08850ffb9c0976e02',
     ('scarce', 'weighted'): 'd2271d4368e4007489cfae93ed361d4fa01b79eef7861e7729fd49021f02c729',
