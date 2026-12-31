@@ -116,13 +116,13 @@ class RunTest(unittest.TestCase):
 
     def test_the_recommendation_follows_from_the_test_and_the_answer_says_it(self):
         for name, levels, use, title, why in (
-                ('nothing', {}, ('HO', 10, 'NOTHING_BETTER'), 'Use HO with population 10 and 10 iterations, the default', 'neither another population nor another method was reliably better'),
-                ('setting', {'HO4': .8, 'FirstFit': 2.}, ('HO', 4, 'BETTER_SETTING'), 'Use HO with population 4 and 25 iterations', '% less power than the default'),
+                ('nothing', {}, ('HO', 10, 'NOTHING_BETTER'), 'Use HO with population 10 and 10 iterations, the default', 'was reliably better. In the choice, no other population looked better'),
+                ('setting', {'HO4': .8, 'FirstFit': 2.}, ('HO', 4, 'BETTER_SETTING'), 'Use HO with population 4 and 25 iterations', '% less power than its default'),
                 ('method', {'GA18': .8, 'FirstFit': 2.}, ('GA', 18, 'BETTER_METHOD'), 'Use GA with population 18 and 5 iterations', '% less power than HO with its default'),
                 ('rule', {'BestFit': .7}, ('BestFit', None, 'RULE_BETTER'), 'Use BestFit', 'It needs no search'),
                 ('placed', {'HO10': None, 'HO2': None, 'HO4': None, 'HO18': None}, ('GA', None, 'PLACED_MORE'), 'Use GA', 'HO with its default left 10'),
                 ('no search placed', {'HO': None, 'GA': None, 'BestFit': 1.5, 'Greedy': 1.5, 'GreedyDecreasing': 1.5}, ('FirstFit', None, 'RULE_PLACED_MORE'), 'Use FirstFit', 'it left 0 without a placement'),
-                ('nobody', dict.fromkeys(('HO', 'GA', *runner.RULES)), ('HO', 10, 'NOTHING_BETTER'), 'No method found a place for all VMs', 'All 10 workloads')):
+                ('nobody', dict.fromkeys(('HO', 'GA', *runner.RULES)), ('HO', 10, 'NOTHING_BETTER'), 'No placement found', 'All 10 workloads')):
             with self.subTest(name):
                 code, folder, data, printed = make(self.base/name, score=level(**levels))
                 self.assertEqual((code, data['status'], data['validation']), (0, 'complete', 'PASS'), data.get('error'))
@@ -175,9 +175,13 @@ class RunTest(unittest.TestCase):
 
     def test_a_second_test_on_the_same_workloads_is_no_new_test(self):
         make(self.base/'x')
-        _, folder, data, printed = make(self.base/'x', options=('--populations', '4'))
+        _, folder, data, printed = make(self.base/'x', score=level(HO4=.8, FirstFit=2.), options=('--populations', '4'))
         self.assertEqual(len(data['tested_before']), 1)
-        self.assertIn('has tested on the same workloads already', printed)
+        before, found = printed.split('Use HO with population 4')          # Before the start and in the answer at the end.
+        for text in (before, found, answer(folder)[1]['how_sure']):
+            self.assertIn(f'{data["tested_before"][0]} has tested on the same workloads already'.replace(' ', ''), ''.join(text.split()))
+        self.assertIn('This test is not new', found)
+        self.assertNotIn('Very sure', found)
         _, _, data, _ = make(self.base/'x', request(master_seed=2))
         self.assertNotIn('tested_before', data)
         _, _, data, _ = make(self.base/'x', request(master_seed=2))         # The same experiment again is no new choice.

@@ -116,6 +116,8 @@ def _tuning(result,metadata,root):
     _require(all(part.get('tuning_version')==tuning_runner.VERSION for part in found),'Unsupported result schema')
     work=metadata['planned_work'];parts=metadata['parts']
     _require(len(parts)==work['expected_runs'] and all(part['validation']=='PASS' for part in parts),'A part of the tuning run is missing or not checked')
+    before=metadata.get('tested_before')
+    _require(before is None or isinstance(before,list) and all(isinstance(name,str) for name in before),'Unsupported result schema')
     answer=tuning_text.answer(plan,selection,tested,metadata)
     _require(all(isinstance(row['algorithm'],str) for row in answer['settings']),'Unsupported result schema')
     result['tuning']={'plan':plan,'selection':selection,'result':tested,'answer':answer}
@@ -124,7 +126,6 @@ def _tuning(result,metadata,root):
                          ('Completed',f'{len(parts)} runs · {work["expected_cases"]:,} cases · {work["expected_evaluations"]:,} evaluations')]
     _runtime(result,metadata,{'wall_seconds':sum(part['wall_seconds'] for part in parts),'validation_wall_seconds':sum(part['validation_wall_seconds'] for part in parts)},metadata['execution'])
     result['checks'].append({'label':'Result summary','status':'PASS','detail':'The stored hashes of the plan, the choice and the test agree.'})
-    result['notes']=[*tuning_runner.seen_before(metadata.get('tested_before') or []),*result['notes']]
     result['algorithms']=[{'algorithm':tuning_text.named(row),'scenario':plan['sets']['evaluation']['name'],'cases':tested['workloads']-row['without_placement'],'energy_j':None,'sla':None,'runtime_ms':None}
                           for row in tested['methods']]
 

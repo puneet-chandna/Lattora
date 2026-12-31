@@ -48,13 +48,13 @@ RULES_OF_CHOICE = (
     'Best method: the same two steps for the chosen settings, with the default of the first algorithm to compare with. If equal: the first in the list.',
     'Best simple rule: the same two steps for the simple rules, with FirstFit to compare with.')
 RULES_OF_TEST = (
-    'Each chosen setting is compared with the default of its algorithm. The best method is compared with the default of the first algorithm and with the best '
-    'simple rule. All these comparisons are corrected together, also if two of them are the same.', *stats.RULES)
+    'These can be recommended: the default of the first algorithm, the best method, the chosen setting of the first algorithm, and the best simple rule. Each of them is '
+    'compared with each other one, and each chosen setting with the default of its algorithm. What is the same is compared only once. All comparisons are corrected together.', *stats.RULES)
 RULES_OF_USE = (
-    'Use the default of the first algorithm, if nothing below holds.',
-    'Its chosen setting, if that is reliably better.',
-    'The best method, if that is reliably better than the default of the first algorithm, or if it left fewer workloads without a placement than what is used so far.',
-    'The best simple rule, if it left fewer workloads without a placement than what is used so far, or if it left no more and the best method is reliably worse than it.')
+    'Only those that left the fewest workloads without a placement can be used. The first of them is used, in this order: the default of the first algorithm, the best '
+    'method, the chosen setting of the first algorithm, the best simple rule.',
+    'As long as another of them is reliably better than the one that is used, that one is used instead. If several are, the first in the same order.',
+    'If this leads back to one that was used before, the comparisons contradict each other, and the one that was used first stays.')
 
 
 # Settings
@@ -273,45 +273,58 @@ def select(plan, plan_sha256, scores):
             'best_rule': {'algorithm': rule, 'compared_workloads': shared_, 'candidates': [{'algorithm': name, **rules[name]} for name in plan['rules']]}, 'runs': runs}
 
 
+def options_of(plan, selection):
+    """What can be recommended, as (algorithm, population), in the order of RULES_OF_USE and each only once."""
+    first, best = plan['algorithms'][0], selection['best_method']
+    own = next(row['population'] for row in selection['settings'] if row['algorithm'] == first)
+    return list(dict.fromkeys(((first, default_of(plan)['population']), (best['algorithm'], best['population']), (first, own), (selection['best_rule']['algorithm'], None))))
+
+
+def pairs_of(plan, selection):
+    """What the test compares, as (one, its baseline). They are known before the test, and none is there twice."""
+    default, (*searches, rule) = default_of(plan)['population'], options_of(plan, selection)
+    pairs = [((row['algorithm'], row['population']), (row['algorithm'], default)) for row in selection['settings'] if row['population'] != default]
+    pairs += [(one, rule) for one in searches] + [(one, other) for number, other in enumerate(searches) for one in searches[number + 1:]]
+    return list(dict.fromkeys(pairs))
+
+
 def evaluate(plan, selection, selection_sha256, scores):
     """result.json: the comparisons on the second set, and what to use."""
-    default, first, best = default_of(plan), plan['algorithms'][0], selection['best_method']
-    settings, rule = {setting['population']: setting for setting in plan['settings']}, selection['best_rule']['algorithm']
-    asked = [('setting', (row['algorithm'], row['population']), (row['algorithm'], default['population'])) for row in selection['settings']]
-    asked += [('method', (best['algorithm'], best['population']), (first, default['population'])), ('rule', (best['algorithm'], best['population']), (rule, None))]
+    settings, pairs = {setting['population']: setting for setting in plan['settings']}, pairs_of(plan, selection)
     observed = stats.observations(plan['sets'][EVALUATION]['workloads'])
-    comparisons = []
-    for question, one, other in asked:
-        name = one[0] + '_setting' if question == 'setting' else 'best_' + question
-        comparisons.append({'question': question, 'algorithm': one[0], 'population': one[1], 'baseline': other[0], 'baseline_population': other[1],
-                            **stats.compare(list(zip(observed, scores[one], scores[other])), (MEASURE, name), len(asked))})
+    comparisons = [{'algorithm': one[0], 'population': one[1], 'baseline': other[0], 'baseline_population': other[1],
+                    **stats.compare(list(zip(observed, scores[one], scores[other])), (MEASURE, '{}:{}/{}:{}'.format(*one, *other)), len(pairs))} for one, other in pairs]
     stats.finish(comparisons)
     methods = [{'algorithm': name, 'population': number, 'iterations': number and settings[number]['iterations'], 'default': number and settings[number]['default'],
                 'tries': settings[number]['tries'] if number else 1, 'without_placement': sum(value is None for value in values),
                 'mean_score': average([value for value in values if value is not None])} for (name, number), values in scores.items()]
-    use, because = what_to_use(comparisons, {(row['algorithm'], row['population']): row['without_placement'] for row in methods})
+    use, because, over = what_to_use(options_of(plan, selection), comparisons, {(row['algorithm'], row['population']): row['without_placement'] for row in methods})
     return {'tuning_version': VERSION, 'plan_sha256': selection['plan_sha256'], 'selection_sha256': selection_sha256, 'objective': plan['objective'], 'workloads': len(observed),
             'methods': methods, 'comparisons': comparisons,
             'evaluations': {TUNING: sum(run['evaluations'] for run in plan['sets'][TUNING]['runs']), EVALUATION: sum(run['evaluations'] for run in selection['runs'])},
-            'use': {**{key: next(row for row in methods if (row['algorithm'], row['population']) == use)[key] for key in ('algorithm', 'population', 'iterations', 'default')}, 'because': because}}
+            'use': {**{key: next(row for row in methods if (row['algorithm'], row['population']) == use)[key] for key in ('algorithm', 'population', 'iterations', 'default')}, 'because': because,
+                    'instead_of': over and {'algorithm': over[0], 'population': over[1]}}}
 
 
-def what_to_use(comparisons, missing):
-    """((algorithm, population), why), by RULES_OF_USE."""
-    own, method, rule = comparisons[0], comparisons[-2], comparisons[-1]
-    use, because = (own['baseline'], own['baseline_population']), 'NOTHING_BETTER'
-    best, simple = (method['algorithm'], method['population']), (rule['baseline'], None)
-    if own['decision'] == 'LOWER':
-        use, because = (own['algorithm'], own['population']), 'BETTER_SETTING'
-    if best != use and method['decision'] == 'LOWER':
-        use, because = best, 'BETTER_SETTING' if best[0] == use[0] else 'BETTER_METHOD'
-    if missing[best] < missing[use]:
-        use, because = best, 'PLACED_MORE'
-    if missing[simple] < missing[use]:
-        use, because = simple, 'RULE_PLACED_MORE'
-    elif missing[simple] == missing[use] and rule['decision'] == 'HIGHER':
-        use, because = simple, 'RULE_BETTER'
-    return use, because
+def what_to_use(options, comparisons, missing):
+    """(what, why, what it is better than or None), by RULES_OF_USE."""
+    def better(one, other):
+        return any((row['decision'] == 'LOWER' and pair == (one, other)) or (row['decision'] == 'HIGHER' and pair == (other, one)) for row, pair in decided)
+    decided = [(row, ((row['algorithm'], row['population']), (row['baseline'], row['baseline_population']))) for row in comparisons]
+    default, rule = options[0], options[-1]
+    left = [option for option in options if missing[option] == min(missing[each] for each in options)]
+    used = left[:1]
+    while following := next((option for option in left if better(option, used[-1])), None):
+        if following in used:
+            used, following = used[:1], 'CONTRADICTION'
+            break
+        used.append(following)
+    use = used[-1]
+    if default not in left:
+        return use, 'RULE_PLACED_MORE' if use == rule else 'PLACED_MORE', default
+    if use == default:
+        return use, following or 'NOTHING_BETTER', None
+    return use, 'RULE_BETTER' if use == rule else 'BETTER_SETTING' if use[0] == default[0] else 'BETTER_METHOD', default if better(use, default) else used[-2]
 
 
 def read_scores(run, planned):
@@ -367,19 +380,13 @@ def tested_before(output_dir, plan, plan_sha256):
     return found
 
 
-def seen_before(names):
-    """The warning about them."""
-    return [f'{names[0]} has tested on the same workloads already' + (f', and so have {len(names) - 1} more tuning runs' if len(names) > 1 else '')
-            + '. A test is only fair if its workloads are new: use another seed, such as --set master_seed=2.'] if names else []
-
-
 def file_bytes(document):
     return (json.dumps(document, indent=2) + '\n').encode()
 
 
 def warnings(args):
     """What a person must know before the start."""
-    return seen_before(tested_before(args.output_dir, args.plan, hashlib.sha256(file_bytes(args.plan)).hexdigest()))
+    return tuning_text.not_new(tested_before(args.output_dir, args.plan, hashlib.sha256(file_bytes(args.plan)).hexdigest()), args.resolved['master_seed'])
 
 
 def progress(folder, metadata, deadline=None):
@@ -452,7 +459,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         shared.capture_provenance(control, metadata, outer, root=ROOT)
         retained, artifact_source = shared.prepare_artifact(args, metadata, control, outer, PHASE, root=ROOT)
         digest = shared.sha256(retained)
-        control.render('configuration', {'detail': tuning_text.plan_line(work), 'extra_lines': [*seen_before(metadata.get('tested_before', [])), 'Settings: ' + '; '.join(work['settings']),
+        control.render('configuration', {'detail': tuning_text.plan_line(work), 'extra_lines': [*tuning_text.not_new(metadata.get('tested_before', []), resolved['master_seed']), 'Settings: ' + '; '.join(work['settings']),
                                                                                                f'Time limit: {"none" if args.time_limit is None else f"{args.time_limit:.0f} seconds"}']}, force=True)
         metadata.update(artifact_sha256=digest, artifact_source=str(artifact_source), deadline_started_at=shared.stamp())
         deadline = time.monotonic() + args.time_limit if args.time_limit is not None else None

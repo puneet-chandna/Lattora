@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent check of a tuning run (stdlib only). It takes no code from tuning_runner, tuning_text and report_stats.
+"""Independent check of a tuning run (stdlib only). It takes no code from tuning_runner, tuning_text and report_stats, and calculates every interval itself.
 
 It makes the plan again from the configuration, and looks that no workload of the choice is in the test, that exactly the planned runs
 exist, that all used the kept engine, that the choice follows from the recorded cases of the first set, that the test ran exactly what was
@@ -19,7 +19,7 @@ import sys
 
 import scenario_runner
 import scenario_validator
-from statistics_validator import JavaRandom, bca, endpoint, require, seed
+from statistics_validator import require
 from stress_validator import digest, load
 
 VERSION = 1
@@ -33,18 +33,18 @@ CHOICE_RULES = [
     'Best method: the same two steps for the chosen settings, with the default of the first algorithm to compare with. If equal: the first in the list.',
     'Best simple rule: the same two steps for the simple rules, with FirstFit to compare with.']
 TEST_RULES = [
-    'Each chosen setting is compared with the default of its algorithm. The best method is compared with the default of the first algorithm and with the best '
-    'simple rule. All these comparisons are corrected together, also if two of them are the same.',
+    'These can be recommended: the default of the first algorithm, the best method, the chosen setting of the first algorithm, and the best simple rule. Each of them is '
+    'compared with each other one, and each chosen setting with the default of its algorithm. What is the same is compared only once. All comparisons are corrected together.',
     'At least 10 independent workloads, and a value for both sides on every one of them.',
     'The bootstrap interval of the mean difference (BCa, 10,000 resamples, 2,000 above 1,000 workloads, fixed seed) does not include zero. It is widened so that all '
     'comparisons of the report together keep 95 % (Bonferroni).',
     'The two-sided exact sign test, Holm-corrected over all comparisons of the report, gives at most 0.05 and points the same way as the mean.',
     'The mean difference is at least 1 % of the baseline.']
 USE_RULES = [
-    'Use the default of the first algorithm, if nothing below holds.',
-    'Its chosen setting, if that is reliably better.',
-    'The best method, if that is reliably better than the default of the first algorithm, or if it left fewer workloads without a placement than what is used so far.',
-    'The best simple rule, if it left fewer workloads without a placement than what is used so far, or if it left no more and the best method is reliably worse than it.']
+    'Only those that left the fewest workloads without a placement can be used. The first of them is used, in this order: the default of the first algorithm, the best '
+    'method, the chosen setting of the first algorithm, the best simple rule.',
+    'As long as another of them is reliably better than the one that is used, that one is used instead. If several are, the first in the same order.',
+    'If this leads back to one that was used before, the comparisons contradict each other, and the one that was used first stays.']
 STATISTICS = {'seed': 18, 'family_alpha': 0.05, 'bootstrap': 'BCa of the mean paired difference in percent', 'resamples': 10000, 'resamples_above_1000_workloads': 2000,
               'min_workloads': 10, 'min_effect_percent': 1.0, 'max_work_difference_percent': 0.1, 'tie_relative_tolerance': 2e-12, 'tie_absolute_tolerance': 1e-10,
               'quantile': 'type 7 (linear interpolation)', 'interval_correction': 'Bonferroni', 'sign_test_correction': 'Holm'}
@@ -176,9 +176,9 @@ def check_runs(directory, plan, part, planned, jar):
 
 def change(value, base):
     """The difference in percent, exactly zero if it is only rounding, None if there is none."""
-    if value is None or not base:
+    if value is None or base is None:
         return None
-    return 0.0 if math.isclose(value, base, rel_tol=2e-12, abs_tol=1e-10) else 100 * (value - base) / base
+    return 0.0 if math.isclose(value, base, rel_tol=2e-12, abs_tol=1e-10) else 100 * (value - base) / base if base else None
 
 
 def total(values):
@@ -221,27 +221,69 @@ def check_choice(plan, plan_hash, selection, scores, default):
 
 # The test again
 
+def in_order(values):
+    """The sum from left to right. Which resampled means lie below the real one depends on the last digit, so the order is part of the method."""
+    result = 0.0
+    for value in values:
+        result += value
+    return result
+
+
+def drawn_places(name, count):
+    """Endless places from 0 to count - 1, as java.util.Random draws them with the seed that belongs to a comparison."""
+    text = b''.join(len(field).to_bytes(4, 'big') + field for field in (part.encode() for part in ('2', str(STATISTICS['seed']), 'report', 'objective_score', '0', 'bootstrap', name)))
+    state = (int.from_bytes(hashlib.sha256(text).digest()[:8], 'big') ^ 25214903917) % 2 ** 48
+    while True:
+        state = (state * 25214903917 + 11) % 2 ** 48
+        number = state >> 17
+        if count & (count - 1) == 0:
+            yield number * count >> 31
+        elif number - number % count + count <= 2 ** 31:        # Else the last, shorter block of numbers would favour the low places.
+            yield number % count
+
+
+def limits_of(values, name, levels):
+    """(the limits of the BCa interval at each level, or None; what is wrong). Efron and Tibshirani, An Introduction to the Bootstrap, chapter 14."""
+    count = len(values)
+    if count < 2:
+        return None, 'SMALL_SAMPLE'
+    if min(values) == max(values):
+        return None, 'ZERO_VARIANCE'
+    normal, places, centre = statistics.NormalDist(), drawn_places(name, count), in_order(values) / count
+    size = STATISTICS['resamples'] if count <= 1000 else STATISTICS['resamples_above_1000_workloads']
+    means = sorted(in_order([values[next(places)] for _ in range(count)]) / count for _ in range(size))
+    below = sum(mean < centre for mean in means)
+    without = [in_order(values[:number] + values[number + 1:]) / (count - 1) for number in range(count)]
+    away = [in_order(without) / count - mean for mean in without]
+    scale = 6 * in_order([value ** 2 for value in away]) ** 1.5
+    if below in (0, size) or not 0 < scale < math.inf:
+        return None, 'INTERVAL_UNDEFINED'
+    bias, bend, found = normal.inv_cdf(below / size), in_order([value ** 3 for value in away]) / scale, []
+    for level in levels:
+        moved = bias + normal.inv_cdf(level)
+        if bend * moved >= 1:
+            return None, 'INTERVAL_UNDEFINED'
+        place = (size - 1) * normal.cdf(bias + moved / (1 - bend * moved))
+        low = math.floor(place)
+        found.append(means[low] + (place - low) * (means[min(low + 1, size - 1)] - means[low]))
+    return found, None
+
+
 def comparison(values, bases, name, family):
     """One comparison without its corrected test and its decision."""
-    pairs = [(value - base, change(value, base)) for value, base in zip(values, bases) if value is not None and base]
+    pairs = [(value - base, percent) for value, base in zip(values, bases) if (percent := change(value, base)) is not None]
     percents = [percent for _, percent in pairs]
     if percents and all(math.isclose(percent, percents[0], rel_tol=1e-9) for percent in percents):
         percents = [percents[0]] * len(percents)
     lower, higher = sum(percent < 0 for percent in percents), sum(percent > 0 for percent in percents)
-    limits, problem = [None] * 4, 'SMALL_SAMPLE' if len(percents) < 2 else None
-    if not problem:
-        drawn = bca(percents, JavaRandom(seed(18, 'report', 'objective_score', 0, 'bootstrap', name)), 10_000 if len(percents) <= 1000 else 2000)
-        problem = drawn['reason'] and ('ZERO_VARIANCE' if drawn['reason'] == 'ZERO_VARIANCE' else 'INTERVAL_UNDEFINED')
-        if not problem:
-            limits = [endpoint(drawn, part) for alpha in (.05, .05 / family) for part in (alpha / 2, 1 - alpha / 2)]
-            problem = 'INTERVAL_UNDEFINED' if None in limits else None
-    reason = 'NO_PAIRS' if not percents else 'MISSING_PAIRS' if len(percents) < len(values) else 'ALL_EQUAL' if not lower + higher else 'SMALL_SAMPLE' if len(percents) < 10 else problem or None
+    limits, problem = limits_of(percents, name, [level for alpha in (.05, .05 / family) for level in (alpha / 2, 1 - alpha / 2)])
+    reason = 'NO_PAIRS' if not percents else 'MISSING_PAIRS' if len(percents) < len(values) else 'ALL_EQUAL' if not lower + higher else 'SMALL_SAMPLE' if len(percents) < 10 else problem
     spread = statistics.stdev(percents) if len(set(percents)) > 1 else 0.0
     chance = min(1.0, 2 * sum(math.comb(lower + higher, k) for k in range(min(lower, higher) + 1)) / 2 ** (lower + higher)) if lower + higher else None
     return {'replications': len(values), 'workloads': len(values), 'pairs': len(percents), 'lower': lower, 'ties': len(percents) - lower - higher, 'higher': higher,
             'mean_difference': total([0.0 if percent == 0 else difference for (difference, _), percent in zip(pairs, percents)]), 'mean_percent': total(percents),
             'median_percent': statistics.median(percents) if percents else None, 'effect_dz': total(percents) / spread if spread else None,
-            **dict(zip(('ci95_low_percent', 'ci95_high_percent', 'low_percent', 'high_percent'), limits)), 'sign_test_p': chance, 'sign_test_p_holm': None,
+            **dict(zip(('ci95_low_percent', 'ci95_high_percent', 'low_percent', 'high_percent'), limits or [None] * 4)), 'sign_test_p': chance, 'sign_test_p_holm': None,
             'decision': None, 'reason': reason, 'caution': None}
 
 
@@ -261,39 +303,69 @@ def decide(rows):
         row['decision'] = 'NO_CLAIM' if row['reason'] != 'CLAIM_RULES_MET' else 'LOWER' if row['mean_percent'] < 0 else 'HIGHER'
 
 
-def recommended(plan, default, rows, scores):
-    """((algorithm, population), why) by the rules of use."""
-    lost = {key: values.count(None) for key, values in scores.items()}
-    first, method, rule = (plan['algorithms'][0], default[0]), (rows[-2]['algorithm'], rows[-2]['population']), (rows[-1]['baseline'], None)
-    use, because = first, 'NOTHING_BETTER'
-    if rows[0]['decision'] == 'LOWER':
-        use, because = (first[0], rows[0]['population']), 'BETTER_SETTING'
-    if rows[-2]['decision'] == 'LOWER' and method != use:
-        use, because = method, 'BETTER_METHOD' if method[0] != first[0] else 'BETTER_SETTING'
-    if lost[method] < lost[use]:
-        use, because = method, 'PLACED_MORE'
-    if lost[rule] < lost[use]:
-        return rule, 'RULE_PLACED_MORE'
-    return (rule, 'RULE_BETTER') if rows[-1]['decision'] == 'HIGHER' and lost[rule] == lost[use] else (use, because)
+def recommended(order, rows, scores):
+    """(what to use, why, what it replaces) by the rules of use. `order`: what can be recommended, the default first and the simple rule last."""
+    beaten_by = {option: set() for option in scores}
+    for row in rows:
+        one, other = (row['algorithm'], row['population']), (row['baseline'], row['baseline_population'])
+        if row['decision'] == 'LOWER':
+            beaten_by[other].add(one)
+        elif row['decision'] == 'HIGHER':
+            beaten_by[one].add(other)
+    lost = {option: scores[option].count(None) for option in order}
+    able = [option for option in order if lost[option] == min(lost.values())]
+    now, seen, circle = able[0], [], False
+    while beaten_by[now] & set(able):
+        seen.append(now)
+        now = min(beaten_by[now] & set(able), key=able.index)
+        if now in seen:
+            now, circle = able[0], True
+            break
+    first, rule = order[0], order[-1]
+    if lost[first] > lost[now]:
+        return now, ('RULE_' if now == rule else '') + 'PLACED_MORE', first
+    if now == first:
+        return now, 'CONTRADICTION' if circle else 'NOTHING_BETTER', None
+    kind = 'RULE_BETTER' if now == rule else 'BETTER_METHOD' if now[0] != first[0] else 'BETTER_SETTING'
+    return now, kind, first if now in beaten_by[first] else seen[-1]
+
+
+def asked_pairs(default, chosen, order):
+    """Every comparison as (one, baseline): first the chosen settings with their defaults, then what can be recommended with the simple rule, and then the rest."""
+    found = {}
+    for name, population in chosen:
+        if population != default:
+            found[(name, population), (name, default)] = True
+    searches = order[:-1]
+    for one in searches:
+        found[one, order[-1]] = True
+    for place in range(len(searches)):
+        for one in searches[place + 1:]:
+            found[one, searches[place]] = True
+    return list(found)
 
 
 def check_result(plan, plan_hash, selection, selection_hash, result, scores, default):
     """Test again, and compare that with result.json."""
     described = {row['population']: row for row in plan['settings']}
-    best, first = (selection['best_method']['algorithm'], selection['best_method']['population']), (plan['algorithms'][0], default[0])
-    asked = [('setting', row['algorithm'] + '_setting', (row['algorithm'], row['population']), (row['algorithm'], default[0])) for row in selection['settings']]
-    asked += [('method', 'best_method', best, first), ('rule', 'best_rule', best, (selection['best_rule']['algorithm'], None))]
-    rows = [{'question': question, 'algorithm': one[0], 'population': one[1], 'baseline': other[0], 'baseline_population': other[1],
-             **comparison(scores[one], scores[other], name, len(asked))} for question, name, one, other in asked]
+    chosen = [(row['algorithm'], row['population']) for row in selection['settings']]
+    order = []
+    for option in ((chosen[0][0], default[0]), (selection['best_method']['algorithm'], selection['best_method']['population']), chosen[0], (selection['best_rule']['algorithm'], None)):
+        if option not in order:
+            order.append(option)
+    pairs = asked_pairs(default[0], chosen, order)
+    rows = [{'algorithm': one[0], 'population': one[1], 'baseline': other[0], 'baseline_population': other[1],
+             **comparison(scores[one], scores[other], f'{one[0]}:{one[1]}/{other[0]}:{other[1]}', len(pairs))} for one, other in pairs]
     decide(rows)
     facts = {key: {'algorithm': key[0], 'population': key[1], 'iterations': described[key[1]]['iterations'] if key[1] else None, 'default': described[key[1]]['default'] if key[1] else None,
                    'tries': described[key[1]]['tries'] if key[1] else 1, 'without_placement': values.count(None), 'mean_score': total([value for value in values if value is not None])}
              for key, values in scores.items()}
-    use, because = recommended(plan, default, rows, scores)
+    use, because, over = recommended(order, rows, scores)
     agree(result, {'tuning_version': VERSION, 'plan_sha256': plan_hash, 'selection_sha256': selection_hash, 'objective': plan['objective'], 'workloads': plan['config']['replications'],
                    'methods': list(facts.values()), 'comparisons': rows,
                    'evaluations': {CHOICE: sum(run['evaluations'] for run in plan['sets'][CHOICE]['runs']), TEST: sum(run['evaluations'] for run in selection['runs'])},
-                   'use': {**{key: facts[use][key] for key in ('algorithm', 'population', 'iterations', 'default')}, 'because': because}}, 'result.json')
+                   'use': {**{key: facts[use][key] for key in ('algorithm', 'population', 'iterations', 'default')}, 'because': because,
+                           'instead_of': dict(zip(('algorithm', 'population'), over)) if over else None}}, 'result.json')
 
 
 def validate(directory, replay=False, parts=True):

@@ -9,8 +9,7 @@ import scenario_runner as scenario
 from stress_validator import load
 import tuning_text
 
-QUESTIONS = {'setting': 'Is the chosen setting better than the default?', 'method': 'Is the best method better than the default of the first algorithm?',
-             'rule': 'Is the best method better than the best simple rule?'}
+COMPARED = 'algorithm', 'population', 'baseline', 'baseline_population'
 
 
 def scores(directory, planned):
@@ -44,13 +43,14 @@ def collect(directory, baseline=None, validation=None):
         Table('algorithms', 'Every method on the workloads of the test', ('algorithm', 'population'), [
             Column('algorithm', 'Algorithm'), Column('population', 'Population'), Column('iterations', 'Iterations'), Column('default', 'Default'), Column('tries', 'Tries for each workload'),
             Column('without_placement', 'Workloads without a placement'), Column('mean_score', 'Mean objective score', 4)], result['methods']),
-        Table('comparisons', 'The comparisons of the test', ('question', 'algorithm'), [
-            Column('question', 'Question', names=QUESTIONS), Column('population', 'Population'), Column('baseline_population', 'Population of the baseline'),
-            *comparison_columns('algorithm', {})[1:]], result['comparisons'], ('question', 'algorithm', 'population', 'baseline', 'baseline_population', *COMPARISON_SHOWN)),
+        Table('comparisons', 'The comparisons of the test', COMPARED, [Column('population', 'Population'), Column('baseline_population', 'Population of the baseline'), *comparison_columns('algorithm', {})[1:]],
+              result['comparisons'], (*COMPARED, *COMPARISON_SHOWN)),
         Table('choice', 'Every setting on the workloads of the choice', ('algorithm', 'population'), [
             Column('algorithm', 'Algorithm'), Column('population', 'Population'), Column('iterations', 'Iterations'), Column('default', 'Default'), Column('chosen', 'Chosen'),
             Column('tries', 'Tries for each workload'), Column('without_placement', 'Workloads without a placement'), Column('mean_percent', 'Mean difference to its default (%)', 2)], candidates),
         Table('test_cases', 'Every case of the test', ('replication', 'algorithm', 'population'), [
             Column('replication', 'Workload'), Column('algorithm', 'Algorithm'), Column('population', 'Population'), Column('score', 'Objective score', 4)], cases)]
-    return {'tables': {table.name: table for table in tables}, 'plan': plan, 'selection': selection, 'result': result, 'answer': tuning_text.answer(plan, selection, result), 'resolved': resolved,
+    before = [str(name) for name in load(directory/'runner.json').get('tested_before') or ()]
+    return {'tables': {table.name: table for table in tables}, 'plan': plan, 'selection': selection, 'result': result, 'answer': tuning_text.answer(plan, selection, result, before=before),
+            'words': tuning_text.Words(plan, selection, result), 'warning': ' '.join(tuning_text.not_new(before, resolved['master_seed'])), 'resolved': resolved,
             'manifest': {'run_id': directory.resolve().name}, 'baseline': 'fixed for each comparison'}

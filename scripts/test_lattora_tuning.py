@@ -26,6 +26,7 @@ import run_report
 from test_apart import setUpModule
 import test_lattora_app
 from test_tuning_runner import level, make, request, runner
+import tuning_text
 import tuning_validator
 
 TITLE = 'Use HO with population 4 and 25 iterations'
@@ -149,11 +150,33 @@ class CommandTest(unittest.TestCase):
         files = [{path.relative_to(self.base/name).as_posix(): path.read_bytes() for path in (self.base/name).rglob('*') if path.is_file()} for name in ('one', 'two')]
         self.assertEqual(*files)
         text = files[0]['report.md'].decode()
+        self.assertNotIn('not new', text)
         self.assertIn(TITLE, text.partition('## Short answer')[2].partition('\n## ')[0])
         self.assertIn('CLAIM_RULES_MET', text)
         for name in ('HO', 'GA', *runner.RULES):
             self.assertIn(name, text)
         self.assertNotIn(str(self.base), text)
+
+    def test_a_test_that_is_not_new_is_said_wherever_the_answer_is(self):
+        make(self.base/'twice', score=level(HO4=.8, FirstFit=2.), options=('--populations', '4'))
+        _, folder, data, _ = make(self.base/'twice', score=level(HO4=.8, FirstFit=2.), options=('--populations', '4,18'))
+        name, = data['tested_before']
+        whole = tuning_validator.validate
+        with patch.object(tuning_validator, 'validate', lambda directory, replay=False: whole(directory, replay, parts=False)), \
+             patch.object(run_report.run_validation, 'validation_targets', return_value=[(folder, 'tuning')]):
+            code, _, errors = lattora_says('report', folder, '--output', self.base/'not new')
+        self.assertEqual(code, 0, errors)
+        report = (self.base/'not new/report.md').read_text()
+        short, limits, test = (report.partition(f'## {title}')[2].partition('\n## ')[0] for title in ('Short answer', 'Limits', 'The test'))
+        page = '\n'.join(text for _, texts in tuning_text.blocks(Scene(runs.read(folder)).words) for text in texts)
+        for text in (short, limits, test, page, *(lattora_says(*command, folder)[1] for command in (('results', 'show'), ('compare',), ('wait',)))):
+            self.assertEqual(''.join(text.split()).count(f'{name} has tested on the same workloads already'.replace(' ', '')), 1, text)
+            self.assertNotIn('Very sure', text)
+        self.assertNotIn('These numbers count, because', report)
+        for command in (('results', 'show'), ('compare',)):
+            found = answered(*command, folder)[1]['data']
+            self.assertEqual(found['answer']['tested_before'], [name])
+            self.assertIn('the test is not new', json.dumps(found['claims']))
 
 
 class FollowTest(unittest.TestCase):
@@ -198,7 +221,7 @@ class ScreenTest(unittest.IsolatedAsyncioTestCase):
                 await self.until(pilot, lambda: page.scene and page.query_one('#w-over').display)
                 await pilot.pause()
                 self.assertIn(TITLE, str(page.query_one('#w-title', Static).content))
-                self.assertIn('less power than the default', str(page.query_one('#w-text', Static).content))
+                self.assertIn('less power than its default', str(page.query_one('#w-text', Static).content))
                 self.assertIn('--profile scenario', str(page.query_one('#w-over-text', Static).content))
                 self.assertFalse(page.query_one(Lattice).display)
                 over = page.query_one('#w-over')

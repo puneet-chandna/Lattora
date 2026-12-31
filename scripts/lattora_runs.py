@@ -413,6 +413,8 @@ def claims(data, pairs=(), overall=(), unplaced=False, resolved=None, crowded=Fa
         say.append('The recommendation and the decision of each comparison: LOWER or HIGHER with its interval, NO_CLAIM as "not reliably better"')
         forbidden += ['This is the best possible setting, or it is best for other workloads', 'NO_CLAIM means that both are equal',
                       'A number of the choice (candidates) as a result: the choice was made with these numbers, so they look too good']
+        if data.get('tested_before'):
+            say.append('With the recommendation: another tuning run has tested on the same workloads before, so the test is not new')
     else:
         forbidden.append('One algorithm is better in general, or a difference is significant')
     if replay != 'full':

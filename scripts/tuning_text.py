@@ -34,10 +34,9 @@ def plan_line(work):
             f'for the choice and {work["workloads_for_the_test"]} others for the test')
 
 
-def named(row, population='population', iterations=None):
+def named(row):
     """An algorithm with its setting. A simple rule has none."""
-    number = row[population]
-    return row['algorithm'] if not number else f'{row["algorithm"]} with population {number} and {spoken(iterations or row["iterations"], "iteration")}'
+    return row['algorithm'] if not row['population'] else f'{row["algorithm"]} with population {row["population"]} and {spoken(row["iterations"], "iteration")}'
 
 
 def amount(percent, objective, digits=1):
@@ -53,73 +52,123 @@ def needs(objective):
 def between(row):
     """The interval that belongs to a claim, as sizes without a sign."""
     low, high = sorted(abs(row[key]) for key in ('low_percent', 'high_percent'))
-    return f'{low:.1f} to {high:.1f} %'
+    return ('just above 0' if low < .05 else f'{low:.1f}') + f' to {high:.1f} %'
 
 
-def found(plan, selection, result):
-    """What is used in most sentences: (the comparison of each algorithm with its default, that of the best method, that with the best rule)."""
-    return result['comparisons'][:-2], result['comparisons'][-2], result['comparisons'][-1]
+def not_new(names, seed):
+    """The warning about other tuning runs that have tested on the same workloads. Somebody can have seen their results before this run."""
+    return [f'{names[0]} has tested on the same workloads already' + (f', and so {"has 1 more tuning run" if len(names) == 2 else f"have {len(names) - 1} more tuning runs"}' if len(names) > 1 else '')
+            + f'. A test is only fair if its workloads are new: use a seed that you have not used before, such as --set master_seed={3 if str(seed) == "2" else 2}.'] if names else []
 
 
-def iterations(plan, population):
-    return next(setting['iterations'] for setting in plan['settings'] if setting['population'] == population)
+class Words:
+    """The sentences about one result. What can be used is (algorithm, population); a simple rule has no population."""
 
+    def __init__(self, plan, selection, result):
+        self.plan, self.selection, self.kind, self.count = plan, selection, result['objective'], result['workloads']
+        self.rows = {((row['algorithm'], row['population']), (row['baseline'], row['baseline_population'])): row for row in result['comparisons']}
+        self.missing = {(row['algorithm'], row['population']): row['without_placement'] for row in result['methods']}
+        self.default = next(setting['population'] for setting in plan['settings'] if setting['default'])
+        self.first, self.because = (plan['algorithms'][0], self.default), result['use']['because']
+        self.best = selection['best_method']['algorithm'], selection['best_method']['population']
+        self.rule = selection['best_rule']['algorithm'], None
+        self.chosen = [(row['algorithm'], row['population']) for row in selection['settings']]
+        self.use = result['use']['algorithm'], result['use']['population']
+        self.over = result['use']['instead_of'] and (result['use']['instead_of']['algorithm'], result['use']['instead_of']['population'])
+        self.lower = '' if self.kind == 'power' else ' Lower is better.'
+        self.unseen = f'{self.count} workloads that the choice had not seen'
 
-def why(plan, result, own, method, rule):
-    """One sentence: what the recommendation rests on."""
-    use, kind, count = result['use'], result['objective'], f'{result["workloads"]} workloads that the choice had not seen'
-    first = f'{own[0]["algorithm"]} with its default'
-    missing = {(row['algorithm'], row['population']): row['without_placement'] for row in result['methods']}
-    left = missing[use['algorithm'], use['population']]
-    lower = '' if kind == 'power' else ' Lower is better.'
-    if use['because'] == 'BETTER_SETTING':
-        return f'On {count} it {needs(kind)} {amount(own[0]["mean_percent"], kind)} than the default.{lower}'
-    if use['because'] == 'BETTER_METHOD':
-        return f'On {count} it {needs(kind)} {amount(method["mean_percent"], kind)} than {first}.{lower}'
-    if use['because'] in ('PLACED_MORE', 'RULE_PLACED_MORE'):
-        return f'On {count} it left {left} without a placement, and {first} left {missing[own[0]["baseline"], own[0]["baseline_population"]]}.'
-    if use['because'] == 'RULE_BETTER':
-        return f'It needs no search, and on {count} the best search {needs(kind)} {amount(rule["mean_percent"], kind)}.{lower}'
-    return f'On {count}, neither another population nor another method was reliably better.'
+    def setting(self, one, joined='and'):
+        return f'population {one[1]} {joined} ' + spoken(next(setting['iterations'] for setting in self.plan['settings'] if setting['population'] == one[1]), 'iteration')
 
+    def called(self, one):
+        return one[0] if one[1] is None else f'{one[0]} with its default' if one[1] == self.default else f'{one[0]} with {self.setting(one)}'
 
-def sure(result, own, method, rule):
-    """How far one can rely on it, without words from statistics."""
-    use = result['use']
-    row = {'BETTER_SETTING': own[0], 'BETTER_METHOD': method, 'RULE_BETTER': rule}.get(use['because'])
-    if row:
-        better = row['lower'] if row['decision'] == 'LOWER' else row['higher']
-        return f'Very sure for workloads like these: it was better on {better} of {row["pairs"]}, and the real difference is most likely {between(row)}.'
-    if use['because'] in ('PLACED_MORE', 'RULE_PLACED_MORE'):
-        return 'This is a count, not a proof: other workloads can give another count.'
-    return f'A small gain can stay hidden with {result["workloads"]} workloads, but nothing here is a reason to change.'
+    def between_two(self, one, other):
+        """(their comparison, is `one` the one that is measured?)"""
+        return (self.rows[one, other], True) if (one, other) in self.rows else (self.rows[other, one], False)
 
+    def against(self, one, other, name=None):
+        """What the test says about `one`, as the rest of a sentence. `other` is its baseline."""
+        row, name = self.rows[one, other], name or self.called(other)
+        if row['decision'] != 'NO_CLAIM':
+            return f'{needs(self.kind)} {amount(row["mean_percent"], self.kind)} than {name} ({between(row)})'
+        if self.missing[one] != self.missing[other]:
+            return f'left {self.missing[one]} of {self.count} workloads without a placement, and {name} left {self.missing[other]}'
+        if row['pairs'] < row['workloads']:
+            return f'cannot be compared with {name}, because ' + ('not every workload got a placement' if self.missing[one] else 'a score of 0 has no percentage')
+        return {'ALL_EQUAL': f'gave the same result as {name} on every workload',
+                'BELOW_PRACTICAL_SIZE': f'differs from {name} by less than 1 %, which is too small to count'}.get(row['reason'], f'is not reliably better or worse than {name}')
 
-def own_line(plan, result, row):
-    """What came out for the setting of one algorithm."""
-    chosen, kind = row['population'], result['objective']
-    if chosen == row['baseline_population']:
-        return 'the default was the best of its settings'
-    setting = f'population {chosen} with {spoken(iterations(plan, chosen), "iteration")}'
-    if row['decision'] == 'LOWER':
-        return f'{setting} {needs(kind)} {amount(row["mean_percent"], kind)} than its default ({between(row)})'
-    if row['decision'] == 'HIGHER':
-        return f'keep the default, because {setting} looked best but was then reliably worse'
-    if row['reason'] == 'MISSING_PAIRS':
-        return f'keep the default, because not every workload got a placement, so {setting} cannot be compared'
-    return f'keep the default, because {setting} was not reliably better'
+    def why(self):
+        """What the recommendation rests on."""
+        kind = self.kind
+        if self.because == 'NOTHING_BETTER':
+            return self.nothing_better()
+        if self.because == 'CONTRADICTION':
+            return f'On {self.unseen}, the comparisons contradict each other: each method was reliably worse than another one. So there is no reason to change.'
+        row, measured = self.between_two(self.use, self.over)
+        if self.because in ('PLACED_MORE', 'RULE_PLACED_MORE'):
+            text = f'On {self.unseen} it left {self.missing[self.use]} without a placement, and {self.called(self.over)} left {self.missing[self.over]}. '
+            if not row['pairs']:
+                return text + f'No workload shows which of them {needs(kind)} {"less power" if kind == "power" else "a lower objective score"}, because none was placed by both.'
+            both = f'On the {spoken(row["pairs"], "workload")} that both placed, '
+            if abs(row['mean_percent']) < .05:
+                return text + both + ('they need about the same power.' if kind == 'power' else 'they give about the same objective score.')
+            return text + both + f'{"it" if measured else self.called(self.over)} {needs(kind)} {amount(row["mean_percent"], kind)}{"" if measured else " than it"}.{self.lower}'
+        over = 'its default' if self.over == (self.use[0], self.default) else self.called(self.over)
+        start = 'It needs no search. ' if self.because == 'RULE_BETTER' else ''
+        text = f'{start}On {self.unseen}, ' + (f'it {needs(kind)} {amount(row["mean_percent"], kind)} than {over}' if measured else
+                                               f'{self.called(self.over)} {needs(kind)} {amount(row["mean_percent"], kind)} than it') + f'.{self.lower}'
+        return text if self.over == self.first else text + f' Compared directly with {self.called(self.first)}, it was not reliably better, but {self.called(self.first)} was reliably worse than another method.'
 
+    def nothing_better(self):
+        tested = [self.called(one) for one in dict.fromkeys((self.chosen[0], self.best)) if one != self.first] + [f'the best simple rule {self.rule[0]}']
+        text = f'On {self.unseen}, ' + (f'{tested[0]} was not reliably better' if len(tested) == 1 else f'neither {" nor ".join(tested)} was reliably better') + '.'
+        alone = ['no other population'] if self.chosen[0] == self.first else []
+        alone += ['no other method'] if self.best[0] == self.first[0] and len(self.chosen) > 1 else []
+        looked = self.first if self.chosen[0] == self.first else self.best
+        return text + (f' In the choice, {" and ".join(alone)} looked better than {self.called(looked)}, so none was compared with it.' if alone else '')
 
-def method_line(plan, result, method, rule):
-    """The best method against the default of the first algorithm and against the best simple rule."""
-    kind, name = result['objective'], named(method, iterations=iterations(plan, method['population']))
+    def sure(self, warning):
+        """How far one can rely on it, without words from statistics. `warning`: the workloads of the test were used before."""
+        trust = f'This test is not new, so it is less sure than its numbers look. {warning} ' if warning else ''
+        if self.because in ('PLACED_MORE', 'RULE_PLACED_MORE'):
+            trust += 'This is a count, not a proof: other workloads can give another count.'
+        elif self.because == 'CONTRADICTION':
+            trust += 'Not sure: the workloads differ too much. More of them, with another --set replications, can give a clear answer.'
+        elif self.because == 'NOTHING_BETTER':
+            trust += f'A small gain can stay hidden with {self.count} workloads, but nothing here is a reason to change.'
+        else:
+            row, measured = self.between_two(self.use, self.over)
+            better, equal = row['lower'] if measured else row['higher'], f' and equal on {row["ties"]}' if row['ties'] else ''
+            than = '' if self.over == self.first else f' than {self.called(self.over)}'
+            trust += (f'In this test it was better{than} on {better} of {row["pairs"]}{equal}, by {between(row)}.' if warning else
+                      f'Very sure for workloads like these: it was better{than} on {better} of {row["pairs"]}{equal}, and the real difference is most likely {between(row)}.')
+        return trust + (f' It found no placement for {self.missing[self.use]} of the {self.count} workloads.' if self.missing[self.use] else '')
 
-    def against(row, other, place=''):
-        if row['decision'] in ('LOWER', 'HIGHER'):
-            return f'{needs(kind)} {amount(row["mean_percent"], kind)} than {other}{place} ({between(row)})'
-        return f'cannot be compared with {other}{place}, because not every workload got a placement' if row['reason'] in ('MISSING_PAIRS', 'NO_PAIRS') else f'is not reliably better than {other}{place}'
-    tests = [] if (method['algorithm'], method['population']) == (method['baseline'], method['baseline_population']) else [against(method, f'{method["baseline"]} with its default')]
-    return f'{name} was the best in the choice. On the other workloads it {" and ".join((*tests, against(rule, rule["baseline"], ", the best simple rule")))}.'
+    def own_line(self, one):
+        """What came out for the setting of one algorithm. It is no advice: that is only in the title."""
+        if one[1] == self.default:
+            return 'no other population looked better than its default in the choice, so none was tested'
+        other = one[0], self.default
+        good = self.rows[one, other]['decision'] == 'LOWER' or self.missing[one] < self.missing[other]
+        return self.setting(one, 'with') + (' ' if good else ' looked best in the choice, but in the test it ') + self.against(one, other, 'its default')
+
+    def methods(self):
+        """The best method against the default of the first algorithm and against the best simple rule, and what was not compared."""
+        name = f'the best simple rule {self.rule[0]}'
+        found = ([self.against(self.best, self.first)] if self.best != self.first else []) + [self.against(self.best, self.rule, name)]
+        text = f'{self.called(self.best)} was the best method in the choice. On the other workloads it {"; it ".join(found)}.'
+        if self.use not in (self.best, self.rule):
+            text += f' {self.called(self.use)} {self.against(self.use, self.rule, name)}.'
+        controls = self.plan['controls']
+        return text + (f' {" and ".join(controls)} {"was" if len(controls) == 1 else "were"} not compared with anything.' if controls else '')
+
+    def nobody(self):
+        """No recommendation: all that could be used found nothing."""
+        others = [self.called(one) for one, left in self.missing.items() if left < self.count]
+        return f'All {self.count} workloads of the test ended without a placement' + (f' for all that could be recommended. Only {" and ".join(others)} placed some.' if others else '.')
 
 
 def use_command(data, use):
@@ -135,25 +184,20 @@ def use_command(data, use):
     return command('run', '--profile', 'scenario', *given, '--set', f'algorithms=["{use["algorithm"]}"]', *setting)
 
 
-def answer(plan, selection, result, data=None):
-    """All sentences, by what they are about."""
-    own, method, rule = found(plan, selection, result)
-    use, count, evaluations = result['use'], result['workloads'], result['evaluations']
-    left = next(row['without_placement'] for row in result['methods'] if (row['algorithm'], row['population']) == (use['algorithm'], use['population']))
-    if left == count:
-        title = 'No method found a place for all VMs'
-        reason, trust = f'All {count} workloads of the test ended without a placement.', 'Use more or larger hosts, or a longer search.'
-    else:
-        title = f'Use {named(use)}' + (', the default' if use['default'] else '')
-        reason, trust = why(plan, result, own, method, rule), sure(result, own, method, rule)
-        if left:
-            trust += f' It found no placement for {left} of the {count} workloads.'
+def answer(plan, selection, result, data=None, before=()):
+    """All sentences, by what they are about. `before`: the names of the tuning runs that have tested on the same workloads, if `data` does not have them."""
+    words, use, evaluations = Words(plan, selection, result), result['use'], result['evaluations']
+    before = list(data.get('tested_before') or () if data else before)
+    warning = ' '.join(not_new(before, plan['config'].get('master_seed')))
+    nothing = words.missing[words.use] == words.count
+    title = 'No placement found' if nothing else f'Use {named(use)}' + (', the default' if words.use == words.first else ', its default' if use['default'] else '')
     took = data and lasted(data)
-    return {'title': title, 'why': reason, 'how_sure': trust, 'command': use_command(data, use) if data and left < count else None,
-            'settings': [{'algorithm': row['algorithm'], 'text': own_line(plan, result, row)} for row in own],
-            'method': method_line(plan, result, method, rule),
+    settings, method = [{'algorithm': one[0], 'text': words.own_line(one)} for one in words.chosen], words.methods()
+    return {'title': title, 'why': words.nobody() if nothing else words.why(), 'how_sure': 'Use more or larger hosts, or a longer search.' if nothing else words.sure(warning),
+            'command': use_command(data, use) if data and not nothing else None, 'tested_before': before,
+            'settings': settings, 'method': method,
             'cost': f'{sum(evaluations.values()):,} tries' + (f' in {minutes(took)}' if took else '') + f': {evaluations["tuning"]:,} for the choice and {evaluations["evaluation"]:,} for the test.',
-            'limit': (BRACKETS if any(row['decision'] in ('LOWER', 'HIGHER') for row in result['comparisons']) else '') + LIMIT}
+            'limit': (BRACKETS if ' %)' in ''.join([method, *(row['text'] for row in settings)]) else '') + LIMIT}
 
 
 def blocks(said):

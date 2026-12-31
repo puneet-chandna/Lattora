@@ -5,8 +5,6 @@ from report_tables import Block, say
 import report_text as text
 import scenario_runner as scenario
 
-ONE_BY_ONE = {'setting': '{who} with its chosen setting', 'method': '{who}, the best method of the choice,', 'rule': '{who}, the best method of the choice,'}
-
 
 def build(data):
     tables, answer, plan = data['tables'], data['answer'], data['plan']
@@ -18,8 +16,9 @@ def build(data):
     report.section('The run', say('Each setting was tried on the same {choice} workloads. What was best there was then tested on {test} other workloads. No workload is in both sets.',
                                   choice=at('workloads_for_the_choice'), test=at('workloads_for_the_test')),
                    say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), tables['run'])
-    report.section('The test', 'These numbers count, because the choice did not know these workloads. A negative difference is a lower objective score, which is better.',
-                   Block('list', [fact(tables['comparisons'], key) for key in tables['comparisons'].index]), tables['comparisons'], text.REASON_CODES, tables['algorithms'],
+    report.section('The test', ('The choice did not know these workloads, but the test is not new, so these numbers count less. ' + data['warning'] if data['warning'] else
+                                'These numbers count, because the choice did not know these workloads.') + ' A negative difference is a lower objective score, which is better.',
+                   Block('list', [fact(tables['comparisons'], key, data['words']) for key in tables['comparisons'].index]), tables['comparisons'], text.REASON_CODES, tables['algorithms'],
                    'Means cover placed workloads only, so two methods with different counts of workloads without a placement are not directly comparable in the last table.')
     report.section('The choice', 'These numbers only made the choice. They look too good, because the best of several settings is partly the luckiest one, so they are not a result.', tables['choice'])
     report.settings['comparisons_in_family'] = len(tables['comparisons'].rows)
@@ -31,13 +30,10 @@ def build(data):
     return report
 
 
-def fact(table, key):
+def fact(table, key, words):
     """One comparison as one sentence, as text.comparison_fact does it, but with the setting."""
     row = table.index[key]
-    who = ONE_BY_ONE[key[0]].format(who=key[1])
-    base = row['baseline'] + (' with its default' if row['baseline_population'] else '')
-    if (row['algorithm'], row['population']) == (row['baseline'], row['baseline_population']):
-        return f'{key[1]}: its default was chosen, so there is nothing to compare.'
+    who, base = words.called(key[:2]), words.called(key[2:])
     cells = {name: table.at(key, name) for name in ('mean_percent', 'low_percent', 'high_percent', 'pairs', 'decision', 'workloads')}
     if row['decision'] != 'NO_CLAIM':
         return say(f'**{who} against {base}: {{decision}}.** {{mean_percent}} % on average, interval {{low_percent}} % to {{high_percent}} %, from {{pairs}} workloads.', **cells)
@@ -53,7 +49,7 @@ def shared_cpu(data):
 def limits(data):
     result = ['The recommendation holds for workloads from this configuration, for these hosts and for about this number of tries. Other tries need another tuning run.',
               'Only the listed populations were tried, and nothing else about the searches was changed. A setting that was not tried can be better.',
-              'The files show that no workload is in both sets. They cannot show that nobody has tried other seeds before.',
+              data['warning'] or 'The files show that no workload is in both sets. They cannot show that nobody has tried other seeds before.',
               'The model is static: all VMs start together, none moves and none waits. Power is predicted with a linear curve and is not measured in a real datacenter.']
     if data['plan']['objective'] != 'power':
         result.append(f'The objective is {data["plan"]["objective"]}, so a lower score need not mean less power.')
