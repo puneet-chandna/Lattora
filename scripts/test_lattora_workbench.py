@@ -202,7 +202,7 @@ class FollowingTests(unittest.TestCase):
                 now.look()
 
     def test_the_engine_says_what_is_missing(self):
-        kind, need, there = shortage('replication 0 total ram_mib demand 8192 exceeds total host ram_mib capacity 4096')
+        kind, need, there, _ = shortage('replication 0 total ram_mib demand 8192 exceeds total host ram_mib capacity 4096')
         self.assertEqual((kind[0], need, there), ('memory', 8192, 4096))
         self.assertIsNone(shortage('Java is missing'))
 

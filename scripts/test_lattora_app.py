@@ -478,11 +478,11 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 self.app.go_home()
             self.assertIsNone(self.app.return_code)
 
-    def scenario_run(self, cases, **more):
+    def scenario_run(self, cases, vms=({'label': 'db'}, {'label': 'web'}), **more):
         fixture = test_lattora_placement.PlacementTest()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        fixture.make(test_lattora_placement.config([{'label': 'db'}, {'label': 'web'}], **more), cases)
+        fixture.make(test_lattora_placement.config(list(vms), **more), cases)
         run = Path(fixture.folder)/'production/artifacts/scenario-1'
         record = json.loads((run/'run.json').read_text())
         for name in ('raw/cases.csv', 'raw/placements.csv'):       # The engine also writes the name of the scenario.
