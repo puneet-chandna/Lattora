@@ -271,6 +271,7 @@ class Runs(Pick):
     """Every run, with its picture."""
     BINDINGS = [Binding('v', 'validate', show=False)]
     place = 'Runs'
+    scene = None        # The last run that was read.
 
     def opened(self):
         self.data = {}
@@ -300,7 +301,16 @@ class Runs(Pick):
         time.sleep(.06)        # Holding a key down passes many runs; only the one where it stops is read.
         scene = Scene(data) if self.query_one('#w-list').value == data['output_directory'] else None
         if scene:
-            self.hand_over(self.draw, scene)
+            self.hand_over(self.show_run, scene)
+
+    def show_run(self, scene):
+        self.scene = scene
+        self.draw()
+
+    def redraw(self):
+        """Without reading: a run that cannot be drawn would be read again and again. Only another run on the list is read."""
+        if self.scene:
+            self.draw()
 
     def broken(self, error):
         self.query_one(Lattice).display = False
@@ -309,7 +319,8 @@ class Runs(Pick):
         self.query_one('#w-facts').update('')
 
     @contained
-    def draw(self, scene):
+    def draw(self):
+        scene = self.scene
         if self.query_one('#w-list').value != scene.data['output_directory']:
             return
         c, lattice = self.app.colours, self.query_one(Lattice)

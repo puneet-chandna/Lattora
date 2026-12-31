@@ -14,6 +14,8 @@ import signal
 import unittest
 from unittest.mock import patch
 
+from textual.widgets import Static
+
 import lattora
 from lattora_cases import Scene, waiting
 from lattora_computer import Computer
@@ -21,6 +23,7 @@ from lattora_details import Details
 import lattora_json
 from lattora_names import results_table
 from lattora_page import Log
+import lattora_pages
 from lattora_pages import Home, New, Runs
 import lattora_placement
 from lattora_run_page import Run
@@ -88,7 +91,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         if kind == 'dynamic':
             folder = test_lattora_app.ScreenTests.dynamic_run(self)[0]
         else:
-            more = {'overcommit': {'cpu': 1.5}, 'workload': {'utilization': .4, 'release_seconds': 0.0}} if kind == 'shared' else {}
+            more = {'overcommit': {'cpu': 1.5}, 'workload': {'utilization': .4, 'release_seconds': 0.0}} if kind.startswith('shared') else {}
             folder = test_lattora_app.ScreenTests.scenario_run(self, {(0, 'FirstFit'): [0, 0], (0, 'BestFit'): [1, 1]}, **more)
         output = self.root/kind
         output.mkdir()
@@ -99,7 +102,17 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         record['run_directory'] = str(run)
         (folder/'runner.json').write_text(json.dumps(record))
         self.assertIsNone(Scene(runs.read(folder)).problem, 'the run itself is healthy')
-        return folder, record
+        self.whole = record
+        return folder, self.impossible(folder, record) if 'cannot' in kind else record
+
+    def impossible(self, folder, record):
+        """The same run, but its VMs were proven not to fit."""
+        config = json.loads(json.dumps(record['resolved_config']))
+        config['hosts'] = [{**config['hosts'][0], 'pes': 2, 'count': 1}]        # Only the cores are too few.
+        record = {**record, 'resolved_config': config, 'status': 'failed', 'exit_code': 1, 'validation': 'NOT_RUN', 'error': 'x', 'error_code': 'INFEASIBLE'}
+        (folder/'runner.json').write_text(json.dumps(record))
+        self.assertIn('overcommit', runs.problem(runs.read(folder)).fix, 'the help comes from the configuration')
+        return record
 
     async def rest(self, pilot):
         """Until no thread of the app works and everything is drawn."""
@@ -110,8 +123,8 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         """Every page that shows runs, with one damaged record after the other beside a healthy run."""
         healthy = folder.parent/('healthy-' + folder.name)
         shutil.copytree(folder, healthy)
-        record = json.loads((healthy/'runner.json').read_text())
-        (healthy/'runner.json').write_text(json.dumps({**record, 'run_directory': record['run_directory'].replace(str(folder), str(healthy)), 'started_at': '2020-01-01T00:00:00+00:00'}))
+        record = self.whole
+        (healthy/'runner.json').write_text(json.dumps({**record, 'output_directory': str(healthy), 'run_directory': record['run_directory'].replace(str(folder), str(healthy)), 'started_at': '2020-01-01T00:00:00+00:00'}))
         self.app = app = Workbench(folder.parent)
         app.motion = False
         async with app.run_test(size=(100, 30)) as pilot:
@@ -183,6 +196,9 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_any_value_of_a_scenario_with_overcommit(self):
         await self.any_value('shared')
+
+    async def test_any_value_of_a_scenario_that_cannot_fit(self):
+        await self.any_value('shared that cannot fit')
 
     async def test_any_value_of_a_day(self):
         await self.any_value('dynamic')
@@ -269,7 +285,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
             app.open_run(folder)
             page = await self.until_page_of(app, pilot, Run)
             await self.rest(pilot)
-            for owner, name in ((Run, 'draw_side'), (Lattice, 'paint'), (Words, 'render')):
+            for owner, name in ((Run, 'draw_side'), (Lattice, 'paint'), (Words, 'render'), (Static, 'get_content_height')):
                 for size, key in (((90, 28), None), ((100, 30), 'z'), ((60, 18), 'right'), ((90, 30), 'comma')):
                     with self.subTest(name=name, size=size, key=key):
                         with patch.object(owner, name, side_effect=ZeroDivisionError('division by zero')):
@@ -277,7 +293,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
                             await self.until(pilot, lambda: page.failed)
                             await pilot.pause()
                             self.assertIs(app.screen, page)
-                            if name != 'render':
+                            if owner in (Run, Lattice):
                                 self.assertIn('This page could not be drawn', test_lattora_app.words(page, '#w-title'))
                                 self.assertNotIn('changed', test_lattora_app.words(page))
                                 self.assertFalse(page.query_one('#w-body').display)
@@ -288,6 +304,72 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIsNone(page.problem)
                         self.assertIn('Fit uses 1 of 4 hosts', test_lattora_app.words(page, '#w-title'))
                         self.assertNotIn('could not', test_lattora_app.words(page))
+
+    async def test_a_part_whose_width_cannot_be_measured_does_not_end_the_app(self):
+        """The width of the line at the top is measured before anything is drawn."""
+        folder = self.made('shared')[0]
+        self.app = app = Workbench(folder.parent)
+        app.motion = False
+        async with app.run_test(size=(100, 30)) as pilot:
+            home = await self.until_page_of(app, pilot, Home)
+            for make in (None, Runs, lambda: Run(runs.read(folder))):
+                page = make() if make else home
+                if make:
+                    app.open_page(page)
+                await self.until_page_of(app, pilot, type(page))
+                await self.rest(pilot)
+                with self.subTest(page=type(page).__name__), patch.object(Static, 'get_content_width', side_effect=ZeroDivisionError('division by zero')) as measured:
+                    await pilot.resize_terminal(90, 28)
+                    await self.until(pilot, lambda: measured.called)
+                    await self.rest(pilot)
+                    self.assertIsNone(app._exception)
+                    self.assertIs(app.screen, page)
+                await pilot.resize_terminal(100, 30)
+                await self.rest(pilot)
+                self.assertIsNone(page.failed)
+                self.assertEqual(page.query('.state').first().size.width, len(app.state_line()[0]))
+
+    async def test_a_run_of_the_list_that_cannot_be_drawn_is_read_once(self):
+        """Drawing it again must not read it again, else the app is busy for ever. The next run on the list is drawn."""
+        folder = self.made('shared')[0]
+        other = shutil.copytree(folder, folder.parent/'other')
+        (other/'runner.json').write_text((folder/'runner.json').read_text().replace(str(folder), str(other)))
+        self.app = app = Workbench(folder.parent)
+        app.motion = False
+        read, headline = [], lattora_pages.headline
+
+        def reading(data):
+            read.append(data['output_directory'])
+            return Scene(data)
+
+        def broken(scene, *more):
+            if scene.folder == folder:
+                raise ZeroDivisionError('division by zero')
+            return headline(scene, *more)
+        async with app.run_test(size=(100, 30)) as pilot:
+            await self.until_page_of(app, pilot, Home)
+            with patch.object(lattora_pages, 'Scene', reading), patch.object(lattora_pages, 'headline', broken):
+                app.open_page(Runs())
+                page = await self.until_page_of(app, pilot, Runs)
+                await self.until(pilot, lambda: len(page.query_one('#w-list').items) == 2)
+                shown = page.query_one('#w-list')
+                places = [value for *_, value in shown.items]
+                for _ in range(2):
+                    shown.at = places.index(str(folder))
+                    page.preview(str(folder))
+                    await self.until(pilot, lambda: page.failed)
+                    await self.rest(pilot)
+                    before = len(read)
+                    for act in (lambda: pilot.press('z'), lambda: pilot.resize_terminal(90, 30), lambda: pilot.resize_terminal(100, 30), lambda: pilot.pause(.5)):
+                        await act()
+                        await self.rest(pilot)
+                    self.assertEqual(len(read), before)
+                    self.assertIn('This run could not be drawn', test_lattora_app.words(page, '#w-title'))
+                    shown.at = places.index(str(other))
+                    page.preview(str(other))
+                    await self.until(pilot, lambda: read[-1] == str(other) and not page.failed)
+                    await self.rest(pilot)
+                    self.assertIn('Fit', test_lattora_app.words(page, '#w-title'))
 
     async def test_any_value_while_a_run_works(self):
         """The bar and the curve get only what can be drawn. What was there before stays."""
@@ -353,7 +435,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         def late(*_):
             raise TimeoutError
         self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, late))
-        for kind in ('scenario', 'shared', 'dynamic'):
+        for kind in ('scenario', 'shared', 'dynamic', 'scenario that cannot fit', 'shared that cannot fit'):
             folder, record = self.made(kind)
             for way in places(record):
                 found = json.loads(json.dumps(record))
@@ -385,7 +467,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         """In text and in JSON: an answer, or an error that a person and an agent can read. Never a traceback, and never a bug of Lattora."""
         self.addCleanup(signal.signal, signal.SIGHUP, signal.getsignal(signal.SIGHUP))
         usual = {number: signal.getsignal(number) for number in lattora_json.SIGNALS}
-        for kind in ('shared', 'dynamic'):
+        for kind in ('shared', 'dynamic', 'shared that cannot fit'):
             folder, record = self.made(kind)
             run, chance = Path(record['run_directory']), random.Random(f'{kind} commands {SEED}')
             files = [path for path in sorted(run.rglob('*')) if path.suffix in ('.csv', '.json')]

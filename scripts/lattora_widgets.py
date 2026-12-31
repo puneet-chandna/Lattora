@@ -29,12 +29,18 @@ class Contained:
             self.lost(error)
             return [Strip.blank(crop.width)] * crop.height
 
-    def get_content_height(self, container, viewport, width):
+    def measured(self, measure, *values):
         try:
-            return super().get_content_height(container, viewport, width)
+            return measure(*values)
         except Exception as error:
             self.lost(error)
             return 1
+
+    def get_content_width(self, container, viewport):
+        return self.measured(super().get_content_width, container, viewport)
+
+    def get_content_height(self, container, viewport, width):
+        return self.measured(super().get_content_height, container, viewport, width)
 
 
 class Words(Contained, Static):
