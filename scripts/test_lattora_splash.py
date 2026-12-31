@@ -126,7 +126,8 @@ class SignalTests(unittest.TestCase):
                     got += os.read(window[0], 65536)
             os.close(window[0])
             if how == 'output':         # Nothing is written before somebody presses a key.
-                with suppress(OSError):         # On macOS there is nobody to write to when the app has ended.
+                os.set_blocking(keys[0], False)         # On macOS there may be nobody to write to when the app has ended: no reason to wait.
+                with suppress(OSError):
                     for _ in range(20):
                         os.write(keys[0], b'?\x1b')
                         time.sleep(.05)
