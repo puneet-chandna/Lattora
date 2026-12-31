@@ -211,7 +211,7 @@ class Run(Page):
         self.query_one('#w-caption').display = self.query_one('#w-progress').display = False
         self.query_one('#w-title').update(Text(NOT_DRAWN, f'bold {c["error"]}'))
         self.query_one('#w-text').update(Text.assemble((f'Something in it cannot be shown in this window ({clean(error)[:120] or type(error).__name__}).', c['muted']), ('\n\nWhat helps\n', c['muted']),
-                                                       ('Any key and any other size of the window try it again.' + (' v checks the files of the run.' if complete else ''), c['text'])))
+                                                       ('Another key or another size of the window tries it again.' + ('\nv checks the files of the run.' if complete else ''), c['text'])))
         self.query_one(Keys).set(*[('v', 'check again', 'validate')] if complete else (), ('l', 'log', 'log'), ('e', 'details', 'evidence'), ('n', 'new run', 'app.new'), ('esc', 'back', 'back'))
 
     def uncover(self):

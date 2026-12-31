@@ -72,7 +72,7 @@ class Details(Reading):
 
     def broken(self, error):
         c = self.app.colours
-        self.query_one('#w-words').update(Text.assemble((NOT_DRAWN + '\n', f'bold {c["error"]}'), (f'Something in it cannot be shown in this window ({clean(error)[:120] or type(error).__name__}). Any key and any other size of the window try it again.', c['text'])))
+        self.query_one('#w-words').update(Text.assemble((NOT_DRAWN + '\n', f'bold {c["error"]}'), (f'Something in it cannot be shown in this window ({clean(error)[:120] or type(error).__name__}). Another key or another size of the window tries it again.', c['text'])))
 
     def changed(self, error):
         """The record cannot be shown as numbers. What is known for sure is where its files are."""

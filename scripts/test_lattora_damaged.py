@@ -1,5 +1,6 @@
 """Records in which somebody has changed any value to anything: no page may end the app, and no healthy run beside them may disappear."""
 from argparse import ArgumentParser, Namespace
+from contextlib import redirect_stderr, redirect_stdout
 import fcntl
 import hashlib
 import io
@@ -13,9 +14,11 @@ import signal
 import unittest
 from unittest.mock import patch
 
+import lattora
 from lattora_cases import Scene, waiting
 from lattora_computer import Computer
 from lattora_details import Details
+import lattora_json
 from lattora_names import results_table
 from lattora_page import Log
 from lattora_pages import Home, New, Runs
@@ -89,9 +92,8 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
             folder = test_lattora_app.ScreenTests.scenario_run(self, {(0, 'FirstFit'): [0, 0], (0, 'BestFit'): [1, 1]}, **more)
         output = self.root/kind
         output.mkdir()
-        shutil.move(folder, output/folder.name)
-        folder = output/folder.name
-        text = (folder/'runner.json').read_text().replace(str(folder.name), folder.name)
+        old, folder = folder, Path(shutil.move(folder, output/folder.name))
+        text = (folder/'runner.json').read_text().replace(str(old), str(folder))
         record = json.loads(text)
         run = next(path.parent for path in folder.rglob('run.json'))
         record['run_directory'] = str(run)
@@ -378,6 +380,49 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
                         self.fail('it takes too long')
                     finally:
                         signal.setitimer(signal.ITIMER_REAL, 0)
+
+    def test_every_command_about_a_run_says_what_is_wrong(self):
+        """In text and in JSON: an answer, or an error that a person and an agent can read. Never a traceback, and never a bug of Lattora."""
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.getsignal(signal.SIGHUP))
+        usual = {number: signal.getsignal(number) for number in lattora_json.SIGNALS}
+        for kind in ('shared', 'dynamic'):
+            folder, record = self.made(kind)
+            run, chance = Path(record['run_directory']), random.Random(f'{kind} commands {SEED}')
+            files = [path for path in sorted(run.rglob('*')) if path.suffix in ('.csv', '.json')]
+            whole = {path: path.read_text() for path in (*files, folder/'runner.json')}
+            config = record['resolved_config']
+            changes = [(folder/'runner.json', json.dumps({**record, 'resolved_config': {**config, name: 7}}), f'{name} is 7') for name in ('hosts', 'algorithms', 'replanners', 'vms') if name in config]
+            for number in range(DAMAGES):
+                path = chance.choice(files)
+                found, said = damage(record, chance)
+                changes.append((folder/'runner.json', json.dumps(found), said) if number % 2 else (path, *spoiled(path, chance)))
+            for number, (path, text, said) in enumerate(changes):
+                for other, before in whole.items():
+                    other.write_text(before)
+                path.write_text(text)
+                if path in files and number % 4:
+                    manifest = json.loads(whole[run/'run.json'])
+                    if (name := str(path.relative_to(run))) in manifest['files']:
+                        manifest['files'][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+                        (run/'run.json').write_text(json.dumps(manifest))
+                for command in (['results', 'show'], ['placement'], ['compare'], ['report', '--output', str(self.root/f'report {number}')], ['explain'], ['wait', '--timeout', '0'], ['status'], ['logs'], ['results']):
+                    for more in ([], ['--json']):
+                        arguments = [*command, *([str(folder)] if command != ['results'] else ['--output-dir', str(folder.parent)]), *more, *(['--output-dir', str(self.root/f'out {number}{more}')] if command == ['compare'] else [])]
+                        with self.subTest(said, command=command[0], more=more), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as errors:
+                            try:
+                                code = lattora.main(arguments)
+                            except SystemExit as stop:
+                                code = stop.code
+                            finally:
+                                for signal_, handler in usual.items():
+                                    signal.signal(signal_, handler)
+                            told = out.getvalue() + errors.getvalue()
+                            self.assertIn(code, (0, 1, 2, 3, 4), told[-600:])
+                            self.assertNotIn('\x1b', told)
+                            self.assertTrue(out.getvalue() or errors.getvalue())
+                            if more:
+                                found = json.loads(out.getvalue())
+                                self.assertNotEqual((found.get('error') or {}).get('code'), 'INTERNAL', found)
 
     def test_the_command_line_lists_them_and_says_what_is_wrong(self):
         folder, record = self.made('scenario')

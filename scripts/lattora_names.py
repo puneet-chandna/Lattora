@@ -1,6 +1,7 @@
 """The plain names of experiments, and what each algorithm does. The real name of a preset stays visible beside its plain one."""
 import csv
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 
@@ -8,7 +9,8 @@ from algorithm_table import GIVEN
 import lattora_runs as runs
 
 # What a record can raise that somebody has changed or cut off.
-DAMAGED = (ArithmeticError, AttributeError, csv.Error, LookupError, MemoryError, OSError, RecursionError, StopIteration, TypeError, ValueError)
+WRONG = (ArithmeticError, AttributeError, csv.Error, json.JSONDecodeError, LookupError, MemoryError, RecursionError, StopIteration, TypeError, UnicodeDecodeError)
+DAMAGED = (*WRONG, OSError, ValueError)
 
 TITLES = {
     'heterogeneous-hosts': 'Pack 48 VMs onto unequal hosts', 'resource-pressure': 'Pack 36 VMs that only just fit', 'provable-optimum': 'Nine algorithms, ten small puzzles',

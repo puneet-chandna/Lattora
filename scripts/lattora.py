@@ -229,6 +229,7 @@ def answer(arguments, options, as_json):
         refresh_skill(context.get_context(),arguments)
         return json_help(arguments) if as_json and asks_help(arguments) else _main(arguments,as_json)
     except Exception as error:
+        error = commands.blamed(error,arguments)
         if as_json or isinstance(error,lattora_json.Failure):
             return lattora_json.show_failure(error,arguments,as_json)
         if not isinstance(error,screen.EXPECTED): raise

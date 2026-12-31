@@ -24,7 +24,7 @@ import lattora_agent as skill
 import lattora_config
 import lattora_context as context
 from lattora_json import CODES, JSON_HELP, Answer, Failure, add_json, clip, command, failure, from_stdin, parsed, show, table
-from lattora_names import presets_table, results_table
+from lattora_names import presets_table, results_table, WRONG
 import lattora_placement
 import lattora_runs as runs
 import placement_comparison
@@ -717,6 +717,7 @@ COMMANDS = (    # (command, what it does, does it have --json)
     ('lattora uninstall [--yes]', 'Remove app; retain results and settings', False),
     ('lattora completion SHELL', 'bash | zsh | fish', False),
     ('lattora --version', 'Print version', False))
+OF_RUNS = 'wait', 'logs', 'cancel', 'results', 'status', 'explain', 'validate', 'placement', 'compare', 'report'
 WITH_JSON = {name.split()[1] for name, _, as_json in COMMANDS if as_json}
 
 
@@ -774,6 +775,21 @@ def named(path, output_dir=None):
         if error.code != 'RUN_NOT_FOUND':
             raise
         return path
+
+
+def blamed(error, arguments):
+    """What a command about a run can raise only because a value of the record has a wrong type or size: then it is the Failure of a damaged run, not a bug.
+    Any other error stays what it is, with its own text."""
+    wrong = isinstance(error, WRONG) or 'not JSON compliant' in str(error)
+    if arguments[:1] and arguments[0] in OF_RUNS and wrong:
+        parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+        parser.add_argument('--output-dir')
+        with suppress(Exception):
+            options, rest = parser.parse_known_args(arguments[1:])
+            for argument in rest:
+                with suppress(Exception):
+                    return runs.damaged(runs.find(argument, options.output_dir), error)
+    return error
 
 
 def main(name, arguments, as_json):
