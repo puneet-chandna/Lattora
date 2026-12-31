@@ -444,12 +444,13 @@ def earlier_runs(output_dir, plan, limit=SEARCH_SECONDS):
             if with_workloads(other, None) == bare:
                 record = json.loads((folder/'runner.json').read_bytes())
                 if record.get('status') == 'complete':
-                    same.insert(0, folder.name)
+                    same.append((str(record.get('started_at')), folder.name))
                     found += [name for name in record.get('tested_before') or () if isinstance(name, str) and name]
             elif not wanted.isdisjoint(other['sets'][EVALUATION]['workloads']) or same_workloads(other['config']) == mine:
                 found.append(folder.name)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
+    same = [name for _, name in sorted(same)]       # Two runs of one second have no order in their names.
     return {'tested_before': list(dict.fromkeys(name for name in found if name not in same)), 'same_experiment_as': same}
 
 
