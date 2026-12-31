@@ -240,7 +240,7 @@ class Motion(Terminal):
         while (now := self.clock()) < hall.over+hall.ends()+.12 and not self.hurry:
             self.shown(lambda: self.put([[]]+self.still(now)[:name]+words[:min(room_for,max(0,int((now-joined)/.09)))])); self.pause(1/30)
         if self.active() != self.new: self.give_up(); return           # Changed during the last scene.
-        self.hurry = False; self.shown(self.end_with,[[]]+self.still(hall.over+99)[:name]+words+[[]])
+        self.hurry = self.warned; self.shown(self.end_with,[[]]+self.still(hall.over+99)[:name]+words+[[]])
 
     def end_with(self, rows): self.put(rows); self.rows = []
 
@@ -251,7 +251,7 @@ class Motion(Terminal):
         else: self.play(counter.met+.9)
         if self.listed: return
         counter = self.picture; cells = self.still(self.clock() if counter.ghost else counter.level+99)
-        self.hurry = False; self.shown(self.end_with,[[]]+(cells if counter.ghost else cells[:counter.height()])+[[]]); self.words(took,idle)
+        self.hurry = self.warned; self.shown(self.end_with,[[]]+(cells if counter.ghost else cells[:counter.height()])+[[]]); self.words(took,idle)
 
     def fail(self, error, stopped):
         self.ending(self.last_glow,stopped); super().fail(error,stopped)

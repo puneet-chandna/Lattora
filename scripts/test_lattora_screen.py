@@ -264,6 +264,19 @@ class ScreenTests(unittest.TestCase):
         finish.cancel(); finish.join(); os.close(kept[0]); self.assertEqual([],late)
         if sys.platform != 'darwin': self.assertFalse(said)        # macOS takes the last lines even now.
 
+    def test_nothing_moves_after_ctrl_c_at_the_end(self):
+        """Not even the light over the version in the last lines."""
+        kind = motion.Motion if self.picture else screen.Terminal; pause = kind.pause; light = kind.light; pressed = []; after = []
+        def paused(steps, wait):
+            if steps.stop.is_set() and not pressed: pressed.append(1); os.kill(os.getpid(),signal.SIGINT)
+            pause(steps,wait)
+        def lit(steps, *given): after.extend(pressed); return light(steps,*given)
+        for arguments in (['update','--check'],['update']):
+            pressed.clear(); after.clear()
+            with self.subTest(arguments), patch.object(kind,'pause',paused), patch.object(kind,'light',lit):
+                self.assertEqual(0,self.terminal(*arguments,animation=True)[0]); self.assertTrue(pressed); self.assertLessEqual(len(after),1)        # The list once more, standing still.
+        install.rollback(env=self.env,health=lambda root: None)
+
     def test_ctrl_c_always_gets_its_usual_meaning_back(self):
         """Also when it comes on a terminal that stands still, directly after its meaning has changed."""
         steps = screen.Terminal('update',lambda: '2.10.0','again','2.10.0',io.StringIO(),self.env); steps.thread = threading.Thread(); usual = signal.signal; changes = []
