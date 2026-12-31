@@ -27,6 +27,7 @@ from lattora_names import called, RULES
 from lattora_page import Job, Log, Reading
 from lattora_pages import Home, New, Runs
 from lattora_palette import MARK_ROWS
+import lattora_picture as picture
 from lattora_run_page import Run
 import lattora_runs as runs
 from lattora_settings import Settings
@@ -618,8 +619,21 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                                     self.assertEqual(count, sum(bool(re.search(rf'[ ▌]{called(name)} +▄', seen)) for name in names[:count]))
                                 self.assertTrue(sets > 1 or size == (100, 20) or 'more: see' not in seen)
                                 for line in shown:         # The words below the picture are a whole sentence.
-                                    if re.search('Tiles are|Each tile|Blocks are', line):
+                                    if re.search('A tile is|Each tile|Blocks are', line):
                                         self.assertTrue(line.endswith('.'), line)
+
+    async def test_a_line_and_a_tile_say_for_how_many_hosts_they_stand(self):
+        day, lines = self.dynamic_run()[0], picture.day_lines
+        packed = self.scenario_run({(0, 'FirstFit'): [0, 0]})
+        for folder, single, many in ((day, 'Each line is a host, lit while VMs are on it', 'Each line is 3 hosts, lit while VMs are on one'), (packed, 'A tile is a host: brighter is fuller', 'A tile is 3 hosts: brighter is fuller')):
+            for each, said in ((1, single), (3, many)):
+                self.app = Workbench(folder.parent)
+                with patch.object(picture, 'day_lines', lambda *given: (lines(*given)[0], each)), patch('lattora_run_page.towers', return_value=None), patch.object(picture, 'tile_size', return_value=(2, 8, each)):
+                    async with self.app.run_test(size=(60, 24)) as pilot:
+                        await self.until_page(pilot, Home)
+                        self.app.open_run(folder)
+                        page = await self.until_page(pilot, Run)
+                        await self.until(pilot, lambda: page.scene and said in words(page, '#w-caption'))
 
     async def test_algorithms_that_placed_different_vms_are_not_compared(self):
         folder = self.scenario_run({(0, 'FirstFit'): [0, 0], (0, 'BestFit'): None, (1, 'FirstFit'): None, (1, 'BestFit'): [2, 3]}, algorithms=['FirstFit', 'BestFit'], replications=2)
