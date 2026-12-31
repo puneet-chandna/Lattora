@@ -54,7 +54,7 @@ HOST_NAME = '[A-Za-z0-9]([A-Za-z0-9 ._:/-]{0,251}[A-Za-z0-9._:/-])?'
 LIMITS = {'MAX_HOST_CLASSES': 16, 'MAX_HOSTS': 100000, 'MAX_HOST_PES': 4000000, 'MAX_VMS': 100000, 'MAX_REPLICATIONS': 10000,
           'MAX_DECLARED_VALUES': 4096, 'MIN_SECONDS': 1, 'MAX_SECONDS': 1440}
 # The 0.125 s minimum event interval only divides declared per-PE MIPS exactly for multiples of 8.
-EXACT_EVENT_DIVISOR = 8
+EXACT_EVENT_DIVISOR = cpu_sharing.SPEED_STEP
 INT_MAX = (1 << 31) - 1
 LONG_MAX = (1 << 63) - 1
 LONG_MIN = -(1 << 63)
@@ -64,7 +64,7 @@ MODEL_LIMITS = ('Only constant full utilization (1.0), one cloudlet per VM, VmSc
                 "idle-to-max power curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage "
                 'limits are static reservation admission checks; they are not simulated network or storage contention.')
 # The same for a run with overcommit or with less than full CPU use.
-SHARED_MODEL_LIMITS = ('Every VM uses the same constant part of its CPU (workload.utilization) all the time. A host may promise up to '
+SHARED_MODEL_LIMITS = ('Every VM uses the same constant part of its CPU (workload.utilization) all the time, rounded up to a multiple of 8 MIPS for each core. A host may promise up to '
                        'overcommit.cpu times its cores to VMs (VmSchedulerTimeShared), but they never need more CPU than it has. Short peaks, waiting '
                        'for a core and the cost of switching between VMs are not simulated, so real VMs may be slower. Only one cloudlet per VM, '
                        'CloudletSchedulerSpaceShared, no migrations, a single simultaneous release and a linear idle-to-max power curve over the '
@@ -597,7 +597,7 @@ def _host_names(names, count, path, places):
     return names
 
 
-def _demands(value, host_classes, used):
+def _demands(value, host_classes):
     if not isinstance(value, dict):
         raise ConfigError(f'vms.count must be an integer from 1 to {LIMITS["MAX_VMS"]}')
     declared = _unknown(value, ('count',) + DEMANDS, 'vms')
@@ -610,39 +610,17 @@ def _demands(value, host_classes, used):
         resolved = _values(declared.get(field), 1, INT_MAX, f'vms.{field}', message, count_message)
         if field == 'mips_per_pe':
             for declared_value in resolved:
-                _exact('vms', declared_value, used, host_classes)
+                _exact('vms', declared_value)
         _admissible('vms', field, resolved[-1], host_classes)
         lists[field] = resolved
     return {'count': int(declared['count']), **{field: lists[field] for field in DEMANDS}}
 
 
-def _exact(path, mips, used, host_classes):
-    """The simulator advances in 0.125 s steps, so the speed that a VM uses must divide them exactly. `used` is its part of the promised speed in percent."""
-    step = _speed_step(used)
-    if mips % step == 0:
-        return
-    if used == 100:
+def _exact(path, mips):
+    """The simulator advances in 0.125 s steps, so per-PE speeds must divide them exactly."""
+    if mips % EXACT_EVENT_DIVISOR:
         raise ConfigError(f'{path}.mips_per_pe value {mips} must be a multiple of {EXACT_EVENT_DIVISOR}: '
                           'the 0.125 s event interval must stay exact')
-    fastest, text, advice = max(host['mips_per_pe'] for host in host_classes), cpu_sharing.text, ''
-    for use in range(used, 101):        # The measured use stays if a host is fast enough for one of the speeds that fit it.
-        nearest = _nearest(mips, _speed_step(use), fastest)
-        if nearest:
-            advice = f'. Use {nearest}' + ('' if use == used else f' with a utilization of {text(use)}')
-            break
-    raise ConfigError(f'{path}.mips_per_pe value {mips} at utilization {text(used)} must be a multiple of {step}, like that of every other VM, '
-                      f'so that the simulated times stay exact{advice}')
-
-
-def _speed_step(used):
-    """Both the speed and the used part of it are multiples of 8 if the speed is a multiple of this."""
-    return math.lcm(EXACT_EVENT_DIVISOR, 100 * EXACT_EVENT_DIVISOR // math.gcd(100 * EXACT_EVENT_DIVISOR, used))
-
-
-def _nearest(mips, step, fastest):
-    """The multiple of `step` next to `mips` that a host can offer, the lower one of two, or None."""
-    lower = min(mips, fastest) // step * step
-    return min((speed for speed in (lower, lower + step) if 0 < speed <= fastest), key=lambda speed: abs(speed - mips), default=None)
 
 
 def _admissible(path, field, demanded, host_classes):
@@ -657,7 +635,7 @@ def _bounded(declared, path, field, minimum, maximum):
     return int(declared[field])
 
 
-def _listed_vms(value, host_classes, used):
+def _listed_vms(value, host_classes):
     """The user's own VMs, in file order; count defaults to 1 and label is only recorded."""
     entries = []
     for index, raw in enumerate(value):
@@ -674,7 +652,7 @@ def _listed_vms(value, host_classes, used):
         for field in DEMANDS:
             entry[field] = _bounded(declared, path, field, 1, INT_MAX)
             if field == 'mips_per_pe':
-                _exact(path, entry[field], used, host_classes)
+                _exact(path, entry[field])
             _admissible(path, field, entry[field], host_classes)
         entry['length_seconds'] = _bounded(declared, path, 'length_seconds', LIMITS['MIN_SECONDS'], LIMITS['MAX_SECONDS'])
         entries.append(entry)
@@ -795,18 +773,15 @@ def _resolve(document):
     if sum(host_class['count'] * host_class['pes'] for host_class in host_classes) > LIMITS['MAX_HOST_PES']:
         raise ConfigError(f"total host PE count must not exceed {LIMITS['MAX_HOST_PES']}")
     overcommit = _overcommit(document.get('overcommit'))
-    speed = lambda mips: mips * used // 100      # What the cloudlets of a VM compute in a second.
-    # A speed that does not fit the utilization is named with one that does, so both are needed at once. A wrong utilization is named later.
-    used = cpu_sharing.percent(document['workload'].get('utilization'), 1, 100) if isinstance(document.get('workload'), dict) else None
-    used = 100 if used is None else used
     if isinstance(document.get('vms'), list) and document['vms']:
-        vms = _listed_vms(document['vms'], host_classes, used)
+        vms = _listed_vms(document['vms'], host_classes)
         workload = _listed_workload(document.get('workload'))
+        speed = lambda mips: cpu_sharing.needed_speed(mips, cpu_of({'workload': workload}))      # What the cloudlets of a VM compute in a second.
         largest_mi = max(entry['pes'] * speed(entry['mips_per_pe']) * entry['length_seconds'] for entry in vms)
     else:
-        vms = _demands(document.get('vms'), host_classes, used)
+        vms = _demands(document.get('vms'), host_classes)
         workload = _workload(document.get('workload'))
-        largest_mi = max(vms['pes']) * speed(max(vms['mips_per_pe'])) * max(workload['length_seconds'])
+        largest_mi = max(vms['pes']) * cpu_sharing.needed_speed(max(vms['mips_per_pe']), cpu_of({'workload': workload})) * max(workload['length_seconds'])
     if vm_count({'vms': vms}) * host_count > INT_MAX:
         raise ConfigError(f'vms.count multiplied by total host count must not exceed {INT_MAX}')
     if replications * len(algorithms) > INT_MAX:
@@ -1021,43 +996,36 @@ def feasibilities(resolved):
 
 
 def infeasible_fix(fix, resolved):
-    """What to do about work that is proven impossible: `fix`, and the ratio if only the number of cores is in the way."""
-    ratio = _least_overcommit(resolved) if resolved else None
-    if ratio is None:
+    """What to do about work that is proven impossible: `fix`, and more CPU overcommit if only the number of cores is in the way."""
+    if not resolved:
         return fix
-    least = f'set overcommit.cpu to at least {cpu_sharing.text(ratio)}'
-    part = resolved['workload']['utilization'] < 1
-    return fix + ' ' + (f'Or {least}: only the CPU cores are too few.' if part else
-                        f'Or, if the VMs do not use all of their CPU, {least} and workload.utilization to the part that they use: only the CPU cores are too few.')
-
-
-def _least_overcommit(resolved):
-    """The lowest ratio in percent for which there is a placement at the given use, or None. With full use nobody has measured the use yet,
-    so it counts as very small. With too many VMs and hosts to try it, the sums decide."""
     cpu = cpu_of(resolved) or {'overcommitPercent': 100, 'utilizationPercent': 100}
-    use = cpu['utilizationPercent'] if cpu['utilizationPercent'] < 100 else 0
+    given, highest, text = cpu['utilizationPercent'], 100 * cpu_sharing.MAX_OVERCOMMIT, cpu_sharing.text
+    measured = given if given < 100 else 1        # With full use nobody has measured the use yet, so it counts as very small.
     every = [generated_spec(resolved, replication)['inputs'] for replication in range(min(resolved['replications'], 20))]
-    small = sum(len(inputs['vms']) * len(inputs['hosts']) for inputs in every) <= 50_000
 
-    def possible(ratio):
-        for number, inputs in enumerate(every):
-            changed = {**inputs, 'cpu': {'overcommitPercent': ratio, 'utilizationPercent': use}}
-            if small:
-                if feasibility(changed, number)['kind'] != 'CONSTRUCTIBLE':
-                    return False
-            else:
-                needs, rooms = ([sum(column) for column in zip(*rows)] for rows in ([cpu_sharing.demand(vm, changed['cpu']) for vm in inputs['vms']],
-                                                                                   [cpu_sharing.capacity(host, changed['cpu']) for host in inputs['hosts']]))
-                if any(need > room for need, room in zip(needs, rooms)):
-                    return False
-        return True
-    low, high = cpu['overcommitPercent'], 100 * cpu_sharing.MAX_OVERCOMMIT
-    if possible(low) or not possible(high):
-        return None
-    while high - low > 1:
-        middle = (low + high) // 2
-        low, high = (low, middle) if possible(middle) else (middle, high)
-    return high
+    def fits(ratio, use):
+        """Do the sums allow it? Always false if something else than the cores is in the way."""
+        sharing = {'overcommitPercent': ratio, 'utilizationPercent': use}
+        return all(need <= room for inputs in every for need, room in zip(
+            *([sum(column) for column in zip(*rows)] for rows in ([cpu_sharing.demand(vm, sharing) for vm in inputs['vms']], [cpu_sharing.capacity(host, sharing) for host in inputs['hosts']]))))
+
+    def placed(ratio, use):
+        return fits(ratio, use) and all(witness({**inputs, 'cpu': {'overcommitPercent': ratio, 'utilizationPercent': use}}) for inputs in every)
+    if fits(cpu['overcommitPercent'], measured) or not fits(highest, measured):
+        return fix
+    # Only a ratio with which a rule really places all VMs is a solution. With many VMs and hosts, that would take too long.
+    known = sum(len(inputs['vms']) * len(inputs['hosts']) for inputs in every) <= 20_000
+    if known and not placed(highest, measured):
+        return fix
+    ratio = highest - cpu_sharing.largest(0, highest - cpu['overcommitPercent'], lambda less: (placed if known else fits)(highest - less, measured))
+    if not known:
+        return (fix + (' If the VMs do not use all of their CPU, more CPU overcommit may help:' if given == 100 else ' More CPU overcommit may help:')
+                + f' overcommit.cpu of at least {text(ratio)} is needed, but it is not known if that is enough.')
+    use = given if given < 100 else cpu_sharing.largest(1, 100, lambda use: placed(ratio, use))
+    if use == given:
+        return fix + f' Or set overcommit.cpu to at least {text(ratio)}: only the CPU cores are too few.'
+    return fix + f' Or, if the VMs use at most {text(use)} of their CPU, set overcommit.cpu to at least {text(ratio)} and workload.utilization to the part that they use: only the CPU cores are too few.'
 
 
 def planned_work(resolved):

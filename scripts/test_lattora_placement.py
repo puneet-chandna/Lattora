@@ -125,9 +125,13 @@ class PlacementTest(test_lattora_json.Call):
         self.assertIn('CPU overcommit 1.5:1, so a host may give its VMs up to 1.5 times as many cores', text)
         self.assertLessEqual(max(len(line) for line in text.splitlines() if str(self.folder) not in line), 100)
         found = self.frame('results', 'show', self.folder)[1]
-        sentence = ('CPU overcommit 1.5:1, so a host may give its VMs up to 1.5 times as many cores as it has. Every VM uses 40 % of its CPU all the time. '
+        sentence = ('CPU overcommit 1.5:1, so a host may give its VMs up to 1.5 times as many cores as it has. Every VM uses the given 40 % of its CPU all the time, rounded up to a multiple of 8 MIPS for each core. '
                     'Short peaks, waiting for a core and the cost of switching are not simulated: real VMs may be slower.')
         self.assertIn(sentence, found['data']['notes'])
+        self.assertEqual((1.5, 40, sentence), tuple(found['data'][key] for key in ('overcommit_cpu', 'utilization_percent', 'cpu_note')))
+        self.assertEqual(sentence, data['cpu_note'])
+        explained = self.frame('explain', self.folder)[1]
+        self.assertEqual((sentence, []), (explained['data']['cpu_note'], explained['warnings']))
         self.assertIn('With every watt and joule: ' + sentence, found['data']['claims']['say'])
         self.assertIn('Real VMs stay as fast', ' '.join(found['data']['claims']['do_not_say']))
         self.assertEqual(([], 1.5), (found['warnings'], found['data']['workload']['overcommit_cpu']))
@@ -139,12 +143,15 @@ class PlacementTest(test_lattora_json.Call):
         changed['resolved_config'] = {key: value for key, value in changed['resolved_config'].items() if key != 'overcommit'}
         runner.write_text(json.dumps(changed))
         shown = self.frame('results', 'show', self.folder)[1]
+        self.assertEqual(found, self.frame('explain', self.folder)[1]['warnings'])
+        self.assertIn('Warning: overcommit.cpu is 4.01', self.call('explain', self.folder)[1])
         self.assertEqual((found, 4.01), (shown['warnings'], shown['data']['workload']['overcommit_cpu']))
         self.assertIn('CPU overcommit 4.01:1', ' '.join(shown['data']['claims']['say']))
         self.assertEqual(['overcommit.cpu is 4.01. Above 4', 'workload.utilization is 1, so every VM uses'], [found[0][:31], found[1][:43]])
         # Without it nothing is new.
         self.make(config([{}], ['FirstFit'], overcommit={'cpu': 1}), {(0, 'FirstFit'): [0]})
         data = self.shown()
+        self.assertFalse({'overcommit_cpu', 'utilization_percent', 'cpu_note'} & (data.keys() | self.frame('results', 'show', self.folder)[1]['data'].keys() | self.frame('explain', self.folder)[1]['data'].keys()))
         self.assertFalse({'overcommit_cpu', 'utilization_percent'} & data.keys() or {'overcommit', 'cores_allowed'} & data['hosts'][0].keys())
         self.assertNotIn('CPU USE', self.call('placement', self.folder)[1])
 
@@ -175,7 +182,7 @@ class PlacementTest(test_lattora_json.Call):
         shared = {'overcommit': {'cpu': 2}, 'workload': {'utilization': 0.4, 'release_seconds': 0.0}}
         self.make(config([{}, {}], **own, **shared), {(0, 'FirstFit'): [0, 0], (0, 'BestFit'): [1, 1], (0, 'Given'): [0, 1]})
         self.assertIn('uses 1 host and 110.0 W, which saves 47.6 % of the power. BestFit found an equally good one. It is not proven that this is the best possible one. '
-                      'The watts are calculated with every VM at 40 % CPU load and empty hosts switched off.', self.frame('results', 'show', self.folder)[1]['data']['your_placement']['text'])
+                      'The watts are calculated with every VM at the given 40 % CPU load and empty hosts switched off.', self.frame('results', 'show', self.folder)[1]['data']['your_placement']['text'])
 
     def test_the_placement_of_the_user_next_to_the_best_one(self):
         own = {'algorithms': ['FirstFit', 'BestFit', 'Given'], 'placement': {'file': 'now.csv'}}

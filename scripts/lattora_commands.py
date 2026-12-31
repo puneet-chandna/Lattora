@@ -346,10 +346,10 @@ def explain(arguments, parse):
     problem = runs.problem(data)
     name = Path(data['output_directory']).name
     if problem is None:
-        claims = runs.result(data)['claims']
-        return Answer('explain.run', {'run': name, 'state': data['state'], 'error': None, 'claims': claims},
+        claims, cpu = runs.result(data)['claims'], runs.cpu_of(data)
+        return Answer('explain.run', {'run': name, 'state': data['state'], 'error': None, 'claims': claims, **cpu_sharing.answer(cpu)},
                       '\n'.join([f'{name}: complete, check: PASS', 'You may say:', *('- ' + line for line in claims['say']),
-                                 'Do not say:', *('- ' + line for line in claims['do_not_say'])]),
+                                 'Do not say:', *('- ' + line for line in claims['do_not_say'])]), cpu_sharing.warnings(cpu),
                       next=[command('results', 'show', data['output_directory'], '--json')])
     _, file, lines, _ = runs.log(data, problem.code)
     again = runs.repeat(data)[0] if CODES[problem.code].retry or problem.code == 'CANCELLED' else None

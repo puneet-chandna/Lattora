@@ -6,6 +6,7 @@ import re
 import unittest
 
 import cpu_sharing
+import placement_file
 import placement_reference as reference
 import scenario_runner as runner
 import scenario_validator as validator
@@ -44,8 +45,15 @@ class CpuSharing(unittest.TestCase):
             with self.subTest(case), self.assertRaises(runner.ConfigError) as caught:
                 resolve(case)
             self.assertEqual(str(caught.exception), case['error'])
-            if advice := re.search(r'\. Use (\d+)(?: with a utilization of ([\d.]+))?$', case['error']):       # Who follows it has a configuration that works.
-                resolve({**case, 'mips_per_pe': int(advice[1]), 'utilization': advice[2] or case['utilization']})
+
+    def test_the_used_speed_is_rounded_up(self):
+        """Every use works with every speed, and what a VM uses is never too low and never above what it was promised."""
+        for speed, use, used in CASES['speeds']:
+            self.assertEqual(used, cpu_sharing.needed_speed(speed, cpu_sharing.of(100, use)), (speed, use))
+        for speed in range(8, 4001, 8):
+            for use in range(1, 101):
+                used = cpu_sharing.needed_speed(speed, cpu_sharing.of(100, use))
+                self.assertTrue(used % 8 == 0 and used <= speed and 0 <= 100 * used - speed * use < 800, (speed, use))
 
     def test_the_largest_numbers(self):
         for case in CASES['largest']:
@@ -119,6 +127,45 @@ class CpuSharing(unittest.TestCase):
                 validator.placement_metrics(spec, found['placement'], kind, idle)
                 placeable += 1
         self.assertGreater(min(placeable, 150 - placeable, overcommitted), 20)
+
+    def test_every_advice_works(self):
+        """Take each number that a message recommends, and look again. Memory, network and disk are limits too."""
+        random, followed = Random(7), {'ratio': 0, 'use': 0, 'both': 0, 'plan': 0, 'none': 0}
+        for case in range(1500):
+            size = lambda most: {'ram_mib': random.randint(1, most), 'bw_mbps': random.randint(1, most), 'storage_mib': random.randint(1, most)}
+            speeds = random.choice(((8, 16, 24), (800, 1000, 2200), (2296, 2904, 3000)))
+            roomy = random.choice((1, 40))
+            hosts = [{'count': 1, 'pes': random.randint(1, 6), 'mips_per_pe': max(speeds) + random.randint(0, 9), 'idle_w': 1, 'max_w': 2, **{key: 9 + roomy * value for key, value in size(30).items()}} for _ in range(random.randint(1, 3))]
+            vms = [{'pes': random.randint(1, min(host['pes'] for host in hosts)), 'mips_per_pe': random.choice(speeds), 'length_seconds': 1, **size(9)} for _ in range(random.randint(1, 9))]
+            document = {'config_version': 1, 'name': 'a', 'master_seed': 1, 'replications': 1, 'algorithms': ['FirstFit'], 'hosts': hosts, 'vms': vms, 'overcommit': {'cpu': random.choice((1, 1, 1.3, 2))},
+                        'workload': {'utilization': random.choice((1, 1, 0.37, 0.8)), 'release_seconds': 0.0}}
+            rows = 'vm_id,host_id\n' + ''.join(f'{vm},{random.randrange(len(hosts))}\n' for vm in range(len(vms)))
+
+            def look(document):
+                resolved = runner.resolve_config(document)
+                return placement_file.parse(rows.encode(), resolved, runner.generated_spec(resolved, 0)['inputs'])
+            try:
+                look(document)
+            except ValueError as error:
+                advice = str(error).partition('Hosts that are too full')[2]
+                ratio, use, part = (re.search(pattern, advice) for pattern in (r'et overcommit\.cpu to at least ([\d.]+)', r'at most ([\d.]+) of it', 'workload.utilization to the part'))
+                better = {**document, 'overcommit': {'cpu': float(ratio[1])} if ratio else document['overcommit'], 'workload': {**document['workload'], **({'utilization': float(use[1])} if use else {})}}
+                followed['both' if ratio and part else 'ratio' if ratio else 'use' if use else 'none'] += 1
+                if ratio or use:
+                    look(better)
+                    if use:     # It is the greatest one.
+                        with self.assertRaises(ValueError):
+                            look({**better, 'workload': {**document['workload'], 'utilization': round(float(use[1]) + 0.01, 2)}})
+            resolved = runner.resolve_config(document)
+            if runner.feasibilities(resolved)[0]['kind'] == 'INFEASIBLE_PROVED':
+                advice = runner.infeasible_fix('', resolved)
+                ratio, use = (re.search(pattern, advice) for pattern in (r'overcommit\.cpu to at least ([\d.]+)', r'at most ([\d.]+) of'))
+                self.assertEqual(bool(advice), bool(ratio))
+                if ratio:
+                    followed['plan'] += 1
+                    better = {**document, 'overcommit': {'cpu': float(ratio[1])}, 'workload': {**document['workload'], **({'utilization': float(use[1])} if use else {})}}
+                    self.assertEqual('CONSTRUCTIBLE', runner.feasibilities(runner.resolve_config(better))[0]['kind'])
+        self.assertGreater(min(followed.values()), 20, followed)
 
 
 if __name__ == '__main__':

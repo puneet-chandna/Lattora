@@ -430,6 +430,7 @@ def result(data, shown=SHOWN):
     if data['profile'] == 'dynamic':
         return {**found, **dynamic_result(data, shown)}
     found['workload'].update(cpu_sharing.facts(cpu_of(data)))
+    found.update(cpu_sharing.answer(cpu_of(data)))
     cases = found['workload']['replications'] if data['profile'] in ('scenario', 'stress') else None
     found['algorithms'] = [{'name': entry['algorithm'], 'workload': entry['scenario'], 'cases': entry['cases'],
                             'without_placement': cases - entry['cases'] if cases else 0,

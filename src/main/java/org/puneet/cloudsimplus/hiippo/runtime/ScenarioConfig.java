@@ -33,7 +33,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         +"curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation "
         +"admission checks; they are not simulated network or storage contention.";
     /** The same for a run with overcommit or with less than full CPU use. */
-    public static final String SHARED_MODEL_LIMITS="Every VM uses the same constant part of its CPU (workload.utilization) all the time. A host may promise up to "
+    public static final String SHARED_MODEL_LIMITS="Every VM uses the same constant part of its CPU (workload.utilization) all the time, rounded up to a multiple of 8 MIPS for each core. A host may promise up to "
         +"overcommit.cpu times its cores to VMs (VmSchedulerTimeShared), but they never need more CPU than it has. Short peaks, waiting for a core and the cost "
         +"of switching between VMs are not simulated, so real VMs may be slower. Only one cloudlet per VM, CloudletSchedulerSpaceShared, no migrations, a single "
         +"simultaneous release and a linear idle-to-max power curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are "
@@ -45,7 +45,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
     public static final int OBJECTIVE_VERSION=Objective.VERSION;
     public static final String SLA_UNSUPPORTED="objective.kind sla is unsupported: constant full utilization predicts zero SLA violations for every feasible placement; use power, utilization or weighted until a contention model is supported";
     public static final int MAX_HOST_CLASSES=16, MAX_HOSTS=100000, MAX_HOST_PES=4000000, MAX_VMS=100000, MAX_REPLICATIONS=10000,
-        MAX_DECLARED_VALUES=4096, MIN_SECONDS=1, MAX_SECONDS=1440, EXACT_EVENT_DIVISOR=8;
+        MAX_DECLARED_VALUES=4096, MIN_SECONDS=1, MAX_SECONDS=1440, EXACT_EVENT_DIVISOR=CpuSharing.SPEED_STEP;
 
     /** The exact request document that was resolved; compared by content, never by identity. */
     public record Request(byte[] bytes) {
@@ -131,18 +131,15 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             throw new IllegalArgumentException("total host PE count must not exceed "+MAX_HOST_PES);
         int overcommit=overcommit(document.get("overcommit"));
         boolean list=document.get("vms") instanceof List<?> entries && !entries.isEmpty();
-        // A speed that does not fit the utilization is named with one that does, so both are needed at once. A wrong utilization is named later.
-        int used=document.get("workload") instanceof Map<?,?> work?percent(work.get("utilization"),1,100):100;
-        if(used<0) used=100;
         final GenerationSpec spec;
         if(list) {
-            var listed=listed((List<?>)document.get("vms"),hostClasses,used);
+            var listed=listed((List<?>)document.get("vms"),hostClasses);
             if(!(document.get("workload") instanceof Map<?,?> raw)) throw new IllegalArgumentException("workload must be an object with utilization and release_seconds");
             var declared=unknown(raw,WORKLOAD_KEYS,"workload");
             if(declared.get("length_seconds")!=null) throw new IllegalArgumentException("workload.length_seconds is unused: every listed VM declares its own length_seconds");
             spec=new GenerationSpec(hostClasses,null,null,listed,CpuSharing.of(overcommit,utilization(declared)));
         } else {
-            var demands=demands(document.get("vms"),hostClasses,used); var workload=workload(document.get("workload"));
+            var demands=demands(document.get("vms"),hostClasses); var workload=workload(document.get("workload"));
             spec=new GenerationSpec(hostClasses,demands,workload,List.of(),CpuSharing.of(overcommit,utilization(cast((Map<?,?>)document.get("workload")))));
         }
         if((long)spec.vmCount()*hostCount>Integer.MAX_VALUE)
@@ -295,7 +292,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         }
         return result;
     }
-    private static GenerationSpec.VmDemands demands(Object value,List<GenerationSpec.HostClass> hostClasses,int used) {
+    private static GenerationSpec.VmDemands demands(Object value,List<GenerationSpec.HostClass> hostClasses) {
         if(!(value instanceof Map<?,?>))
             throw new IllegalArgumentException("vms.count must be an integer from 1 to "+MAX_VMS);
         @SuppressWarnings("unchecked") var declared=unknown((Map<String,Object>)value,
@@ -307,7 +304,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             var resolved=values(declared.get(field),1,Integer.MAX_VALUE,"vms."+field,
                 "vms."+field+" must be a non-empty non-decreasing integer list or a min/max integer range",
                 "vms."+field+" must not declare more than "+MAX_DECLARED_VALUES+" values");
-            if(field.equals("mips_per_pe")) for(long declaredValue:resolved) exact("vms",declaredValue,used,hostClasses);
+            if(field.equals("mips_per_pe")) for(long declaredValue:resolved) exact("vms",declaredValue);
             admissible("vms",field,resolved.getLast(),hostClasses);
             lists.add(resolved);
         }
@@ -315,32 +312,10 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         return new GenerationSpec.VmDemands(number(declared.get("count")).intValueExact(),List.copyOf(pes),lists.get(1),
             lists.get(2),lists.get(3),lists.get(4));
     }
-    /** The simulator advances in 0.125 s steps, so the speed that a VM uses must divide them exactly. {@code used} is its part of the promised speed in percent. */
-    private static void exact(String path,long mips,int used,List<GenerationSpec.HostClass> hostClasses) {
-        long step=speedStep(used);
-        if(mips%step==0) return;
-        if(used==100) throw new IllegalArgumentException(path+".mips_per_pe value "+mips+" must be a multiple of "
+    /** The simulator advances in 0.125 s steps, so per-PE speeds must divide them exactly. */
+    private static void exact(String path,long mips) {
+        if(mips%EXACT_EVENT_DIVISOR!=0) throw new IllegalArgumentException(path+".mips_per_pe value "+mips+" must be a multiple of "
             +EXACT_EVENT_DIVISOR+": the 0.125 s event interval must stay exact");
-        long fastest=0; for(var hostClass:hostClasses) fastest=Math.max(fastest,hostClass.mipsPerPe());
-        String advice="";
-        // The measured use stays if a host is fast enough for one of the speeds that fit it.
-        for(int use=used;use<=100 && advice.isEmpty();use++) {
-            long nearest=nearest(mips,speedStep(use),fastest);
-            if(nearest>0) advice=". Use "+nearest+(use==used?"":" with a utilization of "+CpuSharing.text(use));
-        }
-        throw new IllegalArgumentException(path+".mips_per_pe value "+mips+" at utilization "+CpuSharing.text(used)+" must be a multiple of "+step
-            +", like that of every other VM, so that the simulated times stay exact"+advice);
-    }
-    /** Both the speed and the used part of it are multiples of 8 if the speed is a multiple of this. */
-    private static long speedStep(int used) {
-        long whole=100*EXACT_EVENT_DIVISOR/gcd(100*EXACT_EVENT_DIVISOR,used);
-        return whole/gcd(whole,EXACT_EVENT_DIVISOR)*EXACT_EVENT_DIVISOR;
-    }
-    private static long gcd(long a,long b) { return b==0?a:gcd(b,a%b); }
-    /** The multiple of {@code step} next to {@code mips} that a host can offer, the lower one of two, or 0. */
-    private static long nearest(long mips,long step,long fastest) {
-        long lower=Math.min(mips,fastest)/step*step, upper=lower+step;
-        return upper<=fastest && (lower==0 || upper-mips<mips-lower)?upper:lower;
     }
     private static void admissible(String path,String field,long demanded,List<GenerationSpec.HostClass> hostClasses) {
         long largest=0; for(var hostClass:hostClasses) largest=Math.max(largest,hostField(hostClass,field));
@@ -353,7 +328,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
         return number(declared.get(field)).intValueExact();
     }
     /** The user's own VMs, in file order; {@code count} defaults to 1 and {@code label} is only recorded. */
-    private static List<GenerationSpec.ListedVm> listed(List<?> entries,List<GenerationSpec.HostClass> hostClasses,int used) {
+    private static List<GenerationSpec.ListedVm> listed(List<?> entries,List<GenerationSpec.HostClass> hostClasses) {
         var result=new ArrayList<GenerationSpec.ListedVm>(); long total=0;
         for(int index=0;index<entries.size();index++) {
             String path="vms["+index+"]";
@@ -366,7 +341,7 @@ public record ScenarioConfig(String name,long masterSeed,int replications,List<S
             int[] values=new int[DEMANDS.size()];
             for(int field=0;field<values.length;field++) {
                 values[field]=bounded(declared,path,DEMANDS.get(field),1,Integer.MAX_VALUE);
-                if(DEMANDS.get(field).equals("mips_per_pe")) exact(path,values[field],used,hostClasses);
+                if(DEMANDS.get(field).equals("mips_per_pe")) exact(path,values[field]);
                 admissible(path,DEMANDS.get(field),values[field],hostClasses);
             }
             int seconds=bounded(declared,path,"length_seconds",MIN_SECONDS,MAX_SECONDS);

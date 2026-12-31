@@ -129,26 +129,36 @@ def _fits(place, vms, hosts, classes, shown, titles, cpu):
         # What a higher ratio cannot solve is said at once, not after somebody has set the ratio.
         hard = next((lack for _, kind, lack in lacks if kind > MIPS), None)
         advice = ('Only CPU cores can be overcommitted' if first > MIPS else f'overcommit.cpu and workload.utilization cannot solve this: {hard}' if hard
-                  else _more_cores(used, hosts, cpu, first == MIPS, next((lack for _, kind, lack in lacks if kind == MIPS), None)))
+                  else _more_cores(place, vms, used, hosts, cpu, first == MIPS, next((lack for _, kind, lack in lacks if kind == MIPS), None)))
         raise ValueError(f'placement does not fit: {text}. Hosts that are too full: {len({host for host, _, _ in lacks})}. {advice}')
 
 
-def _more_cores(used, hosts, cpu, overload, busy):
+def _more_cores(place, vms, used, hosts, cpu, overload, busy):
     """What to do if hosts have given out too many cores or MIPS. The ratio, and the part of their CPU that the VMs can use, are for all hosts."""
     text = cpu_sharing.text
     ratio = max(-(-100 * load[CORES] // hosts[host]['pes']) for host, load in used.items())
     if ratio > 100 * cpu_sharing.MAX_OVERCOMMIT:
         return f'One host has given out {text(ratio)} times its cores, and at most {cpu_sharing.MAX_OVERCOMMIT} is possible'
     higher, part = f'overcommit.cpu to at least {text(ratio)}', 'workload.utilization to the part that they use'
-    if not cpu or cpu['utilizationPercent'] == 100:
-        most = min(100 * hosts[host]['pes'] * hosts[host]['mipsPerPe'] // load[MIPS] for host, load in used.items())
-        if most >= 100:
+    most = _largest_use(place, vms, hosts) if not cpu or cpu['utilizationPercent'] == 100 else 0
+    if most:
+        if most == 100:
             return f'If the VMs do not use all of their CPU, set {higher} and {part}'
         enough = cpu and ratio <= cpu['overcommitPercent']
         return f'workload.utilization is 1, so every VM uses all of its CPU. If they use at most {text(most)} of it, set {"" if enough else higher + " and "}{part}'
-    if overload:
+    if overload or not cpu or cpu['utilizationPercent'] == 100:
         return 'The VMs use more CPU than the host has, and Lattora does not simulate that'
     return f'A higher overcommit.cpu does not solve this: {busy}' if busy else 'Set ' + higher
+
+
+def _largest_use(place, vms, hosts):
+    """The largest part of their CPU that all VMs can use here, in percent, or 0 if even the smallest is too much."""
+    def enough(percent):
+        used = [0] * len(hosts)
+        for vm, host in zip(vms, place):
+            used[host] += cpu_sharing.demand(vm, cpu_sharing.of(100, percent))[MIPS]
+        return all(need <= host['pes'] * host['mipsPerPe'] for need, host in zip(used, hosts))
+    return cpu_sharing.largest(0, 100, enough)
 
 
 def _header(line, named):

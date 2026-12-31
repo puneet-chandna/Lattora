@@ -59,7 +59,7 @@ MODEL_LIMITS = ('Only constant full utilization (1.0), one cloudlet per VM, VmSc
                 'CloudletSchedulerSpaceShared, no migrations, no overcommit, a single simultaneous release and a linear '
                 "idle-to-max power curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage "
                 'limits are static reservation admission checks; they are not simulated network or storage contention.')
-SHARED_MODEL_LIMITS = ('Every VM uses the same constant part of its CPU (workload.utilization) all the time. A host may promise up to '
+SHARED_MODEL_LIMITS = ('Every VM uses the same constant part of its CPU (workload.utilization) all the time, rounded up to a multiple of 8 MIPS for each core. A host may promise up to '
                        'overcommit.cpu times its cores to VMs (VmSchedulerTimeShared), but they never need more CPU than it has. Short peaks, waiting '
                        'for a core and the cost of switching between VMs are not simulated, so real VMs may be slower. Only one cloudlet per VM, '
                        'CloudletSchedulerSpaceShared, no migrations, a single simultaneous release and a linear idle-to-max power curve over the '

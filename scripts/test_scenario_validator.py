@@ -237,7 +237,7 @@ class ScenarioValidatorTest(unittest.TestCase):
         with (self.directory/'raw/cases.csv').open(newline='') as stream: row=list(csv.DictReader(stream))[1]
         self.assertEqual((float(row['predicted_power_w']),float(row['observed_energy_j']),float(row['observed_sla_violations'])),(294.0,176400.0,0.0))
         report=placement_comparison.report(placement_comparison.analyze(self.directory),'scenario-fixture')
-        self.assertIn('**1 of 1**',report); self.assertIn('CPU overcommit 1.5:1',report); self.assertIn('at 50 % CPU load',report)
+        self.assertIn('**1 of 1**',report); self.assertIn('CPU overcommit 1.5:1',report); self.assertIn('at the given 50 % CPU load',report)
         def text(old,new): return lambda data:data.update(canonical_text=data['canonical_text'].replace(old,new))
         for path,change in (('run.json',lambda data:data.update(model_limits=validator.MODEL_LIMITS)),
                             ('config/resolved.json',lambda data:data.pop('overcommit')),

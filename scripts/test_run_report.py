@@ -77,7 +77,7 @@ class ReportCommandTest(unittest.TestCase):
         self.assertEqual(0, self.report('--output', output, directory=fixture.directory))
         self.assertEqual(before, tree(fixture.directory))
         self.assertIn('Algorithm', (output / 'report.md').read_text())
-        sentence = 'Every VM uses 40 % of its CPU all the time.'
+        sentence = 'Every VM uses the given 40 % of its CPU all the time, rounded up to a multiple of 8 MIPS for each core.'
         limit = '- Every VM uses the same part of its CPU all the time. Real VMs use more at some times'
         self.assertNotIn(limit, (output / 'report.md').read_text())
         for ratio, warned in ((1.5, False), (4.5, True)):

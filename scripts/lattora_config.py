@@ -95,7 +95,7 @@ def _scenario_keys():
         _whole('vms[].length_seconds', *seconds, VM['length_seconds'], 'if vms is a list'),
         Key('workload', 'object', required='yes', meaning='what the VMs do'),
         _whole('workload.length_seconds', *seconds, VM['length_seconds'], 'if vms is an object, else an error', type=DRAWN),
-        Key('workload.utilization', 'number', low=0.01, high=1.0, required='yes', meaning='part of its CPU that every VM uses all the time, at most 2 decimals; if mips_per_pe of a VM does not fit, the message names one that does'),
+        Key('workload.utilization', 'number', low=0.01, high=1.0, required='yes', meaning='part of its CPU that every VM uses all the time, at most 2 decimals; the speed that a core uses is rounded up to a multiple of 8'),
         Key('workload.release_seconds', 'number', 's', 0.0, 0.0, required='yes', meaning='all VMs start together')]
 
 

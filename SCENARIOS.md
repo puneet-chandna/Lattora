@@ -159,7 +159,7 @@ optional; unknown and duplicate keys are rejected.
 | `vms.ram_mib`, `vms.bw_mbps`, `vms.storage_mib` | MiB, Mb/s, MiB | yes | same shape |
 | `vms` as an array | – | instead of `vms.*` above | the VMs themselves, 1..100000 in total; see [your own VMs and hosts](#your-own-vms-and-hosts) |
 | `workload.length_seconds` | seconds | yes, unless `vms` is an array | non-empty non-decreasing integer list or `{"min":a,"max":b}` from 1 to 1440, at most 4096 values |
-| `workload.utilization` | – | yes | 0.01..1 with at most 2 decimals: the part of its CPU that every VM uses all the time. Not every `mips_per_pe` fits every part, because the simulated times must stay exact. The message names the nearest speed that does; a multiple of 800 always fits |
+| `workload.utilization` | – | yes | 0.01..1 with at most 2 decimals: the part of its CPU that every VM uses all the time. The speed that a core uses is rounded up to a multiple of 8 |
 | `workload.release_seconds` | seconds | yes | `0.0` exactly |
 
 A declared `vms.<field>` maximum larger than every host class value for that field is
@@ -404,6 +404,9 @@ lattora compare latest
 
 * The CPU that the VMs of a host really use (cores x `mips_per_pe` x `workload.utilization`) never exceeds what the host has.
   More than that is an overload, not overcommit, and Lattora does not simulate it.
+* The speed that a core uses is rounded up to the next multiple of 8 MIPS, because the simulated times must stay exact. So the calculated use is
+  never too low, and too high by less than 8 MIPS for each core. A placement that fits a host only to the last few MIPS can therefore be refused,
+  and a proven optimum is the best one for these rounded numbers.
 * With `workload.utilization` 1 every VM uses all of its CPU. Then `overcommit.cpu` helps only VMs whose cores are slower than those of the
   host, and there is a warning.
 * Memory, network and disk are never overcommitted.
@@ -450,7 +453,7 @@ END
 
 ```text
 Your placement (Given) uses 4 hosts and 920.0 W. The best possible one uses 3 hosts and 770.0 W, which saves 16.3 % of the
-power. This is proven. The watts are calculated with every VM at 40 % CPU load and empty hosts switched off. Moving the VMs
+power. This is proven. The watts are calculated with every VM at the given 40 % CPU load and empty hosts switched off. Moving the VMs
 and keeping a host free for a failure are not part of this answer.
 ```
 
@@ -486,7 +489,7 @@ Hosts and listed VMs are emitted verbatim and consume no randomness. Each sample
 draws, from the `scenario` stream derived from `(master_seed, "scenario", name, replication)`:
 `pes`, `mips_per_pe`, `ram_mib`, `bw_mbps`, `storage_mib`, each as
 `values[nextInt(values.size())]`. From the independent `workload` stream it draws
-`length_seconds`, and its cloudlet length is `mips_per_pe * workload.utilization * length_seconds` MI. The
+`length_seconds`, and its cloudlet length is `mips_per_pe * workload.utilization * length_seconds` MI, with the used speed rounded up to a multiple of 8. The
 `optimizer` seed additionally includes the algorithm name, so all algorithms of one
 replication share identical inputs and differ only in search randomness.
 
@@ -745,7 +748,7 @@ This is the model without [CPU overcommit](#cpu-overcommit-hosts-that-promised-m
 
 With `overcommit.cpu` above 1 or `workload.utilization` below 1, `model_limits` in `run.json` has this text instead:
 
-> Every VM uses the same constant part of its CPU (workload.utilization) all the time. A host may promise up to overcommit.cpu times its cores to VMs (VmSchedulerTimeShared), but they never need more CPU than it has. Short peaks, waiting for a core and the cost of switching between VMs are not simulated, so real VMs may be slower. Only one cloudlet per VM, CloudletSchedulerSpaceShared, no migrations, a single simultaneous release and a linear idle-to-max power curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation admission checks; they are not simulated network or storage contention.
+> Every VM uses the same constant part of its CPU (workload.utilization) all the time, rounded up to a multiple of 8 MIPS for each core. A host may promise up to overcommit.cpu times its cores to VMs (VmSchedulerTimeShared), but they never need more CPU than it has. Short peaks, waiting for a core and the cost of switching between VMs are not simulated, so real VMs may be slower. Only one cloudlet per VM, CloudletSchedulerSpaceShared, no migrations, a single simultaneous release and a linear idle-to-max power curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation admission checks; they are not simulated network or storage contention.
 
 ## Feasibility classes
 

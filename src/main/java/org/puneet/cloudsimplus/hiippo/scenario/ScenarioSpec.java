@@ -56,7 +56,6 @@ public record ScenarioSpec(Inputs inputs, List<Double> referenceSeconds, boolean
             for(int i=0;i<vms.size();i++) {
                 var c=cloudlets.get(i); var v=vms.get(i);
                 if(v.id()!=i || c.id()!=i || c.vmId()!=i || c.pes()!=v.pes()) throw new IllegalArgumentException("VM/cloudlet ID or PE mismatch");
-                if(cpu!=null && Math.multiplyExact(v.mipsPerPe(),cpu.utilizationPercent())%100!=0) throw new IllegalArgumentException("VM needs a part of a MIPS");
             }
         }
         /** The cores that a host may give to its VMs together. A single VM never gets more than {@link HostSpec#pes}. */

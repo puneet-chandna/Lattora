@@ -3,7 +3,7 @@
 Overcommit: the host has promised more cores than it has. That works because every VM uses only a part of its CPU, here always
 the same part. Overload: the VMs really use more CPU than the host has. Lattora never simulates that.
 
-Both numbers are whole percent and every limit is a whole number, so no result depends on rounding. The engine has its own code
+Both numbers are whole percent and every limit is a whole number, so both languages always get the same one. The engine has its own code
 for the same rules (CpuSharing and ScenarioSpec.Inputs). `cpu` is the entry in the inputs of a run, or None without overcommit
 and with full CPU use.
 """
@@ -12,6 +12,8 @@ from fractions import Fraction
 import math
 
 MAX_OVERCOMMIT = 16
+# Only multiples of this speed keep the simulated times exact, because the simulator advances in 0.125 s steps.
+SPEED_STEP = 8
 # Above this ratio, real VMs often wait for a core.
 USUAL_OVERCOMMIT = 4
 
@@ -38,14 +40,23 @@ def text(percent):
     return f'{whole}.{part:02}'.rstrip('0').rstrip('.')
 
 
+def largest(low, high, possible):
+    """The largest number up to `high` that is possible, if every smaller one is too. `low` itself is not tried."""
+    while low < high:
+        middle = (low + high + 1) // 2
+        low, high = (middle, high) if possible(middle) else (low, middle - 1)
+    return low
+
+
 def allowed_cores(host, cpu):
     """The cores that a host may give to its VMs together."""
     return host['pes'] * cpu['overcommitPercent'] // 100 if cpu else host['pes']
 
 
 def needed_speed(mips, cpu):
-    """What one core of a VM uses all the time, of the speed that it was promised."""
-    return mips * cpu['utilizationPercent'] // 100 if cpu else mips
+    """What one core of a VM uses all the time, of the speed that it was promised: rounded up to a step, so it is never too low. The promised speed
+    is a multiple of the step, so it is never above that."""
+    return -(-mips * cpu['utilizationPercent'] // (100 * SPEED_STEP)) * SPEED_STEP if cpu else mips
 
 
 def demand(vm, cpu):
@@ -80,13 +91,14 @@ def answer(cpu):
 
 
 def load(cpu):
-    return f'at {cpu["utilizationPercent"]} % CPU load' if cpu else 'at full CPU load'
+    return f'at the given {cpu["utilizationPercent"]} % CPU load' if cpu else 'at full CPU load'
 
 
 def sentence(cpu):
     """What the numbers of a run assume. It stands beside them, because it decides if they mean anything for real servers."""
     return ((f'CPU overcommit {ratio(cpu)}:1, so a host may give its VMs up to {ratio(cpu)} times as many cores as it has. ' if cpu['overcommitPercent'] > 100 else '')
-            + f'Every VM uses {cpu["utilizationPercent"]} % of its CPU all the time. Short peaks'
+            + (f'Every VM uses the given {cpu["utilizationPercent"]} % of its CPU all the time, rounded up to a multiple of {SPEED_STEP} MIPS for each core. '
+               if cpu['utilizationPercent'] < 100 else 'Every VM uses 100 % of its CPU all the time. ') + 'Short peaks'
             + (', waiting for a core and the cost of switching are not simulated: real VMs may be slower.' if cpu['overcommitPercent'] > 100 else ' are not simulated.'))
 
 

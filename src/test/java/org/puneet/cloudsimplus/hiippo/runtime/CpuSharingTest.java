@@ -42,15 +42,17 @@ class CpuSharingTest {
         }
     }
     @Test void wrongValues() {
-        for(var test:group("wrong")) {
-            String error=test.get("error").getAsString();
-            assertEquals(error,assertThrows(IllegalArgumentException.class,()->resolve(test),test.toString()).getMessage());
-            // Who follows the advice has a configuration that works.
-            var advice=java.util.regex.Pattern.compile("\\. Use (\\d+)(?: with a utilization of ([\\d.]+))?$").matcher(error);
-            if(!advice.find()) continue;
-            var better=test.deepCopy(); better.addProperty("mips_per_pe",Long.parseLong(advice.group(1)));
-            if(advice.group(2)!=null) better.addProperty("utilization",advice.group(2));
-            assertDoesNotThrow(()->resolve(better),error);
+        for(var test:group("wrong")) assertEquals(test.get("error").getAsString(),
+            assertThrows(IllegalArgumentException.class,()->resolve(test),test.toString()).getMessage());
+    }
+    /** Every use works with every speed, and what a VM uses is never too low and never above what it was promised. */
+    @Test void theUsedSpeedIsRoundedUp() {
+        for(var entry:CASES.getAsJsonArray("speeds")) {
+            var numbers=entry.getAsJsonArray(); assertEquals(numbers.get(2).getAsLong(),CpuSharing.used(numbers.get(0).getAsLong(),CpuSharing.of(100,numbers.get(1).getAsInt())),numbers.toString());
+        }
+        for(long speed=8;speed<=4000;speed+=8) for(int use=1;use<=100;use++) {
+            long used=CpuSharing.used(speed,CpuSharing.of(100,use));
+            assertTrue(used%8==0 && used<=speed && 100*used>=speed*use && 100*used<speed*use+800,speed+" at "+use);
         }
     }
     @Test void theLargestNumbers() {

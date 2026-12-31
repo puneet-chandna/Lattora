@@ -16,9 +16,9 @@ Frozen Research results are the same as in 2.1.0.
 
 **Changed**
 
-- `workload.utilization` can be any part from 0.01 to 1, also without overcommit. Before, only 1.0 was possible. Not every `mips_per_pe` fits every part. The message then names the nearest one that does.
+- `workload.utilization` can be any part from 0.01 to 1, also without overcommit. Before, only 1.0 was possible. The speed that a core uses is rounded up to a multiple of 8 MIPS, so the use is never calculated too low.
 - If your own placement gives out too many cores, the message says which ratio it needs, how much of their CPU the VMs can use at most, and what a higher ratio cannot solve, such as too little memory. If a VM has more cores than its host, the message names that VM.
-- If your VMs cannot fit only because the hosts have too few cores, the error now names the ratio that would solve it.
+- If your VMs cannot fit only because the hosts have too few cores, the error now names a ratio with which they fit, or says that nobody knows if a higher one is enough.
 - Older versions of Lattora refuse to show or check a run with these numbers, also after `lattora rollback`.
 
 ## 2.11.2 (2026-12-31)

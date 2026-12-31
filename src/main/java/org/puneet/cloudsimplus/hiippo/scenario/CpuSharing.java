@@ -13,6 +13,8 @@ import java.math.BigDecimal;
 public record CpuSharing(int overcommitPercent,int utilizationPercent) {
     /** The highest ratio. It keeps out what nobody runs. */
     public static final int MAX_OVERCOMMIT=16;
+    /** Only multiples of this speed keep the simulated times exact, because the simulator advances in 0.125 s steps. */
+    public static final int SPEED_STEP=8;
     public CpuSharing {
         if(overcommitPercent<100 || overcommitPercent>100*MAX_OVERCOMMIT || utilizationPercent<1 || utilizationPercent>100)
             throw new IllegalArgumentException("Invalid CPU sharing");
@@ -23,8 +25,10 @@ public record CpuSharing(int overcommitPercent,int utilizationPercent) {
     }
     public double overcommit() { return overcommitPercent/100.0; }
     public double utilization() { return utilizationPercent/100.0; }
-    /** The simulated speed: the part of the promised speed that a VM uses. */
-    static long used(long mipsPerPe,CpuSharing cpu) { return cpu==null?mipsPerPe:mipsPerPe*cpu.utilizationPercent/100; }
+    /** The simulated speed: the part of the promised speed that a VM uses, never too low. The promised one is a multiple of the step, so this is never above it. */
+    public static long used(long mipsPerPe,CpuSharing cpu) {
+        return cpu==null?mipsPerPe:Math.ceilDiv(Math.multiplyExact(mipsPerPe,cpu.utilizationPercent),100*SPEED_STEP)*SPEED_STEP;
+    }
     /** 150 percent as 1.5 and 200 as 2, the way people write it. */
     public static String text(long percent) { return BigDecimal.valueOf(percent,2).stripTrailingZeros().toPlainString(); }
 

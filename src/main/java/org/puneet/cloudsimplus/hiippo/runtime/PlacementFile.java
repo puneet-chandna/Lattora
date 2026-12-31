@@ -169,11 +169,11 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
             for(int field=0;field<sizes.length;field++) used[hosts[vm]][field]=sum(used[hosts[vm]][field],sizes[field]);
         }
         // What a higher ratio cannot solve is said at once, not after somebody has set the ratio.
-        String first=null, busy=null, hard=null; int full=0, kind=0; long ratio=0, most=100; var cpu=inputs.cpu();
+        String first=null, busy=null, hard=null; int full=0, kind=0; long ratio=0; var cpu=inputs.cpu();
         for(int host=0;host<used.length;host++) {
             if(used[host]==null) continue;
             var size=inputs.hosts().get(host); long[] sizes={inputs.allowedPes(size),size.totalMips(),size.ramMiB(),size.bwMbps(),size.storageMiB()};
-            ratio=Math.max(ratio,Math.ceilDiv(100*used[host][0],size.pes())); most=Math.min(most,100*size.totalMips()/used[host][1]);
+            ratio=Math.max(ratio,Math.ceilDiv(100*used[host][0],size.pes()));
             boolean fits=true;
             for(int field=0;field<sizes.length;field++) if(used[host][field]>sizes[field]) {
                 String lack="the VMs on host "+titles.get(host)+" ("+classes.get(host)+") need "+used[host][field]+" "+SHARED.get(field)
@@ -187,15 +187,29 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
             if(!fits) full++;
         }
         if(first!=null) throw new IllegalArgumentException("placement does not fit: "+first+". Hosts that are too full: "+full+". "+(kind>1?"Only CPU cores can be overcommitted"
-            :hard!=null?"overcommit.cpu and workload.utilization cannot solve this: "+hard:moreCores(ratio,most,cpu,kind==1,busy)));
+            :hard!=null?"overcommit.cpu and workload.utilization cannot solve this: "+hard:moreCores(ratio,cpu,kind==1,busy,hosts,inputs)));
     }
-    /** What to do if hosts have given out too many cores or MIPS. {@code ratio} and {@code most}, the part of their CPU that the VMs can use, are for all hosts, in percent. */
-    private static String moreCores(long ratio,long most,CpuSharing cpu,boolean overload,String busy) {
+    /** What to do if hosts have given out too many cores or MIPS. {@code ratio} is that of the fullest host, in percent. */
+    private static String moreCores(long ratio,CpuSharing cpu,boolean overload,String busy,int[] hosts,ScenarioSpec.Inputs inputs) {
         if(ratio>100*CpuSharing.MAX_OVERCOMMIT) return "One host has given out "+CpuSharing.text(ratio)+" times its cores, and at most "+CpuSharing.MAX_OVERCOMMIT+" is possible";
         boolean enough=cpu!=null && ratio<=cpu.overcommitPercent(); String higher="overcommit.cpu to at least "+CpuSharing.text(ratio), part="workload.utilization to the part that they use";
-        if(cpu==null || cpu.utilizationPercent()==100) return most==100?"If the VMs do not use all of their CPU, set "+higher+" and "+part
+        boolean unused=cpu==null || cpu.utilizationPercent()==100; int most=unused?largestUse(hosts,inputs):0;
+        if(most>0) return most==100?"If the VMs do not use all of their CPU, set "+higher+" and "+part
             :"workload.utilization is 1, so every VM uses all of its CPU. If they use at most "+CpuSharing.text(most)+" of it, set "+(enough?"":higher+" and ")+part;
-        return overload?"The VMs use more CPU than the host has, and Lattora does not simulate that":busy==null?"Set "+higher:"A higher overcommit.cpu does not solve this: "+busy;
+        return overload || unused?"The VMs use more CPU than the host has, and Lattora does not simulate that":busy==null?"Set "+higher:"A higher overcommit.cpu does not solve this: "+busy;
+    }
+    /** The largest part of their CPU that all VMs can use on these hosts, in percent, or 0 if even the smallest is too much. */
+    private static int largestUse(int[] hosts,ScenarioSpec.Inputs inputs) {
+        int most=0;
+        for(int step=64;step>0;step/=2) if(most+step<=100 && enough(hosts,inputs,most+step)) most+=step;
+        return most;
+    }
+    /** Do the VMs of every host use at most what it has, if each of them uses this part of its CPU? */
+    private static boolean enough(int[] hosts,ScenarioSpec.Inputs inputs,int percent) {
+        long[] used=new long[inputs.hosts().size()]; var cpu=CpuSharing.of(100,percent);
+        for(int vm=0;vm<hosts.length;vm++) used[hosts[vm]]=sum(used[hosts[vm]],inputs.vms().get(vm).pes()*CpuSharing.used(inputs.vms().get(vm).mipsPerPe(),cpu));
+        for(var host:inputs.hosts()) if(used[host.id()]>host.totalMips()) return false;
+        return true;
     }
     /** At most the largest number, because 100,000 VMs can need more MIPS than that. */
     private static long sum(long a,long b) { return a>Long.MAX_VALUE-b?Long.MAX_VALUE:a+b; }
