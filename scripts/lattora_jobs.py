@@ -16,7 +16,7 @@ from textual import work
 import cloudsim
 import cloudsim_runtime as runtime
 import lattora_commands as commands
-from lattora_json import Failure
+from lattora_json import Failure, parsed
 import lattora_runs as runs
 import lattora_splash as splash
 import research_runner as shared
@@ -57,10 +57,14 @@ def prepare(options):
 
 
 def launch(options, arguments):
-    """The folder of a run that has started. It goes on without this process."""
-    folder, known = commands.launch(commands.inputs(options), [argument for argument in arguments if argument != '--plain'])
-    known()
-    return folder
+    """The folder of a run that has started. It goes on without this process, and that from the first moment: the user has asked for it here, so nobody
+    has to hear its name first. The byte that says so follows the configuration at once, see `Started`."""
+    return commands.launch(commands.inputs(options), [argument for argument in arguments if argument != '--plain'], (options.stdin or b'') + b'1')[0]
+
+
+def cancel(folder):
+    """Stop a run, also one that this app has not started."""
+    commands.cancel([str(folder)], lambda parser, given: parsed(parser.parse_args, given))
 
 
 class Jobs:

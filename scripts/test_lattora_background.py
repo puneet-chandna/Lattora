@@ -718,6 +718,37 @@ class AppTest(unittest.IsolatedAsyncioTestCase):
             page = await self.soon(pilot, lambda: isinstance(app.screen, Run) and app.screen.scene and app.screen)
             self.assertIsNone(page.problem)
 
+    def test_a_run_goes_on_from_the_moment_when_somebody_asked_for_it(self):
+        """The app is killed or its window is closed while the runner still loads, so nobody has heard which folder it gets."""
+        for number in (signal.SIGKILL, signal.SIGHUP):
+            with self.subTest(number=number):
+                self.output = self.base/f'at once {number}'
+                self.pid.unlink(missing_ok=True)
+                arguments = [*map(str, self.dynamic), '--output-dir', str(self.output)]
+                app = subprocess.Popen([sys.executable, '-B', '-c', 'import json, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import cloudsim, lattora_commands, lattora_jobs; '
+                                        'lattora_commands.PROGRAM = Path(sys.argv[2]); given = json.loads(sys.argv[3]); lattora_jobs.launch(cloudsim.parse_args(given), given)',
+                                        str(Path(commands.__file__).parent), str(self.program), json.dumps(arguments)], env={**os.environ, 'BROKEN': 'late'}, start_new_session=True)
+                self.until(lambda: self.pid.is_file() and self.pid.read_text())
+                app.send_signal(number)
+                self.assertEqual(-number, app.wait(30))
+                self.assertFalse(self.output.exists(), 'it was closed before the run had a folder')
+                folder = self.until(lambda: self.output.is_dir() and next(self.output.glob('*/runner.json'), None)).parent
+                self.assertEqual((0, 'PASS'), (lambda code, found: (code, found['data']['run']['validation']))(*self.ask('wait', folder)))
+
+    async def test_a_run_that_was_stopped_before_it_had_a_folder_does_not_outlive_the_app(self):
+        from lattora_run_page import Run
+        app = self.app()
+        with patch.dict(os.environ, {'BROKEN': 'late'}):
+            async with app.run_test(size=(100, 30)) as pilot:
+                app.start_arguments([*map(str, self.dynamic), '--output-dir', str(self.output)], 'My day')
+                page = await self.soon(pilot, lambda: isinstance(app.screen, Run) and app.screen)
+                await self.soon(pilot, self.pid.is_file)
+                page.stop()
+                app.exit()
+        folder = self.until(lambda: self.output.is_dir() and next(self.output.glob('*/runner.json'), None)).parent
+        code, found = self.ask('wait', folder)
+        self.assertEqual((130, 'CANCELLED'), (code, found['error']['code']))
+
     async def test_the_app_stops_a_run_and_its_java(self):
         from lattora_run_page import Run
         folder, _ = self.start(HANG='production')

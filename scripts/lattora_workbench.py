@@ -27,7 +27,7 @@ from lattora_cases import waiting
 from lattora_computer import Computer
 from lattora_details import Details
 import lattora_install as install
-from lattora_jobs import Jobs, clean, launch, prepare
+from lattora_jobs import Jobs, cancel, clean, launch, prepare
 from lattora_json import Failure, failure, parsed
 from lattora_names import TITLES, titled
 from lattora_page import Job, Page, Reading
@@ -337,7 +337,9 @@ class Workbench(Jobs, App):
         except (Failure, ValueError, OSError) as error:
             self.hand_over(page.fail, failure(error))
             return
-        if folder:
+        if folder and page.stopping and not self.is_running:        # Somebody has stopped it and then closed the app, before it had a folder.
+            cancel(folder)
+        elif folder:
             self.hand_over(page.begin, folder)
         else:
             self.hand_over(self.ask_first, page, options, reasons)
@@ -407,7 +409,7 @@ class Workbench(Jobs, App):
     @work(thread=True, group='stop')
     def stop_run(self, data, page):
         try:
-            commands.cancel([data['output_directory']], lambda parser, given: parsed(parser.parse_args, given))
+            cancel(data['output_directory'])
         except (Failure, OSError, ValueError) as error:
             self.hand_over(self.notify, clean(error), severity='error')
             self.hand_over(page.not_stopped)
