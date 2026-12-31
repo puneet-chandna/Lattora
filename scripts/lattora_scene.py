@@ -33,9 +33,9 @@ def bump(t): return max(0,1-abs(t))
 
 class Palette:
     """The letters of all colours, and how a terminal writes a cell."""
-    def __init__(self, depth=24, theme='dark', unicode=True):
+    def __init__(self, depth=24, theme='dark', unicode=True, few=False):
         self.name = NAME[theme]; theme = theme or 'dark'
-        self.depth, self.theme, self.unicode = depth, theme, unicode; self.fine = int(depth > 4 and unicode)
+        self.depth, self.theme, self.unicode = depth, theme, unicode; self.fine = int(depth > 4 and unicode); self.signs = SIGNS[:2] if few else SIGNS
         self.colours = {}; self.first = {}; place = 0
         for name, stops in (LIGHT if theme == 'light' else DARK).items():
             self.first[name] = place
@@ -66,7 +66,7 @@ class Palette:
         elif len(set(key)) == 1: found = ' ', '', self.code(colours[0],10)
         else:
             best = None; ground = self.ground; whole = [sum(part) for part in zip(*colours)]
-            for sign, other, mask in SIGNS:
+            for sign, other, mask in self.signs:
                 inside = INSIDE[mask]; count = len(inside); red = green = blue = 0; inked = clear = True
                 for index in inside:
                     if key[index] != ground: inked = False

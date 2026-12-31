@@ -9,6 +9,7 @@ import signal
 import sys
 import threading
 
+import lattora_ask
 from lattora_palette import COLOURS, MARK_ROWS, NAME_ROWS, abilities, number, theme_for
 import lattora_terminal as terminal
 
@@ -31,6 +32,7 @@ def show(theme, out=None):
     out = out or sys.__stderr__          # Where the app will draw.
     if not out.isatty() or os.environ.get('TERM', 'dumb') in ('', 'dumb') or columns < 50 or rows < 14:
         return
+    lattora_ask.look(out)
     depth, unicode = abilities(out, os.environ)
     if not unicode:
         return

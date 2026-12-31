@@ -9,7 +9,7 @@ import signal
 import time
 from pathlib import Path
 
-from lattora_palette import ground
+from lattora_palette import few_signs, ground
 import lattora_scene as scene
 import lattora_screen as screen
 from lattora_screen import ACCENT, MUTED, Terminal, clip_cells, seconds, size, version_tuple
@@ -66,7 +66,7 @@ class Motion(Terminal):
     frame = 1/30
     def __init__(self, kind, active, retry, new, stream, env, handed=None):
         super().__init__(kind,active,retry,new,stream,env)
-        self.palette = scene.Palette(self.depth,ground(env),self.signs is screen.UNICODE); self.rows = []; self.picture = None
+        self.palette = scene.Palette(self.depth,ground(env),self.signs is not screen.ASCII,few_signs(env)); self.rows = []; self.picture = None
         self.told = self.met = self.listed = False; self.slow = 0; self.handed = handed
         if handed: *window, _, _, rows = handed[0]; self.began = time.monotonic()-handed[1]; self.rows = [None]*rows
         self.fit()

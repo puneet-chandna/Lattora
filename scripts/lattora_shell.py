@@ -14,10 +14,11 @@ from rich.console import Console
 from rich.text import Text
 
 import cloudsim
+import lattora_ask
 from lattora_cases import Scene
 from lattora_follow import Following
 from lattora_names import at_home, called, TITLES
-from lattora_palette import COLOURS, EITHER, abilities, ground, mix, number, plain
+from lattora_palette import COLOURS, EITHER, abilities, few_signs, ground, halves, mix, number, plain
 import lattora_picture as picture
 from lattora_screen import Terminal
 from lattora_run_text import OVER, assumed, bar, BEYOND, checked, comparison, headline, lengths, load_bar, method, overloaded, trouble, trouble_text, working
@@ -40,6 +41,7 @@ class Shell(shared.Dashboard):
         self.woken = self.asked = self.broken = self.noted = self.closed = False
         self.screen = Console(file=out, highlight=False, no_color='NO_COLOR' in os.environ)
         depth, self.unicode = abilities(out, os.environ)
+        self.instead = plain if not self.unicode else halves if few_signs(os.environ) else None       # For signs that the terminal does not have.
         paper = cloudsim.theme() == 'cloudsim-paper'          # Somebody who has chosen it has a light terminal.
         theme = THEMES.get(ground(os.environ) or paper and 'light') or ('cloudsim' if depth < 24 else None)      # With few colours a terminal chooses the tones for its ground itself.
         c = COLOURS.get(theme)
@@ -58,8 +60,8 @@ class Shell(shared.Dashboard):
             line = Text(line) if isinstance(line, str) else line.copy()
             # What comes from a file or a path must not reach the terminal as a command. This changes only what is shown.
             line.plain = ''.join(' ' if character != '\n' and category(character)[0] == 'C' else character for character in line.plain)
-            if not self.unicode:
-                line = Text.assemble(*((plain(part.text), part.style or '') for part in line.render(self.screen, end='')), style=line.style, no_wrap=line.no_wrap, overflow=line.overflow)
+            if self.instead:
+                line = Text.assemble(*((self.instead(part.text), part.style or '') for part in line.render(self.screen, end='')), style=line.style, no_wrap=line.no_wrap, overflow=line.overflow)
             self.screen.print(line, no_wrap=line.no_wrap, overflow=line.overflow, width=self.width)
 
     def name(self):
@@ -249,6 +251,7 @@ class Shell(shared.Dashboard):
 
 
 def run(options):
+    lattora_ask.look(sys.stdout)
     shell, ended = Shell(options, sys.stdout), []
     shell.safely(shell.say, shell.name(), '')
     shell.hold()

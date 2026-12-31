@@ -18,7 +18,8 @@ import time
 import urllib.error
 
 from lattora_context import DISK_FULL, REPOSITORY, NetworkError, target_platform, version_tuple
-from lattora_palette import READABLE, abilities
+import lattora_ask
+from lattora_palette import READABLE, abilities, few_signs
 from research_runner import clip_cells, sanitize
 
 EXPECTED = (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError)
@@ -41,6 +42,8 @@ PLATFORMS = {'linux-x86_64':'Linux x86-64', 'linux-arm64':'Linux ARM64', 'macos-
 
 UNICODE = {'done':'✓', 'failed':'✗', 'waiting':'·', 'to':'→', 'spin':'⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏', 'turn':'⠿⠶•', 'full':'━', 'half':'╾', 'track':'─', 'more':'…'}
 ASCII = {'done':'+', 'failed':'x', 'waiting':'.', 'to':'->', 'spin':'|/-\\', 'turn':'*', 'full':'=', 'half':'-', 'track':'.', 'more':'...'}
+
+HALVES = {'done':'√', 'failed':'×', 'waiting':'·', 'to':'→', 'spin':'|/-\\', 'turn':'•', 'full':'═', 'half':'═', 'track':'─', 'more':'…'}       # For the old console of Windows.
 
 
 class Steps:
@@ -82,6 +85,7 @@ def show(kind, active, *, retry, new=None):
     and `new` is the version that will be active, if that is known already."""
     stream = sys.stdout
     if not stream or not stream.isatty() or os.environ.get('TERM','dumb') == 'dumb' or not fits(stream): return Plain()
+    lattora_ask.look(stream)
     import lattora_motion           # It needs this module.
     return lattora_motion.for_terminal(kind, active, retry, new, stream, os.environ)
 
@@ -146,7 +150,7 @@ class Terminal(Steps):
         self.before = active(); self.new = new; self.notes = (); self.extra = []; self.next = []
         self.change = self.headed = True; self.erased = False
         self.steps = [Step(name) for name in PLANS[kind]]; self.now = self.failed = None; self.done = self.over = self.woken = self.asked = self.stopping = False
-        self.depth, unicode = abilities(stream,env); self.signs = UNICODE if unicode else ASCII
+        self.depth, unicode = abilities(stream,env); self.signs = ASCII if not unicode else HALVES if few_signs(env) else UNICODE
         self.drawn = []; self.cells = []; self.hurry = self.warned = self.left = False; self.lit = None
         self.speeds = deque(maxlen=10); self.speed = 0
         self.began = self.last = time.monotonic()

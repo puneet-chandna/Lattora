@@ -33,7 +33,7 @@ from lattora_json import Failure, failure, parsed
 from lattora_names import TITLES, titled
 from lattora_page import Job, Page, Reading
 from lattora_pages import Home, New, Runs
-from lattora_palette import COLOURS, abilities, mix, number, plain, theme_for
+from lattora_palette import COLOURS, abilities, few_signs, halves, mix, number, plain, theme_for
 import lattora_picture as picture
 from lattora_run_page import Run
 from lattora_run_text import plan, trouble
@@ -63,9 +63,9 @@ def harmless(text):
 
 class Terminal(LineFilter):
     """The last look at every line: a terminal with few colours or without UTF-8 gets what it can show, and none gets a control character from a name or a path."""
-    def __init__(self, app, depth, unicode):
+    def __init__(self, app, depth, signs=None):
         super().__init__()
-        self.app, self.depth, self.unicode, self.styles = app, depth, unicode, {}
+        self.app, self.depth, self.signs, self.styles = app, depth, signs, {}       # `signs` puts others in the place of those that the terminal does not have.
 
     def style(self, style):
         theme = self.app.theme
@@ -76,9 +76,9 @@ class Terminal(LineFilter):
 
     def apply(self, segments, background):
         segments = [Segment(text if control or text.isprintable() else harmless(text), style, control) for text, style, control in segments]
-        if self.unicode and self.depth == 24:
+        if not self.signs and self.depth == 24:
             return segments
-        return [Segment(text if self.unicode else plain(text), self.style(style) if style and self.depth < 24 else style, control) for text, style, control in segments]
+        return [Segment(self.signs(text) if self.signs else text, self.style(style) if style and self.depth < 24 else style, control) for text, style, control in segments]
 
 
 class Workbench(Jobs, App):
@@ -144,7 +144,7 @@ class Workbench(Jobs, App):
         self.theme = theme_for(self.preferences.get('theme'), os.environ)
         depth, self.unicode = abilities(sys.__stderr__, os.environ)
         depth = 24 if self.no_color else depth          # Textual has made greys then.
-        self._filters.append(Terminal(self, depth, self.unicode))
+        self._filters.append(Terminal(self, depth, plain if not self.unicode else halves if few_signs(os.environ) else None))
         self.motion = os.environ.get('LATTORA_MOTION', '').lower() not in ('off', '0', 'no') and self.animation_level != 'none'
 
     def get_driver_class(self):

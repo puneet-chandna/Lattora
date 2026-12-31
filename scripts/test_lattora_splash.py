@@ -70,7 +70,7 @@ class SignalTests(unittest.TestCase):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
             before, got = termios.tcgetattr(slave), bytearray()
             process = subprocess.Popen([sys.executable, '-B', '-c', START, str(Path(__file__).parent), step], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
-                                       env={**os.environ, 'HOME': home, 'TERM': 'xterm-256color', 'COLORTERM': 'truecolor', 'LANG': 'C.UTF-8', 'LC_ALL': ''})
+                                       env={**os.environ, 'HOME': home, 'TERM': 'xterm-256color', 'COLORTERM': 'truecolor', 'LANG': 'C.UTF-8', 'LC_ALL': '', 'LATTORA_TERMINAL': 'unknown 1'})
 
             def read():
                 try:
@@ -115,7 +115,7 @@ class SignalTests(unittest.TestCase):
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
             keys, window = pairs[0], pairs[-1]
             process = subprocess.Popen([sys.executable, '-B', '-c', START, str(Path(__file__).parent), step, how, home], stdin=keys[1], stdout=window[1], stderr=window[1], start_new_session=True,
-                                       env={**os.environ, 'HOME': home, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', 'LC_ALL': ''}, preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
+                                       env={**os.environ, 'HOME': home, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', 'LC_ALL': '', 'LATTORA_TERMINAL': 'unknown 1'}, preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
             self.addCleanup(lambda: (process.kill(), process.wait(20)))
             for _, slave in pairs:
                 os.close(slave)

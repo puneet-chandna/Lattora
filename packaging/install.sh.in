@@ -48,10 +48,66 @@ megabytes=$(((size + 500000) / 1000000))
 painter=''; loader=''
 picture() {
   LC_ALL=C exec awk $interactive -v columns="$((columns - 1))" -v lines="$((lines - 5 < 34 ? lines - 5 : 34))" -v size="$size" -v version="$version" \
-    -v depth="$depth" -v light="$light" -v back="$1" -v clock="$2" '
+    -v depth="$depth" -v light="$light" -v halves="$few" -v back="$1" -v clock="$2" '
 @SCENE@
 '
 }
+# What the terminal can do. lattora_palette.py and lattora_ask.py decide the same way, and the tests compare them.
+colours() {
+  depth=4; case "$TERM" in *256*|tmux*|screen*) depth=8 ;; esac
+  if [[ -n "${STY:-}" ]]; then depth=8; return; fi         # GNU screen loses 24 bits, and hands on what the terminal around it says about itself.
+  case "${TERM#xterm-}" in ghostty|ghostty-*|kitty|kitty-*|alacritty|alacritty-*|wezterm|wezterm-*|foot|foot-*|rio|rio-*|contour|contour-*|mintty|mintty-*|ms-terminal|ms-terminal-*) depth=24 ;; esac
+  case "$TERM" in *-direct) depth=24 ;; esac
+  if [[ "${TERM_PROGRAM:-}" == Apple_Terminal && "$TERM" == xterm* && "$depth" != 24 ]]; then     # It has 24 bits since macOS 26, which is Darwin 25.
+    depth=8; case "$(uname -s) $(uname -r)" in Darwin\ 2[5-9].*|Darwin\ [3-9][0-9].*) depth=24 ;; esac; return
+  fi
+  case "${COLORTERM:-}" in truecolor|24bit) depth=24 ;; esac
+  case "$TERM" in tmux*|screen*) return ;; esac
+  case "${TERM_PROGRAM:-}" in iTerm.app|WezTerm|ghostty|WarpTerminal|vscode|mintty) depth=24 ;; esac
+  if [[ "${LC_TERMINAL:-}" == iTerm2 || -n "${WT_SESSION:-}" || -n "${WSL_DISTRO_NAME:-}" && "$TERM" == xterm-256color ]]; then depth=24; fi
+}
+seen=''; settings=''; silent=''
+understood() {
+  local hex='[0-9a-fA-F]' colour places
+  colour="\\]11;rgba?:($hex$hex)$hex*/($hex$hex)$hex*/($hex$hex)"; places='\[([0-9]+);([0-9]+)R.*\[([0-9]+);([0-9]+)R'; seen=unknown
+  if [[ "$1" =~ $colour ]]; then
+    seen=dark; if ((3 * 16#${BASH_REMATCH[1]} + 6 * 16#${BASH_REMATCH[2]} + 16#${BASH_REMATCH[3]} > 1280)); then seen=light; fi
+  fi
+  if [[ "$1" =~ $places ]] && ((BASH_REMATCH[1] == BASH_REMATCH[3] && BASH_REMATCH[4] - BASH_REMATCH[2] > 1)); then seen="$seen 2"; else seen="$seen 1"; fi
+}
+# How light its ground is, and how wide a block. Every terminal answers the last part, so after that answer no other can come and end up in the shell.
+ask() {
+  local part said='' limit=1
+  if [[ -n "${LATTORA_TERMINAL:-}" ]]; then seen="$LATTORA_TERMINAL"; return; fi        # Somebody has asked already.
+  case "${LATTORA_THEME:-}" in light|dark) return ;; esac
+  if [[ -n "${STY:-}" ]]; then return; fi
+  case "$TERM" in screen*) [[ -n "${TMUX:-}" ]] || return 0 ;; xterm*|tmux*|alacritty*|foot*|wezterm*|rxvt*|konsole*|gnome*|vte*|ghostty*|rio*|contour*|mintty*|ms-terminal*|st-*) ;; *) return 0 ;; esac
+  case "$(ps -o stat= -p $$)" in *+*) ;; *) return 0 ;; esac        # Not in the background.
+  exec 6<>/dev/tty || return 0
+  settings="$(stty -g <&6)" || { settings=''; return 0; }
+  stty -icanon -echo min 1 time 0 <&6 || return 0
+  if ((BASH_VERSINFO[0] < 4)) || ! read -r -t 0 -u 6; then        # Nobody has typed ahead.
+    if [[ -n "${SSH_CONNECTION:-}${SSH_TTY:-}" ]]; then limit=2; fi
+    printf '\033%s' 7 '[6n' '[8m█' '[0m' '[6n' 8 '[K' ']11;?' '\' '[c' >&6; silent=1
+    while IFS= read -r -s -t "$limit" -d c -u 6 part; do
+      said="$said${part}c"; if [[ "$part" == *$'\033[?'* ]]; then silent=''; break; fi
+    done
+    understood "$said"
+  fi
+  stty "$settings" <&6 || true; settings=''
+  if [[ -z "$silent" ]]; then exec 6>&-; fi
+}
+appearance() {
+  colours; ask || true; light=0; few=0
+  case "${LATTORA_THEME:-}/${seen% *}/${COLORFGBG:-}" in light/*) light=1 ;; dark/*) ;; */light/*) light=1 ;; */dark/*) ;; *\;7|*\;15) light=1 ;; esac
+  # The old console of Windows has only the halves of a cell in its font. A new Windows Terminal can look the same from here, but it says what its ground is.
+  if [[ -n "${WSL_DISTRO_NAME:-}" && "$TERM" == xterm-256color && -z "${WT_SESSION:-}${TERM_PROGRAM:-}${COLORTERM:-}" ]]; then case "$seen" in light*|dark*) ;; *) few=1 ;; esac; fi
+}
+tidy() {
+  if [[ -n "$settings" ]]; then stty "$settings" < /dev/tty; settings=''; fi        # Somebody ended the installer while it asked.
+  # An answer that came after all must not end up in the shell.
+  if [[ -n "$silent" ]]; then settings="$(stty -g <&6)" && stty -icanon -echo min 0 time 0 <&6 && head -c 4096 <&6 > /dev/null; stty "$settings" <&6; silent=''; fi
+} 2>/dev/null
 can_paint() {
   [[ -t 1 && "$meter" == --progress-bar && -z "${NO_COLOR:-}" ]] || return 1
   case "${LATTORA_MOTION:-}" in off|0|no|none) return 1 ;; esac
@@ -61,9 +117,7 @@ can_paint() {
   window="$(stty size <&3)" || return 1
   lines="${window% *}"; columns="${window#* }"
   [[ "$lines" -ge 17 && "$columns" -ge 57 ]] || return 1
-  depth=4; case "$TERM" in *256*) depth=8 ;; esac
-  case "${COLORTERM:-}" in truecolor|24bit) depth=24 ;; esac
-  light=0; case "${LATTORA_THEME:-${COLORFGBG:-}}" in light|*\;7|*\;15) light=1 ;; esac
+  appearance; if [[ "$seen" == *2 ]]; then return 1; fi       # Blocks of two cells do not make a picture.
   interactive=''; if awk -W version < /dev/null 2>&1 | grep -q '^mawk'; then interactive='-W interactive'; fi
   mkfifo "$scratch/back" && : > "$scratch/phase" && : > "$scratch/bundle.tar.gz" || return 1
   # Not every awk can do it, so one picture that nobody sees comes first.
@@ -119,6 +173,7 @@ leave() {
   code=${1:-$?}
   set +e; trap - EXIT; trap '' INT TERM HUP          # A second signal must not end the clean-up.
   local open="$painter"
+  tidy
   if [[ -n "$loader" ]]; then kill "$loader" 2>/dev/null || true; fi
   if painting; then kill_picture; fi
   rm -rf -- "$scratch"
@@ -130,10 +185,12 @@ trap leave EXIT
 trap '' TTOU          # Some stty also set the terminal when they read its size, which would stop a job in the background.
 if can_paint 3>&1 2>/dev/null; then
   picture "$scratch/back" "$scratch/clock" < <(exec 5>&1 1>&2 3>&2 2>/dev/null; frames < /dev/null) 2>/dev/null &
+  export LATTORA_TERMINAL="${seen:-unknown 1}"         # So the program does not ask again.
   painter=$!; disown "$painter"; meter=--show-error       # So Bash says nothing if it is killed.
   # With a picture there are more processes, and there Bash 5.3 can hang in its own way to end, or forget the trap for EXIT.
   trap 'leave 130' INT; trap 'leave 143' TERM; trap 'leave 129' HUP
 fi
+if [[ -n "$seen" ]]; then export LATTORA_TERMINAL="$seen"; fi
 say "Downloading Lattora $version for $target, $megabytes MB"
 address="https://github.com/$repository/releases/download/v$version/$asset"
 if [[ -z "$painter" ]]; then curl -fL "$meter" --retry 2 --connect-timeout 20 "$address" -o "$scratch/bundle.tar.gz"

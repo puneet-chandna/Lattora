@@ -4,6 +4,8 @@ all take them from here. packaging/scene.awk has the same numbers for the time b
 Nothing here needs a library, so the first picture can come before they are loaded.
 """
 from functools import lru_cache
+import os
+import re
 
 # Colours of the brand on a dark and on a light ground. Each ramp goes over its stops: (place, colour).
 INK, PAPER = (13,23,27), (246,243,236)
@@ -21,10 +23,45 @@ def ramp(stops, place):
 
 # What a terminal can show
 
+# Terminals with 24 bits that may not say so in COLORTERM: ssh and sudo keep only TERM. packaging/install.sh.in has the same lists.
+DEEP_TERMS = re.compile(r'(xterm-)?(ghostty|kitty|alacritty|wezterm|foot|rio|contour|mintty|ms-terminal)(-.*)?$|.*-direct$')
+DEEP_PROGRAMS = ('iTerm.app', 'WezTerm', 'ghostty', 'WarpTerminal', 'vscode', 'mintty')
+
+
+def depth_of(env, system=None):
+    """The bits of a colour: 24, 8, 4 or 0. `system` is the name and the version of the kernel."""
+    term, program = env.get('TERM', ''), env.get('TERM_PROGRAM')
+    inner = term.startswith(('tmux', 'screen'))
+    if env.get('NO_COLOR'):
+        return 0
+    if env.get('STY'):          # GNU screen loses 24 bits, and hands on what the terminal around it says about itself.
+        return 8
+    if program == 'Apple_Terminal' and term.startswith('xterm') and not DEEP_TERMS.match(term):         # It has 24 bits since macOS 26, which is Darwin 25.
+        name, version = system or (os.uname().sysname, os.uname().release)
+        return 24 if name == 'Darwin' and int(version.partition('.')[0]) >= 25 else 8
+    if env.get('COLORTERM') in ('truecolor', '24bit') or DEEP_TERMS.match(term) or \
+            not inner and (program in DEEP_PROGRAMS or env.get('LC_TERMINAL') == 'iTerm2' or env.get('WT_SESSION') or env.get('WSL_DISTRO_NAME') and term == 'xterm-256color'):
+        return 24
+    return 8 if inner or '256' in term else 4
+
+
+def asked(env):
+    """What the terminal has said about its ground and the width of its blocks, see lattora_ask."""
+    ground_, _, width = env.get('LATTORA_TERMINAL', '').partition(' ')
+    return ground_ if ground_ in ('light', 'dark') else '', width == '2'
+
+
 def abilities(stream, env):
     """(the depth of its colours: 24, 8, 4 or 0 bits, does it show more than ASCII). The console of Linux has only a few of the signs."""
-    unicode = 'utf' in (stream.encoding or 'ascii').lower() and (env.get('LC_ALL') or env.get('LANG')) not in ('C', 'POSIX') and env.get('TERM') != 'linux'
-    return 0 if env.get('NO_COLOR') else 24 if env.get('COLORTERM') in ('truecolor', '24bit') else 8 if '256' in env.get('TERM', '') else 4, unicode
+    unicode = 'utf' in (stream.encoding or 'ascii').lower() and (env.get('LC_ALL') or env.get('LANG')) not in ('C', 'POSIX') and env.get('TERM') != 'linux' and not asked(env)[1]
+    return depth_of(env), unicode
+
+
+def few_signs(env):
+    """The old console of Windows has only the halves of a cell in its font. A new Windows Terminal looks the same from inside WSL if Ubuntu was opened
+    in the start menu, but it says what its ground is."""
+    return bool(env.get('WSL_DISTRO_NAME') and env.get('TERM') == 'xterm-256color' and not any(env.get(name) for name in ('WT_SESSION', 'TERM_PROGRAM', 'COLORTERM'))
+                and not asked(env)[0])
 
 
 def ground(env):
@@ -32,7 +69,7 @@ def ground(env):
     if env.get('LATTORA_THEME') in ('light', 'dark'):
         return env['LATTORA_THEME']
     last = env.get('COLORFGBG', '').split(';')[-1]
-    return 'light' if last in ('7', '15') else 'dark' if last else ''
+    return asked(env)[0] or ('light' if last in ('7', '15') else 'dark' if last else '')
 
 
 def lightness(red, green, blue):
@@ -136,8 +173,16 @@ def number(colour, depth, theme):
 
 # What a terminal without UTF-8 gets. Every sign is as wide as the one that it stands for.
 PLAIN = {**dict.fromkeys(map(ord, '█▆▇▊▉▛▜▙▟'), '#'), **dict.fromkeys(map(ord, '▄'), '='), **dict.fromkeys(map(ord, '▁▂▃▖▗'), '_'), **dict.fromkeys(map(ord, '▀▔▘▝'), '"'), **dict.fromkeys(map(ord, '▌▐▍▎▏▕▋'), '|'), **dict.fromkeys(map(ord, '▚▞▅░▒▓'), ':'),
-         **dict(zip(map(ord, '━─╸╺│┃✓√·…–‹›←→↑↓×'), '=--=||++-~-<><>^vx'))}
+         **dict(zip(map(ord, '━─╸╺│┃✓√·…–‹›←→↑↓×═║╾✗•'), '=--=||++-~-<><>^vx=|=x*'))}
+
+# The same for the old console of Windows: its font has the signs of the DOS code pages.
+HALVES = {**dict.fromkeys(map(ord, '▆▇▊▉▛▜▙▟▋'), '█'), **dict.fromkeys(map(ord, '▁▂▃▅▖▗'), '▄'), **dict.fromkeys(map(ord, '▔▘▝'), '▀'), **dict.fromkeys(map(ord, '▍▎▏'), '▌'), ord('▕'): '▐',
+          **dict.fromkeys(map(ord, '▚▞'), '▒'), **dict(zip(map(ord, '━╸╺╾┃✓✗'), '════║√×')), **dict.fromkeys(range(0x2800, 0x2900), '•')}
 
 
 def plain(text):
     return text if text.isascii() else ''.join(sign if sign.isascii() else PLAIN.get(ord(sign), '?') for sign in text)
+
+
+def halves(text):
+    return text if text.isascii() else text.translate(HALVES)

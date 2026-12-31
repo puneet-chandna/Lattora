@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import lattora
+import lattora_ask
 import lattora_context
 import lattora_install as install
 import lattora_motion as motion
@@ -29,6 +30,7 @@ import lattora_screen as screen
 
 def shown(written, width, height):
     """All rows of a terminal after this output, also those that left the window at the top. It knows only what the screen uses."""
+    written = written.replace(lattora_ask.QUESTION.decode(),'')          # It leaves nothing.
     above, rows, row, column, wrap = [], [[] for _ in range(height)], 0, 0, True
     for code, end, char in re.findall(r'\x1b\[([?\d;]*)([A-Za-z])|([^\x1b])', written):
         if char == '\r': column = 0
@@ -57,7 +59,7 @@ class ScreenTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
         self.addCleanup(signal.signal,signal.SIGINT,signal.signal(signal.SIGINT,signal.default_int_handler))    # A shell turns Ctrl+C off for its background jobs.
         self.folder = Path(folder.name).resolve(); self.home = self.folder/'home'; self.home.mkdir()
-        self.env = {'HOME':str(self.home),'PATH':os.environ['PATH'],'TERM':'xterm-256color','COLORTERM':'truecolor','LANG':'en_US.UTF-8','SHELL':'/bin/bash'}
+        self.env = {'HOME':str(self.home),'PATH':os.environ['PATH'],'TERM':'xterm-256color','COLORTERM':'truecolor','LANG':'en_US.UTF-8','LATTORA_TERMINAL':'unknown 1','SHELL':'/bin/bash'}
         self.base = self.home/'.local/share/lattora'
         self.notes = [('2.10.0','**New: a better `screen`**\n\n- Text.\n'),('2.9.0','**New: which VM is where**\n'),('2.8.0','**New: old**')]
         install.install_staged(self.bundle('2.8.0'),env=self.env,health=lambda root: None,modify_path=False)
