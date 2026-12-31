@@ -23,7 +23,6 @@ import tempfile
 import time
 
 from algorithm_table import GIVEN, RULES
-import lattora_context
 from lattora_context import CodedError
 import report_stats as stats
 import research_runner as shared
@@ -46,7 +45,6 @@ IMPOSSIBLE = 'No placement can exist for one of the workloads: '
 FILES = PLAN, SELECTION, RESULT = 'plan.json', 'selection.json', 'result.json'
 TIME_LIMIT_SCOPE = 'drawing the workloads, all runs and their checks; excludes build/tests'
 LOOK_ITEMS, LOOK_PAIRS = 30_000, 400_000       # How many VMs and hosts are drawn before the start, and how many pairs of both are tried there. Together under half a second.
-LOOK_SECONDS, SEARCH_SECONDS = .3, 10       # How long other tuning runs are searched before the start, and in the run.
 RULES_OF_CHOICE = (
     'For each algorithm: the setting that left the fewest workloads without a placement. Then the lowest mean difference to its own default, in percent of the '
     'objective score, on the workloads that all its settings placed. If equal up to rounding: the default, then fewer tries, then the smaller population.',
@@ -419,62 +417,8 @@ def commands(plan, java, retained, heap_mib, workers=1):
             for part in SETS for run in plan['sets'][part]['runs']]
 
 
-def same_workloads(config):
-    """What two configurations have in common if they draw the same VMs for the same hosts."""
-    resolved = scenario.resolve_config(config)
-    return [resolved['name'], resolved['master_seed'], resolved['vms'], [{key: value for key, value in host.items() if key != 'names'} for host in resolved['hosts']]]
-
-
-def engine_now(args):
-    """The hash of the engine that a run would use, or None if it is only built after the start."""
-    bundled = lattora_context.get_context(ROOT).bundled
-    jars = [*ROOT.glob('engine/app.jar')] if bundled else [*ROOT.glob('target/lattora-*.jar')] if args.skip_build else []
-    try:
-        return shared.sha256(jars[0]) if len(jars) == 1 else None
-    except OSError:
-        return None
-
-
-def earlier_runs(output_dir, plan, engine, limit=SEARCH_SECONDS):
-    """What other tuning runs in this folder have tested, as it goes into runner.json. `tested_before`: other experiments that have tested on one of these workloads. Then the
-    test is not new any more: somebody has seen its result. `same_experiment_as`: finished runs with the same plan and the same engine, the oldest first. They make the same
-    choice and the same test, so it is no second look at the workloads. It also is no second proof, and all that was said about the first run holds for it too. With another engine
-    the numbers can differ, so that is another experiment. `engine` is None if nobody knows it yet; then runs with the same plan are in `same_plan_as`."""
-    wanted, mine = set(plan['sets'][EVALUATION]['workloads'] or ()), same_workloads(plan['config'])
-    bare, found, same, end = json.loads(file_bytes(with_workloads(plan, None))), [], [], time.monotonic() + limit
-    try:
-        folders = sorted((path for path in Path(output_dir).iterdir() if path.name.startswith(PHASE + '-')), reverse=True)
-    except OSError:
-        folders = []
-    for folder in folders:
-        if time.monotonic() > end:
-            break
-        try:
-            if not (folder/SELECTION).is_file() or not (folder/PLAN).is_file():
-                continue        # It has never reached the test.
-            other = json.loads((folder/PLAN).read_bytes())
-            if with_workloads(other, None) == bare:
-                record = json.loads((folder/'runner.json').read_bytes())
-                if engine not in (None, record.get('artifact_sha256')):
-                    found.append(folder.name)
-                elif record.get('status') == 'complete':
-                    same.append((str(record.get('started_at')), folder.name))
-                    found += [name for name in record.get('tested_before') or () if isinstance(name, str) and name]
-            elif not wanted.isdisjoint(other['sets'][EVALUATION]['workloads']) or same_workloads(other['config']) == mine:
-                found.append(folder.name)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            continue
-    same = [name for _, name in sorted(same)]       # Two runs of one second have no order in their names.
-    return {'tested_before': list(dict.fromkeys(name for name in found if name not in same)), 'same_experiment_as' if engine else 'same_plan_as': same}
-
-
 def file_bytes(document):
     return (json.dumps(document, indent=2) + '\n').encode()
-
-
-def warnings(args):
-    """What a person must know before the start."""
-    return tuning_text.not_new(earlier_runs(args.output_dir, args.plan, engine_now(args), LOOK_SECONDS), args.resolved['master_seed'])
 
 
 def progress(folder, metadata, deadline=None):
@@ -525,7 +469,7 @@ def draw_all(plan, control, metadata, outer, deadline):
 
 def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocation=None) -> int:
     """`options`: what parse_args made of the arguments, if the caller has checked them already."""
-    import tuning_record        # It needs this module.
+    import tuning_earlier, tuning_record        # They need this module.
     arguments = list(argv if argv is not None else sys.argv[1:])
     args = options or parse_args(arguments)
     plan, resolved, work = args.plan, args.resolved, args.planned_work
@@ -569,7 +513,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         deadline = time.monotonic() + args.time_limit if args.time_limit is not None else None
         if not is_drawn(plan):
             plan = draw_all(plan, control, metadata, outer, deadline)
-        metadata.update(earlier_runs(args.output_dir, plan, digest))
+        metadata.update(tuning_earlier.earlier_runs(args.output_dir, plan, digest))
         control.render('configuration', {'detail': tuning_text.plan_line(work), 'extra_lines': [*tuning_text.not_new(metadata, resolved['master_seed']), 'Settings: ' + '; '.join(work['settings']),
                                                                                                f'Time limit: {"none" if args.time_limit is None else f"{args.time_limit:.0f} seconds"}']}, force=True)
         plan_data = file_bytes(plan)

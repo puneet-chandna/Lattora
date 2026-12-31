@@ -194,10 +194,34 @@ class CommandTest(unittest.TestCase):
                         self.assertIsNone(found)
                     elif found not in (None, first):
                         shown.add(leaf[-1] if leaf[0] == 'parts' else leaf[0])
-        self.assertLessEqual(shown, {'status', 'started_at', 'finished_at', 'arguments', 'changes', 'tested_before', 'same_experiment_as', *tuning_record.MEASURED})
+        self.assertLessEqual(shown, {'status', 'started_at', 'finished_at', 'arguments', 'changes', 'tested_before', 'same_experiment_as', 'not_checked', *tuning_record.MEASURED})
         changed = {**good, 'status': 'completex'}
         path.write_text(json.dumps(changed))
         self.assertNotIn('answer', runs.result(runs.read(folder)))          # A run that does not say it is complete has no answer.
+
+    def test_a_copied_run_names_the_folder_of_the_whole_run(self):
+        copy = self.base/'copied'/self.folder.name
+        shutil.copytree(self.folder, copy)
+        said = f'This run was made in {self.folder} and then moved or copied.'
+        logs = '--output-dir', self.base/'logs'
+        for command in (('results', 'show', copy), ('compare', copy), ('explain', copy), ('wait', copy), ('report', copy), ('validate', copy, *logs)):
+            with self.subTest(command=command[0]):
+                found = answered(*command)[1]
+                self.assertEqual((found['error']['code'], found['error']['message']), ('RUN_MOVED', said))
+        self.assertEqual(Scene(runs.read(copy)).problem.message, said)
+
+    def test_a_clock_that_was_set_back_gives_no_negative_time(self):
+        folder = self.base/'clock'/self.folder.name
+        shutil.copytree(self.folder, folder)
+        path = folder/'runner.json'
+        data = json.loads(path.read_text().replace(str(self.folder), str(folder)))
+        data.update(started_at='2026-12-31T12:00:00+00:00', finished_at='2026-12-31T11:00:00+00:00')
+        tuning_record.seal(data)
+        path.write_text(json.dumps(data))
+        found = runs.result(runs.read(folder))
+        self.assertIsNone(found['run']['elapsed_s'])
+        self.assertNotIn(' in ', found['answer']['cost'])
+        self.assertNotIn('-3600', json.dumps(found) + lattora_says('results', '--output-dir', folder.parent)[1] + lattora_says('results', 'show', folder)[1])
 
     def test_the_report_has_the_answer_and_every_comparison(self):
         whole = tuning_validator.validate
@@ -310,6 +334,20 @@ class ScreenTest(unittest.IsolatedAsyncioTestCase):
                 await self.until(pilot, lambda: details.query(Static))
                 await pilot.press('escape')
                 self.assertIs(await self.until_page_of(app, pilot, Run), page)
+
+    async def test_the_details_of_a_copied_run_do_not_call_it_changed(self):
+        folder = make(self.root/'results', score=level(HO4=.8))[1]
+        copy = self.root/'copied'/folder.name
+        shutil.copytree(folder, copy)
+        self.app = app = Workbench(self.root/'results')
+        async with app.run_test(size=(250, 60)) as pilot:
+            app.push_screen(Details(runs.read(copy)))
+            page = await self.until_page_of(app, pilot, Details)
+            await self.until(pilot, lambda: page.found)
+            shown = test_lattora_app.words(page, '#w-words', 400)
+            self.assertIn('This run was moved', shown)
+            self.assertIn(f'This run was made in {folder} and then', shown)
+            self.assertNotIn('were changed', shown)
 
     def test_a_changed_answer_is_not_shown(self):
         folder = make(self.root/'results', score=level(HO4=.8))[1]

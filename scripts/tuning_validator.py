@@ -6,8 +6,8 @@ exist, that all used the kept engine, that the choice follows from the recorded 
 chosen, and that every comparison, count and the recommendation follow from the second set. Each part is an ordinary scenario run and is
 checked by scenario_validator, which also repeats its searches. The workloads are those that the engine wrote.
 
-What the files cannot show: that nobody has tried other seeds before, and that `tested_before` and `same_experiment_as` in runner.json are
-complete. It is only looked at that they are there, because the other tuning runs can be moved or deleted. The rest of runner.json is
+What the files cannot show: that nobody has tried other seeds before, and that `tested_before`, `same_experiment_as` and `not_checked` in
+runner.json are complete. It is only looked at that they are there, because the other tuning runs can be moved or deleted. The rest of runner.json is
 compared with the files by tuning_record, when the run has ended.
 """
 import argparse
@@ -52,7 +52,8 @@ STATISTICS = {'seed': 18, 'family_alpha': 0.05, 'bootstrap': 'BCa of the mean pa
               'quantile': 'type 7 (linear interpolation)', 'interval_correction': 'Bonferroni', 'sign_test_correction': 'Holm'}
 
 
-EARLIER = {'tested_before': 'which tuning runs have tested on the same workloads before', 'same_experiment_as': 'which earlier runs are the same experiment'}
+EARLIER = {'tested_before': 'which tuning runs have tested on the same workloads before', 'same_experiment_as': 'which earlier runs are the same experiment',
+           'not_checked': 'which earlier runs could not be checked'}
 
 
 def agree(recorded, expected, place):

@@ -19,6 +19,7 @@ import cloudsim_results
 import run_validation
 import research_runner as shared
 import scenario_runner as scenario
+import tuning_earlier
 import tuning_runner as runner
 import tuning_record
 import tuning_text
@@ -213,15 +214,16 @@ class RunTest(unittest.TestCase):
         for text in printed.split('Use HO with population 4'):        # Before the start and in the answer at the end.
             self.assertIn(''.join(same.split()), ''.join(text.split()))
         self.assertEqual(again()[1]['same_experiment_as'], [first.name, second.name])
-        # The next one has seen all of them, and the one after that is the same as it. The warning stays, also if the first runs are gone.
+        # The next one has seen all of them, and the one after that is the same as it. If the first runs are gone, nobody can look at them any more, and that is said.
         other, data, _, _ = again('--populations', '4')
         self.assertEqual((len(data['tested_before']), data['same_experiment_as']), (4, []))
         warned = data['tested_before']
         for folder in {path for path in (self.base/'x').iterdir()} - {other}:
             shutil.rmtree(folder)
         _, data, _, said = again('--populations', '4')
-        self.assertEqual((data['tested_before'], data['same_experiment_as']), (warned, [other.name]))
-        self.assertIn('This test is not new', said['how_sure'])
+        self.assertEqual((data['tested_before'], data['same_experiment_as'], data['not_checked']), ([], [other.name], warned))
+        self.assertIn('It is not known if this test is new', said['how_sure'])
+        self.assertNotIn('Very sure', said['how_sure'])
         self.assertIn(f'the same experiment as {other.name}', said['how_sure'])
         validator.validate(next(path for path in (self.base/'x').iterdir() if path != other), parts=False)
 
@@ -245,11 +247,11 @@ class RunTest(unittest.TestCase):
             (root/place).write_bytes(ENGINE)
             options.skip_build = skipped
             with patch.object(runner, 'ROOT', root), patch.dict('os.environ', LATTORA_BUNDLED=bundled):
-                self.assertEqual(runner.engine_now(options), hashlib.sha256(ENGINE).hexdigest() if skipped or 'app' in place else None)
+                self.assertEqual(tuning_earlier.engine_now(options), hashlib.sha256(ENGINE).hexdigest() if skipped or 'app' in place else None)
         for engine, words, others in ((None, f'{old} has the same plan. If the engine is still the same', 'has tested'), (hashlib.sha256(ENGINE).hexdigest(), f'the same experiment as {old}', 'has the same plan'),
                                       ('0' * 64, 'has tested on the same workloads already, and so have 2 more', 'the same')):
-            with patch.object(runner, 'engine_now', return_value=engine):
-                said = ' '.join(runner.warnings(options))
+            with patch.object(tuning_earlier, 'engine_now', return_value=engine):
+                said = ' '.join(tuning_earlier.warnings(options))
             self.assertIn(words, said)
             self.assertNotIn(others, said.replace('the same workloads', ''))
 
@@ -556,11 +558,11 @@ class PlanTest(unittest.TestCase):
             with patch.object(runner, 'LOOK_ITEMS', 1):
                 options = runner.parse_args(['--config', str(before/'tuning-request.json')])
                 self.assertFalse(runner.is_drawn(options.plan))
-                self.assertEqual(runner.warnings(options), [])
+                self.assertEqual(tuning_earlier.warnings(options), [])
                 options.output_dir = Path(folder)/'x'
-                self.assertIn(f'{before.name} has the same plan', ' '.join(runner.warnings(options)))        # It is known although the workloads are not.
+                self.assertIn(f'{before.name} has the same plan', ' '.join(tuning_earlier.warnings(options)))        # It is known although the workloads are not.
                 _, folder_of_other, _, _ = make(Path(folder)/'x', options=('--populations', '4'))
-                self.assertIn(f'{folder_of_other.name} has tested', ' '.join(runner.warnings(options)))
+                self.assertIn(f'{folder_of_other.name} has tested', ' '.join(tuning_earlier.warnings(options)))
                 _, after, data, _ = make(Path(folder)/'y')
                 self.assertEqual((before/runner.PLAN).read_bytes(), (after/runner.PLAN).read_bytes())
                 self.assertEqual((before/runner.RESULT).read_bytes(), (after/runner.RESULT).read_bytes())

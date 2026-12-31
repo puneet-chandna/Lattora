@@ -18,6 +18,7 @@ import research_runner as shared
 import stress_runner as stress
 import scenario_runner as scenario
 import dynamic_runner as dynamic
+import tuning_earlier
 import tuning_runner as tuning
 import tuning_text
 import lattora_config
@@ -334,7 +335,7 @@ def preview(options: argparse.Namespace) -> dict:
     if memory['usable_memory_bytes'] is None: warnings.append('Usable memory is unknown; launch requires independent verified headroom.')
     if options.skip_build: warnings.append('Diagnostic --skip-build: existing packaged JAR may differ from current source protocol values.')
     if options.profile == 'scenario': warnings += [*scenario.cpu_warnings(options.scenario_options.resolved), *scenario.overload_note(options.scenario_options)]
-    if options.profile == 'tuning': warnings += [*scenario.cpu_warnings(options.tuning_options.resolved), *tuning.warnings(options.tuning_options)]
+    if options.profile == 'tuning': warnings += [*scenario.cpu_warnings(options.tuning_options.resolved), *tuning_earlier.warnings(options.tuning_options)]
     if not lattora_context.writable(options.output_dir):
         warnings.append(f'Results cannot be written to {options.output_dir} from here; choose another folder, such as --output-dir ./lattora-results.')
     payload = {'action': options.action, 'profile': options.profile, 'effective_config': effective,

@@ -17,7 +17,8 @@ def build(data):
                                   choice=at('workloads_for_the_choice'), test=at('workloads_for_the_test')),
                    say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), tables['run'])
     report.section('The test', ('The choice did not know these workloads, but the test is not new, so these numbers count less. ' + data['warning'] if data['warning'] else
-                                'These numbers count, because the choice did not know these workloads.') + (data['same'] and ' ' + data['same']) + ' A negative difference is a lower objective score, which is better.',
+                                'The choice did not know these workloads, but it is not known if the test is new.' if data['unknown'] else
+                                'These numbers count, because the choice did not know these workloads.') + ''.join(' ' + words for words in (data['unknown'], data['same']) if words) + ' A negative difference is a lower objective score, which is better.',
                    Block('list', [fact(tables['comparisons'], key, data['words']) for key in tables['comparisons'].index]), tables['comparisons'], text.REASON_CODES, tables['algorithms'],
                    'Means cover placed workloads only, so two methods with different counts of workloads without a placement are not directly comparable in the last table.')
     report.section('The choice', 'These numbers only made the choice. They look too good, because the best of several settings is partly the luckiest one, so they are not a result.', tables['choice'])
@@ -49,7 +50,7 @@ def shared_cpu(data):
 def limits(data):
     result = ['The recommendation holds for workloads from this configuration, for these hosts and for about this number of tries. Other tries need another tuning run.',
               'Only the listed populations were tried, and nothing else about the searches was changed. A setting that was not tried can be better.',
-              *filter(None, [data['same']]), data['warning'] or 'The files show that no workload is in both sets. They cannot show that nobody has tried other seeds before.',
+              *filter(None, [data['same'], data['unknown']]), data['warning'] or 'The files show that no workload is in both sets. They cannot show that nobody has tried other seeds before.',
               'The model is static: all VMs start together, none moves and none waits. Power is predicted with a linear curve and is not measured in a real datacenter.']
     if data['plan']['objective'] != 'power':
         result.append(f'The objective is {data["plan"]["objective"]}, so a lower score need not mean less power.')

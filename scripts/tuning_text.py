@@ -12,7 +12,7 @@ from lattora_json import command
 import scenario_runner as scenario
 
 BRACKETS = 'The numbers in brackets say where the real difference most likely is. '
-EARLIER = 'tested_before', 'same_experiment_as'       # The entries of runner.json about earlier runs.
+EARLIER = 'tested_before', 'same_experiment_as', 'not_checked'       # The entries of runner.json about earlier runs.
 LIMIT = 'This holds for workloads like these. A setting that was not tried can be better.'
 
 
@@ -31,7 +31,8 @@ def minutes(seconds):
 def lasted(data):
     """The seconds from the start to the end of a finished run, or None."""
     try:
-        return (datetime.fromisoformat(data['finished_at']) - datetime.fromisoformat(data['started_at'])).total_seconds()
+        took = (datetime.fromisoformat(data['finished_at']) - datetime.fromisoformat(data['started_at'])).total_seconds()
+        return took if took >= 0 else None          # Somebody has set the clock back.
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -79,13 +80,20 @@ def same_plan(names):
 
 def not_new(earlier, seed):
     """All that must be said about earlier runs, from what tuning_runner.earlier_runs has found."""
-    return [*repeated(earlier.get('same_experiment_as') or ()), *same_plan(earlier.get('same_plan_as') or ()), *used_before(earlier.get('tested_before') or (), seed)]
+    return [*repeated(earlier.get('same_experiment_as') or ()), *same_plan(earlier.get('same_plan_as') or ()), *used_before(earlier.get('tested_before') or (), seed),
+            *not_known(earlier.get('not_checked') or ())]
 
 
 def used_before(names, seed):
     """The warning about other tuning runs that have tested on the same workloads. Somebody can have seen their results before this run."""
     return [f'{names[0]} has tested on the same workloads already' + (f', and so {"has 1 more tuning run" if len(names) == 2 else f"have {len(names) - 1} more tuning runs"}' if len(names) > 1 else '')
             + f'. A test is only fair if its workloads are new: use a seed that you have not used before, such as --set master_seed={3 if str(seed) == "2" else 2}.'] if names else []
+
+
+def not_known(names):
+    """The warning about tuning runs that cannot say what they have tested. Nothing may look as if nobody had tested before."""
+    return [f'{names[0]}' + (f' and {spoken(len(names) - 1, "more tuning run")}' if len(names) > 1 else '')
+            + f' could not be checked, so it is not known if {"it has" if len(names) == 1 else "they have"} tested on the same workloads.'] if names else []
 
 
 class Words:
@@ -160,10 +168,12 @@ class Words:
             text += f' In the choice, {others} did not look better than {self.called(self.best)}, so {"it was" if len(self.chosen) == 2 else "they were"} not compared with it.'
         return text
 
-    def sure(self, warning, same=''):
-        """How far one can rely on it, without words from statistics. `warning`: the workloads of the test were used before. `same`: this experiment was done before."""
+    def sure(self, warning, same='', unknown=''):
+        """How far one can rely on it, without words from statistics. `warning`: the workloads of the test were used before. `same`: this experiment was done before.
+        `unknown`: nobody knows if the workloads were used before."""
         trust = same and same + ' '
-        trust += f'This test is not new, so it is less sure than its numbers look. {warning} ' if warning else ''
+        trust += f'This test is not new, so it is less sure than its numbers look. {warning} ' if warning else 'It is not known if this test is new. ' if unknown else ''
+        trust += unknown and unknown + ' '
         if self.because in ('PLACED_MORE', 'RULE_PLACED_MORE'):
             trust += 'This is a count, not a proof: other workloads can give another count.'
         elif self.because == 'CONTRADICTION':
@@ -174,7 +184,7 @@ class Words:
             row, measured = self.between_two(self.use, self.over)
             better, equal = row['lower'] if measured else row['higher'], f' and equal on {row["ties"]}' if row['ties'] else ''
             than = '' if self.over == self.first else f' than {self.called(self.over)}'
-            trust += (f'In this test it was better{than} on {better} of {row["pairs"]}{equal}, by {between(row)}.' if warning else
+            trust += (f'In this test it was better{than} on {better} of {row["pairs"]}{equal}, by {between(row)}.' if warning or unknown else
                       f'Very sure for workloads like these: it was better{than} on {better} of {row["pairs"]}{equal}, and the real difference is most likely {between(row)}.')
         return trust + (f' It found no placement for {self.missing[self.use]} of the {self.count} workloads.' if self.missing[self.use] else '')
 
@@ -239,11 +249,12 @@ def answer(plan, selection, result, data=None, earlier=None):
     words, use, evaluations = Words(plan, selection, result), result['use'], result['evaluations']
     earlier = {name: list((data or earlier or {}).get(name) or ()) for name in EARLIER}
     warning, same = ' '.join(used_before(earlier['tested_before'], plan['config'].get('master_seed'))), ' '.join(repeated(earlier['same_experiment_as']))
+    unknown = ' '.join(not_known(earlier['not_checked']))
     nothing = words.missing[words.use] == words.count
     title = ('No placement found' if all(left == words.count for left in words.missing.values()) else 'Nothing to recommend') if nothing else f'Use {named(use)}' + (', the default' if words.use == words.first else ', its default' if use['default'] else '')
     took = data and lasted(data)
     settings, method = [{'algorithm': one[0], 'text': words.own_line(one)} for one in words.chosen], words.methods()
-    return {'title': title, 'why': words.nobody() if nothing else words.why(), 'how_sure': (same and same + ' ') + 'Use more or larger hosts, or a longer search.' if nothing else words.sure(warning, same),
+    return {'title': title, 'why': words.nobody() if nothing else words.why(), 'how_sure': (same and same + ' ') + 'Use more or larger hosts, or a longer search.' if nothing else words.sure(warning, same, unknown),
             'command': use_command(data, use) if data and not nothing else None, **earlier,
             'settings': settings, 'method': method,
             'cost': f'{sum(evaluations.values()):,} tries' + (f' in {minutes(took)}' if took else '') + f': {evaluations["tuning"]:,} for the choice and {evaluations["evaluation"]:,} for the test.',

@@ -51,6 +51,13 @@ def given(arguments):
     return reader.parse_known_args(arguments)[0]
 
 
+def unchanged(directory, data):
+    """Raise ValueError unless this record of an ended run, and the plan, the choice and the result of a complete one, are as the run wrote them."""
+    require(data.get(SEAL) == seal_of(data), 'runner.json has changed since the end of the run')
+    if data['status'] == 'complete':
+        require(data.get('files') == {name: shared.sha256(directory/name) for name in tuning.FILES}, 'The plan, the choice or the result has changed')
+
+
 def check(directory, data=None):
     """Raise ValueError unless runner.json is unchanged and follows from the other files of the run. `data`: what will be in it, if the run has not ended yet."""
     try:
@@ -61,7 +68,7 @@ def check(directory, data=None):
 
 def check_before_the_end(directory, metadata):
     """The same check for a run that is about to say that it is complete."""
-    data = json.loads(json.dumps(metadata))
+    data = json.loads(json.dumps({**metadata, 'status': 'complete'}))
     seal(data)
     check(directory, data)
 
@@ -69,9 +76,9 @@ def check_before_the_end(directory, metadata):
 def _check(directory, data):
     data = load(directory/'runner.json') if data is None else data
     if Path(str(data.get('output_directory'))).resolve() != directory:
-        raise CodedError('RUN_MOVED', f'This run was made in {shared.sanitize(data.get("output_directory"))} and then moved or copied.')
-    require(data.get(SEAL) == seal_of(data), 'runner.json has changed since the end of the run')
-    require(data.get('files') == {name: shared.sha256(directory/name) for name in tuning.FILES}, 'The plan, the choice or the result has changed')
+        raise shared.moved(data.get('output_directory'))
+    require(data['status'] == 'complete', 'The run is not complete')
+    unchanged(directory, data)
     plan, selection = load(directory/tuning.PLAN), load(directory/tuning.SELECTION)
     runs, resolved, arguments = [*plan['sets'][tuning.TUNING]['runs'], *selection['runs']], scenario.resolve_config(plan['config']), given(data['arguments'])
     digest, records = shared.sha256(directory/'tuning-request.json'), data['parts']
