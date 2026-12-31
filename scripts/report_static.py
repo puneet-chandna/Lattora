@@ -7,6 +7,7 @@ from itertools import groupby
 from pathlib import Path
 
 from algorithm_table import GIVEN, RULES
+import cpu_sharing
 import placement_file
 import report_stats as stats
 from report_tables import AUTO, Column, Table
@@ -117,7 +118,7 @@ def collect(run, baseline=None, validation=None):
     return {'tables': {table.name: table for table in tables}, 'resolved': resolved, 'manifest': manifest, 'names': names,
             'baseline': baseline, 'default_baseline': default, 'searches': searches, 'budget': budget, 'workloads': workloads,
             'listed': scenario.is_listed(resolved), 'unused_idle': scenario.unused_idle(resolved),
-            'your_placement': placement_file.compared(run, rows(run/'raw/cases.csv'), resolved['objective']['kind'], resolved['unused_hosts']) if GIVEN in names else None}
+            'your_placement': placement_file.compared(run, rows(run/'raw/cases.csv'), resolved['objective']['kind'], resolved['unused_hosts'], scenario.cpu_of(resolved)) if GIVEN in names else None}
 
 
 def run_table(resolved, manifest, workloads, baseline, budget, validation):
@@ -128,6 +129,7 @@ def run_table(resolved, manifest, workloads, baseline, budget, validation):
               'hosts': sum(host['count'] for host in resolved['hosts']), 'evaluation_budget': budget,
               'replications_with_a_known_placement': feasibility.count('CONSTRUCTIBLE'), 'replications_unproved': feasibility.count('UNPROVED'),
               'objective': resolved['objective']['kind'], 'unused_hosts': 'idle' if scenario.unused_idle(resolved) else 'off',
+              **cpu_sharing.facts(scenario.cpu_of(resolved)),
               'baseline': baseline, 'master_seed': str(resolved['master_seed']),
               **provenance(manifest, validation)}
     return fact_table(values)

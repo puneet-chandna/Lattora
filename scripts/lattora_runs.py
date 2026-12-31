@@ -24,6 +24,7 @@ import time
 import algorithm_table
 import cloudsim
 from cloudsim_results import PROFILES, build_result_summary
+import cpu_sharing
 import dynamic_runner as dynamic
 import lattora_context as context
 from lattora_json import CODES, Failure, code_of, command, memory
@@ -243,7 +244,8 @@ def workload(data):
         return {'vms': config['vms'], 'hosts': config['hosts'], 'replications': config['replications'], 'master_seed': config['seed']}
     if resolved:
         return {'vms': plan['vms'] if data['profile'] == 'dynamic' else scenario.vm_count(resolved), 'hosts': sum(host['count'] for host in resolved['hosts']),
-                'replications': resolved['replications'], 'master_seed': resolved['master_seed'], 'unused_hosts': resolved['unused_hosts']}
+                'replications': resolved['replications'], 'master_seed': resolved['master_seed'], 'unused_hosts': resolved['unused_hosts'],
+                **(cpu_sharing.facts(scenario.cpu_of(resolved)) if data['profile'] == 'scenario' else {})}
     config = (data.get('invocation') or {}).get('effective_config') or {}
     return {'scenarios': str(config.get('scenarios', '')).split(','), 'replications': int(config.get('replications', 0)),
             'master_seed': int(config.get('master.seed', 0)), 'evaluations_per_search': int(config.get('evaluation.budget', 0))}
@@ -388,6 +390,9 @@ def claims(data, pairs=(), overall=(), unplaced=False):
         forbidden.append('A difference between the means of algorithms that did not place the same workloads')
     if algorithm_table.GIVEN in ((data.get('resolved_config') or {}).get('algorithms') or ()):
         forbidden.append('Given is faster or needs less effort than an algorithm: it was made before the run, and nobody measured how')
+    if data['profile'] == 'scenario' and (cpu := scenario.cpu_of(data.get('resolved_config') or {})):
+        say.append(f'With every watt and joule: {cpu_sharing.sentence(cpu)}')
+        forbidden.append('Real VMs stay as fast with this placement: nobody simulated how they wait for a core')
     if any(pair['saving_kj'] is None for pair in pairs):
         say.append('Where saving_kj is null the work differs, so there is no saving')
     say += [f'The overall saving of {pair["algorithm"]} only with: in {pair["replications_with_same_outcome"]} of {pair["replications"]} replications'

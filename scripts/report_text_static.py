@@ -1,9 +1,11 @@
 """The report of a `scenario` run."""
 import report_charts as charts
 from algorithm_table import GIVEN
+import cpu_sharing
 from report_static import MEASURES
 from report_tables import Block, say
 import report_text as text
+import scenario_runner as scenario
 
 
 def build(data):
@@ -14,7 +16,7 @@ def build(data):
     report.section('Short answer', say(f'This run places the same VMs with {text.names(data["names"])}. Independent workloads: {{workloads}}, '
                                        'each with {vms} VMs and {hosts} hosts.', workloads=at('independent_workloads'), vms=at('vms'),
                                        hosts=at('hosts')),
-                   repeated(data, at), given(data), text.answer(data, MEASURES),
+                   shared_cpu(data), repeated(data, at), given(data), text.answer(data, MEASURES),
                    'These results hold for the configured workloads, hosts and search effort only.')
     report.section('The run', say('{placed} of {cases} cases have a placement for every VM.', placed=at('placed_cases'), cases=at('cases')),
                    say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), run)
@@ -44,6 +46,11 @@ def build(data):
     text.rules_section(report, data)
     text.closing(report, 'scenario', data, limits(data, run), f' --baseline {baseline}{text.replay(data)}')
     return report
+
+
+def shared_cpu(data):
+    cpu = scenario.cpu_of(data['resolved'])
+    return f'**{cpu_sharing.sentence(cpu)}**' if cpu else None
 
 
 def repeated(data, at):
@@ -91,6 +98,9 @@ def progress(table, name):
 def limits(data, run):
     result = ['The workloads are synthetic or supplied by the user, and the model is static: all VMs start together, none moves and none waits.',
               'Energy is simulated with a linear power curve. It is not a measured saving in a real datacenter.',
+              *(['Every VM uses the same part of its CPU all the time. Real VMs use more at some times, and then they wait for each other on a host that has '
+                 'promised more cores than it has. A plan needs room for those times, and this result does not say how much.']
+                if scenario.cpu_of(data['resolved']) else []),
               'The model has no contention, so SLA violations are zero by construction and are not reported as a result.',
               'A result for one search budget says nothing about another budget.']
     if data['unused_idle']:

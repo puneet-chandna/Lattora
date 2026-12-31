@@ -19,6 +19,7 @@ import sys
 import tempfile
 
 from algorithm_table import GIVEN
+import cpu_sharing
 import dynamic_model as model
 import dynamic_runner as dynamic
 from lattora_json import Answer, Failure, add_json, command, failure, table
@@ -82,6 +83,9 @@ def _scenario_keys():
         Key('hosts', 'list of objects', required='yes', meaning=f'1 to {limits["MAX_HOST_CLASSES"]} kinds of hosts'),
         *(_whole('hosts[].' + key, *host[key], HOST[key]) for key in scenario.HOST_KEYS),
         Key('hosts[].names', 'list of texts', required='no', meaning='your own name for each of these hosts, if all hosts have one'),
+        Key('overcommit', 'object', required='no', meaning='lets a host promise more CPU cores than it has; only useful if the VMs do not use all of their CPU'),
+        Key('overcommit.cpu', 'number', low=1.0, high=float(cpu_sharing.MAX_OVERCOMMIT), required='if there is an overcommit',
+            meaning=f'promised cores for each real core of a host, at most 2 decimals; 1 is no overcommit, and above {cpu_sharing.USUAL_OVERCOMMIT} you get a warning'),
         Key('vms', 'object or list of objects', required='yes', meaning='an object draws VMs at random; a list has your own VMs'),
         _whole('vms.count', 1, limits['MAX_VMS'], 'number of drawn VMs', 'if vms is an object'),
         *(_whole('vms.' + key, low, high, VM[key], 'if vms is an object', step, LISTED if step else DRAWN) for key, low, high, step in sizes),
@@ -91,7 +95,7 @@ def _scenario_keys():
         _whole('vms[].length_seconds', *seconds, VM['length_seconds'], 'if vms is a list'),
         Key('workload', 'object', required='yes', meaning='what the VMs do'),
         _whole('workload.length_seconds', *seconds, VM['length_seconds'], 'if vms is an object, else an error', type=DRAWN),
-        Key('workload.utilization', 'number', low=1.0, high=1.0, required='yes', meaning='only full CPU use is simulated'),
+        Key('workload.utilization', 'number', low=0.01, high=1.0, required='yes', meaning='part of its CPU that every VM uses all the time, at most 2 decimals; times mips_per_pe of a VM it must be a multiple of 8'),
         Key('workload.release_seconds', 'number', 's', 0.0, 0.0, required='yes', meaning='all VMs start together')]
 
 
@@ -129,6 +133,7 @@ RULES = {
     'scenario': [
         f'All hosts together: at most {scenario.LIMITS["MAX_HOSTS"]} hosts and {scenario.LIMITS["MAX_HOST_PES"]} cores. All VMs together: at most {scenario.LIMITS["MAX_VMS"]}.',
         'No VM may need more of one thing than the largest host has.',
+        'With overcommit.cpu, the VMs on a host may have more cores together than the host. The CPU that they use (pes * mips_per_pe * workload.utilization) must still fit, and so must memory, network and disk.',
         f'A list of whole numbers has 1 to {scenario.LIMITS["MAX_DECLARED_VALUES"]} values that never go down; a range is {{"min": A, "max": B}}. Each VM gets a random value of it. mips_per_pe of a VM needs a list, because not every number of a range is a multiple of {scenario.EXACT_EVENT_DIVISOR}.',
         f'VMs times hosts, and all evaluations of a run, are at most {scenario.INT_MAX}. A search needs population * (1 + 3 * iterations) evaluations.'],
     'dynamic': [
@@ -430,6 +435,7 @@ def missing(profile, document):
                                              ('if algorithms has Given', profile == 'scenario' and GIVEN in names),
                                              ('if there is a placement', document.get('placement') is not None),
                                              ('if there is an objective', objective is not None),
+                                             ('if there is an overcommit', document.get('overcommit') is not None),
                                              ('if objective.kind is weighted', isinstance(objective, dict) and objective.get('kind') == 'weighted'),
                                              ('if replanners has more than None', profile == 'dynamic' and len(names) > 1),
                                              (f'if {field} has ' + ', '.join(searches), any(name in searches for name in names))) if true)}
@@ -453,6 +459,8 @@ def not_given(profile, document, resolved, chosen):
     """The values that nobody gave, by their place: from the defaults here, or added by the reader."""
     found, single = {}, {}
     fixed = {key.path for key in KEYS[profile] if key.low is not None and key.low == key.high}
+    if profile == 'scenario' and not scenario.cpu_of(resolved):
+        fixed.add('workload.utilization')       # Full use is what everybody expects. With overcommit it is a choice that matters.
     for key, value in document.items():
         own = [path for path in leaves(value, (key,)) if '.'.join(map(str, path)) not in fixed]
         unknown = [path for path in own if not any(path[:length] in chosen for length in range(1, len(path) + 1))]
@@ -509,20 +517,22 @@ def finish(profile, document, options, chosen, inputs=(), check=True, named=True
         vms, possible = dynamic.check_traces(resolved, folder)[0], 'not_checked'
         if 'trace' in resolved:
             inputs = [folder/resolved['trace']['file']]
+    cpu = scenario.cpu_of(resolved) if profile == 'scenario' else None
+    warnings = cpu_sharing.warnings(cpu)
     unknown = not_given(profile, document, resolved, chosen) if named or piped else {}
     note = 'Not given, so these values were used: ' + ', '.join(f'{key}={json.dumps(value)}' for key, value in unknown.items()) if unknown else ''
     if piped:
         write_out(data)
-        if note:
-            print(note, file=sys.stderr)
+        for line in filter(None, (note, *('Warning: ' + text for text in warnings))):
+            print(line, file=sys.stderr)
         return None
     save(data, options.output, options.replace, inputs)
     hosts, path = sum(host['count'] for host in resolved['hosts']), str(options.output)
-    text = [f'Wrote {path}: {vms} VMs, {hosts} hosts.', *([note] if note else []),
+    text = [f'Wrote {path}: {vms} VMs, {hosts} hosts.', *([note] if note else []), *([cpu_sharing.sentence(cpu)] if cpu else []),
             'Next: ' + shlex.join(['lattora', 'run', '--profile', profile, '--config', path, '--dry-run'])]
     path = str(options.output.absolute())
     return Answer('config', {'file': path, 'profile': profile, 'name': resolved['name'], 'vms': vms, 'hosts': hosts, 'config_sha256': hashlib.sha256(data).hexdigest(),
-                             'feasible': possible, 'not_given': unknown}, '\n'.join(text), next=[command('run', '--profile', profile, '--config', path, '--dry-run', '--json')])
+                             'feasible': possible, 'not_given': unknown, **cpu_sharing.facts(cpu)}, '\n'.join(text), warnings, next=[command('run', '--profile', profile, '--config', path, '--dry-run', '--json')])
 
 
 def write_out(data):

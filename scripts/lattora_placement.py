@@ -13,6 +13,7 @@ from math import isclose
 from pathlib import Path
 import textwrap
 
+import cpu_sharing
 from lattora_config import numbers, save
 from lattora_json import Answer, Failure, command, failure, table
 import lattora_runs as runs
@@ -58,7 +59,7 @@ def answer(options):
     runs.unchanged(data, name)
     inputs = json.loads((run/name).read_text(encoding='utf-8'))['inputs']
     names, classes = vm_names(resolved, len(place)), [f'hosts.{index}' for index, kind in enumerate(resolved['hosts']) for _ in range(kind['count'])]
-    named = host_names(resolved)
+    named, cpu = host_names(resolved), scenario.cpu_of(resolved)
     hosts = used_hosts(inputs, place, names, classes, named)
     empty = sorted(set(range(len(classes))) - set(place))
     if options.output:
@@ -75,7 +76,7 @@ def answer(options):
     of, held = Counter(classes), Counter(host['class'] for host in hosts)
     claims = checked['claims']
     found = {'run': folder.name, 'algorithm': algorithm, 'replication': replication, 'replications': resolved['replications'], **case['facts'],
-             'unused_hosts': resolved['unused_hosts'], 'hosts_total': len(classes), 'hosts_in_use': len(hosts), 'hosts_empty': len(empty), 'empty_hosts': few([named[host] for host in empty], ', ') if named else ranges(empty),
+             'unused_hosts': resolved['unused_hosts'], **cpu_sharing.facts(cpu), 'hosts_total': len(classes), 'hosts_in_use': len(hosts), 'hosts_empty': len(empty), 'empty_hosts': few([named[host] for host in empty], ', ') if named else ranges(empty),
              'host_classes': [{'class': name, 'hosts': count, 'in_use': held[name]} for name, count in of.items()], 'vms_total': len(place),
              'hosts': shown, 'hosts_shown': len(shown), 'file': options.output and str(options.output.absolute()),
              'claims': {**claims, 'do_not_say': [*claims['do_not_say'], 'This is the best possible placement, unless "lattora compare" proves it',
@@ -161,15 +162,16 @@ def nothing_placed(data, placed, algorithm, replication):
 
 def used_hosts(inputs, place, names, classes, named):
     """The hosts with a VM in the order of their ids, with what their VMs reserve."""
-    on = {}
+    on, cpu = {}, inputs.get('cpu')
     for vm, host in zip(inputs['vms'], place):
         on.setdefault(host, []).append(vm)
     found = []
     for index in sorted(on):
         host, vms = inputs['hosts'][index], on[index]
-        load = sum(vm['pes'] * vm['mipsPerPe'] for vm in vms) / (host['pes'] * host['mipsPerPe'])
+        load = sum(cpu_sharing.demand(vm, cpu)[1] for vm in vms) / (host['pes'] * host['mipsPerPe'])
         found.append({'id': index, **({'name': named[index]} if named else {}), 'class': classes[index], 'power_w': runs.number(host['idleW'] + (host['maxW'] - host['idleW']) * load), 'cpu_percent': runs.number(100 * load),
                       **{key: {'used': sum(vm[field] for vm in vms), 'total': host[field]} for key, field in RESOURCES.items()},
+                      **({'overcommit': runs.number(sum(vm['pes'] for vm in vms) / host['pes']), 'cores_allowed': cpu_sharing.allowed_cores(host, cpu)} if cpu else {}),
                       'vms_total': len(vms), 'vms': [{'id': vm['id'], 'name': names[vm['id']]} for vm in vms]})
     return found
 
@@ -209,7 +211,7 @@ def text(found, resolved, compare):
         compared = [f'Not the best of this {where}: {better["algorithm"]} in replication {better["replication"]} has {value(better["objective_value"])}.']
     lines = [f'{found["run"]}: {found["algorithm"]}, replication {found["replication"]}',
              f'Predicted power {found["predicted_power_w"]:,.1f} W, highest CPU use {found["highest_cpu_percent"]:.1f} %',
-             f'Objective {found["objective"]}: {value(found["objective_value"])} (lower is better)', *compared, '',
+             f'Objective {found["objective"]}: {value(found["objective_value"])} (lower is better)', *compared, *([textwrap.fill(cpu_sharing.sentence(cpu), 100)] if (cpu := scenario.cpu_of(resolved)) else []), '',
              f'{found["hosts_in_use"]:,} of {found["hosts_total"]:,} hosts in use, {found["hosts_empty"]:,} empty'
              + ({'off': ' (switched off)', 'idle': ' (on, so they use their idle power)'}[found['unused_hosts']] if found['hosts_empty'] else '')]
     if len(found['host_classes']) > 1:
@@ -217,13 +219,15 @@ def text(found, resolved, compare):
     if found['hosts_empty']:
         lines.append(('Empty hosts: ' if 'name' in found['hosts'][0] else 'Ids of the empty hosts: ') + found['empty_hosts'])
     share = lambda host, key: f'{host[key]["used"]}/{host[key]["total"]}'
-    rows = table([('HOST', 'KIND', 'CORES', 'MEMORY', 'NETWORK', 'DISK', 'POWER W'), *(
-        (host.get('name', host['id']), host['class'], *(share(host, key) for key in RESOURCES), f'{host["power_w"]:.1f}') for host in found['hosts'])])
+    cores = lambda host: share(host, 'pes') + (f' ({100 * host["overcommit"]:.0f} %)' if cpu else '')
+    rows = table([('HOST', 'KIND', 'CORES', *(['CPU USE'] if cpu else []), 'MEMORY', 'NETWORK', 'DISK', 'POWER W'), *(
+        (host.get('name', host['id']), host['class'], cores(host), *([f'{host["cpu_percent"]:.0f} %'] if cpu else []), *(share(host, key) for key in RESOURCES if key != 'pes'),
+         f'{host["power_w"]:.1f}') for host in found['hosts'])])
     lines += ['', rows[0]]
     for row, host in zip(rows[1:], found['hosts']):
         hidden = host['vms_total'] - len(host['vms'])
         lines += [row, *textwrap.wrap(', '.join(vm['name'] for vm in host['vms']) + (f' and {hidden:,} more' if hidden else ''), 80, initial_indent='      ',
                                       subsequent_indent='      ', break_on_hyphens=False)]
-    lines += ['', 'Used/total. Memory and disk are in MiB, network in Mbit/s. KIND is the place in the configuration.', '',
+    lines += ['', ('Used/total. ' if not cpu else 'Used/total. More than 100 % of the cores is overcommit. CPU USE is what the VMs really use. ') + 'Memory and disk are in MiB, network in Mbit/s. KIND is the place in the configuration.', '',
               'Nobody checked if fewer hosts are enough. This shows if a better placement is possible:', compare]
     return '\n'.join(lines + (['Wrote ' + found['file']] if found['file'] else []))

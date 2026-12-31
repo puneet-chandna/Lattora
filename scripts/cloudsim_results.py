@@ -10,6 +10,7 @@ import re
 import statistics
 
 from algorithm_table import GIVEN
+import cpu_sharing
 import dynamic_runner
 import placement_file
 
@@ -238,6 +239,7 @@ def build_result_summary(metadata):
         config=manifest['effective_config']
         if scenario:
             classes=int(config['host.classes'])
+            cpu=cpu_sharing.of(round(100*float(config.get('overcommit.cpu',1))),round(100*float(config.get('utilization.value',1))))
             effort=f'R{config["replication.count"]} · {classes} host class{"es" if classes>1 else ""} · {config["algorithms"]}'
         else:
             effort=f'N{config["population"]} / T{config["iterations"]} / R{config["replications"]}'
@@ -289,13 +291,14 @@ def build_result_summary(metadata):
                 if missing: result['notes'].insert(0,f'{row["algorithm"]} found no feasible placement in {missing} of {config["replication.count"]} replications.')
             if all(r['sla'] in (0,None) for r in algorithms): result['notes'].append('Zero SLA is expected for this strict static workload without contention.')
             result['notes'].append('Case time includes scalar trace writing; parallel cases overlap.')
+            if scenario and cpu: result['notes'].append(cpu_sharing.sentence(cpu))
         if scenario and any(r['algorithm']==GIVEN for r in algorithms):
             _require((run/'raw/placements.csv').is_file(),'Result evidence is missing: raw/placements.csv')     # A pipe would block.
             with (run/'raw/placements.csv').open('rb') as file:
                 _require(hashlib.file_digest(file,'sha256').hexdigest()==manifest['files'].get('raw/placements.csv'),'Result evidence changed: raw/placements.csv')
             kept=hashlib.sha256(_read(root,run/'config/placement.csv',placement_file.MAX_BYTES)).hexdigest()
             _require(kept==manifest['files'].get('config/placement.csv')==metadata.get('placement_sha256'),'Result evidence changed: config/placement.csv')
-            result['your_placement']=placement_file.compared(run,raw,config['objective.kind'],config['power.unused_hosts'])
+            result['your_placement']=placement_file.compared(run,raw,config['objective.kind'],config['power.unused_hosts'],cpu)
             result['notes'].insert(0,result['your_placement']['text'])
         if metadata.get('diagnostic'): result['notes'].append('Diagnostic provenance: this is not clean-source research evidence.')
         result['algorithms']=algorithms
