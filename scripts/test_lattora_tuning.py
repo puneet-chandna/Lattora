@@ -164,7 +164,7 @@ class CommandTest(unittest.TestCase):
                 return None
             try:
                 found = runs.result(data)
-                return json.dumps([found.get('answer'), {key: value for key, value in found.items() if key not in ('run', 'answer')}]), lattora_commands.show_text(data, {**found, 'repeat': 'x', 'no_repeat_because': None})
+                return json.dumps([found.get('answer'), {key: value for key, value in found.items() if key not in ('run', 'answer')}, runs.build_result_summary(data)['overview']]), lattora_commands.show_text(data, {**found, 'repeat': 'x', 'no_repeat_because': None})
             except runs.Failure as error:
                 self.assertIn(error.code, ('VALIDATION_FAILED', 'RUN_MOVED'))
                 return None
@@ -193,8 +193,8 @@ class CommandTest(unittest.TestCase):
                     if not sealed and leaf != ('status',):
                         self.assertIsNone(found)
                     elif found not in (None, first):
-                        shown.add(leaf[0])
-        self.assertLessEqual(shown, {'status', 'started_at', 'finished_at', 'arguments', 'changes', 'tested_before', 'same_experiment_as'})
+                        shown.add(leaf[-1] if leaf[0] == 'parts' else leaf[0])
+        self.assertLessEqual(shown, {'status', 'started_at', 'finished_at', 'arguments', 'changes', 'tested_before', 'same_experiment_as', *tuning_record.MEASURED})
         changed = {**good, 'status': 'completex'}
         path.write_text(json.dumps(changed))
         self.assertNotIn('answer', runs.result(runs.read(folder)))          # A run that does not say it is complete has no answer.

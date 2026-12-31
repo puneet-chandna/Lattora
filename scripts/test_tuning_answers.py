@@ -317,6 +317,14 @@ class AnswerTest(unittest.TestCase):
                 contradictions += contradiction
         self.assertGreater(contradictions, 100)
 
+    def test_a_control_that_placed_more_is_named_with_the_right_number(self):
+        selection, _ = chosen(CHOICES['nothing else'])
+        for lost, words in ((0, 'left none without'), (1, 'left only 1 workload without'), (2, 'left only 2 workloads without')):
+            scores = {(name, None if name in runner.RULES else run['population']): [None] * 3 + BASES[3:] for run in selection['runs'] for name in run['algorithms']}
+            scores['RandomSearch', DEFAULT] = [None] * lost + BASES[lost:]
+            said = tuning_text.answer(PLAN, selection, runner.evaluate(PLAN, selection, NOTHING, scores))
+            self.assertIn(f'But in the test RandomSearch {words} a placement, and HO with its default left 3.', said['method'])
+
     def test_a_contradiction_is_said(self):
         selection, _ = chosen(CHOICES['both'])
         scores = {(name, None if name in runner.RULES else run['population']): shape('mixed', random.Random(name)) for run in selection['runs'] for name in run['algorithms']}
