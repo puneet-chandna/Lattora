@@ -67,7 +67,7 @@ class Details(Reading):
 
     def __init__(self, data):
         super().__init__(f'{titled(data)} / Details')
-        self.data, self.found, self.whole = data, None, False
+        self.data, self.found, self.whole, self.lost = data, None, False, None
 
     def opened(self):
         self.collect()
@@ -92,18 +92,20 @@ class Details(Reading):
 
     def changed(self, error):
         """The record cannot be shown as numbers. What is known for sure is where its files are."""
-        c, self.found = self.app.colours, None
+        c, self.found, self.lost = self.app.colours, None, error
         self.query_one(Keys).set(('l', 'log', 'log'), ('esc', 'back', 'back'))
         self.query_one('#w-words').update(Group(Text('The files of this run have changed', f'bold {c["error"]}'), Text(clean(runs.damaged(self.data, error).message) + ' Do not use its numbers.', c['text']),
                                                 Text('\nFiles', f'bold {c["text"]}'), Text(clean(self.data['output_directory']), c['text'])))
 
     def show(self, found):
-        self.found = found
+        self.found, self.lost = found, None
         self.redraw()
 
     @contained
     def redraw(self):
         if not self.found:
+            if self.lost:
+                self.changed(self.lost)
             return
         c, data, (summary, (again, why), files) = self.app.colours, self.data, self.found
         self.query_one(Keys).set(('↑↓', 'scroll', 'move(1)'), ('m', 'less' if self.whole else 'everything recorded', 'record'), ('l', 'log', 'log'),

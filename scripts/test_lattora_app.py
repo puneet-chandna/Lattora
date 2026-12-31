@@ -35,7 +35,7 @@ import lattora_runs as runs
 from lattora_settings import Settings
 from lattora_shell import Shell
 import lattora_splash as splash
-from lattora_widgets import Ask, Choices, Lattice, Mark
+from lattora_widgets import Ask, Choices, Lattice, Mark, Words
 from lattora_workbench import harmless, Workbench
 from test_apart import apart
 import test_dynamic_runner
@@ -117,6 +117,72 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(self.app.screen, home)
             await pilot.press('q')
         self.assertEqual(self.app.return_code, 0)
+
+    async def test_other_colours_reach_every_word_that_is_there(self):
+        """With `t`, or when the terminal says late that it is light. Also in the pages below, and in words that are written only once."""
+        folder, output = self.dynamic_run()
+        placed = self.scenario_run({(0, 'FirstFit'): [0, 0], (0, 'BestFit'): [1, 1]}, algorithms=['FirstFit', 'BestFit'])
+        next(placed.glob('production/artifacts/*')).joinpath('progress.json').write_text('{}')
+        ended = json.loads((placed/'runner.json').read_text())
+        working = {**ended, 'state': 'running', 'status': 'production', 'exit_code': None, 'output_directory': str(placed), 'finished_at': None}
+
+        async def recoloured(what):
+            """Goes through all themes, and looks at the words of every page that is open."""
+            for _ in range(3):
+                self.app.action_next_theme()
+                await pilot.pause()
+                here = {value.lower() for value in self.app.colours.values() if isinstance(value, str) and value.startswith('#')}
+                for page in self.app.pages():
+                    for part in page.query(Words):
+                        for segment in self.app.console.render(part.content or ''):
+                            for colour in filter(None, (segment.style and segment.style.color, segment.style and segment.style.bgcolor)):
+                                self.assertIn(colour.name.lower(), here, (what, self.app.theme, type(page).__name__, part.id, segment.text))
+
+        async with self.app.run_test(size=(120, 34)) as pilot:
+            home = await self.until_page(pilot, Home)
+            await self.until(pilot, lambda: home.scene is False)
+            await recoloured('no run')
+            self.assertIn('The first run fills them', words(home, '#w-caption'))
+            for key, kind in (('n', New), ('r', Runs), ('f5', Computer), ('question_mark', Reading)):
+                await pilot.press(key)
+                await self.until_page(pilot, kind)
+                await recoloured(kind.__name__)
+            self.app.adjust('stress', 'medium')
+            page = await self.until_page(pilot, Settings)
+            await self.until(pilot, lambda: page.plan)
+            await recoloured('settings')
+            page.query_one('#field-vms', Input).value = 'x'
+            await self.until(pilot, lambda: page.problem)
+            await recoloured('a wrong value')
+        self.app = Workbench(output)
+        async with self.app.run_test(size=(120, 34)) as pilot:
+            await self.until_page(pilot, Home)
+            self.app.open_run(folder)
+            page = await self.until_page(pilot, Run)
+            await self.until(pilot, lambda: page.scene)
+            await recoloured('a result')
+            await pilot.press('e')
+            page = await self.until_page(pilot, Details)
+            await self.until(pilot, lambda: page.found)
+            await recoloured('details')
+            page.changed(ValueError('x'))
+            await recoloured('changed files')
+        self.app = Workbench(placed.parent)
+        async with self.app.run_test(size=(120, 34)) as pilot:
+            home = await self.until_page(pilot, Home)
+            await self.until(pilot, lambda: home.scene)
+            await recoloured('the last run')
+            with patch.object(home.scene, 'power_of', side_effect=KeyError):
+                home.show_case()
+                await recoloured('a run that cannot be drawn')
+            with patch('lattora_runs.read', return_value=working), patch('lattora_run_page.working', return_value=('x', ['x'], None, 'search')) as step:
+                self.app.open_run(placed)
+                page = await self.until_page(pilot, Run)
+                await self.until(pilot, lambda: page.drawn)
+                page.clock.pause()          # Nothing new comes.
+                await recoloured('a search')
+                step.return_value = 'x', ['x'], None, 'start'
+                await recoloured('between two steps')
 
     async def test_after_ctrl_z_and_fg_everything_is_drawn_again(self):
         async with self.app.run_test(size=(80, 24)) as pilot:
