@@ -421,6 +421,7 @@ def accept(archive, report):
                 evidence['checks'].append(profile+' offline execution and independent validation')
             agent_session(command,env,cwd,logs)
             evidence['checks'].append('JSON output of a whole agent session, a run in the background, and a killed runner')
+            evidence['checks'].append('small tuning run: plan, answer in words, validation, repeated searches, report, and a changed answer refused')
             evidence['checks'].append('CPU overcommit: known energy, repeated searches and a proven optimum; an overloaded host in the placement of the user')
             # A small dynamic run on a supplied trace; its path is relative to the configuration, not to the caller.
             workload=cwd/'dynamic workload'; workload.mkdir()
