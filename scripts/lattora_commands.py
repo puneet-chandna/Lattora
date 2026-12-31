@@ -161,8 +161,10 @@ def planned(options):
     preview = cloudsim.preview(options)
     crowd = scenario.planned_overload(options.scenario_options) if options.profile == 'scenario' else None
     if options.profile == 'tuning':
-        found = [lattora_config.feasible(entries, resolved) for resolved, entries in tuning.by_set(options.tuning_options.plan)]
-        feasible = 'unknown' if 'unknown' in found else 'yes'
+        details = options.tuning_options
+        if proof := details.seen['proof']:
+            lattora_config.feasible([proof], dict(tuning.resolved_sets(details.plan))[proof['set']])
+        feasible = details.seen['feasible']
     else:
         feasible = lattora_config.feasible(preview.get('feasibility', ()), preview.get('resolved_config'), crowd)
     work = planned_work(options, preview)
@@ -224,9 +226,9 @@ def planned_work(options, preview):
         rounds = max(plan['planning_rounds'].values())
     else:
         cases, evaluations, vms, hosts = plan['expected_cases'], plan['expected_evaluations'], None, None
-    # Measured: under 200 bytes for each evaluation or move and under 100 for each VM of a case. Dynamic runs keep no evaluations.
+    # Dynamic runs keep no evaluations.
     lines = rounds * cases * (1 + resolved.get('max_moves_per_round', 0)) if options.profile == 'dynamic' else evaluations
-    work = {'cases': cases, 'vms': vms, 'hosts': hosts, 'evaluations': evaluations, 'disk_mib': 10 + (200 * lines + 100 * cases * (vms or 100)) // shared.MIB}
+    work = {'cases': cases, 'vms': vms, 'hosts': hosts, 'evaluations': evaluations, 'disk_mib': shared.disk_mib(lines, cases, vms or 100)}
     if options.profile == 'tuning':
         work.update(runs=plan['expected_runs'], settings=plan['settings'], **{key: plan[key] for key in ('workloads_for_the_choice', 'workloads_for_the_test', 'rough_seconds')},
                     at_most='The number of runs of the test depends on the choice, so runs, cases and evaluations are the most that are possible.')
@@ -435,7 +437,7 @@ def start(arguments, _):
     if data['state'] == 'unknown':
         warnings.append('This file system has no locks, so nobody can see if the run still works. Use "lattora run" here.')
     following = command('wait', row['directory'], '--json')
-    needs = f'\n{tuning_text.plan_line(options.tuning_options.planned_work)}. About {plan["data"]["needs"]["disk_mib"]:,} MiB of disk.' if options.profile == 'tuning' else ''
+    needs = f'\n{tuning_text.plan_line(options.tuning_options.planned_work)}.' if options.profile == 'tuning' else ''
     warnings += plan['warnings'] if options.profile == 'tuning' else []
     return Answer('run.started', {'run': row, 'other_runs': len(others), **({'plan': plan['data']} if options.profile == 'tuning' else {})},
                   f'Started {row["id"]}. It goes on without this terminal.{needs}\nFolder: {row["directory"]}', warnings, [following], shown=known,

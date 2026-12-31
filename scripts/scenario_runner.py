@@ -866,8 +866,8 @@ def _vm_values(resolved, scenario_seed, workload_seed):
                seconds[workload.integer(len(seconds))])
 
 
-def generated_spec(resolved, replication):
-    """The exact record written to scenarios/replication-<r>.json for one replication."""
+def generated_inputs(resolved, replication):
+    """(the seeds, hosts, VMs and work of one replication, the seconds of each VM)."""
     name = resolved['name']
     master = resolved['master_seed']
     scenario_seed = seed(master, PHASE, name, replication, 'scenario')
@@ -887,6 +887,13 @@ def generated_spec(resolved, replication):
     inputs = {'seeds': {'master': master, 'phase': PHASE, 'scenario': name, 'replication': replication,
                         'scenarioSeed': scenario_seed, 'workloadSeed': workload_seed},
               'hosts': hosts, 'vms': vms, 'cloudlets': cloudlets, **({'cpu': cpu} if cpu else {})}
+    return inputs, references
+
+
+def generated_spec(resolved, replication):
+    """The exact record written to scenarios/replication-<r>.json for one replication."""
+    inputs, references = generated_inputs(resolved, replication)
+    hosts, vms, cloudlets, cpu = (inputs.get(name) for name in ('hosts', 'vms', 'cloudlets', 'cpu'))
     lines = ['kind,id,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w,vm_id,length_mi']
     for host in hosts:
         lines.append(','.join(map(str, ['host', host['id'], host['pes'], host['mipsPerPe'], host['ramMiB'],
@@ -968,8 +975,8 @@ def witness(inputs):
     return None
 
 
-def feasibility(inputs, replication):
-    """Necessary-condition proof, constructive witness, or an explicit gap between them."""
+def impossible(inputs, replication):
+    """The record of a proof that no placement can exist, or None. It only adds up what is needed, so it is quick for any size."""
     demand, cpu = [0, 0, 0, 0, 0], inputs.get('cpu')
     for vm in inputs['vms']:
         demand = [_saturating(total, value) for total, value in zip(demand, cpu_sharing.demand(vm, cpu))]
@@ -989,6 +996,13 @@ def feasibility(inputs, replication):
             return {'replication': replication, 'kind': 'INFEASIBLE_PROVED',
                     'reason': f'replication {replication} total mips_per_pe demand {vm["mipsPerPe"]} '
                               f'exceeds total host mips_per_pe capacity {largest}', 'witness': None}
+    return None
+
+
+def feasibility(inputs, replication):
+    """Necessary-condition proof, constructive witness, or an explicit gap between them."""
+    if proof := impossible(inputs, replication):
+        return proof
     found = witness(inputs)
     if found is not None:
         return {'replication': replication, 'kind': 'CONSTRUCTIBLE', 'reason': None, 'witness': found[0]}
@@ -1027,7 +1041,7 @@ def infeasible_fix(fix, resolved):
     # A ratio is a solution only if a rule really places all VMs of every replication with it. For a large plan that would take too long.
     first = generated_spec(resolved, 0)['inputs']
     known = resolved['replications'] * len(first['vms']) * len(first['hosts']) <= 20_000
-    every = [first, *(generated_spec(resolved, replication)['inputs'] for replication in range(1, resolved['replications'] if known else min(resolved['replications'], 20)))]
+    every = [first, *(generated_spec(resolved, replication)['inputs'] for replication in range(1, resolved['replications'] if known else min(resolved['replications'], 20, 100_000 // len(first['vms']))))]
 
     def fits(ratio, use):
         """Do the sums allow it? Always false if something else than the cores is in the way."""

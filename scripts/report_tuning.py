@@ -50,7 +50,8 @@ def collect(directory, baseline=None, validation=None):
             Column('tries', 'Tries for each workload'), Column('without_placement', 'Workloads without a placement'), Column('mean_percent', 'Mean difference to its default (%)', 2)], candidates),
         Table('test_cases', 'Every case of the test', ('replication', 'algorithm', 'population'), [
             Column('replication', 'Workload'), Column('algorithm', 'Algorithm'), Column('population', 'Population'), Column('score', 'Objective score', 4)], cases)]
-    before = load(directory/'runner.json')['tested_before']
-    return {'tables': {table.name: table for table in tables}, 'plan': plan, 'selection': selection, 'result': result, 'answer': tuning_text.answer(plan, selection, result, before=before),
-            'words': tuning_text.Words(plan, selection, result), 'warning': ' '.join(tuning_text.not_new(before, resolved['master_seed'])), 'resolved': resolved,
+    earlier = load(directory/'runner.json')
+    return {'tables': {table.name: table for table in tables}, 'plan': plan, 'selection': selection, 'result': result, 'answer': tuning_text.answer(plan, selection, result, earlier=earlier),
+            'words': tuning_text.Words(plan, selection, result), 'warning': ' '.join(tuning_text.used_before(earlier['tested_before'], resolved['master_seed'])),
+            'same': ' '.join(tuning_text.repeated(earlier['same_experiment_as'])), 'resolved': resolved,
             'manifest': {'run_id': directory.resolve().name}, 'baseline': 'fixed for each comparison'}

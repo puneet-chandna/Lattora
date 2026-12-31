@@ -19,6 +19,7 @@ import stress_runner as stress
 import scenario_runner as scenario
 import dynamic_runner as dynamic
 import tuning_runner as tuning
+import tuning_text
 import lattora_config
 import statistics_validator
 
@@ -224,7 +225,7 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
         # Reads the configuration and its trace, and checks both before any output exists.
         options.dynamic_options = dynamic.parse_args(runner_args(options), given)
     if options.profile == 'tuning':
-        # Makes the whole plan, with all workloads, before any output exists.
+        # Makes the plan before any output exists. The run draws the workloads if they are many.
         options.tuning_options = tuning.parse_args(runner_args(options), given)
     return options
 
@@ -347,7 +348,8 @@ def preview(options: argparse.Namespace) -> dict:
     if options.profile == 'scenario':
         payload['resolved_config'] = options.scenario_options.resolved
         payload['feasibility'] = scenario.feasibilities(options.scenario_options.resolved)
-    if options.profile == 'tuning': payload.update(resolved_config=options.tuning_options.resolved, feasibility=tuning.feasibilities(options.tuning_options.plan))
+    if options.profile == 'tuning': payload.update(resolved_config=options.tuning_options.resolved, feasibility=options.tuning_options.seen['proof'] and [options.tuning_options.seen['proof']] or [],
+                                                     summary=tuning_text.plan_line(plan) + '.')
     if options.profile == 'dynamic': payload['resolved_config'] = options.dynamic_options.resolved
     return payload
 

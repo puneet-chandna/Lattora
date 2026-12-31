@@ -457,6 +457,11 @@ def child_failure(parent, code, block, name='production'):
                       f'{name} child failed with exit {code}: {reason}: {message}; retained: {block}')
 
 
+def disk_mib(evaluations,cases,vms):
+    """Roughly how much disk the rows of a run need. Measured: under 200 bytes for each evaluation or move and under 100 for each VM of a case."""
+    return 10+(200*evaluations+100*cases*vms)//MIB
+
+
 def save_metadata(outer,metadata):
     temporary = outer/'runner.json.tmp'
     temporary.write_text(json.dumps(metadata,indent=2)+'\n')

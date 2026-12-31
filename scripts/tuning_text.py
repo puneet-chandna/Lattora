@@ -4,11 +4,15 @@ It must make sense to somebody who knows no statistics: first what to use and ho
 interval stands behind each number.
 """
 from datetime import datetime
+import hashlib
 import textwrap
 
+import lattora_config
 from lattora_json import command
+import scenario_runner as scenario
 
 BRACKETS = 'The numbers in brackets say where the real difference most likely is. '
+EARLIER = 'tested_before', 'same_experiment_as'       # The entries of runner.json about earlier runs.
 LIMIT = 'This holds for workloads like these. A setting that was not tried can be better.'
 
 
@@ -21,7 +25,7 @@ def listed(names):
 
 
 def minutes(seconds):
-    return f'{seconds:.0f} s' if seconds < 90 else f'{seconds / 60:.0f} min' if seconds < 5400 else f'{seconds / 3600:.1f} h'
+    return f'{seconds:.0f} s' if seconds < 90 else f'{seconds / 60:.0f} min' if seconds < 5400 else f'{seconds / 3600:.1f} h' if seconds < 172_800 else f'{seconds / 86400:,.0f} days'
 
 
 def lasted(data):
@@ -34,8 +38,8 @@ def lasted(data):
 
 def plan_line(work):
     """What a run needs, before its start."""
-    return (f'{work["expected_runs"]} runs at most, {work["expected_evaluations"]:,} tries at most, roughly {minutes(work["rough_seconds"])}: {work["workloads_for_the_choice"]} workloads '
-            f'for the choice and {work["workloads_for_the_test"]} others for the test')
+    return (f'{work["expected_runs"]} runs at most, {work["expected_evaluations"]:,} tries at most, roughly {minutes(work["rough_seconds"])} and {work["disk_mib"]:,} MiB of disk: '
+            f'{work["workloads_for_the_choice"]:,} workloads for the choice and {work["workloads_for_the_test"]:,} others for the test')
 
 
 def named(row):
@@ -49,6 +53,10 @@ def amount(percent, objective, digits=1):
     return f'{size} {"less" if less else "more"} power' if objective == 'power' else f'a {size} {"lower" if less else "higher"} objective score'
 
 
+def counted(number):
+    return f'{number:,}' if number else 'none'
+
+
 def needs(objective):
     return 'needs' if objective == 'power' else 'gives'
 
@@ -59,7 +67,17 @@ def between(row):
     return ('just above 0' if low < .05 else f'{low:.1f}') + f' to {high:.1f} %'
 
 
-def not_new(names, seed):
+def repeated(names):
+    """What must be said if the same experiment was done before. The same plan gives the same result, so the numbers stay as good as they were, but they do not count twice."""
+    return [f'This is the same experiment as {names[0]}' + (f' and {spoken(len(names) - 1, "more tuning run")}' if len(names) > 1 else '') + '; it adds no new evidence.'] if names else []
+
+
+def not_new(earlier, seed):
+    """All that must be said about earlier runs, from `tested_before` and `same_experiment_as` of runner.json."""
+    return [*repeated(earlier.get('same_experiment_as') or ()), *used_before(earlier.get('tested_before') or (), seed)]
+
+
+def used_before(names, seed):
     """The warning about other tuning runs that have tested on the same workloads. Somebody can have seen their results before this run."""
     return [f'{names[0]} has tested on the same workloads already' + (f', and so {"has 1 more tuning run" if len(names) == 2 else f"have {len(names) - 1} more tuning runs"}' if len(names) > 1 else '')
             + f'. A test is only fair if its workloads are new: use a seed that you have not used before, such as --set master_seed={3 if str(seed) == "2" else 2}.'] if names else []
@@ -99,7 +117,7 @@ class Words:
         if row['decision'] != 'NO_CLAIM':
             return f'{needs(self.kind)} {amount(row["mean_percent"], self.kind)} than {name} ({between(row)})'
         if self.missing[one] != self.missing[other]:
-            return f'left {self.missing[one]} of {self.count} workloads without a placement, and {name} left {self.missing[other]}'
+            return f'left {counted(self.missing[one])} of {self.count} workloads without a placement, and {name} left {counted(self.missing[other])}'
         if row['pairs'] < row['workloads']:
             return f'cannot be compared with {name}, because ' + ('not every workload got a placement' if self.missing[one] else 'a score of 0 has no percentage')
         return {'ALL_EQUAL': f'gave the same result as {name} on every workload',
@@ -114,7 +132,7 @@ class Words:
             return f'On {self.unseen}, the comparisons contradict each other: each step to a better one leads back to one before it. So there is no clear reason to change.'
         row, measured = self.between_two(self.use, self.over)
         if self.because in ('PLACED_MORE', 'RULE_PLACED_MORE'):
-            text = f'On {self.unseen} it left {self.missing[self.use]} without a placement, and {self.called(self.over)} left {self.missing[self.over]}. '
+            text = f'On {self.unseen} it left {counted(self.missing[self.use])} without a placement, and {self.called(self.over)} left {counted(self.missing[self.over])}. '
             if not row['pairs']:
                 return text + f'No workload shows which of them {needs(kind)} {"less power" if kind == "power" else "a lower objective score"}, because none was placed by both.'
             both = f'On the {spoken(row["pairs"], "workload")} that both placed, '
@@ -137,9 +155,10 @@ class Words:
             text += f' In the choice, {others} did not look better than {self.called(self.best)}, so {"it was" if len(self.chosen) == 2 else "they were"} not compared with it.'
         return text
 
-    def sure(self, warning):
-        """How far one can rely on it, without words from statistics. `warning`: the workloads of the test were used before."""
-        trust = f'This test is not new, so it is less sure than its numbers look. {warning} ' if warning else ''
+    def sure(self, warning, same=''):
+        """How far one can rely on it, without words from statistics. `warning`: the workloads of the test were used before. `same`: this experiment was done before."""
+        trust = same and same + ' '
+        trust += f'This test is not new, so it is less sure than its numbers look. {warning} ' if warning else ''
         if self.because in ('PLACED_MORE', 'RULE_PLACED_MORE'):
             trust += 'This is a count, not a proof: other workloads can give another count.'
         elif self.because == 'CONTRADICTION':
@@ -177,7 +196,7 @@ class Words:
         """A control is never recommended, but nobody should have to find out alone that its numbers are better."""
         one, start = (name, self.default), f' But in the test {name} '
         if self.missing[one] != self.missing[self.use]:
-            return start + f'left only {self.missing[one]} workloads without a placement, and {self.called(self.use)} left {self.missing[self.use]}.' if self.missing[one] < self.missing[self.use] else ''
+            return start + f'left {"only " + spoken(self.missing[one], "workload") if self.missing[one] else "none"} without a placement, and {self.called(self.use)} left {self.missing[self.use]}.' if self.missing[one] < self.missing[self.use] else ''
         if self.missing[one] or not self.means[self.use] or self.means[one] >= self.means[self.use] * .9995:
             return ''
         return start + f'had a mean score that was {100 - 100 * self.means[one] / self.means[self.use]:.1f} % lower than that of {self.called(self.use)}. A scenario run with both can show if that is reliable.'
@@ -188,11 +207,20 @@ class Words:
         return f'All {self.count} workloads of the test ended without a placement' + (f' for all that could be recommended. Only {listed(others)} placed some.' if others else '.')
 
 
+def same_config(preset, changes, digest):
+    """Does this preset with these changes still give the configuration of the run? A later version can have another preset with this name."""
+    try:
+        return hashlib.sha256(lattora_config.document_bytes(lattora_config.change(scenario.preset_config(preset), 'scenario', changes))).hexdigest() == digest
+    except (KeyError, ValueError):
+        return False
+
+
 def use_command(data, use):
     """The scenario run with what is recommended, or None if the run has no folder."""
     arguments = data.get('arguments') or []
-    if '--preset' in arguments[:-1]:
-        given = ['--preset', arguments[arguments.index('--preset') + 1], *(part for change in data.get('changes') or () if not change.startswith(('algorithms', 'optimizer')) for part in ('--set', change))]
+    preset = arguments[arguments.index('--preset') + 1] if '--preset' in arguments[:-1] else None
+    if preset and same_config(preset, data.get('changes') or (), data.get('config_sha256')):
+        given = ['--preset', preset, *(part for change in data.get('changes') or () if not change.startswith(('algorithms', 'optimizer')) for part in ('--set', change))]
     elif data.get('request_file'):
         given = ['--config', data['request_file']]
     else:
@@ -201,17 +229,17 @@ def use_command(data, use):
     return command('run', '--profile', 'scenario', *given, '--set', f'algorithms=["{use["algorithm"]}"]', *setting)
 
 
-def answer(plan, selection, result, data=None, before=()):
-    """All sentences, by what they are about. `before`: the names of the tuning runs that have tested on the same workloads, if `data` does not have them."""
+def answer(plan, selection, result, data=None, earlier=None):
+    """All sentences, by what they are about. `earlier`: what runner.json says about earlier runs, if there is no `data`."""
     words, use, evaluations = Words(plan, selection, result), result['use'], result['evaluations']
-    before = list(data.get('tested_before') or () if data else before)
-    warning = ' '.join(not_new(before, plan['config'].get('master_seed')))
+    earlier = {name: list((data or earlier or {}).get(name) or ()) for name in EARLIER}
+    warning, same = ' '.join(used_before(earlier['tested_before'], plan['config'].get('master_seed'))), ' '.join(repeated(earlier['same_experiment_as']))
     nothing = words.missing[words.use] == words.count
     title = ('No placement found' if all(left == words.count for left in words.missing.values()) else 'Nothing to recommend') if nothing else f'Use {named(use)}' + (', the default' if words.use == words.first else ', its default' if use['default'] else '')
     took = data and lasted(data)
     settings, method = [{'algorithm': one[0], 'text': words.own_line(one)} for one in words.chosen], words.methods()
-    return {'title': title, 'why': words.nobody() if nothing else words.why(), 'how_sure': 'Use more or larger hosts, or a longer search.' if nothing else words.sure(warning),
-            'command': use_command(data, use) if data and not nothing else None, 'tested_before': before,
+    return {'title': title, 'why': words.nobody() if nothing else words.why(), 'how_sure': (same and same + ' ') + 'Use more or larger hosts, or a longer search.' if nothing else words.sure(warning, same),
+            'command': use_command(data, use) if data and not nothing else None, **earlier,
             'settings': settings, 'method': method,
             'cost': f'{sum(evaluations.values()):,} tries' + (f' in {minutes(took)}' if took else '') + f': {evaluations["tuning"]:,} for the choice and {evaluations["evaluation"]:,} for the test.',
             'limit': (BRACKETS if ' %)' in ''.join([method, *(row['text'] for row in settings)]) else '') + LIMIT}

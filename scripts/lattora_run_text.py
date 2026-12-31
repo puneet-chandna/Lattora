@@ -76,7 +76,7 @@ def method(scene, key, short=False):
     return text
 
 
-STAGES = {'preflight': 'Checking this computer', 'build': 'Checking the engine', 'configuration': 'Reading the experiment', 'validation': 'Checking the result a second time'}
+STAGES = {'preflight': 'Checking this computer', 'build': 'Checking the engine', 'workloads': 'Drawing the VMs of every workload', 'configuration': 'Reading the experiment', 'validation': 'Checking the result a second time'}
 
 
 PARTS = {TUNING: 'Trying every setting', EVALUATION: 'Testing the choice on new sets of VMs'}      # Of a tuning run.

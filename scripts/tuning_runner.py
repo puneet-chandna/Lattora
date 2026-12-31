@@ -3,6 +3,7 @@
 The configuration is an ordinary scenario. Its `optimizer` is the default setting and gives the number of tries, `replications` is the
 number of workloads in each set, and `algorithms` says what is tuned. Every setting gets the same workloads and about the same number of
 tries. All workloads and rules are fixed in plan.json before the first run, and the choice is in selection.json before the first test.
+A plan with many workloads takes minutes to draw, so before the start only as many are drawn as take a moment, and the run draws the rest.
 Each part is an ordinary scenario run. tuning_validator checks all of this with its own code.
 """
 import argparse
@@ -40,8 +41,11 @@ MAX_POPULATIONS = 20
 FACTORS = Fraction(1, 5), Fraction(1, 2), Fraction(2), Fraction(6)
 TIE_PERCENT = 1e-9
 MEASURE = 'objective_score'
+IMPOSSIBLE = 'No placement can exist for one of the workloads: '
 FILES = PLAN, SELECTION, RESULT = 'plan.json', 'selection.json', 'result.json'
-TIME_LIMIT_SCOPE = 'all runs and their checks; excludes build/tests'
+TIME_LIMIT_SCOPE = 'drawing the workloads, all runs and their checks; excludes build/tests'
+LOOK_ITEMS, LOOK_PAIRS = 30_000, 400_000       # How many VMs and hosts are drawn before the start, and how many pairs of both are tried there. Together under half a second.
+LOOK_SECONDS, SEARCH_SECONDS = .3, 10       # How long other tuning runs are searched before the start, and in the run.
 RULES_OF_CHOICE = (
     'For each algorithm: the setting that left the fewest workloads without a placement. Then the lowest mean difference to its own default, in percent of the '
     'objective score, on the workloads that all its settings placed. If equal up to rounding: the default, then fewer tries, then the smaller population.',
@@ -98,13 +102,34 @@ def population_list(text):
     return found
 
 
+def nearest(population, tries):
+    """(the next smaller, the next larger usable population), None if there is none. A small one next to it is nearly always usable. If not, only few numbers of iterations are possible,
+    and for each of them the usable populations are one range."""
+    def ends(iterations):
+        """The least and the largest even population that can be used with so many iterations."""
+        least, largest = -(-LEAST_USED_PERCENT * tries // (100 * (1 + 3 * iterations))), tries // (1 + 3 * iterations)
+        return max(2, least + least % 2), largest - largest % 2
+    below, above = (number if number > 1 and usable(number, tries) else None for number in (population - 2, population + 2))
+    iterations = max(1, iterations_for(population, tries))
+    for more in range(iterations, 0, -1) if not above else ():        # A larger population has fewer iterations.
+        least, largest = ends(more)
+        if max(least, population + 2) <= largest:
+            above = max(least, population + 2)
+            break
+    while not below and population > 2 and tries_of(2, iterations) <= tries:
+        least, largest = ends(iterations)
+        if least <= min(largest, population - 2):
+            below = min(largest, population - 2)
+        iterations += 1
+    return below, above
+
+
 def refuse_unusable(population, default, tries):
     if population < 2 or population % 2:
         raise scenario.ConfigError(f'--populations: {population} is not possible, because a population must be an even number of at least 2')
     if population == default or usable(population, tries):
         return
-    below = next((number for number in range(min(population, tries // 4 + 2) - 2, 1, -2) if usable(number, tries)), None)
-    above = next((number for number in range(population + 2, tries // 4 + 1, 2) if usable(number, tries)), None)
+    below, above = nearest(population, tries)
     near = ' or '.join(str(number) for number in (below, above) if number)
     raise scenario.ConfigError(f'--populations: {population} cannot use at least {LEAST_USED_PERCENT} % of the {tries:,} tries that the default has, so it would not be a fair '
                                'comparison' + (f'. The nearest that can: {near}' if near else ''))
@@ -139,7 +164,7 @@ def part_run(request, part, algorithms, population, iterations):
 
 
 def make_plan(request, populations=None):
-    """Everything that is fixed before the first run. A configuration that cannot be tuned in a fair way is a ConfigError."""
+    """Everything that is fixed before the first run, without the workloads: `draw` adds them. A configuration that cannot be tuned in a fair way is a ConfigError."""
     resolved = scenario.resolve_config(request)
     tuned = [name for name in resolved['algorithms'] if name in TUNED]
     controls = [name for name in resolved['algorithms'] if name not in (*TUNED, *RULES, GIVEN)]
@@ -168,15 +193,46 @@ def make_plan(request, populations=None):
     everything = [*tuned, *controls, *RULES]
     runs = {part: [part_run(request, part, everything if setting['default'] else tuned, setting['population'], setting['iterations'])
                    for setting in settings if part == TUNING or setting['default']] for part in SETS}
-    workloads = {}
-    for part in SETS:
-        document = scenario.resolve_config(part_config(request, part, everything, default, iterations))
-        workloads[part] = [workload_hash(scenario.generated_spec(document, number)['inputs']) for number in range(resolved['replications'])]
-    check_different(workloads)
     return {'tuning_version': VERSION, 'config': request, 'populations': populations, 'algorithms': tuned, 'controls': controls, 'rules': list(RULES),
             'objective': resolved['objective']['kind'], 'settings': settings,
-            'sets': {part: {'name': f'{resolved["name"]}.{part}', 'workloads': workloads[part], 'runs': runs[part]} for part in SETS},
+            'sets': {part: {'name': f'{resolved["name"]}.{part}', 'workloads': None, 'runs': runs[part]} for part in SETS},
             'rules_of_choice': list(RULES_OF_CHOICE), 'rules_of_test': list(RULES_OF_TEST), 'rules_of_use': list(RULES_OF_USE), 'statistics': stats.settings()}
+
+
+def draw(plan, count=None, meanwhile=lambda done: None, sets=SETS):
+    """Draw the first `count` workloads of each set, or all: ({set: their hashes}, a proof that one of them cannot be placed or None). `meanwhile` is called before each one."""
+    workloads, count = {part: [] for part in sets}, plan['config']['replications'] if count is None else count
+    for part, resolved in resolved_sets(plan):
+        for number in range(count if part in sets else 0):
+            meanwhile(sum(map(len, workloads.values())))
+            inputs, _ = scenario.generated_inputs(resolved, number)
+            if proof := scenario.impossible(inputs, number):
+                return workloads, {'set': part, **proof}
+            workloads[part].append(workload_hash(inputs))
+    check_different(workloads)
+    return workloads, None
+
+
+def with_workloads(plan, workloads):
+    return {**plan, 'sets': {part: {**plan['sets'][part], 'workloads': workloads and workloads[part]} for part in SETS}}
+
+
+def is_drawn(plan):
+    return all(plan['sets'][part]['workloads'] is not None for part in SETS)
+
+
+def look(plan):
+    """(the plan, with its workloads if they are few, what the look at them found). Quick for every size that a scenario can have."""
+    sets = resolved_sets(plan)
+    first, count = sets[0][1], plan['config']['replications']
+    vms, hosts = scenario.vm_count(first), sum(host['count'] for host in first['hosts'])
+    drawn = min(count, max(1, LOOK_ITEMS // (len(SETS) * (vms + hosts))))
+    workloads, proof = draw(plan, drawn, sets=SETS if drawn > 1 else SETS[:1])
+    if drawn == count:
+        plan = with_workloads(plan, workloads)
+    tried = min(count, LOOK_PAIRS // (len(SETS) * vms * hosts))
+    kinds = {scenario.feasibility(scenario.generated_inputs(resolved, number)[0], number)['kind'] for _, resolved in sets for number in range(tried)} if not proof else ()
+    return plan, {'proof': proof, 'feasible': 'yes' if tried == count and kinds == {'CONSTRUCTIBLE'} else 'unknown'}
 
 
 def check_different(workloads):
@@ -190,14 +246,9 @@ def check_different(workloads):
             seen[digest] = number, part
 
 
-def feasibilities(plan):
-    """The records of both sets, first those of the choice."""
-    return [entry for _, entries in by_set(plan) for entry in entries]
-
-
-def by_set(plan):
-    """(the scenario, its records of what can be placed) for each set."""
-    return [(part_resolved(plan, plan['sets'][part]['runs'][0]), scenario.feasibilities(part_resolved(plan, plan['sets'][part]['runs'][0]))) for part in SETS]
+def resolved_sets(plan):
+    """(name, the scenario that draws its workloads) of each set."""
+    return [(part, part_resolved(plan, plan['sets'][part]['runs'][0])) for part in SETS]
 
 
 def part_resolved(plan, run):
@@ -211,14 +262,22 @@ def part_document(plan, run):
 def planned_work(plan):
     """How much there is to do. The number of evaluation runs depends on the choice, so these are the most that are possible."""
     first, test = plan['sets'][TUNING]['runs'], plan['sets'][EVALUATION]['runs'][0]
-    count, most = len(plan['sets'][TUNING]['workloads']), max((setting['tries'] for setting in plan['settings'] if not setting['default']))
+    count, most = plan['config']['replications'], max((setting['tries'] for setting in plan['settings'] if not setting['default']))
     others = min(len(plan['algorithms']), len(plan['settings']) - 1)
     work = {'expected_cases': sum(run['cases'] for run in first) + test['cases'] + count * len(plan['algorithms']),
             'expected_evaluations': sum(run['evaluations'] for run in first) + test['evaluations'] + count * len(plan['algorithms']) * most,
             'expected_runs': len(first) + 1 + others, 'evaluation_budget': next(setting['tries'] for setting in plan['settings'] if setting['default']),
             'workloads_for_the_choice': count, 'workloads_for_the_test': count,
             'settings': [f'population {setting["population"]}, iterations {setting["iterations"]}' + (' (default)' if setting['default'] else '') for setting in plan['settings']]}
-    return {**work, 'rough_seconds': rough_seconds(plan, work)}
+    vms = scenario.vm_count(part_resolved(plan, first[0]))
+    return {**work, 'rough_seconds': rough_seconds(plan, work), 'disk_mib': shared.disk_mib(work['expected_evaluations'], work['expected_cases'], vms)}
+
+
+def chosen_work(plan, selection):
+    """How much there really is to do, when the choice is made."""
+    work, runs = planned_work(plan), [*plan['sets'][TUNING]['runs'], *selection['runs']]
+    return {**{key: value for key, value in work.items() if key not in ('rough_seconds', 'disk_mib')}, 'expected_cases': sum(run['cases'] for run in runs),
+            'expected_evaluations': sum(run['evaluations'] for run in runs), 'expected_runs': len(runs)}
 
 
 def rough_seconds(plan, work):
@@ -346,7 +405,7 @@ def parse_args(argv=None, given=None):
     args = scenario.parse_args(rest, given)
     args.populations = own.populations
     try:
-        args.plan = make_plan(args.request, own.populations)
+        args.plan, args.seen = look(make_plan(args.request, own.populations))
     except scenario.ConfigError as error:
         parser.error(str(error))
     args.planned_work = planned_work(args.plan)
@@ -359,25 +418,39 @@ def commands(plan, java, retained, heap_mib, workers=1):
             for part in SETS for run in plan['sets'][part]['runs']]
 
 
-def tested_before(output_dir, plan, plan_sha256):
-    """The names of other tuning runs in this folder that have tested on one of these workloads. Then the test is not new any more: somebody has seen its result."""
-    wanted, found, end = set(plan['sets'][EVALUATION]['workloads']), [], time.monotonic() + 1
+def same_workloads(config):
+    """What two configurations have in common if they draw the same VMs for the same hosts."""
+    resolved = scenario.resolve_config(config)
+    return [resolved['name'], resolved['master_seed'], resolved['vms'], [{key: value for key, value in host.items() if key != 'names'} for host in resolved['hosts']]]
+
+
+def earlier_runs(output_dir, plan, limit=SEARCH_SECONDS):
+    """What other tuning runs in this folder have tested, as it goes into runner.json. `tested_before`: other experiments that have tested on one of these workloads. Then the
+    test is not new any more: somebody has seen its result. `same_experiment_as`: finished runs with the same plan, the oldest first. The same plan makes the same choice and the
+    same test, so it is no second look at the workloads. It also is no second proof, and all that was said about the first run holds for it too."""
+    wanted, mine = set(plan['sets'][EVALUATION]['workloads'] or ()), same_workloads(plan['config'])
+    bare, found, same, end = json.loads(file_bytes(with_workloads(plan, None))), [], [], time.monotonic() + limit
     try:
         folders = sorted((path for path in Path(output_dir).iterdir() if path.name.startswith(PHASE + '-')), reverse=True)
     except OSError:
-        return []
+        folders = []
     for folder in folders:
         if time.monotonic() > end:
             break
         try:
             if not (folder/SELECTION).is_file() or not (folder/PLAN).is_file():
                 continue        # It has never reached the test.
-            data = (folder/PLAN).read_bytes()
-            if hashlib.sha256(data).hexdigest() != plan_sha256 and not wanted.isdisjoint(json.loads(data)['sets'][EVALUATION]['workloads']):
+            other = json.loads((folder/PLAN).read_bytes())
+            if with_workloads(other, None) == bare:
+                record = json.loads((folder/'runner.json').read_bytes())
+                if record.get('status') == 'complete':
+                    same.insert(0, folder.name)
+                    found += [name for name in record.get('tested_before') or () if isinstance(name, str) and name]
+            elif not wanted.isdisjoint(other['sets'][EVALUATION]['workloads']) or same_workloads(other['config']) == mine:
                 found.append(folder.name)
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-    return found
+    return {'tested_before': list(dict.fromkeys(name for name in found if name not in same)), 'same_experiment_as': same}
 
 
 def file_bytes(document):
@@ -386,7 +459,7 @@ def file_bytes(document):
 
 def warnings(args):
     """What a person must know before the start."""
-    return tuning_text.not_new(tested_before(args.output_dir, args.plan, hashlib.sha256(file_bytes(args.plan)).hexdigest()), args.resolved['master_seed'])
+    return tuning_text.not_new(earlier_runs(args.output_dir, args.plan, LOOK_SECONDS), args.resolved['master_seed'])
 
 
 def progress(folder, metadata, deadline=None):
@@ -413,6 +486,28 @@ def replay_status(records):
 
 # The run
 
+def draw_all(plan, control, metadata, outer, deadline):
+    """The plan with all of its workloads. For a very large one this takes minutes, so it can be stopped and says how far it is."""
+    metadata['status'], said, count = 'workloads', 0, len(SETS) * plan['config']['replications']
+    shared.save_metadata(outer, metadata)
+
+    def meanwhile(done):
+        nonlocal said
+        control.present('poll', control)
+        control.check(deadline)
+        if time.monotonic() - said >= 1:
+            said = time.monotonic()
+            control.render('workloads', {'detail': f'Drawing the workloads: {done:,} of {count:,}'})
+    try:
+        workloads, proof = draw(plan, meanwhile=meanwhile)
+    except scenario.ConfigError as error:
+        raise CodedError('CONFIG_INVALID', str(error)) from error
+    if proof:
+        metadata['feasibility'] = [proof]
+        raise CodedError('INFEASIBLE', IMPOSSIBLE + proof['reason'])
+    return with_workloads(plan, workloads)
+
+
 def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocation=None) -> int:
     """`options`: what parse_args made of the arguments, if the caller has checked them already."""
     arguments = list(argv if argv is not None else sys.argv[1:])
@@ -420,7 +515,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
     plan, resolved, work = args.plan, args.resolved, args.planned_work
     metadata = {'started_at': shared.stamp(), 'status': 'preflight', 'exit_code': None, 'profile': PHASE, 'arguments': arguments, 'config': args.source,
                 'config_sha256': args.config_sha256, 'resolved_config': resolved, 'effective_config': scenario.effective(resolved, args.config_sha256),
-                'populations': [setting['population'] for setting in plan['settings']], 'planned_work': work, 'feasibility': feasibilities(plan), 'parts': [],
+                'populations': [setting['population'] for setting in plan['settings']], 'planned_work': work, 'feasibility': [args.seen['proof']] if args.seen['proof'] else [], 'parts': [],
                 'validation': 'NOT_RUN', 'tests': 'NOT_RUN', 'memory_evidence': scenario.memory_preview(), 'time_limit_scope': TIME_LIMIT_SCOPE,
                 'skip_build': args.skip_build, 'execution': shared.execution_settings(args.workers, args.heap_mib)}
     if args.changes:
@@ -435,13 +530,9 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
     outer = console = result = None
     code = 1
     try:
-        impossible = next((entry for entry in metadata['feasibility'] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
-        if impossible:
-            raise CodedError('INFEASIBLE', 'No placement can exist for one of the workloads: ' + impossible['reason'])
+        if args.seen['proof']:
+            raise CodedError('INFEASIBLE', IMPOSSIBLE + args.seen['proof']['reason'])
         args.output_dir = args.output_dir.resolve()
-        plan_data = file_bytes(plan)
-        plan_sha256 = hashlib.sha256(plan_data).hexdigest()
-        metadata['tested_before'] = tested_before(args.output_dir, plan, plan_sha256)
         args.output_dir.mkdir(parents=True, exist_ok=True)
         outer = Path(tempfile.mkdtemp(prefix=PHASE + '-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-', dir=args.output_dir))
         control.own(outer, metadata)
@@ -458,10 +549,15 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         shared.capture_provenance(control, metadata, outer, root=ROOT)
         retained, artifact_source = shared.prepare_artifact(args, metadata, control, outer, PHASE, root=ROOT)
         digest = shared.sha256(retained)
-        control.render('configuration', {'detail': tuning_text.plan_line(work), 'extra_lines': [*tuning_text.not_new(metadata.get('tested_before', []), resolved['master_seed']), 'Settings: ' + '; '.join(work['settings']),
-                                                                                               f'Time limit: {"none" if args.time_limit is None else f"{args.time_limit:.0f} seconds"}']}, force=True)
         metadata.update(artifact_sha256=digest, artifact_source=str(artifact_source), deadline_started_at=shared.stamp())
         deadline = time.monotonic() + args.time_limit if args.time_limit is not None else None
+        if not is_drawn(plan):
+            plan = draw_all(plan, control, metadata, outer, deadline)
+        metadata.update(earlier_runs(args.output_dir, plan))
+        control.render('configuration', {'detail': tuning_text.plan_line(work), 'extra_lines': [*tuning_text.not_new(metadata, resolved['master_seed']), 'Settings: ' + '; '.join(work['settings']),
+                                                                                               f'Time limit: {"none" if args.time_limit is None else f"{args.time_limit:.0f} seconds"}']}, force=True)
+        plan_data = file_bytes(plan)
+        plan_sha256 = hashlib.sha256(plan_data).hexdigest()
         (outer/PLAN).write_bytes(plan_data)
 
         def run_part(planned):
@@ -508,9 +604,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         selection = select(plan, plan_sha256, scores)
         selection_data = file_bytes(selection)
         (outer/SELECTION).write_bytes(selection_data)       # Before the first test.
-        done = sum(run['cases'] for run in plan['sets'][TUNING]['runs'])
-        metadata['planned_work'] = {**work, 'expected_cases': done + sum(run['cases'] for run in selection['runs']), 'expected_runs': len(plan['settings']) + len(selection['runs']),
-                                    'expected_evaluations': sum(run['evaluations'] for run in (*plan['sets'][TUNING]['runs'], *selection['runs']))}
+        metadata['planned_work'] = chosen_work(plan, selection)
         scores = {}
         for planned in selection['runs']:
             scores.update(run_part(planned))
