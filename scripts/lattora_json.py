@@ -76,13 +76,13 @@ FIELD = re.compile(r'(?:unknown field: |duplicate field: )?((?:' + '|'.join({*sc
 
 class Failure(Exception):
     """An error with one of the CODES. `next` has commands that can help."""
-    def __init__(self, code, message, *, fix=None, next=(), run=None, exit=None, field=None, value=None, allowed=None, more=None):
+    def __init__(self, code, message, *, fix=None, next=(), run=None, exit=None, field=None, value=None, allowed=None, more=None, lines=()):
         super().__init__(message)
         self.code, self.message, self.next = code, clip(message), tuple(next)
         self.fix = fix or CODES[code].fix
         self.exit = CODES[code].exit if exit is None else exit
         self.details = {'field': field, 'value': value, 'allowed': allowed}
-        self.more = more or {}
+        self.more, self.lines = more or {}, lines      # The same facts for JSON and for people.
         self.run = run
 
     def facts(self):
@@ -244,7 +244,7 @@ def show_failure(error, arguments, as_json):
             print_json({'kind': 'error', 'ok': False, 'error': error.facts(), 'warnings': [], 'next': []})
     print('Lattora: ' + error.message, file=sys.stderr)
     if not as_json:
-        print(shared.sanitize(error.fix), file=sys.stderr)
+        print('\n'.join(map(shared.sanitize, (*error.lines, error.fix))), file=sys.stderr)
     return error.exit
 
 

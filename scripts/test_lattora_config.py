@@ -496,6 +496,9 @@ class NewTest(test_lattora_json.Call):
         self.assertIn('  and 5 more: add --json to see all\n', text)
         self.assertIn('no placement without overload can exist. "lattora run" will not start. Use more or larger hosts', text)
         self.assertNotIn('Next: ', text)
+        code, _, errors = self.call('config', 'new', 'scenario', '--host', host.replace('count=2', 'count=25'), '--vm', 'count=50,pes=4,mips_per_pe=1000,ram_mib=64,bw_mbps=1,storage_mib=1,length_seconds=60',
+                                    '--placement', 'now.csv', *both, '--output', 'other.json')
+        self.assertEqual((1, 20, 1), (code, errors.count(': 200 %, 50 %\n'), errors.count('  and 5 more: add --json to see all\n')))
         for command in (['run', '--profile', 'scenario', '--config', 'full.json'], ['run', '--profile', 'scenario', '--config', 'full.json', '--dry-run'],
                         ['run', '--profile', 'scenario', '--config', 'full.json', '--set', 'algorithms=["Given"]', '--set', 'optimizer=null']):
             error = self.refused('INFEASIBLE', *command)['error']

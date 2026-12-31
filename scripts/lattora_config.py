@@ -559,7 +559,7 @@ def feasible(entries, resolved, crowd=None):
     kinds = [entry['kind'] for entry in entries]
     if 'INFEASIBLE_PROVED' in kinds:
         raise Failure('INFEASIBLE', f'No placement {"without overload " if crowd else ""}can exist: ' + entries[kinds.index('INFEASIBLE_PROVED')]['reason'], field='hosts',
-                      fix=' '.join((scenario.infeasible_fix(CODES['INFEASIBLE'].fix, resolved), *([crowd.text()] if crowd else []))), more=crowd and crowd.facts())
+                      fix=' '.join((scenario.infeasible_fix(CODES['INFEASIBLE'].fix, resolved), *([crowd.text()] if crowd else []))), more=crowd and crowd.facts(), lines=crowd.lines('add --json to see all') if crowd else ())
     return 'not_checked' if not kinds else 'unknown' if 'UNPROVED' in kinds else 'yes'
 
 
