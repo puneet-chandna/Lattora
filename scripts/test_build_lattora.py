@@ -43,9 +43,12 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('function hang(',script); self.assertNotRegex(script,'@[A-Z_]+@')
         subprocess.run(['/bin/bash','-n'],input=script,text=True,check=True)
         for system, said in (('MINGW64_NT-10.0-26100','runs in WSL'),('MSYS_NT-10.0-26100','runs in WSL'),('CYGWIN_NT-10.0','runs in WSL'),('FreeBSD','Unsupported platform')):
-            with self.subTest(system=system):
-                found=subprocess.run(['/bin/bash','-c',f'uname() {{ if [ "$1" = -s ]; then echo {system}; else echo x86_64; fi; }}\n'+script],capture_output=True,text=True)
-                self.assertEqual((found.returncode,found.stdout),(1,'')); self.assertIn(said,found.stderr)
+            # The same answer if an older release is asked for: its installer is not even fetched.
+            for asked in ((),('--version','2.0.0')):
+                with self.subTest(system=system,asked=asked):
+                    computer=f'uname() {{ if [ "$1" = -s ]; then echo {system}; else echo x86_64; fi; }}\ncurl() {{ echo fetched; }}\n'
+                    found=subprocess.run(['/bin/bash','-c',computer+script,'install.sh',*asked],capture_output=True,text=True)
+                    self.assertEqual((found.returncode,found.stdout),(1,'')); self.assertIn(said,found.stderr)
         with tempfile.TemporaryDirectory() as temporary, patch.object(builder,'ROOT',Path(temporary)):
             packaging=Path(temporary)/'packaging'; packaging.mkdir(); (packaging/'scene.awk').write_text('BEGIN {}\n')
             (packaging/'install.sh.in').write_text('@VERSION@ @SCENE@ @ANOTHER@\n')
