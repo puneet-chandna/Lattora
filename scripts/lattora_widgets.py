@@ -89,26 +89,37 @@ class Lattice(Drawn):
         (rows, horizon), c = self.day, self.c
         canvas = picture.Canvas(width - 4, height - 1, c)
         picture.day(canvas, c, rows, horizon)
-        share, pitch = min(1, (now - self.swept) / .6), canvas.height // len(rows)
-        pitch -= pitch % 4 if pitch > 4 else 0
+        share, (pitch, shared) = min(1, (now - self.swept) / .6), picture.day_lines(len(rows), canvas.height, canvas.signs)
+        lines = -(-len(rows) // shared)
         edge = 2 * round(canvas.width / 2 * (1 - (1 - share) ** 3))
         if share < 1:
-            end = len(rows) * pitch
+            end = lines * pitch
             canvas.box(edge, 0, canvas.width, end, c['ground'])
             canvas.box(edge, 0, 2, end, c['bright'])
         found = []
         for y, line in enumerate(canvas.lines()):
-            host = (y * 8 + 3) // pitch if pitch >= 8 else None
-            first = host is not None and host < len(rows) and (host * pitch) // 8 == y - (pitch // 8 - 1) // 2
-            found.append([(f'{host + 1:>2}  ' if first else '    ', c['dim'], c['ground'], False), *line])
+            at = (y * 8 + 3) // pitch if pitch >= 8 else None
+            first = at is not None and at < lines and (at * pitch) // 8 == y - (pitch // 8 - 1) // 2
+            found.append([(f'{at * shared + 1:>3} ' if first else '    ', c['dim'], c['ground'], False), *line])
         hours, marks = horizon / 3600000, [' '] * width
-        if height * 8 > len(rows) * pitch:
+        if height * 8 > lines * pitch:
             for part in range(5):
                 text = f'{hours * part / 4:g} h'
                 at = 4 + min(round((width - 4) * part / 4), width - 4 - len(text))
                 marks[at:at + len(text)] = text
-        found.insert(min(len(found), (len(rows) * pitch + 7) // 8), [(''.join(marks), c['muted'], c['ground'], False)])
+        found.insert(min(len(found), (lines * pitch + 7) // 8), [(''.join(marks), c['muted'], c['ground'], False)])
         return found
+
+    def shared(self):
+        """How many hosts a line of a day or a tile stands for, in this size."""
+        width, height, signs = 2 * self.size.width, 8 * self.size.height, self.c.get('signs', 'halves')
+        if self.day:
+            return picture.day_lines(len(self.day[0]), max(8, height - 8), signs)[1]
+        return picture.tile_size(len(self.placement.capacity), width, height, signs)[2] if self.placement and self.placement.capacity else 1
+
+    def on_resize(self):
+        """What the words below say can depend on the size."""
+        self.post_message(self.Looked(self.marked))
 
     def look(self, host):
         if host != self.marked:

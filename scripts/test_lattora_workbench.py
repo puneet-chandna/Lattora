@@ -4,6 +4,7 @@ import io
 from itertools import product
 import json
 from pathlib import Path
+import random
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -38,6 +39,76 @@ class PictureTests(unittest.TestCase):
                 tower = drawn.towers[host]
                 self.assertEqual((x, width), (tower.x, tower.width))
                 self.assertTrue(tower.foot - tower.height <= y and y + height <= tower.foot and height > 0)
+
+    def test_no_block_is_above_its_host_and_no_host_looks_fuller_than_it_is(self):
+        chance = random.Random(3)
+        for _ in range(400):
+            count, cores = chance.randint(1, 30), chance.choice((4, 40, 80))
+            capacity, sizes, places = [chance.choice((cores, 2 * cores)) for _ in range(count)], [], []
+            for host in range(count):
+                left = capacity[host] if chance.random() < .7 else 0
+                while left > 0 and chance.random() < .98:
+                    size = min(left, chance.choice((0, 1, 1, 1, 2, 16)))
+                    sizes, places, left = [*sizes, size], [*places, host], left - size
+            drawn, window = picture.Picture(), (chance.randint(8, 150), chance.randint(3, 40))
+            drawn.show(picture.Placement(capacity, sizes, places, chance.choice(([], [vm % 5 / 4 for vm in range(len(sizes))]))), *window, 0, False)
+            for host, tower in enumerate(drawn.towers or ()):
+                boxes = [drawn.boxes[vm] for vm, there in enumerate(places) if there == host]
+                with self.subTest(window=window, tower=tower, blocks=len(boxes)):
+                    for x, y, width, height, *_ in boxes:
+                        self.assertTrue(height > 0 and tower.foot - tower.height <= y and y + height <= tower.foot and (x, width) == (tower.x, tower.width))
+                    if boxes:
+                        full = sum(size for size, there in zip(sizes, places) if there == host) / capacity[host]
+                        self.assertLessEqual(abs(tower.foot - min(y for _, y, *_ in boxes) - full * tower.height), 2 if drawn.tiled else 1)
+                        own = {y for _, y, *_ in boxes}
+                        self.assertTrue(len(own) == len(boxes) or len(boxes) > full * tower.height - 1, 'blocks share a line although there is room')
+
+    def test_64_small_vms_stand_inside_a_host_that_promises_80_cores(self):
+        for window in ((56, 7), (56, 12), (76, 7), (120, 30)):
+            drawn = picture.Picture()
+            drawn.show(picture.Placement([80, 80, 80], [1] * 64, [0] * 64, real=[.5] * 3), *window, 0, False)
+            tower = drawn.towers[0]
+            self.assertAlmostEqual((tower.foot - min(y for _, y, *_ in drawn.boxes.values())) / tower.height, .8, delta=1 / tower.height)
+
+    def test_a_host_with_a_vm_has_a_colour_in_every_size_of_the_window(self):
+        """A day in lines and hosts in tiles, with any number of hosts, in every kind of terminal: nothing that was used looks unused, and nothing unused looks used."""
+        chance = random.Random(4)
+        for theme, signs, count in product(COLOURS, ('halves', 'colours', 'shades', 'letters'), (1, 2, 5, 12, 24, 25, 60, 300, 1000, 5000, None)):
+            c, columns, rows = {**COLOURS[theme], 'signs': signs}, chance.randint(8, 100), chance.randint(2, 40)
+            count = count or 3 * columns * rows         # So many that a tile could only be a quarter of a character.
+            used = {host: chance.choice((0, 37.3, 99.99, 100)) for host in (chance.randrange(count) for _ in range(chance.randint(1, 4)))}
+            canvas = lambda: picture.Canvas(columns, rows, c)
+            with self.subTest(theme=theme, signs=signs, hosts=count, columns=columns, rows=rows, used=used):
+                for gap in (None, 4):
+                    dark, lit = canvas(), canvas()
+                    picture.day(dark, c, [[]] * count, 100, gap)
+                    picture.day(lit, c, [[(used[host], used[host] + .001, .001)] if host in used else [] for host in range(count)], 100, gap)
+                    pitch, shared = picture.day_lines(count, lit.height, signs)
+                    self.assertLessEqual(-(-count // shared) * pitch, lit.height, 'a host is below the picture')
+                    there = {(row, min(columns - 1, round(start / 100 * columns))) for host, start in used.items()
+                             for line in [host // shared] for row in range(line * pitch // 8, -(-(line + 1) * pitch // 8))}
+                    self.assertTrue(all(found <= there and len({row * 8 // pitch for row, _ in found}) == len({row * 8 // pitch for row, _ in there}) for found in self.changed(dark, lit, theme, signs)))
+                dark, lit, drawn = canvas(), canvas(), picture.Picture()
+                full = {**dict.fromkeys(used, 0), **{host: chance.randint(0, 8) for host in range(count) if chance.random() < .5 and signs in ('halves', 'colours') and theme == 'cloudsim'}}
+                for one, places in ((dark, {}), (lit, full)):
+                    drawn.now = picture.Placement([8] * count, [*places.values()], [*places])
+                    drawn.tiles(one, c)
+                wide, high, shared = picture.tile_size(count, lit.width, lit.height, signs)
+                each = lit.width // wide
+                self.assertTrue(wide >= 2 and high >= (4 if signs == 'halves' else 8), 'a character has only two colours')
+                self.assertLessEqual(-(-(-(-count // shared)) // each) * high, lit.height, 'a host is below the picture')
+                there = {(tile // each * high // 8, tile % each * wide // 2) for tile in {host // shared for host in full}}
+                for found in self.changed(dark, lit, theme, signs):
+                    self.assertEqual({(row, 2 * column // wide * wide // 2) for row, column in found}, there)
+
+    @staticmethod
+    def changed(before, after, theme, signs):
+        """The (row, column) of every character that looks different, for each number of colours."""
+        cells = [[[(character, *part[1:3]) for part in line for character in part[0]] for line in canvas.lines()] for canvas in (before, after)]
+        other = [(row, column, old, new) for row, lines in enumerate(zip(*cells)) for column, (old, new) in enumerate(zip(*lines)) if old != new]
+        for depth in (24, 8, 4) if signs in ('halves', 'colours') else (0,):
+            seen = lambda cell: cell[0] if not depth else (cell[0], *(colour if depth == 24 else number(colour, depth, theme) for colour in (cell[1:] if cell[0].strip() else cell[2:])))
+            yield {(row, column) for row, column, old, new in other if seen(old) != seen(new)}
 
     def test_a_movement_ends_with_the_same_picture_as_no_movement(self):
         moving, still = picture.Picture(), picture.Picture()
@@ -215,7 +286,11 @@ class FollowingTests(unittest.TestCase):
             for published in (0, 90, 499, 500):
                 (part/'progress.json').write_text(json.dumps({'expected_evaluations': 1000, 'completed_evaluations': 500 + published, 'current_case': {'algorithm': 'GA', 'evaluation': published, 'computing_evaluation': 500}}))
                 now.look()
-                self.assertEqual(now.evaluations, 1000)
+                self.assertEqual((now.evaluations, now.tried), (1000, 500), 'the count of a search goes backward')
+            for active, tried in (({'algorithm': 'GA', 'evaluation': 480}, 500), ({'algorithm': 'GA', 'replication': 1, 'computing_evaluation': 3}, 3), ({'algorithm': 'HO', 'replication': 1}, 0), ({}, 0)):
+                (part/'progress.json').write_text(json.dumps({'current_case': active}))
+                now.look()
+                self.assertEqual(now.tried, tried)
 
     def test_a_damaged_record_of_a_working_run_changes_nothing(self):
         with TemporaryDirectory() as folder:

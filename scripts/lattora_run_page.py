@@ -18,7 +18,7 @@ from lattora_jobs import clean
 from algorithm_table import GIVEN
 from lattora_names import called, DAMAGED, spoken, titled
 from lattora_page import contained, Log, Page
-from lattora_picture import towers
+from lattora_picture import apart, towers
 import lattora_placement
 from lattora_run_text import BEYOND, assumed, bar, checked, comparison, elsewhere, headline, lengths, method, plan, trouble, trouble_text, working
 import lattora_runs as runs
@@ -179,7 +179,7 @@ class Run(Page):
         rows = []
         for other in dict.fromkeys((*now.power, *(k for k in now.series if k == key))):
             if other[:2] == key[:2]:
-                rows.append(Text.assemble((f'{other[2]:<17}', c['text']), (f'{now.power[other]:>8,.0f} W', c['warm']) if other in now.power else (f'{now.at[other]:>8,} tried', c['muted'])))
+                rows.append(Text.assemble((f'{other[2]:<17}', c['text']), (f'{now.power[other]:>8,.0f} W', c['warm']) if other in now.power else (f'{max(now.at[other], now.tried if other == now.active[1:] else 0):>8,} tried', c['muted'])))
         self.query_one('#w-side-text').update(Text('\n').join([Text('For these VMs', c['muted']), *rows]))
 
     # The result
@@ -285,14 +285,14 @@ class Run(Page):
         if scene.day:
             if moved:
                 lattice.show_day(scene.day.rows[self.key], scene.day.horizon)
-            self.caption(f'Each line is a host, lit while VMs are on it: the {"darker" if self.app.theme.endswith("paper") else "brighter"}, the more cores.', 'Each line is a host, lit while VMs are on it.')
+            self.legend()
         elif scene.cases:
             case = scene.cases[self.key]
             if moved:
                 names = case.resources()
                 lattice.show(case.placement(names[self.resource % len(names)]), 'move' if self.shown in (None, self.key[:2]) else 'fall')
                 self.shown = self.key[:2]
-            self.call_after_refresh(lambda: self.complete and self.scene is scene and self.legend())        # The room for the picture is known then.
+            self.legend()
         self.draw_side(c)
         more = [('m', 'measure', 'resource'), ('e', 'details', 'evidence')][0 if scene.cases and lattice.display and next(iter(scene.cases.values())).inputs else 1:]
         self.query_one(Keys).set(*[('←→', 'planner' if scene.day else 'algorithm', 'turn(1)')] if len(self.around()) > 1 else (), *[('↑↓', 'day' if scene.day else 'workload', 'workload(1)')] if len(self.workloads()) > 1 else (),
@@ -322,29 +322,36 @@ class Run(Page):
 
     @contained
     def legend(self):
-        c, case = self.app.colours, self.scene.cases[self.key]
-        host, caption = self.query_one(Lattice).marked, self.query_one('#w-caption')
+        c, lattice, caption = self.app.colours, self.query_one(Lattice), self.query_one('#w-caption')
+        light, each = self.app.theme.endswith('paper'), lattice.shared() if lattice.size.width else 1
+        if self.scene.day:
+            first = 'Each line is a host, lit while VMs are on it' if each == 1 else f'Each line is {each} hosts, lit while VMs are on one'
+            self.caption(f'{first}: the {"darker" if light else "brighter"}, the more cores.', first + '.')
+            return
+        case, host = self.scene.cases[self.key], lattice.marked
         if host is not None and host < len(case.hosts):
             here = case.on_host(host)
             room = max(1, (self.size.width - 8) // 8)
             caption.update(Text.assemble((case.host(host), c['text']), ('\n' + ', '.join(here[:room]) + (f' and {len(here) - room:,} more' if len(here) > room else ''), c['muted']), no_wrap=True, overflow='ellipsis'))
             return
-        names, lattice = case.resources(), self.query_one(Lattice)
+        names = case.resources()
         name = names[self.resource % len(names)]
-        if lattice.size.width and towers(case.placement(name).capacity, *lattice.size) is None:
-            fuller, off = ('darker', 'palest') if self.app.theme.endswith('paper') else ('brighter', 'dark')
-            self.caption(f'Each tile is a host: the {fuller}, the fuller. The {off} ones are off.', f'Tiles are hosts: {fuller} is fuller, {off} is off.')
+        found = towers(case.placement(name).capacity, *lattice.size)
+        if lattice.size.width and found is None:
+            (fuller, off), what = ('darker', 'palest') if light else ('brighter', 'dark'), 'a host' if each == 1 else f'{each} hosts'
+            self.caption(f'Each tile is {what}: the {fuller}, the fuller. The {off} ones are off.', f'A tile is {what}: {fuller} is fuller, {off} is off.')
             return
         scarce = not self.resource % len(names) and self.size.width >= 100
-        warm = f' Warm is power, {"pale" if self.app.theme.endswith("paper") else "dark"} is off.'
-        if name == 'cores' and case.overcommitted() and lattice.picture.beside():
+        warm = f' Warm is power, {"pale" if light else "dark"} is off.'
+        if name == 'cores' and case.overcommitted() and apart(found):
             self.caption(*(f'Blocks are VMs, as tall as their cores{which}. {BEYOND}{more}' for which, more in ((', the scarcest here' * scarce, warm), (', the scarcest here' * scarce, ''), ('', ''))), f'Blocks are VMs. {BEYOND}', BEYOND)
             return
         first = [f'Blocks are VMs, as tall as their {name}{", the scarcest here" if scarce else ""}.'] if case.inputs else ['Blocks are VMs. Their sizes are not recorded here.', 'Blocks are VMs, their sizes unknown.']
         self.caption(*(text + warm for text in first), *first)
 
     def on_lattice_looked(self, event):
-        if self.scene and self.scene.cases:
+        """The mouse is on another host, or the picture has another size."""
+        if self.scene and self.key and not self.problem:
             self.legend()
 
     def draw_side(self, c):

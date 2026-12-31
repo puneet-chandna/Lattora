@@ -8,7 +8,7 @@ from lattora_names import DAMAGED
 from placement_file import host_names, vm_names
 
 TAIL = 1 << 20
-COUNTS = ('evaluation', 'computing_evaluation', 'population', 'iterations', 'time_ms', 'horizon_ms')
+COUNTS = ('evaluation', 'computing_evaluation', 'population', 'iterations', 'time_ms', 'horizon_ms', 'replication')
 
 
 def whole(data, names):
@@ -22,7 +22,7 @@ def told(path):
     active = data.get('current_case')
     active = active if isinstance(active, dict) else {}
     return {**whole(data, ('successful_cases', 'completed_cases', 'expected_cases', 'expected_evaluations', 'completed_evaluations')),
-            'current_case': {**{name: active[name] for name in ('algorithm', 'replanner') if isinstance(active.get(name), str)}, **whole(active, COUNTS)}}
+            'current_case': {**{name: active[name] for name in ('phase', 'scenario', 'algorithm', 'replanner') if isinstance(active.get(name), str)}, **whole(active, COUNTS)}}
 
 
 class Table:
@@ -53,7 +53,7 @@ class Following:
         self.folder, self.profile, self.part = Path(folder), profile, None
         self.cases, self.series, self.at, self.now, self.stage, self.tables = {}, {}, {}, {}, '', {}
         self.told, self.tried, self.evaluations, self.done, self.total, self.expected = 0, 0, 0, 0, None, None
-        self.config, self.power, self.current, self.group = None, {}, None, None
+        self.config, self.power, self.current, self.group, self.active = None, {}, None, None, None
 
     def look(self):
         """A record that is damaged, or that is written at this moment, changes nothing."""
@@ -71,7 +71,7 @@ class Following:
         if parts[-1].parent != self.part:
             self.part = parts[-1].parent
             self.group = self.part.relative_to(self.folder).parts[0]
-            self.cases, self.series, self.at, self.power, self.told, self.evaluations, self.done = {}, {}, {}, {}, 0, 0, 0
+            self.cases, self.series, self.at, self.power, self.told, self.evaluations, self.done, self.active = {}, {}, {}, {}, 0, 0, 0, None
             names = ('evaluations', 'placements', 'cases') if self.profile in ('stress', 'scenario') else ('optimizer_trace', 'placements', 'main_results')
             self.tables = {kind: Table(self.part/f'raw/{name}.csv') for kind, name in zip(('evaluations', 'placements', 'cases'), names)}
         try:
@@ -92,9 +92,10 @@ class Following:
                 if not found or float(value) < found[-1][1]:
                     found.append((int(row['evaluation']), float(value)))
                 self.at[key] = int(row['evaluation'])
-        # A search first computes its tries and then publishes them, so of the active case only those count here that are not published yet.
+        # A search first computes its tries, and then it repeats and publishes them: its count is the greater of both. For the whole run only those count here that are not published yet.
         active = self.now.get('current_case') or {}
-        self.tried = active.get('evaluation') or active.get('computing_evaluation') or 0
+        case = tuple(active.get(name) for name in ('phase', 'scenario', 'replication', 'algorithm'))
+        self.tried, self.active = max(active.get('evaluation') or 0, active.get('computing_evaluation') or 0, self.tried if case == self.active else 0), case
         published = self.now.get('completed_evaluations') or 0
         self.evaluations = max(self.told, self.evaluations, published + max(0, (active.get('computing_evaluation') or 0) - (active.get('evaluation') or 0)))
         for key, rows in groupby(self.tables['placements'].rows(), CASE):

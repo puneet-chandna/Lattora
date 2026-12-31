@@ -5,7 +5,7 @@ here knows Textual or a file: it gets hosts, VMs and places, and gives rows of (
 """
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import groupby
+from itertools import accumulate, groupby
 from math import ceil, pi, sin
 
 from lattora_palette import light_sign, lightness, mix
@@ -90,6 +90,8 @@ class Tower:
 def towers(sizes, columns, rows, labelled=True):
     """A place for each host. The heights are to scale, so a block of one size is equally high in every host. The names go before the towers do. None: too many hosts."""
     count, best = len(sizes), None
+    if not count or columns < 4 or rows < 3:
+        return None
     for shelves in range(1, rows // 2 + 1):
         each = ceil(count / shelves)
         pitch = min(2 * columns // each, 42)
@@ -117,15 +119,24 @@ def towers(sizes, columns, rows, labelled=True):
     return found
 
 
+def apart(found):
+    """Is there a gap of a whole character between these towers?"""
+    return bool(found) and (len(found) == 1 or found[1].x - found[0].x > 3)
+
+
 def stack(tower, capacity, wanted):
-    """(top, height) of the blocks in one tower, from the bottom to the top."""
-    found, used, low = [], 0, 0
-    for size in wanted:
-        used += size
-        high = max(low + 1, round(tower.height * used / capacity)) if capacity else low + 1
-        found.append((tower.foot - high, high - low))
-        low = high
-    return found
+    """(top, height) of the blocks in one tower, from the bottom to the top. Together they are as high as the tower is full, and never higher than it.
+    Each block has a line of its own if there are enough of them; else the thinnest ones share one."""
+    whole = sum(wanted)
+    end = min(tower.height, max(1, round(tower.height * whole / capacity))) if capacity else 1
+    tops = [round(end * used / whole) if whole else end for used in accumulate(wanted)]
+    if len(tops) <= end:
+        for place in range(len(tops)):
+            tops[place] = max(tops[place], tops[place - 1] + 1 if place else 1)
+        tops = [min(top, end - (len(tops) - 1 - place)) for place, top in enumerate(tops)]
+        return [(tower.foot - top, top - low) for low, top in zip([0, *tops], tops)]
+    lows = [min(low, end - 1) for low in (0, *tops[:-1])]
+    return [(tower.foot - max(top, low + 1), max(top, low + 1) - low) for low, top in zip(lows, tops)]
 
 
 @dataclass
@@ -163,7 +174,7 @@ class Picture:
         """Draw this placement from the time `at` on. Blocks that were visible go to their new host; new ones fall in from above."""
         before, used, resized, known = self.boxes, self.used, self.size != (columns, rows), self.now is placement
         self.now, self.size = placement, (columns, rows)
-        self.towers = towers(placement.capacity, columns, rows) if placement.capacity and columns > 3 and rows > 2 else None
+        self.towers = towers(placement.capacity, columns, rows)
         self.boxes, self.used, self.moves, self.switches, self.begin, self.end = {}, set(), [], {}, at, at
         if placement.places is None or not self.towers:
             if placement.places is not None:
@@ -235,8 +246,7 @@ class Picture:
         return canvas
 
     def beside(self):
-        """Is there a gap of a whole character between the towers?"""
-        return bool(self.towers) and (len(self.towers) == 1 or self.towers[1].x - self.towers[0].x > 3)
+        return apart(self.towers)
 
     def life(self, host, at):
         """1: the host is on. 0: it is dark."""
@@ -295,17 +305,16 @@ class Picture:
     def tiles(self, canvas, c):
         """More hosts than towers fit: one tile for each host, the brighter the fuller."""
         now, count = self.now, len(self.now.capacity)
-        held = [0] * count
+        wide, high, shared = tile_size(count, canvas.width, canvas.height, canvas.signs)
+        held, most, each, gap = [0] * ceil(count / shared), [0] * ceil(count / shared), canvas.width // wide, 2 if wide > 2 else 0
+        for host, capacity in enumerate(now.capacity):
+            most[host // shared] += capacity
         for vm, host in enumerate(now.places or ()):
-            held[host] += now.sizes[vm]
-        for wide, high in ((6, 8), (4, 8), (2, 8), (2, 4), (1, 4)):
-            each = canvas.width // wide
-            if each * (canvas.height // high) >= count:
-                break
-        gap = 2 if wide > 2 else 0
-        for host in range(min(count, each * (canvas.height // high))):
-            row, place = divmod(host, each)
-            colour = c['off'] if not held[host] else mix(c['low'], c['high'], held[host] / now.capacity[host])
+            held[host // shared] += now.sizes[vm]
+        used = {host // shared for host in now.places or ()}
+        for tile in range(len(held)):
+            row, place = divmod(tile, each)
+            colour = mix(c['low'], c['high'], held[tile] / most[tile] if most[tile] else 0) if tile in used else c['off']
             canvas.box(place * wide, row * high, wide - gap, high - (4 if wide > 2 else 0), mix(c['off'], c['panel'], .6) if now.places is None else colour)
 
     def host_at(self, column, row):
@@ -316,18 +325,30 @@ class Picture:
         return None
 
 
+def tile_size(count, width, height, signs='halves'):
+    """(width, height, hosts in each) of the tiles for so many hosts. A tile is never smaller than what a terminal can show in a colour of its own."""
+    sizes = [(wide, high) for wide, high in ((6, 8), (4, 8), (2, 8), (2, 4)) if wide <= width and high <= height and (high == 8 or signs == 'halves')] or [(2, 8)]
+    wide, high = next((size for size in sizes if (width // size[0]) * (height // size[1]) >= count), sizes[-1])
+    return wide, high, ceil(count / max(1, (width // wide) * (height // high)))
+
+
+def day_lines(count, height, signs='halves'):
+    """(from one line to the next, hosts in each line) of a day with so many hosts. A character shows two lines at the most, and without the signs for a half only one."""
+    least = 4 if signs == 'halves' else 8
+    shared = ceil(count / max(1, height // least))
+    pitch = max(least, height // ceil(count / shared))
+    return pitch - pitch % least, shared
+
+
 def day(canvas, c, rows, horizon, gap=None):
     """Hosts from top to bottom, time from left to right. `rows` has for each host the (start, end, fullness) of the times with a VM on it."""
-    count = len(rows)
-    pitch = max(1, canvas.height // count)
-    pitch -= pitch % 4 if pitch > 4 else 0
-    thick = pitch - (gap if gap is not None else 4 if pitch > 8 else 2 if pitch > 4 else 0)
-    top = 0
-    for host, parts in enumerate(rows):
-        y = top + host * pitch
+    pitch, shared = day_lines(len(rows), canvas.height, canvas.signs)
+    thick = pitch - ((gap if gap is not None else 4 if pitch > 8 else 2) if pitch > 4 else 0)
+    for line in range(ceil(len(rows) / shared)):
+        y = line * pitch
         canvas.box(0, y, canvas.width, thick, c['off'])
-        for start, end, full in parts:
-            x = 2 * round(start / horizon * canvas.width / 2)       # Whole characters: with the gap below, a cell has no room for a third colour.
+        for start, end, full in sorted((part for parts in rows[line * shared:(line + 1) * shared] for part in parts), key=lambda part: part[2]):       # The fullest is on top.
+            x = min(canvas.width - 2, 2 * round(start / horizon * canvas.width / 2))       # Whole characters: with the gap below, a cell has no room for a third colour.
             canvas.box(x, y, max(2, 2 * round(end / horizon * canvas.width / 2) - x), thick, mix(c['low'], c['high'], full))
 
 

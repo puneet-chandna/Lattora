@@ -208,6 +208,8 @@ class Shell(shared.Dashboard):
             yield found
         if not scene.day and drawn.now.real and drawn.beside():
             yield Text('  ' + BEYOND, self.c['muted'])
+        if scene.day and (each := picture.day_lines(count, canvas.height, canvas.signs)[1]) > 1:
+            yield Text(f'  Each line is {each} hosts.', self.c['muted'])
         if scene.day:
             hours, marks = scene.day.horizon / 3600000, ''
             for part in range(5):
