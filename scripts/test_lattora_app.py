@@ -320,6 +320,30 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(config.read_text()), {'mine': 1, 'heap_mib': 2048, 'theme': 'cloudsim-paper', 'folders': ['/one', '/two']})
         self.assertEqual([path.name for path in config.parent.iterdir()], [config.name])
 
+    async def test_the_settings_keep_their_mode_and_their_place(self):
+        config, own = self.installed(), self.root/'own.json'
+        own.write_text('{}')
+        own.chmod(0o600)
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.symlink_to(own)
+        Workbench().remember(heap_mib=2048)
+        self.assertEqual((json.loads(own.read_text()), own.stat().st_mode & 0o777, config.is_symlink()), ({'heap_mib': 2048}, 0o600, True))
+
+    async def test_read_only_settings_stay_as_they_are(self):
+        """The app does not say so if it only wanted to remember the terminal."""
+        config = self.installed()
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('{"mine": 1}')
+        config.chmod(0o444)
+        app, before = Workbench(), config.stat()
+        with patch.object(app, 'notify') as notify:
+            app.remember(terminal={'name': 'kitty', 'said': 'light 1'})
+            notify.assert_not_called()
+            app.remember(heap_mib=2048)
+            self.assertIn('read-only', notify.call_args.args[0])
+        self.assertEqual((config.read_text(), config.stat().st_mode, config.stat().st_ino), ('{"mine": 1}', before.st_mode, before.st_ino))
+        self.assertEqual(app.preferences['heap_mib'], 2048)         # Until the app is closed.
+
     async def test_a_chosen_folder_is_there_after_a_restart_and_is_never_forgotten(self):
         config, chosen = self.installed(), self.root/'drive/runs'
         folder, output = self.dynamic_run()

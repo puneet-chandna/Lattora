@@ -204,7 +204,9 @@ class Workbench(Jobs, App):
                     values['folders'] = list(dict.fromkeys((*(known if isinstance(known, list) else ()), str(folder))))
                 self.preferences = {**found, **values}
                 if self.preferences != found:
-                    install._atomic_json(path, self.preferences)
+                    if path.exists() and not (path.stat().st_mode & 0o222 and os.access(path, os.W_OK)):         # It could be replaced, but somebody does not want that.
+                        raise ValueError(f'{path} is read-only.')
+                    install._atomic_json(Path(os.path.realpath(path)), self.preferences)         # A link to it stays a link.
         except (OSError, ValueError) as error:
             self.preferences.update(values)
             if 'terminal' not in values:        # Nobody has set that.

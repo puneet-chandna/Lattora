@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -47,6 +48,8 @@ def shim(base):
 def _atomic_json(path, data):
     temporary = path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
     try:
+        temporary.touch()
+        if path.exists(): temporary.chmod(stat.S_IMODE(path.stat().st_mode))          # First, because the file can be private.
         temporary.write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
         os.replace(temporary, path)
     finally: temporary.unlink(missing_ok=True)
