@@ -713,8 +713,9 @@ a better mean in the test, the answer says so. If no other population looked bet
 **Every test needs new workloads.** If a tuning run in the same results folder has tested on the same workloads before, for example with other `--populations`, the answer and the report
 say that the test is not new. Use another `--set master_seed=NUMBER` for a new test.
 
-**The same experiment twice** is no second test: it makes the same choice and the same test, and gives the same numbers. They stay as good as they were, but two such runs prove no more than one.
-So the answer names the earlier run and says that this one adds no new evidence. Every warning about the first run stays.
+**The same experiment twice**, with the same plan and the same engine, is no second test: it makes the same choice and the same test. The numbers stay as good as they were, but two such runs prove no more
+than one. So the answer names the earlier run and says that this one adds no new evidence. Every warning about the first run stays. If the engine has changed since then, for example because you have
+changed an algorithm, it is another experiment on the same workloads, and its test is not new. From a source checkout, the engine is only known after the build, so `--dry-run` says both.
 
 **Afterwards** `lattora report RUN` has every setting and every comparison, with the [rules of all reports](EXPERIMENTS.md#turn-a-run-into-a-report). They are corrected together, because more
 comparisons find more by chance. `lattora validate RUN --replay` repeats every search. The checker makes the plan, the choice, the test with its intervals and the recommendation again with its own code.
