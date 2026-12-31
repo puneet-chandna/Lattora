@@ -109,7 +109,7 @@ class Jobs:
 
     def watch_signals(self):
         loop = asyncio.get_running_loop()
-        for number in (signal.SIGTERM, signal.SIGINT):
+        for number in (signal.SIGTERM, signal.SIGINT, *([signal.SIGHUP] if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN else [])):          # `nohup`
             self.handlers[number] = signal.getsignal(number)
             loop.add_signal_handler(number, self.leave, number)
         if splash.asked:            # One came before this.

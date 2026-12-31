@@ -51,18 +51,29 @@ def show(theme, out=None):
     out.flush()
 
 
+def leave_quickly(out):
+    """Give the terminal its first screen back, but do not wait for one that stands still, for example after Ctrl+S."""
+    text, end, own = LEAVE.encode(), time.monotonic() + PAUSE, os.open(os.ttyname(out.fileno()), os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        while text and (left := end - time.monotonic()) > 0 and select.select([], [own], [], left)[1]:
+            try:
+                text = text[os.write(own, text):]
+            except BlockingIOError:         # macOS says that it takes text, also when it stands still.
+                time.sleep(.01)
+    finally:
+        os.close(own)
+
+
 def ended(number, frame):
     """A signal between the start of the program and the moment when the app listens itself. Before there is an app, the program ends at once by that
-    signal, whatever it is loading; after that the app ends in its own order, because it may have changed the terminal already. Without a window there
-    is no order to keep."""
+    signal, whatever it is loading; after that the app ends in its own order, because it may have changed the terminal already."""
     global asked
     asked = number
     if owner is None:
         if shown:
             with suppress(OSError):
-                os.write(sys.__stderr__.fileno(), LEAVE.encode())
+                leave_quickly(sys.__stderr__)
         lattora_ask.tidy(sys.__stderr__)
-    if owner is None or number == signal.SIGHUP:
         signal.signal(number, signal.SIG_DFL)
         signal.raise_signal(number)
 
@@ -116,6 +127,8 @@ class Watched(threading.Event):
 def attached(driver):
     """A driver that ends the app when its window is gone. SIGHUP usually does that, but with `nohup` or `trap "" HUP` nobody gets it, and Textual
     would try to read for ever, with all of a core. The runs go on, as after every other end of the app."""
+    from textual._xterm_parser import XTermParser
+
     class Attached(driver):
         over = False
 
@@ -141,26 +154,31 @@ def attached(driver):
                 self._app.call_later(self._app.heard)
 
         def run_input_thread(self):
+            """Every key, from the first one that came while the app was loaded. As long as a part of the answer to `lattora_ask` is missing, this takes it
+            out. A character can come in two pieces, also with an answer between them, and no byte ends the app."""
+            decode, last = getincrementaldecoder('utf-8')('replace').decode, time.monotonic()
+            self.parser = XTermParser(self._debug)
             try:
-                if lattora_ask.typed or lattora_ask.missing:
-                    self.first_keys()
-                super().run_input_thread()
+                while not self.exit_event.is_set():
+                    data = os.read(self.fileno, 4096) if select.select([self.fileno], [], [], .05 if lattora_ask.missing else .1)[0] else b''
+                    last = time.monotonic() if data else last
+                    if lattora_ask.missing or lattora_ask.typed:
+                        waited = len(lattora_ask.missing)
+                        data = lattora_ask.keys(data, time.monotonic() - last > PAUSE)
+                        if len(lattora_ask.missing) < waited and lattora_ask.learn():
+                            self._app.call_later(self._app.heard)
+                    for event in self.events(decode(data)):
+                        self.process_message(event)
                 if lattora_ask.missing and select.select([self.fileno], [], [], 0)[0]:          # Textual throws away what comes at the end.
                     lattora_ask.heed(os.read(self.fileno, 4096))
             except OSError:             # Between the question and the reading.
                 self.gone(True)
 
-        def first_keys(self):
-            """The keys that came during the question of `lattora_ask`. As long as a part of its answer is missing, this reads all keys and takes it out."""
-            from textual._xterm_parser import XTermParser
-            parser, decode, last = XTermParser(self._debug), getincrementaldecoder('utf-8')('replace').decode, time.monotonic()
-            while not self.exit_event.is_set() and (lattora_ask.missing or time.monotonic() - last < PAUSE):
-                data = os.read(self.fileno, 4096) if select.select([self.fileno], [], [], .05)[0] else b''
-                last = time.monotonic() if data else last
-                waited = len(lattora_ask.missing)
-                text = decode(lattora_ask.keys(data, time.monotonic() - last > PAUSE))
-                if len(lattora_ask.missing) < waited and lattora_ask.learn():
-                    self._app.call_later(self._app.heard)
-                for event in (*(parser.feed(text) if text else ()), *parser.tick()):
-                    self.process_message(event)
+        def events(self, text):
+            """What Textual makes of these characters. It fails at some codes that no key gives, for example at ESC [ : R. Such a code is left out."""
+            for one in (*text, None):
+                try:
+                    yield from self.parser.feed(one) if one else self.parser.tick()
+                except Exception:
+                    self.parser = XTermParser(self._debug)
     return Attached

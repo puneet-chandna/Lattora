@@ -22,6 +22,7 @@ from lattora_palette import DEEP_TERMS, ground, lightness
 ASKED = 'LATTORA_TERMINAL'          # "light 1", "dark 1", "unknown 1"; 2 stands for blocks that are wider than one cell. Programs that this one starts find it here.
 KNOWN = re.compile(r'(xterm|tmux|alacritty|foot|wezterm|rxvt|konsole|gnome|vte|ghostty|rio|contour|mintty|ms-terminal|st-|screen)')
 # Where the cursor is before and after a hidden block, the colour of the ground, and at the end what kind of terminal it is.
+# That one has to stay the last question: a terminal answers in order, so after this answer nothing more comes, and nobody waits for it.
 QUESTION = '\x1b7\x1b[6n\x1b[8m█\x1b[0m\x1b[6n\x1b8\x1b[K\x1b]11;?\x1b\\\x1b[c'.encode()
 PLACE, COLOUR, LAST = rb'\x1b\[(\d+);(\d+)R', rb'\x1b\]11;([^\x07\x1b]*)(?:\x07|\x1b\\)', rb'\x1b\[\?[\d;]*c'
 ANSWER = re.compile(b'|'.join((PLACE, COLOUR, LAST)))

@@ -152,6 +152,12 @@ class KeyTests(unittest.TestCase):
                 got = self.told(*said, expected=['ready' if picture in said else f'ready {DARK}', *after], limit=.05)
                 self.assertNotRegex(got.partition(b'\x1b[?1049h')[2], rb'\^\[|rgb:')           # The terminal does not show the answer while the app is loaded.
 
+    def test_no_byte_ends_the_app(self):
+        """Half a character, the answer, and only then the other half. Then bytes that are no text, and codes that Textual does not understand."""
+        whole = b''.join(self.ANSWER)
+        self.told('ready', b'\xc3', whole, 'now', b'\xa9', 'é', b'\xa9', 'replacement_character', b'\x1b[:R', b'\x1b[1114112u', b'\x1b[99999999999999999999u', b'n', 'n', limit=.05,
+                  expected=['ready', f'now {LIGHT}', 'é', 'replacement_character', 'n'])
+
     def test_the_app_remembers_what_it_has_heard(self):
         """For `lattora run` and `lattora update`, which do not ask. Other settings stay. Nothing is written without a colour, or if others have the same name."""
         ghostty, whole = {'TERM': 'xterm-ghostty', 'TERM_PROGRAM': 'ghostty'}, b''.join(self.ANSWER)
@@ -212,7 +218,7 @@ class SignalTests(unittest.TestCase):
 
     def test_the_terminal_is_as_it_was(self):
         for step in ('libraries', 'app', 'works'):
-            for number in (signal.SIGTERM, signal.SIGINT, *([signal.SIGHUP] if step == 'libraries' else [])):
+            for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
                 with self.subTest(step=step, number=number):
                     code, got, same = self.left(step, number)
                     self.assertEqual(code, 128 + number)
@@ -220,6 +226,32 @@ class SignalTests(unittest.TestCase):
                     self.assertGreater(got.rfind(b'\x1b[?1049l'), got.rfind(b'\x1b[?1049h'))
                     self.assertGreater(got.rfind(b'\x1b[?25h'), got.rfind(b'\x1b[?25l'))
                     self.assertNotIn(b'Traceback', got)
+
+    def test_a_terminal_that_stands_still_does_not_keep_the_app(self):
+        """After Ctrl+S nothing can be drawn. A signal must end the app also then."""
+        program = 'import sys\nsys.path.insert(0, sys.argv[1])\nimport cloudsim, lattora_splash as splash\nfirst = splash.show\ndef show(*given):\n    open(sys.argv[2], "w").close()\n    first(*given)\nsplash.show = show\nsys.exit(cloudsim.main([]))\n'
+        with TemporaryDirectory() as home:
+            master, slave = pty.openpty()
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
+            before = termios.tcgetattr(slave)
+            termios.tcflow(slave, termios.TCOOFF)
+            process = subprocess.Popen([sys.executable, '-B', '-c', program, str(Path(__file__).parent), home + '/there'], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                                       env={**os.environ, 'HOME': home, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', 'LC_ALL': ''})
+            try:
+                end = time.monotonic() + 30
+                while not Path(home, 'there').exists():
+                    self.assertLess(time.monotonic(), end)
+                    time.sleep(.01)
+                time.sleep(.5)
+                process.send_signal(signal.SIGTERM)
+                self.assertEqual(process.wait(30), -signal.SIGTERM)
+                self.assertEqual(termios.tcgetattr(slave)[:4], before[:4])
+            finally:
+                process.kill()
+                process.wait(20)
+                termios.tcflow(slave, termios.TCOON)
+                os.close(slave)
+                os.close(master)
 
     def closed(self, step, how):
         """(the exit code, the seconds of work, what it said elsewhere) of an app whose window is closed at this step while SIGHUP is ignored."""
