@@ -5,8 +5,8 @@ before and during the question gets to the app, and an answer never does, howeve
 shell, so it uses what the app has heard before in such a terminal (`recalled`), and else colours that can be read on both grounds.
 
 The last part of the question is one that every terminal answers, in a few milliseconds, also over most networks. The first picture waits `LIMIT` for it.
-If it comes later, the app changes its colours then. If the program ends before, it waits for the answer, so that nothing ends up in the shell. Nobody
-is asked in the background, in GNU screen, which loses the answer, or on a terminal that may write the question down.
+If it comes later, the app changes its colours then. If the program ends before, it waits up to `LATE` for the answer, so that nothing ends up in the
+shell. Nobody is asked in the background, in GNU screen, which loses the answer, or on a terminal that may write the question down.
 """
 import atexit
 import os
@@ -26,7 +26,7 @@ QUESTION = '\x1b7\x1b[6n\x1b[8m█\x1b[0m\x1b[6n\x1b8\x1b[K\x1b]11;?\x1b\\\x1b[c
 PLACE, COLOUR, LAST = rb'\x1b\[(\d+);(\d+)R', rb'\x1b\]11;([^\x07\x1b]*)(?:\x07|\x1b\\)', rb'\x1b\[\?[\d;]*c'
 ANSWER = re.compile(b'|'.join((PLACE, COLOUR, LAST)))
 PART = re.compile(rb'\x1b(?:\[\??[\d;]*|\](?:1(?:1(?:;[^\x07\x1b]*\x1b?)?)?)?)?$')          # The start of one of them, at the end of what has come.
-LIMIT, LATE, AFTER = .3, 3.5, 1         # Seconds: for the first picture, for the whole answer, and for a colour that comes after the last part.
+LIMIT, LATE = .3, 1         # Seconds: for the first picture, and for an answer that must not end up in the shell. After each part the next one has as long.
 HELD = {signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP}
 
 typed, answer = b'', b''            # What has come: the keys that the app has not got yet, and what the terminal has said.
@@ -47,11 +47,12 @@ def heed(more):
     """These bytes have come."""
     global typed, answer, end
     typed += more
+    first, waited = not answer, len(missing)
     answer += b''.join(part[0] for part in ANSWER.finditer(typed))
     typed = ANSWER.sub(b'', typed)
-    if LAST in missing and re.search(LAST, answer):
-        end = min(end, time.monotonic() + AFTER)
     missing.difference_update([part for part in missing if re.search(part, answer)])
+    if first and answer or len(missing) < waited:
+        end = time.monotonic() + LATE
 
 
 def learn(env=os.environ):
@@ -113,7 +114,7 @@ def look(stream, env=os.environ):
         return
     try:
         quiet = Quiet(stream, loading=True)
-        if os.tcgetpgrp(quiet.number) != os.getpgrp():
+        if os.tcgetpgrp(quiet.number) != os.getpgrp() or not select.select([], [quiet.number], [], 0)[1]:         # Or it stands still.
             os.close(quiet.number)
             return
         with quiet:

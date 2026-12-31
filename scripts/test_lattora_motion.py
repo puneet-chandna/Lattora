@@ -3,6 +3,7 @@ import fcntl
 import os
 import pty
 import re
+import select
 import shutil
 import signal
 import struct
@@ -379,7 +380,8 @@ class InstallerTests(unittest.TestCase):
     def test_the_installer_asks_the_terminal_nothing(self):
         """What somebody types meanwhile belongs to the shell."""
         process, got = self.start(env={'LATTORA_TERMINAL':''}); os.write(self.master,b'ls\n'); self.go(); self.assertEnd(process,got); text = self.text(got)
-        self.assertIn('▄',text); self.assertNotRegex(text,'\x1b\\[6n|\x1b\\[c|\x1b\\]11'); self.assertEqual(self.usual,termios.tcgetattr(self.slave)); self.assertEqual(b'ls\n',os.read(self.slave,9))
+        self.assertIn('▄',text); self.assertNotRegex(text,'\x1b\\[6n|\x1b\\[c|\x1b\\]11'); self.assertEqual(self.usual,termios.tcgetattr(self.slave))
+        self.assertTrue(select.select([self.slave],[],[],5)[0]); self.assertEqual(b'ls\n',os.read(self.slave,9))
 
     def test_where_no_picture_fits_there_are_lines(self):
         for env, columns, lines in (({'NO_COLOR':'1'},80,24),({'LATTORA_MOTION':'off'},80,24),({'LC_ALL':'C'},80,24),({'TERM':'linux'},80,24),({},56,24),({},80,16)):

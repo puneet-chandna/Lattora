@@ -103,8 +103,9 @@ class DecisionTests(unittest.TestCase):
 
 LIGHT, DARK, END = b'\x1b]11;rgb:fcfc/fcfc/fcfc\x1b\\', b'\x1b]11;rgb:0c0c/0c0c/0c0c\x07', b'\x1b[?62;22c'
 # A computer in a test can be very slow, so here it waits longer for a late answer than usual.
-PATIENT = 'import lattora_ask\nlattora_ask.LATE, lattora_ask.AFTER = 10, 6\n'
+PATIENT = 'import lattora_ask\nlattora_ask.LATE = 10\n'
 REAL = PATIENT + 'import cloudsim\nfrom lattora_jobs import Jobs\nJobs.check = lambda self, java=None: None\ncloudsim.main([])\nprint("went", "on", flush=True)\n'
+PAPER = b'48;2;246;243;236'          # The ground of the light colours.
 PLACES = b'\x1b[3;1R\x1b[3;2R'
 RUBBISH = r'rgb:|fcfc|62;22|;1R|;2R|not found'
 APP = 'import sys, lattora_splash as splash\nwith splash.guarded():\n    splash.show("auto")\n    splash.hide()\nimport os\nprint("went", "on", os.environ.get("LATTORA_TERMINAL"), flush=True)\n'
@@ -112,8 +113,9 @@ APP = 'import sys, lattora_splash as splash\nwith splash.guarded():\n    splash.
 
 class QuestionTests(unittest.TestCase):
     """A real shell in a real pseudo terminal, whose other side answers as a terminal does, or not."""
-    def shell(self, *said, name='/bin/sh', env=(), program=APP, after=b'\x15echo went" on"\n', number=None):
-        """(What the terminal got from the question on, seconds until the prompt.) `said`: (seconds after the question, bytes)."""
+    def shell(self, *said, name='/bin/sh', env=(), program=APP, after=b'\x15echo went" on"\n', key=(), number=None):
+        """(What the terminal got from the question on, seconds until the prompt.) `said`: (seconds after the question, or what the
+        terminal has got before, bytes). `after` is for the shell, and `key` for an app that is there again: (what the terminal has got before, bytes)."""
         with TemporaryDirectory() as folder:
             Path(folder, 'program').write_text(program)
             process, master = pty.fork()
@@ -121,7 +123,7 @@ class QuestionTests(unittest.TestCase):
                 os.chdir(folder)
                 os.execve(name, [name, *(['--norc', '--noprofile'] if name != '/bin/sh' else []), '-i'],
                           {'PATH': os.environ['PATH'], 'HOME': folder, 'PS1': 'ready> ', 'TERM': 'xterm-256color', 'PYTHONPATH': str(ROOT/'scripts'), 'LC_ALL': 'C.UTF-8', **dict(env)})
-            got, said, asked = b'', sorted(said), None
+            got, said, asked = b'', list(said), None
 
             def until(sign, start=0):
                 """The place after this sign. Without a sign it waits until all of `said` has been said."""
@@ -133,7 +135,7 @@ class QuestionTests(unittest.TestCase):
                         got += os.read(master, 4096)
                     if asked is None and b'\x1b[c' in got:
                         asked = time.monotonic()
-                    while asked and said and time.monotonic() - asked >= said[0][0]:
+                    while asked and said and (said[0][0] in got if isinstance(said[0][0], bytes) else time.monotonic() - asked >= said[0][0]):
                         os.write(master, said.pop(0)[1])
                     if asked and number and time.monotonic() - asked > .1:
                         os.killpg(os.tcgetpgrp(master), number)
@@ -149,8 +151,11 @@ class QuestionTests(unittest.TestCase):
                 until(None)
                 time.sleep(.1)
                 if name == '/bin/sh' and b'Stopped' not in got:
-                    self.assertEqual(termios.tcgetattr(master)[3], mode[3])
+                    self.assertEqual(*(one[3] & (termios.ICANON | termios.ECHO | termios.ISIG | termios.NOFLSH) for one in (termios.tcgetattr(master), mode)))
                 os.write(master, after)
+                if key:
+                    at = until(key[0], until(b'\x1b[?1049h', at))
+                    os.write(master, key[1])
                 until(b'ready> ', until(b'went on', at))
                 return got[got.index(b'program') + 9:].decode(errors='replace'), took
             finally:
@@ -165,7 +170,7 @@ class QuestionTests(unittest.TestCase):
                                          (b'', PLACES, 'unknown 1'), (DARK, b'\x1b[3;1R\x1b[3;3R', 'dark 2'), (LIGHT, b'\x1b[3;' + b'9' * 4350 + b'R\x1b[3;2R', 'light 1'), (b'\x1b]11;?;\xff\x07', b'\x1b[;R', 'unknown 1')):
             with self.subTest(expected, colour=colour):
                 self.assertEqual(lattora_ask.understood(places + colour + END), expected)
-        text, took = self.shell((0, PLACES + LIGHT + END))
+        text, _ = self.shell((0, PLACES + LIGHT + END), program='import lattora_ask\nlattora_ask.LIMIT = 30\n' + APP)
         self.assertIn('went on light 1', text)
         self.assertNotRegex(text, RUBBISH)
 
@@ -173,7 +178,7 @@ class QuestionTests(unittest.TestCase):
         """Also if somebody holds a key, or the terminal never says the last part."""
         for said in ((), [(.1 * number, b'c') for number in range(45)], [(0, PLACES + LIGHT)]):
             with self.subTest(said[:1]):
-                text, took = self.shell(*said)
+                text, took = self.shell(*said, program='import lattora_ask\nlattora_ask.LIMIT = 2\n' + APP)
                 self.assertIn('went on light 1' if said and said[0][0] == 0 and len(said) == 1 else 'went on unknown 1', text)
                 self.assertLess(took, 12)
 
@@ -181,7 +186,7 @@ class QuestionTests(unittest.TestCase):
         """The seconds that it wants to wait, because a slow computer can need more."""
         text, _ = self.shell(program="""import select, sys, lattora_ask
 waits, real = [], select.select
-select.select = lambda *given: (waits.append(given[3]), real(*given))[1]
+select.select = lambda *given: (waits.append(given[3]) if given[3] else None, real(*given))[1]
 lattora_ask.look(sys.stdout)
 print("went", "on", "waited", len(waits), max(waits) <= .3)
 """)
@@ -197,9 +202,10 @@ print("went", "on", "waited", len(waits), max(waits) <= .3)
                     self.assertNotRegex(self.shell(*said, name=name, number=number, program=PATIENT + APP)[0], RUBBISH)
             with self.subTest('Ctrl+Z', shell=name):
                 # The real app stops itself when it is there, and goes on.
-                text, _ = self.shell((.1, b'\x1a'), (.6, PLACES + LIGHT + END), name=name, program=REAL, after=b'fg\nq')
-                self.assertNotRegex(text, RUBBISH)
-                self.assertIn('Stopped', text)
+                for said in ((.1, b'\x1a'), (.6, PLACES + LIGHT + END)), *(((b'Everything else', b'\x1a'), (sign, PLACES + LIGHT + END)) for sign in (b'\x1b[?2004l', b'\x1b[?1049l')):       # While it stops, and after that.
+                    text, _ = self.shell(*said, name=name, program=REAL, env={'COLORTERM': 'truecolor'}, after=b'fg\n', key=(PAPER, b'q'))
+                    self.assertNotRegex(text, RUBBISH)
+                    self.assertIn('Stopped', text)
 
     def test_who_is_not_asked(self):
         for env in ({'STY': '1.pts'}, {'TERM': 'screen-256color'}, {'TERM': 'vt100'}, {'TERM': 'linux'}, {'LATTORA_THEME': 'dark'}):
@@ -207,6 +213,12 @@ print("went", "on", "waited", len(waits), max(waits) <= .3)
                 text, _ = self.shell(env=env)
                 self.assertIn('went on None', text)
                 self.assertNotIn('\x1b]11', text)
+
+    def test_a_terminal_that_stands_still_is_not_asked(self):
+        """Ctrl+C waits during the question, so nothing may hold it up. macOS takes some text even then."""
+        text, _ = self.shell(program='import sys, termios, lattora_ask\ntermios.tcflow(1, termios.TCOOFF)\nlattora_ask.look(sys.stdout)\ntermios.tcflow(1, termios.TCOON)\nprint("went", "on")\n')
+        if sys.platform != 'darwin':
+            self.assertNotIn('\x1b]11', text)
 
     def test_nobody_asks_in_the_background(self):
         """There the shell has the terminal."""

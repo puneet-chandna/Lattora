@@ -100,10 +100,9 @@ class KeyTests(unittest.TestCase):
         with TemporaryDirectory() as home:
             process, master = pty.fork()
             if not process:
-                time.sleep(.1)
+                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', *size, 0, 0))
                 os.execve(sys.executable, [sys.executable, '-B', '-c', KEYS, str(Path(__file__).parent), home + '/told', str(limit)],
                           {'PATH': os.environ['PATH'], 'HOME': home, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', **dict(env)})
-            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', *size, 0, 0))
             os.write(master, ahead)
             got, told, end = b'', Path(home, 'told'), time.monotonic() + 100
 

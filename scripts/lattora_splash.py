@@ -135,13 +135,17 @@ def attached(driver):
 
         def stop_application_mode(self):
             super().stop_application_mode()
-            lattora_ask.tidy(self._file)        # Also before Ctrl+Z.
+            lattora_ask.tidy(self._file)
+            if lattora_ask.answer and lattora_ask.learn():          # It came after Ctrl+Z, and the app goes on.
+                self._app.call_later(self._app.heard)
 
         def run_input_thread(self):
             try:
                 if lattora_ask.typed or lattora_ask.missing:
                     self.first_keys()
                 super().run_input_thread()
+                if lattora_ask.missing and select.select([self.fileno], [], [], 0)[0]:          # Textual throws away what comes at the end.
+                    lattora_ask.heed(os.read(self.fileno, 4096))
             except OSError:             # Between the question and the reading.
                 self.gone(True)
 
