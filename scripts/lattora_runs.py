@@ -33,6 +33,7 @@ import report_stats
 import research_runner as shared
 import scenario_runner as scenario
 import stress_runner as stress
+import tuning_runner as tuning
 
 ENDED = {'complete': 'complete', 'failed': 'failed', 'timeout': 'time_limit', 'interrupted': 'cancelled'}
 STATES = (*ENDED.values(), 'preparing', 'running', 'validating', 'lost', 'unknown')
@@ -40,7 +41,7 @@ WORKING = ('preparing', 'running', 'validating')
 PARTS = ('console', 'engine', 'validation', 'build')
 MAX_BYTES = 16 * 1024 ** 2
 KINDS = {str: ('status', 'started_at', 'finished_at', 'host', 'validation', 'error', 'error_code', 'run_directory', 'build', 'config', 'config_file', 'request_file', 'config_sha256', 'trace_sha256', 'placement_sha256'),
-         dict: ('resolved_config', 'effective_config', 'planned_work', 'execution', 'invocation', 'production', 'results'), list: ('arguments', 'changes', 'feasibility'), int: ('exit_code',)}
+         dict: ('resolved_config', 'effective_config', 'planned_work', 'execution', 'invocation', 'production', 'results'), list: ('arguments', 'changes', 'feasibility', 'populations', 'parts'), int: ('exit_code',)}
 KIND = {name: kind for kind, names in KINDS.items() for name in names}       # What a runner writes into runner.json, for all that is read here.
 SHOWN = 20
 LOOK_RUNS, LOOK_SECONDS, LIKE_RUNS = 500, 1, 5       # Limits of the search for runs like a plan.
@@ -113,7 +114,7 @@ def read(folder):
 def working_state(data):
     status = str(data.get('status'))
     return ('validating' if status.endswith('validation') else 'running' if status.startswith('calibration')
-            or status in ('production', *shared.FROZEN_PROFILES) else 'preparing')
+            or status in ('production', *tuning.SETS, *shared.FROZEN_PROFILES) else 'preparing')
 
 
 def every(output_dir=None):
@@ -228,7 +229,9 @@ def progress(data):
     folder, status, profile = Path(data['output_directory']), str(data.get('status')), data['profile']
     now = {}
     stage = status.removesuffix('-validation')
-    if data['state'] == 'running' or stage == 'production':
+    if profile == 'tuning':
+        now = tuning.progress(folder, data)
+    elif data['state'] == 'running' or stage == 'production':
         if profile == 'dynamic':
             now = dynamic.progress(folder/stage/'artifacts', data['planned_work'], None)
         elif profile == 'scenario':
@@ -271,7 +274,7 @@ def again(data):
     kept = []
     arguments = iter(data.get('arguments') or [])
     for argument in arguments:
-        if argument == '--config' or argument == '--preset' and data['profile'] in cloudsim.CONFIGURED:
+        if argument == '--config' or argument == '--preset' and data['profile'] in cloudsim.RUNNERS:
             same, why = same_input(data, argument, next(arguments))
             if why:
                 return None, why
@@ -290,7 +293,7 @@ def likeness(data):
         settings, names = (data.get('invocation') or {}).get('effective_config'), ('master.seed', 'log.level')
     execution = data.get('execution') or {}
     return (data['profile'], execution.get('workers'), execution.get('shared_heap_mib'), data.get('config_sha256'), data.get('trace_sha256'), data.get('placement_sha256'),
-            [(settings or {}).get(name) for name in names])
+            data.get('populations'), [(settings or {}).get(name) for name in names])
 
 
 def earlier(plan, output_dir):
@@ -342,7 +345,7 @@ def same_input(data, option, value):
             return path.is_file() and shared.sha256(path) == digest
         except OSError:
             return False
-    presets = cloudsim.CONFIGURED[data['profile']]
+    presets = cloudsim.RUNNERS[data['profile']]
     if option == '--preset' and value in presets.PRESETS and scenario.request_digest(presets.preset_config(value)) == data.get('config_sha256'):
         return [option, value], None
     resolved, run = data.get('resolved_config') or {}, data.get('run_directory')
@@ -372,7 +375,7 @@ def same_input(data, option, value):
 
 def replayed(profile, text):
     """Did the check repeat every search? `text` is what the validator said. `none`: the checks of other profiles never search again."""
-    if profile not in ('scenario', 'dynamic') or not text:
+    if profile not in ('scenario', 'dynamic', 'tuning') or not text:
         return 'none'
     open_rounds = re.search(r'(\d+) only checked', text)
     return 'full' if text.startswith(('REPLAYED', 'CHECKED: this run contains no search')) or (
@@ -382,10 +385,10 @@ def replayed(profile, text):
 def cpu_of(data, resolved=None):
     """How the VMs of a scenario run share the CPU. `resolved`: its checked configuration. Without it, a finished run is asked for the one that its
     engine recorded, because the one in runner.json has no hash."""
-    if data.get('profile') != 'scenario':
+    if data.get('profile') not in ('scenario', 'tuning'):
         return None
     if resolved is None:
-        resolved = recorded_config(data) if data.get('state') == 'complete' and data.get('run_directory') else data.get('resolved_config')
+        resolved = recorded_config(data) if data['profile'] == 'scenario' and data.get('state') == 'complete' and data.get('run_directory') else data.get('resolved_config')
     return scenario.cpu_of(resolved or {})
 
 
@@ -406,6 +409,10 @@ def claims(data, pairs=(), overall=(), unplaced=False, resolved=None, crowded=Fa
     if research:
         say.append('The recorded decisions: CLAIM or NO_CLAIM')
         forbidden.append('Any claim or test beyond the recorded decisions')
+    elif data['profile'] == 'tuning':
+        say.append('The recommendation and the decision of each comparison: LOWER or HIGHER with its interval, NO_CLAIM as "not reliably better"')
+        forbidden += ['This is the best possible setting, or it is best for other workloads', 'NO_CLAIM means that both are equal',
+                      'A number of the choice (candidates) as a result: the choice was made with these numbers, so they look too good']
     else:
         forbidden.append('One algorithm is better in general, or a difference is significant')
     if replay != 'full':
@@ -430,7 +437,7 @@ def claims(data, pairs=(), overall=(), unplaced=False, resolved=None, crowded=Fa
     if any('UNEQUAL_PROGRESS' in pair['cautions'] for pair in (*pairs, *overall)):
         say.append('With UNEQUAL_PROGRESS: name the saving only together with work_done_difference_percent, in overall with '
                    'work_done_mean_absolute_difference_percent')
-    return {'kind': 'research' if research else 'descriptive', 'validation': 'PASS', 'replay': replay, 'say': say, 'do_not_say': forbidden}
+    return {'kind': 'research' if research else 'tuning' if data['profile'] == 'tuning' else 'descriptive', 'validation': 'PASS', 'replay': replay, 'say': say, 'do_not_say': forbidden}
 
 
 def damaged(data, error=None):
@@ -455,6 +462,8 @@ def result(data, shown=SHOWN):
         raise Failure('VALIDATION_FAILED', summary['error'] or 'The run has no checked result.', run=run['id'])
     if data['profile'] == 'dynamic':
         return {**found, **dynamic_result(data, shown)}
+    if data['profile'] == 'tuning':
+        return {**found, **tuning_result(data, summary)}
     found['workload'].update(cpu_sharing.facts(cpu_of(data)))
     found.update(cpu_sharing.answer(cpu_of(data)))
     cases = found['workload']['replications'] if data['profile'] in ('scenario', 'stress') else None
@@ -557,11 +566,23 @@ def dynamic_result(data, shown):
             'comparisons_total': len(each), 'cautions': {name: text for name, text in CAUTIONS.items() if name in named}, 'claims': claims(data, each, total)}
 
 
+def tuning_result(data, summary):
+    """The answer of a tuning run, and the numbers behind it."""
+    plan, selection, tested, answer = (summary['tuning'][name] for name in ('plan', 'selection', 'result', 'answer'))
+    rounded = lambda row: {key: number(value) for key, value in row.items() if key != 'caution'}
+    return {'answer': answer, 'use': tested['use'], 'comparisons': [rounded(row) for row in tested['comparisons']], 'methods': [rounded(row) for row in tested['methods']],
+            'choice': {'settings': [{**row, 'candidates': [rounded(entry) for entry in row['candidates']]} for row in selection['settings']],
+                       'best_method': selection['best_method']['algorithm'], 'best_rule': selection['best_rule']['algorithm']},
+            'evaluations': tested['evaluations'], 'parts': [{'directory': part['directory'], 'cases': part['cases'], 'run_directory': part['run_directory']} for part in data['parts']],
+            **cpu_sharing.answer(cpu_of(data)), 'notes': summary['notes'], 'claims': claims(data)}
+
+
 def files(data):
     """Where to read more. Tables are relative to the run directory."""
     folder, run = Path(data['output_directory']), data.get('run_directory')
     tables = sorted(path.relative_to(run).as_posix() for path in Path(run).rglob('*.csv')) if run and Path(run).is_dir() else []
-    return {'log': str(folder/'console.log'), 'run_directory': run, 'tables': tables[:SHOWN]}
+    written = {name.partition('.')[0]: str(folder/name) for name in tuning.FILES if (folder/name).is_file()} if data['profile'] == 'tuning' else {}
+    return {'log': str(folder/'console.log'), 'run_directory': run, 'tables': tables[:SHOWN], **written}
 
 
 # Why a run failed

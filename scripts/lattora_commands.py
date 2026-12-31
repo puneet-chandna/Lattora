@@ -32,6 +32,8 @@ import research_runner as shared
 import run_report
 import scenario_runner as scenario
 import stress_runner as stress
+import tuning_runner as tuning
+import tuning_text
 
 PROGRAM = Path(__file__).with_name('lattora.py')
 STILL_WORKS = 3       # The exit code of `wait` and `cancel` when the run has not ended yet.
@@ -39,6 +41,7 @@ STOP_SECONDS = 15
 COMPARED = 40      # So many comparisons of a dynamic run fit into one answer.
 BIG_VMS = 10000
 BIG_DISK_MIB = 1024
+BIG_SECONDS = 1800
 PURPOSES = {
     'micro': '50 VMs on 10 hosts', 'tiny': '100 VMs on 20 hosts', 'small': '500 VMs on 100 hosts', 'medium': '2,000 VMs on 400 hosts',
     'large': '10,000 VMs on 2,000 hosts', 'xlarge': '20,000 VMs on 4,000 hosts, never verified',
@@ -156,7 +159,12 @@ def where(options):
 def planned(options):
     """({data, warnings} of a run that has not started, the reasons why it needs care). Proven impossible work is a Failure."""
     preview = cloudsim.preview(options)
-    feasible = lattora_config.feasible(preview.get('feasibility', ()), preview.get('resolved_config'), crowd := scenario.planned_overload(options.scenario_options) if options.profile == 'scenario' else None)
+    crowd = scenario.planned_overload(options.scenario_options) if options.profile == 'scenario' else None
+    if options.profile == 'tuning':
+        found = [lattora_config.feasible(entries, resolved) for resolved, entries in tuning.by_set(options.tuning_options.plan)]
+        feasible = 'unknown' if 'unknown' in found else 'yes'
+    else:
+        feasible = lattora_config.feasible(preview.get('feasibility', ()), preview.get('resolved_config'), crowd)
     work = planned_work(options, preview)
     free = preview['memory_evidence']['usable_memory_bytes']
     folder = options.output_dir
@@ -174,6 +182,8 @@ def planned(options):
         reasons.append(f'research has {work["cases"]} cases')
     if (work['vms'] or 0) >= BIG_VMS:
         reasons.append(f'it has {work["vms"]:,} VMs')
+    if (work.get('rough_seconds') or 0) > BIG_SECONDS:
+        reasons.append(f'it needs roughly {tuning_text.minutes(work["rough_seconds"])}')
     if needs['disk_mib'] > min(BIG_DISK_MIB, needs['disk_free_mib'] / 2):
         reasons.append(f'it needs about {needs["disk_mib"]:,} MiB of disk, and {needs["disk_free_mib"]:,} MiB is free')
     name = (runs.stress_name(options.preset, options.vms, options.hosts) if options.profile == 'stress'
@@ -181,7 +191,7 @@ def planned(options):
     data = {'profile': options.profile, 'name': name, 'source': preview['effective_config'].get('config') or 'options',
             'changes': [clip(change)[:200] for change in options.changes[:runs.SHOWN]], 'work': work, 'feasible': feasible, 'needs': needs,
             'needs_care': bool(reasons), 'needs_care_because': reasons, 'output_dir': str(options.output_dir),
-            **(cpu_sharing.answer(scenario.cpu_of(preview['resolved_config'])) if options.profile == 'scenario' else {}), **(crowd.facts() if crowd else {})}
+            **(cpu_sharing.answer(scenario.cpu_of(preview['resolved_config'])) if options.profile in ('scenario', 'tuning') else {}), **(crowd.facts() if crowd else {})}
     return {'data': data, 'warnings': warnings}, reasons
 
 
@@ -191,7 +201,10 @@ def estimate(options):
     execution = shared.execution_settings(1 if options.profile == 'dynamic' else options.workers, options.heap_mib)
     found = runs.earlier({'profile': options.profile, 'execution': execution, 'config_sha256': getattr(details, 'config_sha256', None),
                           'trace_sha256': getattr(details, 'trace_sha256', None), 'placement_sha256': getattr(details, 'placement_sha256', None), 'effective_config': details and vars(details),
+                          'populations': [setting['population'] for setting in details.plan['settings']] if options.profile == 'tuning' else None,
                           'invocation': {'effective_config': getattr(options, 'frozen', (None, None))[1]}}, options.output_dir)
+    if not found and options.profile == 'tuning':
+        return {'seconds': details.planned_work['rough_seconds'], 'basis': 'a rough guess from the number of tries, VMs and hosts; this computer can need half or twice as long'}
     if not found:
         return {'seconds': None, 'basis': 'no finished run of the same experiment on this computer was found'}
     return {'seconds': round(statistics.median(found), 1), 'basis': f'{len(found)} finished run{"s" if len(found) > 1 else ""} of the same experiment on this computer'}
@@ -203,7 +216,7 @@ def planned_work(options, preview):
     if options.profile == 'stress':
         cases, evaluations = (plan['combined_totals'][key] for key in ('expected_cases', 'expected_evaluations'))
         vms, hosts = options.vms, options.hosts
-    elif options.profile == 'scenario':
+    elif options.profile in ('scenario', 'tuning'):
         cases, evaluations = plan['expected_cases'], plan['expected_evaluations']
         vms, hosts = scenario.vm_count(resolved), sum(host['count'] for host in resolved['hosts'])
     elif options.profile == 'dynamic':
@@ -214,6 +227,9 @@ def planned_work(options, preview):
     # Measured: under 200 bytes for each evaluation or move and under 100 for each VM of a case. Dynamic runs keep no evaluations.
     lines = rounds * cases * (1 + resolved.get('max_moves_per_round', 0)) if options.profile == 'dynamic' else evaluations
     work = {'cases': cases, 'vms': vms, 'hosts': hosts, 'evaluations': evaluations, 'disk_mib': 10 + (200 * lines + 100 * cases * (vms or 100)) // shared.MIB}
+    if options.profile == 'tuning':
+        work.update(runs=plan['expected_runs'], settings=plan['settings'], **{key: plan[key] for key in ('workloads_for_the_choice', 'workloads_for_the_test', 'rough_seconds')},
+                    at_most='The number of runs of the test depends on the choice, so runs, cases and evaluations are the most that are possible.')
     return {**work, 'planning_rounds': rounds} if options.profile == 'dynamic' else work
 
 
@@ -222,7 +238,7 @@ def planned_work(options, preview):
 def result_answer(kind, data, found, text=''):
     directory, following = data['output_directory'], []
     if data['state'] == 'complete':
-        names = {'scenario': ('compare', 'report'), 'dynamic': ('report',)}.get(data['profile'], ())
+        names = {'scenario': ('compare', 'report'), 'dynamic': ('report',), 'tuning': ('report',)}.get(data['profile'], ())
         following = [command(name, directory, '--json') for name in names]
         if (options := runs.placement_options(data)) is not None:
             following.insert(0, command('placement', directory, *options, '--json'))
@@ -287,6 +303,8 @@ def show_text(data, found):
             lines += [f'{found["error"]["code"]}: {found["error"]["message"]}', found['error']['fix']]
     elif data['profile'] == 'dynamic':
         lines += ['', dynamic.table(data['results']).rstrip()]
+    elif data['profile'] == 'tuning':
+        lines += ['', *tuning_text.lines(found['answer']), '', *found['notes']]
     else:
         cell = lambda value, digits: '-' if value is None else f'{value:,.{digits}f}'
         # A scenario has only one workload, and its name is above.
@@ -397,11 +415,12 @@ class Started(Progress):
 def start(arguments, _):
     given = [argument for argument in arguments if argument != '--json']
     if not any(argument.split('=')[0] == '--profile' for argument in given):
-        raise Failure('USAGE', 'Select --profile smoke|explore|research|stress|scenario|dynamic; the options are those of lattora run --help.')
+        raise Failure('USAGE', 'Select --profile smoke|explore|research|stress|scenario|dynamic|tuning; the options are those of lattora run --help.')
     if '--dry-run' in given:        # Before anything waits for stdin.
         raise Failure('USAGE', '--dry-run starts nothing, so it has no use here.', fix='Run: ' + command('run', *given, '--json') + from_stdin(given))
     options = parsed(cloudsim.parse_args, ['--json', *given])       # Only with --json it accepts --yes.
-    allow('start', arguments, options, *planned(options))
+    plan, reasons = planned(options)
+    allow('start', arguments, options, plan, reasons)
     others = working(options.output_dir)
     try:
         shared.require_memory(options.heap_mib)
@@ -416,8 +435,10 @@ def start(arguments, _):
     if data['state'] == 'unknown':
         warnings.append('This file system has no locks, so nobody can see if the run still works. Use "lattora run" here.')
     following = command('wait', row['directory'], '--json')
-    return Answer('run.started', {'run': row, 'other_runs': len(others)},
-                  f'Started {row["id"]}. It goes on without this terminal.\nFolder: {row["directory"]}', warnings, [following], shown=known,
+    needs = f'\n{tuning_text.plan_line(options.tuning_options.planned_work)}. About {plan["data"]["needs"]["disk_mib"]:,} MiB of disk.' if options.profile == 'tuning' else ''
+    warnings += plan['warnings'] if options.profile == 'tuning' else []
+    return Answer('run.started', {'run': row, 'other_runs': len(others), **({'plan': plan['data']} if options.profile == 'tuning' else {})},
+                  f'Started {row["id"]}. It goes on without this terminal.{needs}\nFolder: {row["directory"]}', warnings, [following], shown=known,
                   more=['Wait for it: ' + following.removesuffix(' --json')])
 
 
@@ -667,6 +688,8 @@ def planners(options, arguments, as_json=False):
     data = runs.around(options.directory)
     if data and data['profile'] == 'dynamic' and data['state'] == 'complete':
         return compare_planners(data, arguments)
+    if data and data['profile'] == 'tuning' and options.directory == Path(data['output_directory']).resolve():
+        return compare_settings(data, arguments)
 
 
 def compare_planners(data, arguments):
@@ -679,13 +702,25 @@ def compare_planners(data, arguments):
         runs.diagnostic_warnings(data), [command('report', data['output_directory'], '--json')])
 
 
+def compare_settings(data, arguments):
+    """What a tuning run has compared already. Its parts are scenario runs, and each can be compared with the proven optimums."""
+    if any(argument.split('=')[0] == '--state-limit' for argument in arguments):
+        raise Failure('USAGE', '--state-limit is only for scenario runs. Name one part of this tuning run to use it.')
+    if data['state'] != 'complete':
+        raise runs.problem(data)
+    found = runs.result(data)
+    return Answer('compare', {'run': data['output_directory'], 'validation': 'PASS', **{key: found[key] for key in ('answer', 'use', 'comparisons', 'methods', 'claims')}, 'directory': None},
+                  '\n'.join([*tuning_text.lines(found['answer']), '', 'To compare one part with the proven optimums: ' + command('compare', found['parts'][-1]['run_directory'])]),
+                  runs.diagnostic_warnings(data), [command('report', data['output_directory'], '--json')])
+
+
 def report(arguments):
     options = parsed(run_report.parse_args, arguments)
     options.directory = existing(options.directory)
     output = run_report.make(options, say=lambda text: print(text, file=sys.stderr, flush=True))
     run, kind, _ = run_report.locate(options.directory)
     data = {**(runs.around(options.directory) or {}), 'profile': kind}
-    resolved = json.loads((run/'config/resolved.json').read_text(encoding='utf-8')) if kind == 'scenario' else {}      # The report has just checked it.
+    resolved = json.loads((run/'config/resolved.json').read_text(encoding='utf-8')) if kind == 'scenario' else data.get('resolved_config') if kind == 'tuning' else {}      # The report has just checked it.
     return Answer('report', {'run': str(options.directory), 'directory': str(output), **cpu_sharing.answer(runs.cpu_of(data, resolved)),
                              'files': {'html': str(output/'report.html'), 'markdown': str(output/'report.md'), 'evidence': str(output/'evidence.json'),
                                        'tables': str(output/'tables')}}, warnings=runs.diagnostic_warnings(data, resolved))
@@ -707,7 +742,7 @@ def doctor(arguments):
 READERS = ('start', 'wait', 'logs', 'cancel', 'results', 'status', 'explain', 'presets', 'config', 'inventory', 'placement', 'agent')      # These have one implementation for text and JSON.
 COMMANDS = (    # (command, what it does, does it have --json)
     ('lattora', 'Open the terminal workbench', False),
-    ('lattora run --profile PROFILE', 'smoke | explore | research | stress | scenario | dynamic', True),
+    ('lattora run --profile PROFILE', 'smoke | explore | research | stress | scenario | dynamic | tuning', True),
     ('lattora start --profile PROFILE', 'The same, but in the background: it goes on after the terminal closes', True),
     ('lattora wait RUN', 'Wait for the result of a run, 100 seconds or --timeout SECONDS', True),
     ('lattora logs RUN', 'Show the last lines of the log of a run', True),
@@ -719,8 +754,8 @@ COMMANDS = (    # (command, what it does, does it have --json)
     ('lattora config schema|new', 'List every key of a configuration, or make one from options (--placement FILE.csv: your own placement)', True),
     ('lattora validate DIRECTORY', 'Independently validate retained evidence (--replay repeats every search of a large run)', True),
     ('lattora placement RUN', 'Show which VM goes on which host in a finished scenario run', True),
-    ('lattora compare DIRECTORY', 'Compare a scenario run with proven optimums, or the planners of a dynamic run with no moves', True),
-    ('lattora report DIRECTORY', 'Turn a finished scenario or dynamic run into tables, charts and a report', True),
+    ('lattora compare DIRECTORY', 'Compare a scenario run with proven optimums, the planners of a dynamic run with no moves, or the settings of a tuning run', True),
+    ('lattora report DIRECTORY', 'Turn a finished scenario, dynamic or tuning run into tables, charts and a report', True),
     ('lattora inventory', 'Turn your own VM and host CSV files into a scenario (--placement FILE.csv adds where your VMs run now)', True),
     ('lattora agent', 'Guide for AI agents; "install" and "remove" change their skill file', True),
     ('lattora doctor', 'Check runtime, memory and installation', True),

@@ -25,11 +25,11 @@ import run_report
 
 COMMANDS = 'run start wait logs cancel results status explain presets config validate placement compare report inventory agent doctor update rollback uninstall completion'
 WITHOUT_SKILL = ('--version','-v','version','completion','update','rollback','uninstall','_install','_health','_skill','_start')
-PROFILES = 'smoke explore research stress scenario dynamic'
+PROFILES = 'smoke explore research stress scenario dynamic tuning'
 
 
 def completion(shell):
-    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --json --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay --baseline --overwrite --timeout --lines --part --set --host --vm --trace --placement --replace --algorithm --replication schema new'
+    words = COMMANDS+' '+PROFILES+' --help --version --profile --plain --json --output-dir --heap-mib --workers --config --dry-run --preset --vms --hosts --population --populations --iterations --replications --seed --time-limit --check --yes --state-limit --output --name --replay --baseline --overwrite --timeout --lines --part --set --host --vm --trace --placement --replace --algorithm --replication schema new'
     if shell == 'bash':
         return '_lattora() { COMPREPLY=( $(compgen -W "'+words+'" -- "${COMP_WORDS[COMP_CWORD]}") ); }\ncomplete -F _lattora lattora'
     if shell == 'zsh':
@@ -178,7 +178,7 @@ def _main(arguments, as_json):
             if not any(arg == '--profile' or arg.startswith('--profile=') for arg in arguments[1:]) and not {'--help','-h'} & set(arguments[1:]):
                 if wrong := next((word for word in (arg.partition('=')[0] for arg in arguments[1:]) if word[0:1] == '-' and lattora_json.did_you_mean(word,['--profile'])[0]),None):
                     raise lattora_json.Failure('USAGE',f'"lattora run" has no option {wrong}.',fix='Did you mean --profile? Run "lattora run --help" for all options.',exit=1)
-                raise ValueError('Select --profile smoke|explore|research|stress|scenario|dynamic; use lattora run --help.')
+                raise ValueError('Select --profile smoke|explore|research|stress|scenario|dynamic|tuning; use lattora run --help.')
             return engine(arguments[1:])
         if arguments and arguments[0] == 'compare':
             options = asked(placement_comparison.parse_args,arguments[1:])
