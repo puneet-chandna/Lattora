@@ -11,7 +11,7 @@ Frozen Research results are the same as in 2.1.0.
   on another set, because a setting that looks best is often only lucky. See [the guide](SCENARIOS.md#find-the-best-method-and-setting).
 - The answer is in words: what to use, as a command to copy, how sure that is, and what it cost. Often the default stays, and the answer says so. A simple rule can win too.
 - Something else is only recommended if it was reliably better than what it replaces, or if it placed more workloads. Then the answer also says what that costs. If another tuning run
-  has tested on the same workloads before, the answer, `compare`, the report and the app say that the test is not new.
+  has tested on the same workloads before, the answer, `compare`, the report and the app say that the test is not new. An earlier run that cannot be checked is named too.
 - It takes any scenario with drawn VMs. `--dry-run` shows the runs, tries, minutes and disk first, and `lattora start` asks for `--yes` if it takes more than about 30 minutes or much disk.
   The largest plan is shown as quickly as a small one, before its workloads are drawn.
 - The checker makes the plan, the choice, the test with its intervals and the recommendation again with its own code. `lattora validate RUN --replay` repeats every search.
@@ -21,6 +21,8 @@ Frozen Research results are the same as in 2.1.0.
 **Fixed**
 
 - A run whose results folder has a name that is not valid UTF-8 is refused before the start, with the reason. Before, it failed in the middle, because Java cannot open files there.
+- For a run that was moved or copied, every command and the app now name the folder of the whole run as its first place. Before, they named a folder inside it, and the details in the app called the run changed.
+- If the clock of the computer was set back during a run, no negative time is shown.
 
 ## 2.14.1 (2027-01-01)
 
