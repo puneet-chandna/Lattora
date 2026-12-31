@@ -29,7 +29,7 @@ with `./lattora.sh`; see the [development guide](DEVELOPMENT.md).
 All four algorithms run in every main replication. Research additionally runs
 HO on Small with nine distinct one-at-a-time (OAT) N/T settings and ten paired
 sensitivity replications. The shared (30,40) setting is counted once. These
-settings and the **100-VM ceiling** are fixed; larger frozen scenarios, GPU, Pareto optimization and overcommit are future work.
+settings and the **100-VM ceiling** are fixed; larger frozen scenarios, GPU and Pareto optimization are future work. CPU overcommit exists only in [scenarios](SCENARIOS.md#cpu-overcommit-hosts-that-promised-more-cores-than-they-have).
 VMs that arrive over time and can move have their own profile, see [dynamic workloads](#dynamic-workloads).
 
 ```sh

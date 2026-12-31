@@ -152,13 +152,14 @@ optional; unknown and duplicate keys are rejected.
 | `hosts[i].idle_w` | W | yes | 1..2147483647; the simulator refuses less than 1 W |
 | `hosts[i].max_w` | W | yes | `idle_w`..2147483647; the total `count * max_w` over all classes is the power normalizer |
 | `hosts[i].names` | – | optional | your own name for each host of the class, as many as `count`: letters, digits, spaces and `. _ : / -`, at most 253, each name once. Either all hosts have a name or none. Recorded in the resolved document, used by [your own placement](#compare-where-your-vms-run-now) and [`lattora placement`](#which-vm-goes-on-which-host), never by an algorithm |
+| `overcommit.cpu` | – | optional | how many CPU cores a host may promise for each core it has: 1..16 with at most 2 decimals, `1` if left out; above 4 there is a warning. See [CPU overcommit](#cpu-overcommit-hosts-that-promised-more-cores-than-they-have) |
 | `vms.count` | VMs | yes | 1..100000; `vms.count * total host count` ≤ 2147483647 |
 | `vms.pes` | PEs | yes | non-empty non-decreasing positive list (duplicates are weights) or `{"min":a,"max":b}`, at most 4096 values |
 | `vms.mips_per_pe` | MIPS per PE | yes | same shape; every value must be a multiple of 8 |
 | `vms.ram_mib`, `vms.bw_mbps`, `vms.storage_mib` | MiB, Mb/s, MiB | yes | same shape |
 | `vms` as an array | – | instead of `vms.*` above | the VMs themselves, 1..100000 in total; see [your own VMs and hosts](#your-own-vms-and-hosts) |
 | `workload.length_seconds` | seconds | yes, unless `vms` is an array | non-empty non-decreasing integer list or `{"min":a,"max":b}` from 1 to 1440, at most 4096 values |
-| `workload.utilization` | – | yes | `1.0` exactly |
+| `workload.utilization` | – | yes | 0.01..1 with at most 2 decimals: the part of its CPU that every VM uses all the time. `mips_per_pe` times this must be a multiple of 8 for every VM, which is always so if `mips_per_pe` is a multiple of 800 |
 | `workload.release_seconds` | seconds | yes | `0.0` exactly |
 
 A declared `vms.<field>` maximum larger than every host class value for that field is
@@ -232,8 +233,8 @@ count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w
 Without CSV files, [`lattora config new`](EXPERIMENTS.md#experiments-without-a-json-file) makes the
 same kind of configuration from options. `lattora config schema scenario` lists every key with its limits.
 
-The model is still static: every VM starts at once and runs at full speed for its
-`length_seconds`. MIPS and watts are the values you supply; Lattora does not measure your
+The model is still static: every VM starts at once and runs for its
+`length_seconds`, at full speed or at the part of it in `workload.utilization`. MIPS and watts are the values you supply; Lattora does not measure your
 servers.
 
 ### Compare where your VMs run now
@@ -241,9 +242,9 @@ servers.
 You can give Lattora the placement that you have today, or any other one that you made. It is scored, simulated and checked like
 the algorithms, under the name `Given`. The answer says how many hosts and how much power it needs, and if a better one was found.
 
-**It works only if no host has given out more than it has.** Add up the virtual cores, the memory, the network and the disk of the VMs on
+**No host may have given out more than it has.** Add up the virtual cores, the memory, the network and the disk of the VMs on
 each host. If one of these sums is more than the host has, Lattora refuses the placement. Many real clusters give out more virtual cores
-than they have, and Lattora cannot compare those yet.
+than they have. For those, add two numbers: see [CPU overcommit](#cpu-overcommit-hosts-that-promised-more-cores-than-they-have).
 
 You need three CSV files. Most tools that manage VMs can export the first and the last one:
 
@@ -362,7 +363,8 @@ To see which VM goes on which host, by their names, use `lattora placement lates
 * A mistake stops the command before anything runs, and the message names the row:
   `placement row 7: host esx9 is not in the list of hosts; the first is esx01, the last esx04`.
 * **Your placement must fit.** If the VMs on a host need more than it has, the message names the host, what they need and what is
-  there: `the VMs on host esx01 (hosts.0) need 40 CPU cores (pes), but the host has 16`. Lattora does not simulate overcommitted hosts.
+  there: `the VMs on host esx01 (hosts.0) need 40 CPU cores (pes), but the host has 16`. Only for CPU cores you can
+  [allow more](#cpu-overcommit-hosts-that-promised-more-cores-than-they-have), and the message says how much more you need.
 
 In a configuration, the same is `"placement": {"file": "now.csv"}` together with `"Given"` in `algorithms`. The path is relative to the
 folder of the configuration. `lattora config new scenario` has the option `--placement` too. `Given` needs the same VMs in every
@@ -371,13 +373,117 @@ check compares every VM of the result with that copy. The command that repeats a
 which reads the placement from there and not from the path in the configuration. The saved configuration still has the old path then:
 what really ran is always `config/placement.csv` in the folder of the run.
 
+### CPU overcommit: hosts that promised more cores than they have
+
+A host with 16 cores can run VMs that have 24 cores together, because VMs rarely use all of their CPU at the same time. This is called
+CPU overcommit, here 1.5:1. Lattora refuses it unless you allow it with two numbers:
+
+```sh
+lattora inventory --vms vms.csv --hosts hosts.csv --placement now.csv --set overcommit.cpu=1.5 --set workload.utilization=0.4 --output mine.json
+lattora run --profile scenario --config mine.json
+lattora compare latest
+```
+
+`lattora config new scenario` and `lattora run` take the same `--set`. In a configuration it is `"overcommit": {"cpu": 1.5}` and
+`"workload": {"utilization": 0.4, "release_seconds": 0.0}`. Both numbers are for all hosts and all VMs.
+
+**Which numbers fit your servers**
+
+* **`overcommit.cpu`** is the most that you allow on one host. To see what you have today, add up the virtual cores of the VMs on a host and
+  divide by its real cores. Do not count hyper-threads as cores. OpenStack calls this limit `cpu_allocation_ratio`.
+  If your own placement needs more than you allow, the message says how much. Keep the ratio of your most crowded host, or the limit
+  that your company uses. From 1 to 16 is possible. Above 4 you get a warning.
+* **`workload.utilization`** is the part of their CPU that your VMs really use. Your monitoring has it: used MHz of all VMs divided by
+  (virtual cores x MHz of a core). **Take the busiest hour of a week, not the average.** With 0.4, a VM with 4 cores of
+  2400 MIPS uses 3840 of its 9600 MIPS.
+* If you do not know the use, do not guess a small number. Measure it first, or stay without overcommit.
+
+**What stays a hard limit**
+
+* The CPU that the VMs of a host really use (cores x `mips_per_pe` x `workload.utilization`) never exceeds what the host has.
+  More than that is an overload, not overcommit, and Lattora does not simulate it.
+* With `workload.utilization` 1 every VM uses all of its CPU. Then `overcommit.cpu` helps only VMs whose cores are slower than those of the
+  host, and there is a warning.
+* Memory, network and disk are never overcommitted.
+* A VM never has more cores than its host, and never faster ones.
+* A part of a core is never promised: 7 cores at 1.5 are 10, not 10.5.
+
+**What it does to the results**
+
+Four hosts with 16 cores each, and 12 VMs with 64 cores together. `esx01` has given out 22 of its 16 cores today. Copy these files into a
+terminal, and then run the three commands above:
+
+```sh
+cat > hosts.csv <<'END'
+name,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w
+esx01,16,2400,131072,10000,2000000,150,350
+esx02,16,2400,131072,10000,2000000,150,350
+esx03,16,2400,131072,10000,2000000,150,350
+esx04,16,2400,131072,10000,2000000,150,350
+END
+cat > vms.csv <<'END'
+label,count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds
+db,2,8,2400,32768,1000,200000,600
+web,6,4,2400,8192,500,50000,600
+batch,4,6,2400,8192,500,100000,600
+END
+cat > now.csv <<'END'
+vm,host
+db-1,esx01
+web-1,esx01
+web-2,esx01
+batch-1,esx01
+db-2,esx02
+web-3,esx02
+web-4,esx02
+batch-2,esx03
+batch-3,esx03
+web-5,esx03
+web-6,esx04
+batch-4,esx04
+END
+```
+
+`lattora compare` then says:
+
+```text
+Your placement (Given) uses 4 hosts and 920.0 W. The best possible one uses 3 hosts and 770.0 W, which saves 16.3 % of the
+power. This is proven. The watts are calculated with every VM at 40 % CPU load and empty hosts switched off. Moving the VMs
+and keeping a host free for a failure are not part of this answer.
+```
+
+`lattora placement` shows both sides for every host, what it promised and what the VMs use:
+
+```text
+HOST   KIND     CORES          CPU USE  MEMORY        NETWORK     DISK            POWER W
+esx01  hosts.0  24/16 (150 %)  60 %     81920/131072  3000/10000  500000/2000000  270.0
+      db-1, db-2, web-1, web-5
+esx02  hosts.0  22/16 (138 %)  55 %     40960/131072  2500/10000  300000/2000000  260.0
+      web-2, web-3, web-4, web-6, batch-1
+esx03  hosts.0  18/16 (112 %)  45 %     24576/131072  1500/10000  300000/2000000  240.0
+      batch-2, batch-3, batch-4
+```
+
+**What Lattora does not know.** All VMs use the same part of their CPU all the time. In reality some are busy while others sleep, and the busy
+moments can come together. Then VMs wait for a core. **Lattora does not simulate this waiting, the busy moments or the cost of switching
+between VMs.** Zero SLA violations in a result with overcommit do not mean that your VMs stay as fast. So a higher ratio nearly always looks better
+here than it is: it needs fewer hosts, and the price is not shown. Use the results to compare placements at a ratio that already works for you,
+not to find out which ratio is safe.
+
+**For all algorithms and checks it means the same.** `FirstFit`, `BestFit` and the searches fill hosts up to `overcommit.cpu`. The power, the utilization objective
+and the energy use the CPU that the VMs really use. `BestFit` measures the free cores against the promised ones. The proven optimum of `lattora compare`,
+the repeated searches and the independent check use the same two numbers. Runs without them have the same files, numbers and hashes as before 2.13.0.
+
+The simulator gives every VM the speed that it uses, on `VmSchedulerTimeShared` hosts. A dynamic experiment refuses `overcommit`.
+The key is only recorded when it is above 1, and a run with it needs Lattora 2.13.0 or newer to be checked.
+
 ### Draw order and seed identity
 
 Hosts and listed VMs are emitted verbatim and consume no randomness. Each sampled VM `i`
 draws, from the `scenario` stream derived from `(master_seed, "scenario", name, replication)`:
 `pes`, `mips_per_pe`, `ram_mib`, `bw_mbps`, `storage_mib`, each as
 `values[nextInt(values.size())]`. From the independent `workload` stream it draws
-`length_seconds`, and its cloudlet length is `mips_per_pe * length_seconds` MI. The
+`length_seconds`, and its cloudlet length is `mips_per_pe * workload.utilization * length_seconds` MI. The
 `optimizer` seed additionally includes the algorithm name, so all algorithms of one
 replication share identical inputs and differ only in search randomness.
 
@@ -388,7 +494,7 @@ apart from `run_id` and measured wall-clock columns.
 ### Units and numerical constraints
 
 * `length_seconds` is the cloudlet's simulated service time: the length is
-  `mips_per_pe * length_seconds` MI and a VM executes one cloudlet at `mips_per_pe`, so an
+  `mips_per_pe * length_seconds` MI and a VM executes one cloudlet at `mips_per_pe` (both times `workload.utilization`), so an
   isolated reference takes exactly that many seconds (the frozen `cloudlet.duration.seconds`
   relation). The evidence column is `horizon_s`.
 * `vms.mips_per_pe` values must be multiples of 8. The simulator advances events in
@@ -545,7 +651,8 @@ dimensionless and minimized; `objective_version = 1` fixes the definitions below
 | `weighted` | `w_power * normalized_power + w_utilization * peak_utilization` | declared, exact sum 1.0 |
 | `sla` | rejected as unsupported | – |
 
-For a placement, `reserved_h` is the sum of the reserved MIPS of every VM on host `h` and
+For a placement, `reserved_h` is the sum of the reserved MIPS of every VM on host `h` (with a `workload.utilization` below 1,
+the MIPS that it uses) and
 `f_h = reserved_h / (pes_h * mips_per_pe_h)`. By default only hosts with `reserved_h > 0`
 contribute their idle power:
 
@@ -620,6 +727,8 @@ candidates).
 
 ## Supported simulator models
 
+This is the model without [CPU overcommit](#cpu-overcommit-hosts-that-promised-more-cores-than-they-have) and with full CPU use.
+
 * `VmSchedulerSpaceShared` and `CloudletSchedulerSpaceShared`, one cloudlet per VM, same
   PE count as its VM, full constant CPU/RAM/bandwidth utilization, no file-transfer delay.
 * Static reservation admission in five dimensions: PEs, MIPS, RAM, bandwidth, storage.
@@ -627,10 +736,13 @@ candidates).
   exceed the host's.
 * No migrations, no overcommit, one simultaneous release at the first event time
   (`release_s = 0.125`), censor at ten times the longest reference, SLA threshold 1.10.
-* Only constant full utilization (`1.0`) is simulated; `utilization` exists in the schema
-  to state that model explicitly and reject other values.
+* CPU use is constant: every VM uses all of its CPU, or the part in `workload.utilization`, from start to end.
 
 > Only constant full utilization (1.0), one cloudlet per VM, VmSchedulerSpaceShared, CloudletSchedulerSpaceShared, no migrations, no overcommit, a single simultaneous release and a linear idle-to-max power curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation admission checks; they are not simulated network or storage contention.
+
+With `overcommit.cpu` above 1 or `workload.utilization` below 1, `model_limits` in `run.json` has this text instead:
+
+> Every VM uses the same constant part of its CPU (workload.utilization) all the time. A host may promise up to overcommit.cpu times its cores to VMs (VmSchedulerTimeShared), but they never need more CPU than it has. Short peaks, waiting for a core and the cost of switching between VMs are not simulated, so real VMs may be slower. Only one cloudlet per VM, CloudletSchedulerSpaceShared, no migrations, a single simultaneous release and a linear idle-to-max power curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation admission checks; they are not simulated network or storage contention.
 
 ## Feasibility classes
 
@@ -642,7 +754,7 @@ independent validator:
 | --- | --- | --- |
 | `CONSTRUCTIBLE` | A fixed witness rule placed every VM, so a placement exists. | The replication runs. The rule is recorded in `feasibility[].witness`. |
 | `UNPROVED` | The summed demand fits, but no witness rule placed every VM. A placement may or may not exist. | The replication runs. `feasibility[].reason` says where round robin failed, and every algorithm that finds nothing is recorded as `NO_PLACEMENT`. |
-| `INFEASIBLE_PROVED` | A necessary condition already fails: total VM demand exceeds total host capacity in `pes`, `mips`, `ram_mib`, `bw_mbps`, `storage_mib` order, or a VM's per-PE MIPS exceeds the largest host class value. | The run stops before simulating that replication with `SCENARIO_INFEASIBLE` and the proof sentence. |
+| `INFEASIBLE_PROVED` | A necessary condition already fails: total VM demand exceeds total host capacity in `pes` (as many as the hosts may promise), `mips` (what the VMs use), `ram_mib`, `bw_mbps`, `storage_mib` order, or a VM's per-PE MIPS exceeds the largest host class value. | The run stops before simulating that replication with `SCENARIO_INFEASIBLE` and the proof sentence. |
 
 Only a proof stops a replication. The witness rules are tried in this order and the first
 one that places every VM is recorded. They use the same admission checks as the planners
