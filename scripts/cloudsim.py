@@ -2,6 +2,7 @@
 """One entry point for frozen Lattora experiments and static stress."""
 import argparse
 import lattora_context
+import lattora_terminal
 from copy import deepcopy
 import json
 import os
@@ -436,6 +437,7 @@ def main(argv=None) -> int:
             return 2
         if not cloudsim_runtime.ensure_ui(): return 2
         import lattora_splash as splash
+        lattora_terminal.keep_app()
         with splash.guarded():
             splash.show(theme())
             try:

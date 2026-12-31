@@ -9,12 +9,15 @@ Python itself would raise in the middle of the work, and would even end with an 
 a window is gone, /dev/null replaces it for this program and for all that it starts.
 """
 import errno
+import fcntl
 import io
 import os
 import select
 import stat
+import struct
 import sys
 import termios
+import time
 
 NEVER = errno.ENOTTY, errno.EINVAL, errno.ENODEV        # What /dev/null and other devices say that never were a terminal.
 GONE = errno.EIO, errno.ENXIO, errno.EBADF              # What a closed terminal says. With another error, such as that of a sandbox, it may still show text.
@@ -118,6 +121,26 @@ def keep():
                                                 line_buffering=window or stream.line_buffering or stream.write_through))
         except (AttributeError, OSError, ValueError):       # No stream at all, or one that a test has put there.
             continue
+
+
+def keep_app():
+    """The same for the app, which draws on the first stderr of Python."""
+    keep()
+    if isinstance(raw(sys.stderr), Output):
+        sys.__stderr__ = sys.stderr
+
+
+def ended(number):
+    """Is this terminal gone, which the app reads key by key? Then there is always something to read, and it is nothing. Some systems give an
+    error instead. It must be so twice, because one wrong answer would end the app."""
+    try:
+        for _ in range(2):
+            if not select.select([number], [], [], 0)[0] or struct.unpack('i', fcntl.ioctl(number, termios.FIONREAD, bytes(4)))[0]:
+                return False
+            time.sleep(.02)
+    except (OSError, ValueError):
+        pass
+    return True
 
 
 def settle():

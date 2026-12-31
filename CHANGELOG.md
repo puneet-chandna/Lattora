@@ -32,6 +32,8 @@ Frozen Research results are the same as in 2.1.0.
 - The app works in terminals with 16, 256 or all colours, without colours, without UTF-8, on a light background, and from 60 × 18 up to very large windows. `LATTORA_MOTION=off` shows everything without movement. After `Ctrl+Z` and `fg`, the app and `lattora run` go on properly.
 - In the app, `F2` to `F5` open a new run, all runs, and this computer (`F4` and `F5`). `Ctrl+1` to `Ctrl+4` are gone.
 - The check of the computer no longer leaves a folder in your results. Folders that are there already stay.
+- Output that cannot be written, because a window was closed, a pipe has no reader or a disk is full, no longer stops a run or changes its exit code. `lattora run --json` then says on stderr where the run is. A command whose only result is text, such as `lattora results show` or `--dry-run`, ends with an error when that text is lost.
+- The app ends when its window is gone, also with `nohup`. Your runs go on.
 
 ## 2.12.0 (2026-12-31)
 

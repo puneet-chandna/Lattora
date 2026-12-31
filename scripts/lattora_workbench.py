@@ -16,6 +16,7 @@ from rich.style import Style
 from textual import work
 from textual.app import App
 from textual.binding import Binding
+from textual.drivers.linux_driver import LinuxDriver
 from textual.filter import LineFilter
 from textual.theme import Theme
 
@@ -146,6 +147,7 @@ class Workbench(Jobs, App):
 
     def get_driver_class(self):
         driver = super().get_driver_class()
+        driver = splash.attached(driver) if issubclass(driver, LinuxDriver) else driver
         return splash.continued(driver) if splash.shown else driver
 
     def get_default_screen(self):

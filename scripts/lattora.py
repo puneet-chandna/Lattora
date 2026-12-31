@@ -201,7 +201,7 @@ def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
     options = arguments[:arguments.index('--') if '--' in arguments else None]
     as_json = any(argument.split('=')[0] == '--json' for argument in options)
-    if arguments and arguments[0] not in ('update','rollback','_install'): terminal.keep()       # The app and these have their own way.
+    if arguments and arguments[0] not in ('update','rollback','_install'): terminal.keep()       # These have their own way, and the app does it later.
     shared.last_run = stop = None
     try: code = ended(arguments,options,as_json)
     except SystemExit as end: code, stop = end.code, end            # --help, or a wrong option.

@@ -7,8 +7,10 @@ import os
 import shutil
 import signal
 import sys
+import threading
 
 from lattora_palette import COLOURS, MARK_ROWS, NAME_ROWS, abilities, number, theme_for
+import lattora_terminal as terminal
 
 ENTER, LEAVE = '\x1b[?1049h', '\x1b[0m\x1b[?25h\x1b[?1049l'
 shown = False
@@ -88,3 +90,37 @@ def continued(driver):
                 return
             super().write(data)
     return Continued
+
+
+class Watched(threading.Event):
+    """The sign that ends the thread which reads the keys. That thread asks for it before it reads, and also hears here that its window is gone."""
+    def __init__(self, driver):
+        super().__init__()
+        self.driver = driver
+
+    def is_set(self):
+        return super().is_set() or threading.current_thread() is self.driver._key_thread and self.driver.gone()
+
+
+def attached(driver):
+    """A driver that ends the app when its window is gone. SIGHUP usually does that, but with `nohup` or `trap "" HUP` nobody gets it, and Textual
+    would try to read for ever, with all of a core. The runs go on, as after every other end of the app."""
+    class Attached(driver):
+        over = False
+
+        def __init__(self, *given, **more):
+            super().__init__(*given, **more)
+            self.exit_event = Watched(self)
+
+        def gone(self, sure=False):
+            if not self.over and (sure or terminal.lost(self._file) or terminal.ended(self.fileno)):
+                self.over = True
+                self._app.call_later(self._app.leave, signal.SIGHUP)
+            return self.over
+
+        def run_input_thread(self):
+            try:
+                super().run_input_thread()
+            except OSError:             # Between the question and the reading.
+                self.gone(True)
+    return Attached
