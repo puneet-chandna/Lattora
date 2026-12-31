@@ -207,7 +207,10 @@ def in_short(error, arguments):
     name = usage.rpartition('\n')[2]
     if name == 'lattora run' or not name.startswith('lattora '):        # Many commands use the reader of `lattora run`.
         name = f'lattora {"run" if arguments[0].startswith("-") else arguments[0]}'
-    helps, close = f'Run "{name} --help" for all options.', ''
+    helps, close, options = f'Run "{name} --help" for all options.', '', sorted(set(re.findall('--[a-z-]+', usage)))
+    if text == 'argument --validate: expected one argument' and arguments[0] == 'validate' and arguments[1:]:       # The user has never written --validate.
+        first = arguments[1].partition('=')[0]
+        text, helps = (f'unrecognized arguments: {first}', helps) if first not in options else ('"lattora validate" needs the run before its options.', 'For example: lattora validate latest --replay')
     if found := re.match(r'argument (\S+): invalid choice: (.+?) \(choose from (.+)\)$', text):
         option, value, known = found[1], found[2].strip('\'"'), re.findall(r'[^\s,\'"]+', found[3])
         _, close = did_you_mean(value, known, 3)
@@ -218,7 +221,7 @@ def in_short(error, arguments):
     elif found := re.match('unrecognized arguments: (.+)$', text):
         first = next((word for word in found[1].split() if word[0] == '-'), found[1].split()[0]).partition('=')[0]
         text = f'"{name}" has no option {first}.' if first[0] == '-' else f'"{name}" does not know "{first}".'
-        _, close = did_you_mean(first, sorted(set(re.findall('--[a-z-]+', usage))))
+        _, close = did_you_mean(first, options)
     elif found := re.match('the following arguments are required: (.+)$', text):
         text = f'"{name}" needs {", ".join(word if word[0] == "-" else word.replace("|", " or ") if "|" in word else word.upper() for word in found[1].split(", "))}.'
     elif found := re.match(r'argument (\S+): (.+)$', text):

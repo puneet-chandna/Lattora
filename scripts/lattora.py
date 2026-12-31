@@ -176,6 +176,8 @@ def _main(arguments, as_json):
             return cloudsim.main(checks,checked)
         if arguments and arguments[0] == 'run':
             if not any(arg == '--profile' or arg.startswith('--profile=') for arg in arguments[1:]) and not {'--help','-h'} & set(arguments[1:]):
+                if wrong := next((word for word in (arg.partition('=')[0] for arg in arguments[1:]) if word[0:1] == '-' and lattora_json.did_you_mean(word,['--profile'])[0]),None):
+                    raise lattora_json.Failure('USAGE',f'"lattora run" has no option {wrong}.',fix='Did you mean --profile? Run "lattora run --help" for all options.',exit=1)
                 raise ValueError('Select --profile smoke|explore|research|stress|scenario|dynamic; use lattora run --help.')
             return engine(arguments[1:])
         if arguments and arguments[0] == 'compare':
