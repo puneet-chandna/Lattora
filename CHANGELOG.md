@@ -15,6 +15,10 @@ Frozen Research results are the same as in 2.1.0.
 - `lattora report`, `compare`, `results`, `status`, `logs`, `explain` and the app know these runs. The app shows the answer on its own page. Each part is an ordinary scenario run.
 - The defaults, all other profiles and their results are the same as before. Versions before 2.15.0 do not list tuning runs.
 
+**Fixed**
+
+- A run whose results folder has a name that is not valid UTF-8 is refused before the start, with the reason. Before, it failed in the middle, because Java cannot open files there.
+
 ## 2.14.1 (2027-01-01)
 
 **Fixed: the pictures look right in more terminals**

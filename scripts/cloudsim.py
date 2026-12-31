@@ -205,6 +205,8 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
         parser.error('Build/test/setup controls require a source checkout; use lattora doctor or lattora update.')
     default_output = context.results/'stress' if options.profile == 'stress' and not context.bundled else context.results
     options.output_dir = (options.output_dir or default_output).resolve()
+    if options.profile and re.search('[\udc80-\udcff]', str(options.output_dir)):         # So Python writes the bytes that are not UTF-8.
+        parser.error('The results folder has a name that is not valid UTF-8, and Java cannot open files there. Choose another folder with --output-dir.')
     if options.validate is not None: options.validate = options.validate.resolve()
     options.stdin = given = None
     if options.profile in RUNNERS and options.config == Path('-'):
