@@ -18,7 +18,7 @@ import urllib.request
 import uuid
 
 import lattora_agent
-from lattora_context import READ_ONLY, REPOSITORY, ExecutionContext, NetworkError, get_context, load_json, target_platform, verify_distribution, version_tuple, writable
+from lattora_context import READ_ONLY, REPOSITORY, ExecutionContext, NetworkError, get_context, load_json, sha256, target_platform, verify_distribution, version_tuple, writable
 from lattora_screen import Steps
 
 RELEASE_URL = 'https://github.com/'+REPOSITORY+'/releases/download/'
@@ -79,8 +79,8 @@ def _open_lock(path):
 
 
 @contextmanager
-def installation_lock(env=None, *, shared=False):
-    base = install_root(env)
+def installation_lock(env=None, *, shared=False, base=None):
+    base = base or install_root(env)
     if not shared: _require_changeable(base)
     try: stream = _open_lock(base.parent/'.lattora-install.lock')
     except FileNotFoundError as error:
@@ -102,16 +102,22 @@ def installation_lock(env=None, *, shared=False):
 
 
 @contextmanager
-def session_lock(root, *, env=None):
-    root = Path(root).resolve(); base = install_root(env)
-    if root.parent != (base/'versions').resolve():
+def session_lock(root, *, changing=False):
+    """While this lasts, nobody removes the version in `root`. `changing` is for a command that changes the installation."""
+    # The folder says where it is installed. HOME can be another one, as with sudo.
+    root = Path(root).resolve(); base = root.parent.parent
+    if root.parent.name != 'versions' or not (base/'activations').is_dir():
         yield
         return
     with ExitStack() as session, ExitStack() as installation:
-        installation.enter_context(installation_lock(env, shared=True))
+        installation.enter_context(installation_lock(shared=True,base=base))
         try: fcntl.flock(session.enter_context(_open_lock(base/'sessions'/(root.name+'.lock'))), fcntl.LOCK_SH)
-        except FileNotFoundError: session.enter_context(installation.pop_all())   # Older installers made no session lock.
+        except FileNotFoundError:           # Older installers made no session lock.
+            if changing: raise ValueError('The installation cannot be changed from here, because this folder is read-only: '+str(base/'sessions')) from None
+            session.enter_context(installation.pop_all())
         installation.close()
+        # An update can remove the version between the start of a command and this lock.
+        if not (root/'distribution.json').exists(): raise ValueError('An update removed Lattora '+root.name+' while this command started. Run it again.')
         yield
 
 
@@ -170,7 +176,7 @@ def _active_state(base):
             or not re.fullmatch(r'[a-f0-9]{32}',target.parts[1]) or target.parts[2] != 'release'):
         raise ValueError('Missing managed activation metadata; reinstall from a trusted archive.')
     record = base/target.parent/'state.json'
-    if record.is_symlink(): raise ValueError('Invalid activation state path')
+    if not _regular(record): raise ValueError('Invalid activation state path')
     state = load_json(record)
     version_tuple(state.get('current'))
     if state.get('previous') is not None: version_tuple(state['previous'])
@@ -379,6 +385,85 @@ def rollback(*, env=None, health=health_check, steps=Steps()):
         steps.begin('test'); steps.part('Testing it'); health(destination)
         steps.begin('switch'); _activate(base,previous,current,env); steps.changed(previous)
         return previous
+
+
+def remove_old_versions(*, env=None, say=print):
+    """Keep the active version, the one before it and every version that still works. Only a folder that was active here
+    and has exactly the files that Lattora installed is removed, and nothing if there is no good version to go back to.
+    A problem here is never an error, and neither is Ctrl+C."""
+    env = dict(os.environ) if env is None else dict(env)
+    removed = []; working = []; changed = []; left = []; freed = 0; stopped = False
+    try:
+        with installation_lock(env) as base:
+            state = _active_state(base); versions = base/'versions'
+            if not state: return
+            old = [folder for folder in sorted(versions/name for name in _once_active(base)-{state['current'],state.get('previous')})
+                   if folder.is_dir() and not folder.is_symlink()]
+            if not old: return
+            # Every byte of this one counts, because after this there may be no other way back.
+            try: good = (state.get('previous') not in (None,state['current']) and _regular(versions/state['previous']/'distribution.json')
+                        and verify_distribution(versions/state['previous'])['version'] == state['previous'])
+            except (OSError,ValueError,KeyError,TypeError,AttributeError): good = False
+            if not good:
+                say('Old versions stay, because the version for "lattora rollback" is missing or not as it was installed.'); return
+            for folder in old:
+                with _open_lock(base/'sessions'/(folder.name+'.lock')) as lock:
+                    try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    except BlockingIOError: working.append(folder.name); continue
+                    if not _as_installed(folder): changed.append(str(folder)); continue
+                    # Under this name the next update removes the rest, and half a version never looks like a whole one.
+                    place = folder
+                    try:
+                        size = sum(path.lstat().st_blocks*512 for path in folder.rglob('*'))
+                        place = folder.rename(versions/('.staging-'+uuid.uuid4().hex)); shutil.rmtree(place)
+                        removed.append(folder.name); freed += size
+                    except OSError: left.append(str(place))
+    except (OSError,ValueError): pass
+    except KeyboardInterrupt: stopped = True
+    if removed:
+        space = f'{freed/1e9:.1f} GB' if freed >= 1e9 else f'{freed/1e6:.0f} MB'
+        say(('Removed the old version ' if len(removed) == 1 else 'Removed the old versions ')+_listed(removed)+f'. {space} are free again.')
+    if working: say(f'Kept {_listed(working)}, because {"it is" if len(working) == 1 else "they are"} still in use. A later update removes {"it" if len(working) == 1 else "them"}.')
+    for path in changed: say('This old version stays, because its files are not as they were installed: '+path)
+    if stopped: say('Stopped before all old versions were removed. The next update goes on with it.')
+    for path in left: say('This old version could not be removed completely: '+path)
+
+
+def _regular(path): return path.is_file() and not path.is_symlink()         # To open a pipe could wait forever.
+
+
+def _as_installed(folder):
+    """If this version has all of its files and no other ones. Of the few large files only the size counts, so this is quick."""
+    def fail(error): raise error        # A folder that cannot be read can hold anything.
+    try:
+        if not _regular(folder/'distribution.json'): return False
+        manifest = load_json(folder/'distribution.json'); files = manifest['files']; found = set()
+        if (manifest['product'],manifest['version']) != ('lattora',folder.name): return False
+        for place, folders, names in os.walk(folder,onerror=fail):
+            for path in (Path(place)/name for name in (*folders,*names)):
+                if path.is_dir() and not path.is_symlink() or path == folder/'distribution.json': continue
+                name = path.relative_to(folder).as_posix(); record = files[name]; found.add(name)
+                if 'symlink' in record: same = path.is_symlink() and os.readlink(path) == record['symlink']
+                else: same = (path.is_file() and not path.is_symlink() and path.stat().st_size == record['size']
+                              and (record['size'] > 1e6 or sha256(path) == record['sha256']))
+                if not same: return False
+        return found == set(files)
+    except (OSError,ValueError,KeyError,TypeError,AttributeError): return False
+
+
+def _once_active(base):
+    """The versions that the records of all activations name."""
+    names = set()
+    for record in (base/'activations').glob('*/state.json'):
+        try:
+            if not _regular(record): continue
+            state = load_json(record)
+            for name in filter(None,(state['current'],state.get('previous'))): version_tuple(name); names.add(name)
+        except (OSError,ValueError,KeyError,TypeError,AttributeError): continue
+    return names
+
+
+def _listed(names): return ' and '.join(filter(None,(', '.join(names[:-1]),names[-1])))
 
 
 def follow_version(*, env=None, say=None):

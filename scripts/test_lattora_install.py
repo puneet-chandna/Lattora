@@ -60,7 +60,7 @@ class InstallTests(unittest.TestCase):
 
     def test_active_session_blocks_uninstall(self):
         self.install('2.1.0')
-        with install.session_lock(self.base/'versions/2.1.0', env=self.env):
+        with install.session_lock(self.base/'versions/2.1.0'):
             with self.assertRaisesRegex(ValueError,'running'):
                 install.uninstall(env=self.env)
         self.assertTrue((self.base/'current').exists())
@@ -91,7 +91,7 @@ class InstallTests(unittest.TestCase):
     @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
     def test_read_only_session_starts_and_still_blocks_uninstall(self):
         self.install('2.1.0'); self.read_only()
-        with install.session_lock(self.base/'versions/2.1.0',env=self.env):
+        with install.session_lock(self.base/'versions/2.1.0'):
             self.writable_again()
             with self.assertRaisesRegex(ValueError,'running'): install.uninstall(env=self.env)
         self.assertTrue((self.base/'current').exists())
@@ -104,12 +104,12 @@ class InstallTests(unittest.TestCase):
         with install.installation_lock(self.env):
             self.read_only()
             with patch.object(install.time,'monotonic',side_effect=[0,200]), self.assertRaisesRegex(ValueError,'busy'):
-                with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
+                with install.session_lock(self.base/'versions/2.1.0'): pass
 
     @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
     def test_read_only_session_without_its_own_lock_still_blocks_uninstall(self):
         self.install('2.1.0'); (self.base/'sessions/2.1.0.lock').unlink(); self.read_only()
-        with install.session_lock(self.base/'versions/2.1.0',env=self.env):
+        with install.session_lock(self.base/'versions/2.1.0'):
             self.writable_again()
             with patch.object(install.time,'monotonic',side_effect=[0,200]), self.assertRaisesRegex(ValueError,'busy'): install.uninstall(env=self.env)
         self.assertTrue((self.base/'current').exists())
@@ -119,11 +119,11 @@ class InstallTests(unittest.TestCase):
     def test_read_only_session_without_any_lock_is_refused_until_one_is_made(self):
         self.install('2.1.0'); (self.base.parent/'.lattora-install.lock').unlink(); self.read_only()
         with self.assertRaisesRegex(ValueError,'lock is missing.*lattora doctor'):
-            with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
+            with install.session_lock(self.base/'versions/2.1.0'): pass
         self.writable_again()
         for access in (self.writable_again,self.read_only):
             access()
-            with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
+            with install.session_lock(self.base/'versions/2.1.0'): pass
 
     @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
     def test_a_read_only_installation_can_be_checked_for_updates(self):
@@ -146,7 +146,7 @@ class InstallTests(unittest.TestCase):
         for lock in (self.base.parent/'.lattora-install.lock',self.base/'sessions/2.1.0.lock'):
             lock.unlink(); lock.symlink_to(self.home/'elsewhere')
             with self.assertRaisesRegex(ValueError,'symlink'):
-                with install.session_lock(self.base/'versions/2.1.0',env=self.env): pass
+                with install.session_lock(self.base/'versions/2.1.0'): pass
             lock.unlink(); lock.touch()
 
     def test_archive_rejects_traversal_and_escaping_symlinks(self):
@@ -266,6 +266,108 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(told,['check','Checking','test','switch','2.1.0'])
         told.clear(); install.install_staged(self.bundle('2.1.2'),env=self.env,health=lambda root:None,steps=Told())
         self.assertEqual(told,['check','Checking','install','Installing','switch','2.1.2'])
+
+    def old_versions(self): return sorted(path.name for path in (self.base/'versions').iterdir())
+
+    def remove(self):
+        said = []; install.remove_old_versions(env=self.env,say=said.append); return said
+
+    def test_only_the_active_version_and_the_one_before_it_stay(self):
+        self.assertEqual([],self.remove())              # Nothing is installed.
+        for version in ('2.1.0','2.2.0','2.3.0','2.10.0'): self.install(version)
+        said = self.remove(); self.assertEqual(['2.10.0','2.3.0'],self.old_versions())
+        self.assertRegex(said[0],r'^Removed the old versions 2\.1\.0 and 2\.2\.0\. \d+ MB are free again\.$'); self.assertEqual(1,len(said)); self.assertEqual([],self.remove())
+        install.rollback(env=self.env,health=lambda root:None); self.assertEqual([],self.remove())
+        self.install('2.11.0'); self.assertIn('the old version 2.10.0.',self.remove()[0]); self.assertEqual(['2.11.0','2.3.0'],self.old_versions())
+        install.rollback(env=self.env,health=lambda root:None); self.assertEqual('2.3.0',install.active_version(self.env))
+        self.install('2.1.0'); self.assertEqual('2.1.0',install.active_version(self.env))           # It can come again.
+
+    def test_a_version_that_still_works_stays(self):
+        for version in ('2.1.0','2.2.0','2.3.0','2.4.0'): self.install(version)
+        with install.session_lock(self.base/'versions/2.1.0'):
+            said = self.remove(); self.assertEqual(['2.1.0','2.3.0','2.4.0'],self.old_versions()); self.assertTrue((self.base/'versions/2.1.0/payload').exists())
+            self.assertEqual('Kept 2.1.0, because it is still in use. A later update removes it.',said[1])
+        self.remove(); self.assertEqual(['2.3.0','2.4.0'],self.old_versions())
+
+    def test_a_version_in_use_stays_also_with_another_home(self):
+        for version in ('2.1.0','2.2.0','2.3.0'): self.install(version)
+        with patch.dict(os.environ,{'HOME':str(self.home/'other')}), install.session_lock(self.base/'versions/2.1.0'): self.assertIn('Kept 2.1.0',self.remove()[0])
+        self.assertFalse((self.home/'other').exists())
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_a_folder_that_cannot_be_read_is_never_removed(self):
+        for version in ('2.1.0','2.2.0','2.3.0'): self.install(version)
+        mine = self.base/'versions/2.1.0/mine'; mine.mkdir(); (mine/'result.csv').write_text('keep'); mine.chmod(0); self.addCleanup(mine.chmod,0o755)
+        self.assertIn('not as they were installed',self.remove()[0]); mine.chmod(0o755); self.assertEqual('keep',(mine/'result.csv').read_text())
+
+    @unittest.skipIf(os.geteuid()==0,'root ignores permissions')
+    def test_a_change_without_a_session_lock_is_refused_at_once(self):
+        self.install('2.1.0'); (self.base/'sessions/2.1.0.lock').unlink(); (self.base/'sessions').chmod(0o555); self.addCleanup((self.base/'sessions').chmod,0o755)
+        with self.assertRaisesRegex(ValueError,'read-only.*sessions'):
+            with install.session_lock(self.base/'versions/2.1.0',changing=True): pass
+        with install.session_lock(self.base/'versions/2.1.0'): pass
+
+    def test_what_lattora_did_not_install_stays(self):
+        for version in ('2.1.0','2.2.0','2.3.0'): self.install(version)
+        versions = self.base/'versions'; mine = Path(self.temp.name)/'mine'; mine.mkdir(); (mine/'work').write_text('keep')
+        (versions/'2.0.0').symlink_to(mine); (versions/'notes').mkdir(); (versions/'1.0.0').mkdir(); (versions/'1.1.0').write_text('a file')
+        (versions/'1.2.0').mkdir(); (versions/'1.2.0/distribution.json').write_text('{"schema":1,"product":"lattora","version":"1.2.0","source_revision":"'+'a'*40+'","source_dirty":false,"verification":[]}')
+        self.bundle('1.3.0').rename(versions/'1.3.0')           # A whole version, but Lattora never used it here.
+        self.assertEqual(1,len(self.remove())); self.assertEqual(['1.0.0','1.1.0','1.2.0','1.3.0','2.0.0','2.2.0','2.3.0','notes'],self.old_versions()); self.assertEqual('keep',(mine/'work').read_text())
+        # Also if a record names it.
+        for name in ('2.0.0','1.1.0','1.2.0','../../results'):
+            record = self.base/'activations'/name.replace('/','-')/'state.json'; record.parent.mkdir(); record.write_text(json.dumps({'schema':1,'current':name,'previous':None}))
+        (self.base/'activations/damaged').mkdir(); (self.base/'activations/damaged/state.json').write_text('[1')
+        (self.base/'activations/list').mkdir(); (self.base/'activations/list/state.json').write_text('[]')
+        said = self.remove(); self.assertEqual(['1.0.0','1.1.0','1.2.0','1.3.0','2.0.0','2.2.0','2.3.0','notes'],self.old_versions()); self.assertEqual('keep',(mine/'work').read_text())
+        self.assertEqual(['This old version stays, because its files are not as they were installed: '+str(versions/'1.2.0')],said)
+
+    def test_an_old_version_with_other_files_stays(self):
+        for version in ('2.1.0','2.2.0','2.3.0','2.4.0','2.5.0'): self.install(version)
+        versions = self.base/'versions'; (versions/'2.1.0/results').mkdir(); (versions/'2.1.0/results/runner.json').write_text('{}'); (versions/'2.2.0/payload').write_text('9.9.9')
+        said = self.remove(); self.assertEqual(['2.1.0','2.2.0','2.4.0','2.5.0'],self.old_versions()); self.assertIn('version 2.3.0.',said[0])
+        self.assertEqual([str(versions/name) for name in ('2.1.0','2.2.0')],[line.rsplit(': ',1)[1] for line in said[1:]])
+
+    def test_nothing_is_removed_without_a_good_version_to_go_back_to(self):
+        for version in ('2.1.0','2.2.0','2.3.0'): self.install(version)
+        previous = self.base/'versions/2.2.0'; kept = ['Old versions stay, because the version for "lattora rollback" is missing or not as it was installed.']
+        (previous/'payload').write_text('9.9.9'); self.assertEqual(kept,self.remove()); (previous/'payload').write_text('2.2.0')
+        previous.rename(self.base/'away'); self.assertEqual(kept,self.remove()); (self.base/'away').rename(previous)
+        record = self.base/os.readlink(self.base/'current'); record = record.parent/'state.json'; state = record.read_text()
+        for wrong in ('null','"2.3.0"'): record.write_text('{"schema":1,"current":"2.3.0","previous":'+wrong+'}'); self.assertEqual(kept,self.remove())
+        record.write_text(state)
+        self.assertEqual(['2.1.0','2.2.0','2.3.0'],self.old_versions()); self.assertIn('the old version 2.1.0.',self.remove()[0])
+
+    def test_a_pipe_never_stops_the_removal(self):
+        for version in ('2.1.0','2.2.0','2.3.0','2.4.0'): self.install(version)
+        versions = self.base/'versions'; (self.base/'activations/pipe').mkdir(); os.mkfifo(self.base/'activations/pipe/state.json')
+        def pipe(version): path = versions/version/'distribution.json'; path.rename(self.base/'kept'); os.mkfifo(path); return path
+        path = pipe('2.3.0'); self.assertIn('is missing or not as it was installed',self.remove()[0]); (self.base/'kept').replace(path)
+        pipe('2.1.0'); said = self.remove(); self.assertIn('version 2.2.0.',said[0]); self.assertTrue(said[1].endswith('versions/2.1.0')); self.assertEqual(['2.1.0','2.3.0','2.4.0'],self.old_versions())
+        state = (self.base/os.readlink(self.base/'current')).parent/'state.json'; state.unlink(); os.mkfifo(state); self.assertEqual([],self.remove())
+
+    def test_ctrl_c_only_ends_the_removal(self):
+        for version in ('2.1.0','2.2.0','2.3.0','2.4.0'): self.install(version)
+        with patch.object(install.shutil,'rmtree',side_effect=KeyboardInterrupt): said = self.remove()
+        self.assertEqual(['Stopped before all old versions were removed. The next update goes on with it.'],said)
+        self.assertIn('version 2.2.0.',self.remove()[0]); self.assertEqual('2.4.0',install.active_version(self.env))
+
+    def test_a_command_whose_version_was_just_removed_says_so(self):
+        for version in ('2.1.0','2.2.0','2.3.0'): self.install(version)
+        self.assertIn('2.1.0',self.remove()[0])
+        with self.assertRaisesRegex(ValueError,'removed Lattora 2.1.0 while this command started. Run it again'):
+            with install.session_lock(self.base/'versions/2.1.0'): pass
+
+    def test_a_problem_with_an_old_version_is_told_and_is_no_error(self):
+        for version in ('2.1.0','2.2.0','2.3.0','2.4.0'): self.install(version)
+        real = install.shutil.rmtree; places = []
+        def rmtree(path, *args, **options):
+            if places: return real(path,*args,**options)
+            places.append(str(path)); raise PermissionError('no')
+        with patch.object(install.shutil,'rmtree',rmtree): said = self.remove()
+        self.assertIn('version 2.2.0.',said[0]); self.assertEqual('This old version could not be removed completely: '+places[0],said[1])
+        self.assertTrue(Path(places[0]).name.startswith('.staging-'))           # So the next update takes it away.
+        with patch.object(install,'_active_state',side_effect=ValueError('damaged')): self.assertEqual([],self.remove())
 
     def test_path_block_executes_with_spaces_in_home(self):
         config = install.configure_path(self.env)

@@ -141,6 +141,16 @@ class ScreenTests(unittest.TestCase):
                 self.assertEqual('NO_COLOR' in env,not re.search(r'\x1b\[[\d;]*3\d[\d;]*m',written))
         for env in ({'LC_ALL':'C'},{'TERM':'linux'}): self.assertTrue(''.join(self.terminal('update',env=env)[2]).isascii()); self.back()
 
+    def test_an_update_removes_old_versions_and_a_failed_one_does_not(self):
+        for version in ('2.7.0','2.8.0'): install.install_staged(self.bundle(version),env=self.env,health=lambda root: None,modify_path=False)
+        install.install_staged(self.bundle('2.9.0'),env=self.env,health=lambda root: None,modify_path=False)
+        def fail(root): raise ValueError('It does not start.')
+        self.assertEqual(1,self.terminal('update',health=fail)[0]); self.assertTrue((self.base/'versions/2.7.0').exists())
+        self.terminal('update','--check'); self.assertTrue((self.base/'versions/2.7.0').exists())
+        rows = self.terminal('update')[2]; place = rows.index('    Added a skill.')
+        self.assertEqual('    Removed the old versions 2.7.0 and 2.8.0. 0 MB are free again.',re.sub(r'\d+ MB','0 MB',rows[place+1]))
+        self.assertEqual(['2.10.0','2.9.0'],sorted(os.listdir(self.base/'versions')))
+
     def back(self): install.rollback(env=self.env,health=lambda root: None)
 
     def test_narrow_and_low_terminals(self):

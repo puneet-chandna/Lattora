@@ -117,16 +117,16 @@ def _main(arguments, as_json):
         parser.add_argument('version',nargs='?'); parser.add_argument('--check',action='store_true')
         options = parser.parse_args(arguments[1:])
         again = shlex.join(['lattora','update',*([options.version] if options.version else [])])
-        with screen.show('check' if options.check else 'update',install.active_version,retry=again+(' --check' if options.check else '')) as steps:
+        with screen.show('check' if options.check else 'update',install.active_version,retry=again+(' --check' if options.check else '')) as steps, working(ctx,not options.check):
             install.update(options.version,check=options.check,steps=steps)
             if options.check: steps.then('Update with:',again)
             else:
-                install.follow_version(say=steps.note)
+                install.follow_version(say=steps.note); install.remove_old_versions(say=steps.note)
                 steps.then('Go back with:','lattora rollback')
         return steps.code
     if arguments and arguments[0] == 'rollback':
         if len(arguments) != 1: raise ValueError('Rollback accepts no additional arguments')
-        with screen.show('rollback',install.active_version,retry='lattora rollback') as steps:
+        with screen.show('rollback',install.active_version,retry='lattora rollback') as steps, working(ctx,True):
             steps.say('Activated Lattora '+install.rollback(steps=steps)); install.follow_version(say=steps.note)
             steps.then('Go back with:','lattora rollback')
         return steps.code
@@ -146,7 +146,7 @@ def _main(arguments, as_json):
             destination, config = install.install_staged(ctx.root,modify_path=not options.no_modify_path,steps=steps)
             steps.say('Installed Lattora '+destination.name+' at '+str(destination))
             steps.say(('Open a new terminal, or activate now: ' if config else 'Activate now: ')+path)
-            install.follow_version(say=steps.note)
+            install.follow_version(say=steps.note); install.remove_old_versions(say=steps.note)
             if folder not in os.environ.get('PATH','').split(os.pathsep):
                 steps.then('First open a new terminal, or run:' if config else 'First run:',path)
             steps.then('Start with:','lattora')
@@ -158,7 +158,7 @@ def _main(arguments, as_json):
         for line in agent.after_install(ctx,lambda: active(ctx)) if ctx.bundled else (): print(line)
         return 0
     # Help reads nothing that an update could take away.
-    with install.session_lock(ctx.root) if ctx.bundled and not wants_help else nullcontext():
+    with nullcontext() if wants_help else working(ctx):
         if arguments and arguments[0] == 'doctor':
             with redirect_stdout(sys.stderr) if as_json else nullcontext():
                 ctx.verify()
@@ -188,6 +188,11 @@ def _main(arguments, as_json):
             return cloudsim.main(given)
         if arguments and not arguments[0].startswith('-'): raise ValueError('Unknown command: '+arguments[0])
         return cloudsim.main(arguments)
+
+
+def working(ctx, changing=False):
+    """While this lasts, no other command removes the version that this one runs from."""
+    return install.session_lock(ctx.root,changing=changing) if ctx.bundled else nullcontext()
 
 
 def main(argv=None):
