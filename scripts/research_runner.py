@@ -276,7 +276,7 @@ class PresentationError(ValueError):
     pass
 
 
-last_run = None         # The folder of the last run that this program has worked on.
+last_run = None         # The folder of the last run that this program has worked on, or has started.
 NEWS = 'complete','checked'
 
 

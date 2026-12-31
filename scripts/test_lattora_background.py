@@ -22,7 +22,7 @@ import test_dynamic_runner
 import test_lattora_json
 import test_lattora_runs
 
-# The program `lattora` without Java. HANG names a stage that never ends, and BROKEN a way to die early, or `wait`: for the file `go` before the engine.
+# The program `lattora` without Java. HANG names a stage that never ends, and BROKEN a way to die early, `wait`: for the file `go` before the engine, or `slow`: for it after the first lines of `start`.
 # TOLD is a file for everything that this program cannot say when its terminal is gone.
 # GONE is `stage error`: at this stage it waits until the test has closed its terminal. From then on, unless the error is `none`, what it does with
 # that terminal fails as on macOS: a write with this error, what asks about it too, and a child that gets it as its stdin ends with 1.
@@ -30,10 +30,17 @@ PROGRAM = '''
 import atexit, errno, faulthandler, io, os, subprocess, sys, termios, time, traceback
 from pathlib import Path
 sys.path.insert(0, {scripts!r})
-import lattora, lattora_commands, research_runner as shared
+import lattora, lattora_commands, lattora_json, research_runner as shared
 lattora_commands.PROGRAM = Path(__file__)
 if os.environ.get('BROKEN') == 'silent' and sys.argv[1] == 'start':
     lattora_commands.runs.row = lambda run: time.sleep(60)      # It knows the folder, but it never answers.
+if os.environ.get('BROKEN') == 'slow' and sys.argv[1] == 'start':
+    say, first = lattora_json.say, []
+    def slowly(*given, **keywords):
+        while first and not Path({pid!r}).with_name('go').exists():
+            time.sleep(.05)
+        first.append(say(*given, **keywords))
+    lattora_json.say = slowly
 run, broken, told = shared.ProcessControl.run, os.environ.get('BROKEN'), open(os.environ.get('TOLD') or os.devnull, 'a', buffering=1)
 
 def hang(self, command, log, stage, **keywords):
@@ -469,6 +476,25 @@ sys.exit(bool(lost))
                 record, = output.glob('*/runner.json')
                 self.assertEqual(self.until(lambda: json.loads(record.read_text())['exit_code']), 143)
 
+    def test_a_run_that_was_announced_goes_on(self):
+        """The reader takes what names the run and leaves, so the last line does not arrive."""
+        read, write = os.pipe()
+        process = subprocess.Popen([sys.executable, '-B', self.program, 'start', *map(str, self.dynamic), '--output-dir', self.output], stdin=subprocess.DEVNULL, stdout=write, stderr=subprocess.PIPE,
+                                   env={**os.environ, 'BROKEN': 'slow'}, start_new_session=True)
+        os.close(write)
+        self.addCleanup(lambda: (process.kill(), process.wait(20), process.stderr.close()))
+        got = b''
+        while got.count(b'\n') < 2:
+            self.assertTrue(part := os.read(read, 1), got)
+            got += part
+        os.close(read)
+        self.pid.with_name('go').touch()
+        code, text = self.said(process)
+        folder = Path(got.decode().splitlines()[1].removeprefix('Folder: '))
+        self.assertEqual((code, 'stops again' in text, text.count('could not be written')), (0, False, 1), text)
+        self.assertIn(str(folder), text)
+        self.assertEqual((0, 'PASS'), (lambda code, waited: (code, waited['data']['run']['validation']))(*self.ask('wait', folder)))
+
     def test_the_progress_of_a_run_never_stops_it(self):
         """Its evidence does: a disk that is really full is an error."""
         for how in self.ways():
@@ -480,6 +506,19 @@ sys.exit(bool(lost))
             with self.subTest(broken=broken):
                 code, found = self.ask('run', *self.dynamic, '--output-dir', self.base/broken, BROKEN=broken)
                 self.assertEqual((code, found['ok'], found['error']['code']), (1, False, 'DISK_LOW'), found)
+
+    def test_a_letter_that_the_terminal_does_not_know_never_stops_a_run(self):
+        for more in ('--plain', '--json'):
+            for encoding in ('ascii', 'latin-1'):
+                with self.subTest(more=more, encoding=encoding):
+                    output = self.base/f'résultats → {encoding} {more}'
+                    done = subprocess.run([sys.executable, '-B', self.program, 'run', *map(str, self.dynamic), more, '--output-dir', output], stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
+                                          env={**os.environ, 'PYTHONIOENCODING': encoding + ':strict'})
+                    record = json.loads(next(output.glob('*/runner.json')).read_text())
+                    self.assertEqual((0, 0, 'PASS'), (done.returncode, record['exit_code'], record['validation']), done.stderr)
+                    self.assertNotIn(b'Traceback', done.stdout + done.stderr)
+                    if more == '--plain':
+                        self.assertIn(b'\\u2192', done.stdout)
 
     def test_a_run_says_that_it_is_valid_only_after_its_record_says_so(self):
         for more in (['--plain'], ['--json']):

@@ -417,7 +417,8 @@ def start(arguments, _):
         warnings.append('This file system has no locks, so nobody can see if the run still works. Use "lattora run" here.')
     following = command('wait', row['directory'], '--json')
     return Answer('run.started', {'run': row, 'other_runs': len(others)},
-                  f'Started {row["id"]}. It goes on without this terminal.\nFolder: {row["directory"]}\nWait for it: {following.removesuffix(" --json")}', warnings, [following], shown=known)
+                  f'Started {row["id"]}. It goes on without this terminal.\nFolder: {row["directory"]}', warnings, [following], shown=known,
+                  more=['Wait for it: ' + following.removesuffix(' --json')])
 
 
 def inputs(options):
@@ -438,6 +439,7 @@ def launch(checked, arguments, stdin=b''):
             stdin = stdin[os.write(process.stdin.fileno(), stdin):]
 
     def known():
+        shared.last_run = folder            # It goes on now, so nothing that is still to be said can make this command fail.
         with suppress(BrokenPipeError):     # The run may have ended already.
             os.write(process.stdin.fileno(), b'1')
     said = []
@@ -449,7 +451,8 @@ def launch(checked, arguments, stdin=b''):
                 said.append(line.decode(errors='replace'))
                 continue
             if 'directory' in found:
-                return Path(found['directory']), known
+                folder = Path(found['directory'])
+                return folder, known
             process.wait()
             raise Failure(**found)
     raise Failure('FAILED', f'The runner ended with exit code {process.wait()} before the run had a folder: ' + ' '.join(said[-3:]))

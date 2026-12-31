@@ -1,7 +1,7 @@
 """What Lattora writes on stdout and stderr. One rule holds for every command, and it is kept here:
 
 **Words never decide about work.** A write to stdout or stderr never raises, whatever is behind it: a window, a file or a pipe. The first error
-is kept, and later words are dropped. Only the files of a run are evidence, and there an error ends the run. At the end, `settle` asks once:
+is kept, and later words are dropped. A letter that the encoding does not have is written as \\xe9. Only the files of a run are evidence, and there an error ends the run. At the end, `settle` asks once:
 did the answer arrive? A run keeps its own exit code, also if nobody could read its answer. For every other command the answer is the work, so
 it ends with an error if a file or a pipe did not take it. A window that was closed is not an error: nobody was there to read.
 
@@ -117,7 +117,7 @@ def keep():
                 continue
             window = bool(found[number] if number in found else terminal(number))
             stream.flush()
-            setattr(sys, name, io.TextIOWrapper(io.BufferedWriter(Output(number, stream.name, window, closed.get(number))), stream.encoding, stream.errors,
+            setattr(sys, name, io.TextIOWrapper(io.BufferedWriter(Output(number, stream.name, window, closed.get(number))), stream.encoding, 'backslashreplace',
                                                 line_buffering=window or stream.line_buffering or stream.write_through))
         except (AttributeError, OSError, ValueError):       # No stream at all, or one that a test has put there.
             continue
