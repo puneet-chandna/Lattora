@@ -1,4 +1,5 @@
 """start, wait, logs and cancel, with real processes and a stand-in for the engine: a run must outlive its command, and must stop only when asked."""
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -261,7 +262,8 @@ class BackgroundTest(unittest.TestCase):
         folder, = self.output.iterdir()
         child = self.at(folder, 'production')
         os.close(inside)        # The terminal closes, and an agent ends every process of its command.
-        self.end(-shell.pid)
+        with suppress(PermissionError):         # macOS says this if the shell has already ended with its terminal. The next line proves that it has.
+            self.end(-shell.pid)
         shell.wait(20)
         self.end(int(self.pid.read_text()), signal.SIGHUP)
         time.sleep(.5)
