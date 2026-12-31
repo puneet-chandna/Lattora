@@ -217,8 +217,8 @@ print("went", "on", "waited", len(waits), max(waits) <= .3)
                 self.assertNotIn('\x1b]11', text)
 
     def test_a_terminal_that_stands_still_is_not_asked(self):
-        """Ctrl+C waits during the question, so nothing may hold it up. macOS takes some text even then."""
-        text, _ = self.shell(program='import sys, termios, lattora_ask\ntermios.tcflow(1, termios.TCOOFF)\nlattora_ask.look(sys.stdout)\ntermios.tcflow(1, termios.TCOON)\nprint("went", "on")\n')
+        """Ctrl+C waits during the question, so nothing may hold it up. macOS says that it takes text even then, so there it goes on after a second."""
+        text, _ = self.shell(program='import sys, termios, threading, lattora_ask\ntermios.tcflow(1, termios.TCOOFF)\nthreading.Timer(1, termios.tcflow, (1, termios.TCOON)).start()\nlattora_ask.look(sys.stdout)\ntermios.tcflow(1, termios.TCOON)\nprint("went", "on")\n')
         if sys.platform != 'darwin':
             self.assertNotIn('\x1b]11', text)
 
