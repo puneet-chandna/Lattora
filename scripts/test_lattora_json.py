@@ -91,6 +91,20 @@ class ErrorTest(Call):
             argparse.ArgumentParser(prog='tool').error('no')
         self.assertEqual((caught.exception.code, said.getvalue()), (2, 'usage: tool [-h]\ntool: error: no\n'))
 
+    def test_a_file_that_cannot_be_read_is_told_once(self):
+        folder = self.folder_for_files()
+        for profile in ('scenario', 'dynamic'):
+            for path in (folder/'no.json', folder):
+                with self.subTest(profile=profile, path=path):
+                    code, _, errors = self.call('run', '--profile', profile, '--config', path)
+                    self.assertEqual((code, errors.count('unreadable')), (1, 1), errors)
+                    self.assertNotIn('IO_ERROR', errors)
+                    code, output, errors = self.call('run', '--profile', profile, '--config', path, '--json')
+                    error = json.loads(output)['error']
+                    self.assertEqual((code, error['code']), (1, 'CONFIG_UNREADABLE'))
+                    self.assertIn(str(path), error['message'])
+                    self.assertNotIn('IO_ERROR', errors)
+
     def test_wrong_commands(self):
         for code, arguments in (('USAGE', ['nonsense']), ('USAGE', []), ('USAGE', ['--version']), ('USAGE', ['run']), ('USAGE', ['run', '--profile', 'wrong']),
                                 ('USAGE', ['run', '--profile', 'smoke', '--vms', '3']), ('USAGE', ['run', '--check']), ('USAGE', ['results', '--limit', '0']),

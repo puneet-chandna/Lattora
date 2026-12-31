@@ -25,7 +25,7 @@ import time
 
 import algorithm_table
 import cpu_sharing
-from lattora_context import CodedError, error_code
+from lattora_context import CodedError, error_code, option_errors
 import placement_file
 import research_runner as shared
 from statistics_validator import JavaRandom, seed
@@ -1134,7 +1134,7 @@ STRESS_FLAGS = ('--vms', '--hosts', '--population', '--iterations', '--seed', '-
 
 
 def unreadable(error):
-    print(f'IO_ERROR: {shared.sanitize(error)}', file=sys.stderr)
+    print(f'IO_ERROR: {shared.sanitize(error)}', file=option_errors())
     raise SystemExit(1) from error
 
 

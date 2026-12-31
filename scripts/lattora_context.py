@@ -11,6 +11,7 @@ import re
 import shlex
 import sys
 import tempfile
+import threading
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -19,11 +20,17 @@ REPOSITORY = 'puneet-chandna/Lattora'
 VERSION_PATTERN = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
 READ_ONLY = (errno.EROFS, errno.EACCES, errno.EPERM)
 DISK_FULL = (errno.ENOSPC, errno.EDQUOT)
+READING = threading.local()       # `said`: the text of the command whose options this thread reads now. The app reads options in several threads at once.
 
 
 def given_run(text):
     """The run that a user names. With a separator it is a path; without one it can also be the name of a run in the library."""
     return Path(text).absolute() if os.sep in text else Path(text)
+
+
+def option_errors():
+    """Where an error of the options is written: into the answer of the command that reads them, otherwise to stderr."""
+    return getattr(READING, 'said', None) or sys.stderr
 
 
 class CodedError(ValueError):

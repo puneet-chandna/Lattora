@@ -13,7 +13,6 @@ import re
 import shlex
 import signal
 import sys
-import threading
 
 import dynamic_model
 import lattora_context as context
@@ -25,7 +24,6 @@ SCHEMA_VERSION = '1.0'
 ROOM = 1000
 JSON_HELP = 'one JSON object on stdout, messages on stderr (beta: fields may still change)'
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-READING = threading.local()       # `said`: where the errors of the options go that this thread reads now. The app reads options in several threads at once.
 
 # `shown` is called when `text`, or the JSON, has arrived. `more` is text that comes after it: helpful, but nothing depends on it.
 Answer = namedtuple('Answer', 'kind data text warnings next exit shown more', defaults=('', (), (), 0, None, ()))
@@ -167,8 +165,8 @@ def failure(error, arguments=()):
 
 def wrong_option(parser, message, usual=argparse.ArgumentParser.error):
     """`ArgumentParser.error`: inside `parsed` only that thread gets the text, so nothing changes sys.stderr for the others and nobody has to wait."""
-    said = getattr(READING, 'said', None)
-    if said is None:
+    said = context.option_errors()
+    if said is sys.stderr:
         usual(parser, message)
     parser.print_usage(said)
     said.write(f'{parser.prog}: error: {message}\n')
@@ -180,8 +178,8 @@ argparse.ArgumentParser.error = wrong_option
 
 def parsed(parse, arguments):
     """The options of a command. A wrong option becomes a Failure instead of the usage text; --help still prints."""
-    before, said = getattr(READING, 'said', None), io.StringIO()
-    READING.said = said
+    before, said = getattr(context.READING, 'said', None), io.StringIO()
+    context.READING.said = said
     try:
         return parse(arguments)
     except SystemExit as stop:
@@ -200,7 +198,7 @@ def parsed(parse, arguments):
         found.usage = said.getvalue().strip()
         raise found from stop
     finally:
-        READING.said = before
+        context.READING.said = before
 
 
 def asked(parse, arguments):
