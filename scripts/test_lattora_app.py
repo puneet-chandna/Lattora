@@ -1,6 +1,7 @@
 """The screens of the app: what the keys do, what starts, and what stays when something fails."""
 from argparse import Namespace
 import asyncio
+import fcntl
 import hashlib
 import io
 import json
@@ -19,6 +20,7 @@ from rich.cells import cell_len
 from textual.widgets import Input, Static
 
 import cloudsim
+import lattora_context
 from lattora_cases import Scene
 from lattora_computer import Computer
 from lattora_details import Details
@@ -328,6 +330,28 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
         config.symlink_to(own)
         Workbench().remember(heap_mib=2048)
         self.assertEqual((json.loads(own.read_text()), own.stat().st_mode & 0o777, config.is_symlink()), ({'heap_mib': 2048}, 0o600, True))
+
+    async def test_apps_with_links_to_the_same_settings_wait_for_each_other(self):
+        config, own = self.installed(), self.root/'shared/own.json'
+        own.parent.mkdir()
+        own.write_text('{}')
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.symlink_to(own)
+        app, load, seen = Workbench(), lattora_context.load_json, []
+
+        def loaded(path):
+            place = os.open(own.parent, os.O_RDONLY)
+            try:
+                fcntl.flock(place, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                seen.append('free')
+            except BlockingIOError:
+                seen.append('locked')
+            finally:
+                os.close(place)
+            return load(path)
+        with patch('lattora_context.load_json', loaded):
+            app.remember(heap_mib=2048)
+        self.assertEqual((seen, json.loads(own.read_text())), (['locked'], {'heap_mib': 2048}))
 
     async def test_read_only_settings_stay_as_they_are(self):
         """The app does not say so if it only wanted to remember the terminal."""

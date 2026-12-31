@@ -191,7 +191,7 @@ class Workbench(Jobs, App):
     def remember(self, folder=None, **values):
         """Settings that the next start of the app has, too. Another open app can have changed the file, so only what is new here is changed in it.
         `folder`: one more folder with runs. None is ever forgotten, because a drive can come back."""
-        path = self.context.config
+        path = Path(os.path.realpath(self.context.config))          # A link to it stays a link, and all apps that share the file wait for the same folder.
         if not self.context.bundled or self.unreadable:
             self.preferences.update(values)
             return
@@ -206,7 +206,7 @@ class Workbench(Jobs, App):
                 if self.preferences != found:
                     if path.exists() and not (path.stat().st_mode & 0o222 and os.access(path, os.W_OK)):         # It could be replaced, but somebody does not want that.
                         raise ValueError(f'{path} is read-only.')
-                    install._atomic_json(Path(os.path.realpath(path)), self.preferences)         # A link to it stays a link.
+                    install._atomic_json(path, self.preferences)
         except (OSError, ValueError) as error:
             self.preferences.update(values)
             if 'terminal' not in values:        # Nobody has set that.
