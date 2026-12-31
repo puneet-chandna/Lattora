@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -726,7 +727,7 @@ class AppTest(unittest.IsolatedAsyncioTestCase):
                 self.pid.unlink(missing_ok=True)
                 arguments = [*map(str, self.dynamic), '--output-dir', str(self.output)]
                 app = subprocess.Popen([sys.executable, '-B', '-c', 'import json, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import cloudsim, lattora_commands, lattora_jobs; '
-                                        'lattora_commands.PROGRAM = Path(sys.argv[2]); given = json.loads(sys.argv[3]); lattora_jobs.launch(cloudsim.parse_args(given), given)',
+                                        'lattora_commands.PROGRAM = Path(sys.argv[2]); given = json.loads(sys.argv[3]); lattora_jobs.launch(cloudsim.parse_args(given), given, lattora_jobs.Order())',
                                         str(Path(commands.__file__).parent), str(self.program), json.dumps(arguments)], env={**os.environ, 'BROKEN': 'late'}, start_new_session=True)
                 self.until(lambda: self.pid.is_file() and self.pid.read_text())
                 app.send_signal(number)
@@ -735,19 +736,75 @@ class AppTest(unittest.IsolatedAsyncioTestCase):
                 folder = self.until(lambda: self.output.is_dir() and next(self.output.glob('*/runner.json'), None)).parent
                 self.assertEqual((0, 'PASS'), (lambda code, found: (code, found['data']['run']['validation']))(*self.ask('wait', folder)))
 
+    def test_a_run_that_was_stopped_never_goes_on_when_the_app_is_gone(self):
+        """`late`: the runner still loads. `wait`: it has a folder, but the app has not heard of it. The app ends directly after the stop."""
+        for number, broken in ((signal.SIGKILL, 'late'), (signal.SIGHUP, 'late'), (signal.SIGKILL, 'wait')):
+            with self.subTest(number=number, broken=broken):
+                self.output = self.base/f'stopped {number} {broken}'
+                self.pid.unlink(missing_ok=True)
+                arguments = [*map(str, self.dynamic), '--output-dir', str(self.output)]
+                app = subprocess.Popen([sys.executable, '-B', '-c', """
+import json, os, signal, sys, threading, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import cloudsim, lattora_commands, lattora_jobs
+lattora_commands.PROGRAM = Path(sys.argv[2])
+given, seen, number, order = json.loads(sys.argv[3]), Path(sys.argv[4]), int(sys.argv[5]), lattora_jobs.Order()
+threading.Thread(target=lattora_jobs.launch, args=(cloudsim.parse_args(given), given, order), daemon=True).start()
+end = time.monotonic() + 30
+while not (seen.is_file() and seen.read_text() or list(seen.glob('*/runner.json'))) and time.monotonic() < end:
+    time.sleep(.005)
+order.stop()
+os.kill(os.getpid(), number)
+""", str(Path(commands.__file__).parent), str(self.program), json.dumps(arguments), str(self.pid if broken == 'late' else self.output), str(int(number))],
+                                       env={**os.environ, 'BROKEN': broken}, start_new_session=True)
+                self.assertEqual(-number, app.wait(40))
+                self.until(lambda: not self.lives(int(self.pid.read_text())))
+                if broken == 'late':
+                    self.assertFalse(self.output.exists())
+                else:
+                    self.assertEqual('interrupted', json.loads(next(self.output.glob('*/runner.json')).read_text())['status'])
+
     async def test_a_run_that_was_stopped_before_it_had_a_folder_does_not_outlive_the_app(self):
         from lattora_run_page import Run
-        app = self.app()
-        with patch.dict(os.environ, {'BROKEN': 'late'}):
-            async with app.run_test(size=(100, 30)) as pilot:
-                app.start_arguments([*map(str, self.dynamic), '--output-dir', str(self.output)], 'My day')
-                page = await self.soon(pilot, lambda: isinstance(app.screen, Run) and app.screen)
-                await self.soon(pilot, self.pid.is_file)
-                page.stop()
-                app.exit()
-        folder = self.until(lambda: self.output.is_dir() and next(self.output.glob('*/runner.json'), None)).parent
-        code, found = self.ask('wait', folder)
-        self.assertEqual((130, 'CANCELLED'), (code, found['error']['code']))
+        for leave in (True, False):
+            app, self.output = self.app(), self.base/f'stopped {leave}'
+            self.pid.unlink(missing_ok=True)
+            with self.subTest(leave=leave), patch.dict(os.environ, {'BROKEN': 'late'}):
+                async with app.run_test(size=(100, 30)) as pilot:
+                    app.start_arguments([*map(str, self.dynamic), '--output-dir', str(self.output)], 'My day')
+                    page = await self.soon(pilot, lambda: isinstance(app.screen, Run) and app.screen)
+                    await self.soon(pilot, lambda: self.pid.is_file() and self.pid.read_text())
+                    page.stop()
+                    if leave:
+                        app.exit()
+                    else:
+                        await self.soon(pilot, lambda: page.problem)
+                        self.assertEqual(('CANCELLED', False), (page.problem.code, page.live))
+                self.until(lambda: not self.lives(int(self.pid.read_text())))
+                self.assertFalse(self.output.exists())
+
+    async def test_a_run_that_was_stopped_before_its_runner_never_starts(self):
+        from lattora_run_page import Run
+        for leave, reasons in ((True, []), (False, []), (False, ['It is big.'])):
+            go, app, begun = threading.Event(), self.app(), patch.object(commands.subprocess, 'Popen')
+
+            def prepare(options):
+                go.wait(20)
+                return None, reasons
+            with self.subTest(leave=leave, reasons=reasons), patch('lattora_workbench.prepare', prepare), begun as begun:
+                async with app.run_test(size=(100, 30)) as pilot:
+                    app.start_arguments([*map(str, self.dynamic), '--output-dir', str(self.output)], 'My day')
+                    page = await self.soon(pilot, lambda: isinstance(app.screen, Run) and app.screen)
+                    page.stop()
+                    if leave:
+                        app.exit()
+                    go.set()
+                    if not leave:
+                        await self.soon(pilot, lambda: page.problem)
+                        self.assertEqual('CANCELLED', page.problem.code)
+                        self.assertIs(page, app.screen)
+                begun.assert_not_called()
 
     async def test_the_app_stops_a_run_and_its_java(self):
         from lattora_run_page import Run
@@ -793,7 +850,7 @@ class AppTest(unittest.IsolatedAsyncioTestCase):
         async with app.run_test(size=(100, 30)) as pilot:
             app.open_run(folder)
             page = await self.soon(pilot, lambda: isinstance(app.screen, Run) and app.screen.following and app.screen)
-            with patch.object(commands, 'cancel', side_effect=Failure('DATA_FOLDER_READ_ONLY', 'it is read-only')):
+            with patch.object(commands, 'leave_request', side_effect=Failure('DATA_FOLDER_READ_ONLY', 'it is read-only')):
                 page.stop()
                 self.assertTrue(page.stopping)
                 await self.soon(pilot, lambda: not page.stopping)

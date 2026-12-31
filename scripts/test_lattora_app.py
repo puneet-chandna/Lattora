@@ -140,7 +140,7 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 await self.until(pilot, lambda: page.problem)
                 self.assertEqual(page.problem.code, 'DISK_LOW')
                 self.assertIn('The disk is full', words(page, '#w-title'))
-        options, arguments = launch.call_args.args
+        options, arguments, _ = launch.call_args.args
         self.assertEqual((options.profile, options.preset), ('scenario', 'heterogeneous-hosts'))
         self.assertEqual(cloudsim.parse_args(arguments).output_dir, self.root/'results')
         prepare.assert_called_once()
@@ -163,7 +163,7 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_start_that_fails_after_somebody_left_is_told(self):
         go = threading.Event()
 
-        def launch(options, arguments):
+        def launch(options, arguments, order):
             go.wait(20)
             raise Failure('DISK_LOW', 'No space left')
         with patch('lattora_workbench.prepare', return_value=(None, [])), patch('lattora_workbench.launch', side_effect=launch):

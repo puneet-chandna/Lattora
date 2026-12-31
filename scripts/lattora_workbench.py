@@ -27,7 +27,7 @@ from lattora_cases import waiting
 from lattora_computer import Computer
 from lattora_details import Details
 import lattora_install as install
-from lattora_jobs import Jobs, cancel, clean, launch, prepare
+from lattora_jobs import Jobs, ask_to_stop, cancel, clean, launch, prepare
 from lattora_json import Failure, failure, parsed
 from lattora_names import TITLES, titled
 from lattora_page import Job, Page, Reading
@@ -333,13 +333,11 @@ class Workbench(Jobs, App):
         """Everything that can stop a run or needs a question comes before it writes anything."""
         try:
             reasons = [] if agreed else prepare(options)[1]
-            folder = None if reasons else launch(options, page.arguments)
+            folder = None if reasons else launch(options, page.arguments, page.order)
         except (Failure, ValueError, OSError) as error:
             self.hand_over(page.fail, failure(error))
             return
-        if folder and page.stopping and not self.is_running:        # Somebody has stopped it and then closed the app, before it had a folder.
-            cancel(folder)
-        elif folder:
+        if folder:
             self.hand_over(page.begin, folder)
         else:
             self.hand_over(self.ask_first, page, options, reasons)
@@ -352,7 +350,9 @@ class Workbench(Jobs, App):
                 return
             while page in self.screen_stack:
                 self.pop_screen()
-        if page in self.screen_stack:
+        if page.stopping:
+            self.prepare_run(page, options, True)       # It has been answered already: this starts nothing, and says so.
+        elif page in self.screen_stack:
             self.push_screen(Ask(page.place, ' '.join(reasons) + ' You can stop it at any time.', 'Start'), answer)
         else:
             self.notify(f'{page.place} was not started, because you left before its question. {" ".join(reasons)}', severity='warning', timeout=20)
@@ -406,8 +406,12 @@ class Workbench(Jobs, App):
         else:
             page.dismiss(None)
 
-    @work(thread=True, group='stop')
     def stop_run(self, data, page):
+        ask_to_stop(data)
+        self.follow_stop(data, page)
+
+    @work(thread=True, group='stop')
+    def follow_stop(self, data, page):
         try:
             cancel(data['output_directory'])
         except (Failure, OSError, ValueError) as error:

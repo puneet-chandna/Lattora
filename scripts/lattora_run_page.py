@@ -13,7 +13,7 @@ from textual.containers import Horizontal, Vertical
 
 from lattora_cases import Scene, empty_hosts, waiting
 from lattora_follow import Following
-from lattora_jobs import clean
+from lattora_jobs import clean, Order
 from algorithm_table import GIVEN
 from lattora_names import called, DAMAGED, spoken, titled
 from lattora_page import contained, Log, NOT_DRAWN, Page
@@ -50,6 +50,7 @@ class Run(Page):
         self.plan, self.calm, self.stopping, self.was_open = plan, 0, False, False
         self.data, self.place, self.hosts = data, title, hosts
         self.problem, self.came, self.arguments = None, None, ()       # `arguments`: what to start again if the run never got a folder.
+        self.order = Order()        # The run until it has one.
         self.scene, self.key, self.resource, self.following, self.drawn, self.shown = None, None, 0, None, None, None
         self.started, self.live = time.monotonic(), data is None or runs.works(data)
 
@@ -97,9 +98,10 @@ class Run(Page):
             self.app.stop_run(data, self)
 
     def stop(self):
-        """Without a folder there is nothing to stop yet, so the stop waits for it."""
         self.stopping = True
-        if self.data and self.live:
+        if not self.data:
+            self.order.stop()
+        elif self.live:
             self.app.stop_run(self.data, self)
 
     def not_stopped(self):

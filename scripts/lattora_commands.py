@@ -427,12 +427,12 @@ def inputs(options):
                        len(options.stdin or b'')])
 
 
-def launch(checked, arguments, stdin=b''):
+def launch(checked, arguments, stdin=b'', begin=lambda start: start()):
     """Start a runner in its own session, so that it outlives this command, its terminal and the agent. Return the folder of the run
     and a function that tells the runner that its run is known. If this command ends without that, the run stops: see `Started`.
-    `stdin` is the configuration that this command has read, because the runner cannot read it again."""
-    process = subprocess.Popen([sys.executable, '-B', str(PROGRAM), '_start', checked, *arguments],
-                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    `stdin` is the configuration that this command has read, because the runner cannot read it again. `begin` calls what starts the process, or refuses."""
+    process = begin(lambda: subprocess.Popen([sys.executable, '-B', str(PROGRAM), '_start', checked, *arguments],
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True))
     with suppress(BrokenPipeError):     # A runner that ends at once says why.
         while stdin:
             stdin = stdin[os.write(process.stdin.fileno(), stdin):]
@@ -454,7 +454,9 @@ def launch(checked, arguments, stdin=b''):
                 return folder, known
             process.wait()
             raise Failure(**found)
-    raise Failure('FAILED', f'The runner ended with exit code {process.wait()} before the run had a folder: ' + ' '.join(said[-3:]))
+    if process.wait() == -signal.SIGTERM:       # It came before the runner could write that down.
+        raise Failure('CANCELLED', 'The run was stopped before it had a folder.', exit=128 + signal.SIGTERM)
+    raise Failure('FAILED', f'The runner ended with exit code {process.returncode} before the run had a folder: ' + ' '.join(said[-3:]))
 
 
 def background(checked, *arguments):
@@ -545,8 +547,8 @@ def cancel(arguments, parse):
     return cancelled(data, data['state'] == 'cancelled')
 
 
-def ask_to_stop(data):
-    """Leave a request that the runner finds in its loop, and give it time to stop Java."""
+def leave_request(data):
+    """The file that asks a run to stop. The runner finds it in its loop, also when the program that left it has ended."""
     request = Path(data['output_directory'])/shared.CANCEL
     try:
         request.touch()
@@ -555,6 +557,12 @@ def ask_to_stop(data):
             raise
         raise Failure('DATA_FOLDER_READ_ONLY', f'The run cannot be asked to stop, because its folder {request.parent} is read-only here.',
                       fix='Run the command where the folder can be written, for example outside the sandbox.', run=request.parent.name) from error
+    return request
+
+
+def ask_to_stop(data):
+    """Leave the request, and give the runner time to stop Java."""
+    request = leave_request(data)
     data = runs.follow(data, STOP_SECONDS)
     if not runs.works(data):
         request.unlink(missing_ok=True)
