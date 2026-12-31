@@ -175,6 +175,7 @@ archive before activating it, or activate another retained healthy version.
 
 Lattora needs Linux with glibc on x86-64 or ARM64, or macOS on Apple Silicon, and at least 3 GiB of usable memory.
 A larger Java heap needs more. After the installation, `lattora doctor` checks your computer.
+On Windows 10 and 11 it runs in WSL 2, with the Linux package: [how to set it up](README.md#on-windows). There is no package for Windows itself.
 
 Linux packages require glibc and the existing readable `/proc` and
 cgroup-v2 memory view. macOS requires a native ARM64 terminal. Memory preflight,

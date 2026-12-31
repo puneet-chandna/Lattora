@@ -27,6 +27,7 @@ case "$(uname -s)/$(uname -m)" in
   Linux/x86_64|Linux/amd64) target=linux-x86_64 ;;
   Linux/aarch64|Linux/arm64) target=linux-arm64 ;;
   Darwin/arm64|Darwin/aarch64) target=macos-arm64 ;;
+  MINGW*|MSYS*|CYGWIN*) echo 'On Windows, Lattora runs in WSL. Run "wsl --install" once in PowerShell, restart, open Ubuntu, and use this command there.' >&2; exit 1 ;;
   *) echo 'Unsupported platform. Use Linux x86-64/ARM64 or Apple Silicon macOS.' >&2; exit 1 ;;
 esac
 if [[ "$target" == linux-* ]] && ! getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
