@@ -11,7 +11,8 @@ Everywhere in the app the servers look the same:
 
 - A tall block is a **host**. Inside it are the **VMs**, as tall as the part of the host that they need.
 - The floor of a host is its **power**: the lighter, the more. A dark host is switched off.
-- If there are too many hosts for that, each one is a small tile: the brighter, the fuller.
+- If there are too many hosts for that, each one is a small tile: the brighter, the fuller. If even that is too much for the window, a tile or a
+  line of a day stands for some hosts together, and the text below says for how many.
 - Red is only for errors.
 - With [CPU overcommit](../SCENARIOS.md#cpu-overcommit-hosts-that-promised-more-cores-than-they-have), a host is as tall as the cores that it may
   promise. A line beside a host marks what is above its real cores.
@@ -41,6 +42,9 @@ placement appears. `l` shows the log.
 
 **A run does not need the app.** Press Esc to do something else, or quit with `q`: the run goes on, also if you close the window. You find it
 again in the list, or with `lattora status`. `Ctrl+C` stops the run, after a question.
+
+A run that you start with `lattora run` in a terminal is different: it belongs to that terminal, as with any normal command. If you close the
+terminal, the run stops. For a run that must go on, use the app or `lattora start`.
 
 If the program of a run was killed from outside, the run is **lost**. The app says so at once. If its Java process still works, the page also
 gives the command that ends it, because Lattora does not end such a process by itself.

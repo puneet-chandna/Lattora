@@ -392,7 +392,10 @@ explicit flags instead of `--config`.
 ## Long runs in the background
 
 `lattora start` takes the options of `lattora run` and answers as soon as the run works.
-The run goes on after the command, the terminal and an SSH session have ended.
+The run goes on after the command, the terminal and an SSH session have ended. So does a run that you start in the app.
+
+`lattora run` is for a run that you watch: it belongs to its terminal. If you close that terminal, the run stops as
+`interrupted` with exit code 129, and its partial files stay.
 
 ```sh
 lattora start --profile stress --preset medium

@@ -8,7 +8,7 @@ Frozen Research results are the same as in 2.1.0.
 **New: the app shows your servers**
 
 - `lattora` opens a new app. Every host is a block with its VMs inside, and the warm floor is its power. When you choose another algorithm, the VMs move to where it has put them. For a dynamic run you see when each host was busy during the day. See [the guide](docs/app.md).
-- **A run goes on when you close the app.** Before, it was stopped. The app finds it again, also after a crash, and `Ctrl+C` still stops it.
+- **A run goes on when you close the app.** Before, it was stopped. The app finds it again, also after a crash, and `Ctrl+C` still stops it. `lattora run` in a terminal has not changed: it stops when you close that terminal. `lattora start` is for runs that go on.
 - The comparison of a result counts only the sets of VMs and the days that all algorithms finished. If there are none, it says so and shows no percentage.
 - A run whose program was killed is shown as lost at once, in the app and in `lattora status`, with the command that ends the Java process that may be left.
 - Results folders that you choose in the app stay in its list after a restart.
@@ -17,6 +17,7 @@ Frozen Research results are the same as in 2.1.0.
 - Your own placement (`Given`) comes first, with its answer and the names of your hosts.
 - The app and `lattora run` show [CPU overcommit](SCENARIOS.md#cpu-overcommit-hosts-that-promised-more-cores-than-they-have): a line beside a host marks what is above its real cores, and the page says what the simulation leaves out. `e` on a scenario changes the overcommit and the CPU use of its VMs.
 - A run that failed says why, what helps, and shows it: how much memory the VMs need and how much the hosts have, or how far the run came.
+- A run whose record is damaged says so on its own page. All other runs still work.
 - The details of a run are in plain words. `m` shows the exact terms and everything that was recorded.
 - Experiments have plain names, such as "Pack 48 VMs onto unequal hosts". `lattora presets` and `lattora results` show them in a terminal next to the real names.
 
@@ -26,7 +27,7 @@ Frozen Research results are the same as in 2.1.0.
 
 **Changed**
 
-- Every command starts faster, because the package now brings its Python files compiled. `lattora --version` needs a fifth of the time. On the computer where it was measured, the first picture of an installed app is there after a tenth of a second, and the whole first page after a fifth.
+- Every command starts faster, because the package now brings its Python files compiled. `lattora --version` needs less than half of the time. On the computer where it was measured, the first picture of an installed app is there after a tenth of a second, and the whole first page after a fifth.
 - The app works in terminals with 16, 256 or all colours, without colours, without UTF-8, on a light background, and from 60 × 18 up to very large windows. `LATTORA_MOTION=off` shows everything without movement. After `Ctrl+Z` and `fg`, the app and `lattora run` go on properly.
 - In the app, `F2` to `F5` open a new run, all runs, and this computer (`F4` and `F5`). `Ctrl+1` to `Ctrl+4` are gone.
 - The check of the computer no longer leaves a folder in your results. Folders that are there already stay.
