@@ -223,7 +223,7 @@ class Shell(shared.Dashboard):
                      Text.assemble(('Why, with the log   ', c['muted']), f'lattora explain {short}'), Text.assemble(('Files               ', c['muted']), at_home(data['output_directory'])))
             return
         key = (0, scene.day.names[-1]) if scene.day else scene.best() if scene.cases else None
-        title, facts = headline(scene, key, True)
+        title, facts = headline(scene, key, bool(scene.day))        # A shell has no details to look at, but room for all of a text.
         if key:
             self.say(*self.picture(scene, key), '')
         heading, rows, lost, warned = comparison(scene, key)

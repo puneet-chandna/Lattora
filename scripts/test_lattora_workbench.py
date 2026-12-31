@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import cloudsim
 from lattora_cases import last_improvements
@@ -17,7 +18,8 @@ from lattora_names import GROUPS, TITLES, presets_table, results_table, titled
 from lattora_palette import COLOURS, DARK, LETTERFORMS, LIGHT, MARK, MARK_ROWS, NAME_ROWS, VMS, mix, number, plain, ramp, theme_for
 import lattora_picture as picture
 import lattora_scene as scene
-from lattora_run_text import bar, lengths, method, shortage, trouble, trouble_text, working
+from lattora_run_text import bar, elsewhere, lengths, method, shortage, trouble, trouble_text, working
+import lattora_runs as runs
 import stress_runner as stress
 
 C = {**COLOURS['cloudsim'], 'faint': '#000000'}
@@ -275,6 +277,22 @@ class TextTests(unittest.TestCase):
             self.assertEqual(found.calm, code == 'CANCELLED')
             for width in (30, 90):
                 self.assertTrue(trouble_text(found, C, width).plain.startswith(found.said))
+
+    def test_the_help_names_only_what_works_where_it_is_read(self):
+        data = {'profile': 'scenario', 'status': 'production', 'state': 'lost', 'output_directory': '/', 'child_pid': None}
+        lost = runs.problem(data)
+        with patch.object(runs.shutil, 'disk_usage', return_value=SimpleNamespace(free=0)):
+            full = runs.problem(data)
+        died = runs.problem({**data, 'abandoned': True})
+        for problem, part in ((lost, 'Press a'), (full, 'Free some space, then press a'), (died, 'Wait until that process has ended. Press a')):
+            helps = trouble(problem, data).help
+            self.assertIn(part, helps)
+            self.assertNotIn('lattora explain', helps)
+            self.assertNotIn('sandbox', helps)
+        for problem in (lost, full, died, *(Failure(code, 'the reason', value=100, allowed='4000 MiB or more') for code in CODES)):
+            helps = elsewhere(trouble(problem).help)         # A message on a page that is not the one of the run.
+            self.assertNotRegex(helps, r'(?<!pen the run and )[Pp]ress [al]\b')
+        self.assertEqual(elsewhere('Close other programs, then press a to try again.'), 'Close other programs, then start it again.')
 
     def test_a_shortage_is_a_bar_whose_missing_part_is_red(self):
         found = trouble(Failure('INFEASIBLE', 'total ram_mib demand 8192 exceeds total host ram_mib capacity 4096'))

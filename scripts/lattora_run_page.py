@@ -20,7 +20,7 @@ from lattora_names import called, DAMAGED, spoken, titled
 from lattora_page import Log, Page
 from lattora_picture import Placement, towers
 import lattora_placement
-from lattora_run_text import assumed, bar, BEYOND, checked, comparison, headline, lengths, method, plan, trouble, trouble_text, working
+from lattora_run_text import BEYOND, assumed, bar, checked, comparison, elsewhere, headline, lengths, method, plan, trouble, trouble_text, working
 import lattora_runs as runs
 from lattora_widgets import Curve, Keys, Lattice, Progress
 
@@ -189,7 +189,7 @@ class Run(Page):
             self.draw_trouble(self.app.colours)
         elif self.was_open and self not in self.app.screen_stack:           # Somebody has pressed Esc, and must not believe that it works.
             found = trouble(problem)
-            self.app.notify(f'{self.place}: {found.title}. {found.said} {found.help}', severity='error', timeout=20)
+            self.app.notify(f'{self.place}: {found.title}. {found.said} {elsewhere(found.help)}', severity='error', timeout=20)
 
     def draw_trouble(self, c):
         """Why there is no result, and what helps."""

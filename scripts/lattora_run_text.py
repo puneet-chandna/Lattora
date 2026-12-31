@@ -185,6 +185,12 @@ def sentence(text):
     return start + text[1:] + '.' if text else ''
 
 
+def elsewhere(helps):
+    """The same help on a page that is not the one of the run, where its keys do nothing."""
+    helps = re.sub(r'(?<![\w])([Pp])ress a to (?:try again|run it again(?: from the start)?|run it here)', lambda found: f'{"S" if found[1] == "P" else "s"}tart it again', helps)
+    return re.sub(r'(?<![\w])([Pp])ress l to', lambda found: f'{"O" if found[1] == "P" else "o"}pen the run and press l to', helps)
+
+
 def trouble(problem, data=None, came=None):
     """How to show a Failure. `came` is how far the run came: (finished cases, all cases)."""
     code, details = problem.code, problem.details
@@ -211,9 +217,11 @@ def trouble(problem, data=None, came=None):
     elif code == 'VALIDATION_FAILED' and data and data.get('validation') == 'PASS':
         found.title, found.help = 'The files of this run have changed', 'Do not use its numbers. Press a to run it again.'
     elif code == 'RUN_LOST':
-        found.said = 'The computer went off, something ended the program that ran it, or the disk was full.' if 'The disk is full' not in problem.message else problem.message
+        found.said = 'The computer went off, something ended the program that ran it, or the disk was full.'
+        if 'The disk is full' in problem.message:
+            found.said, found.help = problem.message, TROUBLES['DISK_LOW'][1]
         if 'still works' in problem.message:
-            found.said, found.help = problem.message, problem.fix
+            found.said, found.help = problem.message, problem.fix.replace(CODES[code].fix, found.help)
     elif code == 'CONFIG_INVALID' and details['allowed'] and str(details['allowed']) not in problem.message:
         found.said += f' Allowed: {details["allowed"]}.'
     elif code == 'ENGINE_FAILED' and problem.fix != CODES[code].fix:       # The cause is known.
