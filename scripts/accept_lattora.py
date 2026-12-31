@@ -163,10 +163,12 @@ def tuning_session(command, env, cwd, logs, place):
     require(answer['title'] in subprocess.run([str(command),'results','show',str(directory)],env=env,cwd=cwd,capture_output=True,text=True,timeout=60).stdout,'The answer is not shown')
     require(ask(command,['validate',directory,*place],env,cwd,logs)['data']['validation']=='PASS','Validation of a tuning run failed')
     require(Path(ask(command,['report',directory],env,cwd,logs)['data']['files']['html']).is_file(),'No report of a tuning run')
-    changed=cwd/'changed tuning run'; shutil.copytree(directory,changed)
-    (changed/'result.json').write_text((changed/'result.json').read_text().replace('"NOTHING_BETTER"','"BETTER_SETTING"').replace('"default": true','"default": false'))
-    ask(command,['validate',changed,*place],env,cwd,logs,error='VALIDATION_FAILED')
-    shutil.rmtree(changed)
+    copy=cwd/'copied tuning run'; shutil.copytree(directory,copy)
+    ask(command,['validate',copy,*place],env,cwd,logs,error='RUN_MOVED'); shutil.rmtree(copy)
+    result=directory/'result.json'; before=result.read_text()
+    changed=before.replace('"NOTHING_BETTER"','"BETTER_SETTING"').replace('"default": true','"default": false'); require(changed!=before,'Nothing to change in the result')
+    result.write_text(changed); ask(command,['validate',directory,*place],env,cwd,logs,error='VALIDATION_FAILED')
+    result.write_text(before); require(ask(command,['validate',directory,*place],env,cwd,logs)['data']['validation']=='PASS','The run as it was is refused')
 
 
 def background_session(command, env, cwd, logs, place):
