@@ -702,9 +702,9 @@ chooses on the first set, writes the choice down, and tests only that choice on 
 * The VMs must be [ranges](#configuration-document), not a list of your own VMs: from one list there is only one workload, and no second one to test on. `Given`
   is refused for the same reason.
 
-**Before the start**, `--dry-run` shows the number of runs, cases and tries, the minutes and the disk. The time is only a rough guess. A big one needs `--yes`
-with `lattora start`. All this is fixed before the first run and kept in `plan.json`: the two sets, the settings and the rules of the choice, the test and the
-recommendation.
+**Before the start**, `--dry-run` shows the number of runs, cases and tries, the minutes and the disk, also in one sentence (`summary`). The time is only a rough guess. A big one needs
+`--yes` with `lattora start`. This takes a second or two for every size, because only a small part of the workloads is drawn for it. If there are many, the run draws them all first. That can take minutes,
+and it can be stopped. All this is fixed before the first run and kept in `plan.json`: the two sets, the settings and the rules of the choice, the test and the recommendation.
 
 **What is compared.** The default, the tuned algorithm that was best in the choice, the chosen setting of the first algorithm and the best simple rule are each compared with each other. The chosen
 settings of the other algorithms are only compared with their own defaults, and `RandomSearch` and `RandomRepair` with nothing. If one of these two had
@@ -713,6 +713,9 @@ a better mean in the test, the answer says so. If no other population looked bet
 **Every test needs new workloads.** If a tuning run in the same results folder has tested on the same workloads before, for example with other `--populations`, the answer and the report
 say that the test is not new. Use another `--set master_seed=NUMBER` for a new test.
 
+**The same experiment twice** is no second test: it makes the same choice and the same test, and gives the same numbers. They stay as good as they were, but two such runs prove no more than one.
+So the answer names the earlier run and says that this one adds no new evidence. Every warning about the first run stays.
+
 **Afterwards** `lattora report RUN` has every setting and every comparison, with the [rules of all reports](EXPERIMENTS.md#turn-a-run-into-a-report). They are corrected together, because more
 comparisons find more by chance. `lattora validate RUN --replay` repeats every search. The checker makes the plan, the choice, the test with its intervals and the recommendation again with its own code.
 Each part, such as `tuning/N10T40` for population 10 and 40 iterations, is an ordinary scenario run that `validate`, `compare` and `report` take too.
@@ -720,8 +723,10 @@ Each part, such as `tuning/N10T40` for population 10 and 40 iterations, is an or
 **What it cannot say**
 
 * That nothing better exists. It has tried a few populations with one number of tries. More tries often help more than another population.
-* That the test was new. Lattora looks only in the results folder of the run, for one second at most, and writes what it finds as `tested_before` into `runner.json`. The checker
-  demands that this entry is there, but cannot prove it: somebody can have changed it, moved other runs away, or tested somewhere else.
+* That the test was new. Lattora looks only in the results folder of the run, for ten seconds at most, and writes what it finds as `tested_before` and `same_experiment_as` into `runner.json`.
+  The checker demands that these entries are there, but cannot prove them: somebody can have moved other runs away, or tested somewhere else.
+* That the times are right. Everything else in `runner.json` that a command shows is compared with the other files of the run. The times stand only there. A hash of the whole
+  record (`record_sha256`) shows if a value was changed later, but whoever makes a new hash can change them.
 * Anything about other hosts or VMs. The answer holds for workloads that are drawn like these.
 * That two methods are equal. "Not reliably better" means that the test found no proof.
 * That nobody has tried other seeds before. Lattora warns if another tuning run in the same folder has tested on the same workloads. Then take a new

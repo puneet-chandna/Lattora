@@ -13,6 +13,7 @@ Frozen Research results are the same as in 2.1.0.
 - Something else is only recommended if it was reliably better than what it replaces, or if it placed more workloads. Then the answer also says what that costs. If another tuning run
   has tested on the same workloads before, the answer, `compare`, the report and the app say that the test is not new.
 - It takes any scenario with drawn VMs. `--dry-run` shows the runs, tries, minutes and disk first, and `lattora start` asks for `--yes` if it takes more than about 30 minutes or much disk.
+  The largest plan is shown as quickly as a small one, before its workloads are drawn.
 - The checker makes the plan, the choice, the test with its intervals and the recommendation again with its own code. `lattora validate RUN --replay` repeats every search.
 - `lattora report`, `compare`, `results`, `status`, `logs`, `explain` and the app know these runs. The app shows the answer on its own page. Each part is an ordinary scenario run.
 - The defaults, all other profiles and their results are the same as before. Versions before 2.15.0 do not list tuning runs.
