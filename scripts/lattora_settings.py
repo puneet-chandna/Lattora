@@ -28,13 +28,14 @@ FIELDS = {      # name: (label, option, what it does)
     'replications': ('Sets of VMs', '--replications', 'So many different sets of VMs are drawn and placed. More make the mean more reliable.'),
     'overcommit': ('CPU overcommit', 'overcommit.cpu', 'How many cores a host may promise for each core that it has: 1 to 16. With 1 it promises only what it has.'),
     'use': ('CPU use of a VM', 'workload.utilization', 'The part of its CPU that every VM uses all the time: 0.01 to 1. With 1 it uses all of it.'),
+    'overload': ('CPU overload', 'placement.cpu_overload', 'How many times its CPU your VMs may need from a host: 1 to 4. An overloaded host is only calculated, never simulated.'),
     'seed': ('Seed', '--seed', 'The same seed draws the same VMs and makes the same searches again.'),
     'limit': ('Time limit', '--time-limit', 'The run stops after this time: 30m, 2h or none. A stopped run has no result.'),
     'config': ('Properties file', '--config', 'A file that sets master.seed and log.level. Nothing else of the protocol can be changed. Empty: as it is.'),
     'workers': ('Cases at once', '--workers', 'auto, or 1 to 32. It changes how fast the run is, never what it finds.'),
     'heap': ('Memory for Java', '--heap-mib', 'In MiB. More memory allows more cases at once.'),
     'output': ('Results folder', '--output-dir', 'The run gets its own folder in there.')}
-CHANGES = ('overcommit', 'use')         # Values of the configuration, given with --set.
+CHANGES = ('overcommit', 'use', 'overload')         # Values of the configuration, given with --set.
 BUILDS = (('if it has changed', None), ('always', '--force-build'), ('never, diagnostic only', '--skip-build'))
 
 
@@ -48,24 +49,28 @@ class Plan(Vertical):
 
 
 class Settings(Page):
-    """`profile` is stress, scenario or a frozen one. The values stay until the app ends."""
+    """`profile` is stress, scenario or a frozen one. `file` is the path of a scenario of the user, and `own` what is in it. The values stay until the app ends."""
     BINDINGS = [Binding('down,tab', 'app.focus_next', show=False, priority=True), Binding('up,shift+tab', 'app.focus_previous', show=False, priority=True), Binding('ctrl+r,enter', 'start', show=False)]
 
-    def __init__(self, profile, preset=''):
+    def __init__(self, profile, preset='', file=None, own=None):
         super().__init__()
-        self.profile, self.preset, self.place = profile, preset, f'New run / {TITLES[preset or profile]}'
+        self.profile, self.preset, self.file, self.what = profile, preset, file, file.stem if file else TITLES[preset or profile]
+        self.place, self.changes = f'New run / {self.what}', {'overcommit': 1, 'use': 1}
+        if own:                 # Only a placement of the user can overload a host.
+            inside = lambda key, name: own[key].get(name, 1) if isinstance(own.get(key), dict) else 1
+            self.changes = {'overcommit': inside('overcommit', 'cpu'), 'use': inside('workload', 'utilization'), **({'overload': inside('placement', 'cpu_overload')} if own.get('placement') else {})}
         self.options = self.plan = self.problem = None
 
     def names(self):
-        own = ('vms', 'hosts', 'population', 'iterations', 'replications', 'seed', 'limit') if self.profile == 'stress' else (*CHANGES, 'limit') if self.profile == 'scenario' else ('config',)
+        own = ('vms', 'hosts', 'population', 'iterations', 'replications', 'seed', 'limit') if self.profile == 'stress' else (*self.changes, 'limit') if self.profile == 'scenario' else ('config',)
         return *own, 'workers', 'heap', 'output'
 
     def values(self):
         """What was typed here before, or what the experiment starts with."""
         size = stress.PRESETS.get(self.preset, ('', ''))
-        given = {'vms': size[0], 'hosts': size[1], 'population': 30, 'iterations': 40, 'replications': 5, 'seed': 123456, 'overcommit': 1, 'use': 1, 'limit': '2h', 'workers': 'auto',
+        given = {'vms': size[0], 'hosts': size[1], 'population': 30, 'iterations': 40, 'replications': 5, 'seed': 123456, **self.changes, 'limit': '2h', 'workers': 'auto',
                  'heap': self.app.preferences.get('heap_mib', 1024), 'output': self.app.output_parent}
-        return {**given, **self.app.typed.get((self.profile, self.preset), {})}
+        return {**given, **self.app.typed.get((self.profile, self.preset or self.file), {})}
 
     def compose(self):
         values = self.values()
@@ -96,11 +101,11 @@ class Settings(Page):
         for name in self.names():
             value = self.query_one(f'#field-{name}', Input).value.strip()
             if name in CHANGES:
-                found += ['--set', f'{FIELDS[name][1]}={value}'] if value not in ('', '1') else []
+                found += ['--set', f'{FIELDS[name][1]}={value}'] if value not in ('', str(self.changes[name])) else []
             elif value:
                 found += [FIELDS[name][1], value]
-        if self.preset:
-            found += ['--preset', self.preset]
+        if self.preset or self.file:
+            found += ['--preset', self.preset] if self.preset else ['--config', str(self.file)]
         build = self.query('#field-build')
         return found + ([option] if build and (option := BUILDS[build.first(Option).at][1]) else [])
 
@@ -119,7 +124,7 @@ class Settings(Page):
         else:
             lines = [Text(FIELDS[name][2] if name in FIELDS else '← → change it. A run without a build is no clean evidence.' if name == 'build' else '', c['muted'])]
             if self.size.width < 70:
-                more = [*(Text(text, c['warm']) for text in self.short()), *(Text(text, c['warm' if warning else 'text']) for text, warning in assumed(self.cpu(), True))]
+                more = [*(Text(text, c['error']) for text in self.over()), *(Text(text, c['warm']) for text in self.short()), *(Text(text, c['warm' if warning else 'text']) for text, warning in assumed(self.cpu(), True))]
                 lines = [*lines, *more] if self.high(Group(*lines, *more), self.size.width) <= 6 else more
         self.query_one('#w-caption').update(Text('\n').join(lines))
 
@@ -131,6 +136,15 @@ class Settings(Page):
         """What this computer does not have for the run, in one short sentence each."""
         needs = self.plan['data']['needs'] if self.plan and not self.problem else {}
         return [f'Too little {what}: {free:,} of {need:,} MiB are free.' for what in ('memory', 'disk') if (free := needs.get(f'{what}_free_mib')) is not None and free < (need := needs[f'{what}_mib'])]
+
+    def over(self):
+        """How many hosts the placement of the user overloads, and the worst of them."""
+        data = self.plan['data'] if self.plan and not self.problem else {}
+        if 'overloaded_hosts' not in data:
+            return []
+        worst = data['overloaded_hosts'][:1]
+        return [f'Your placement overloads {data["overloaded_hosts_total"]:,} of {data["work"]["hosts"]:,} hosts' + (', the worst is ' if data['overloaded_hosts_total'] > 1 else ': ') + f'{worst[0].get("name", "host " + str(worst[0]["id"]))} with {worst[0]["cpu_percent"]:,} %.'
+                if worst else f'Your placement fills {spoken(data["hosts_at_limit_total"], "host")} to the limit, so it cannot be simulated.']
 
     def cpu(self):
         return cloudsim.scenario.cpu_of(self.options.scenario_options.resolved) if self.profile == 'scenario' and self.options else None
@@ -145,7 +159,7 @@ class Settings(Page):
     def changed(self):
         if not self.query('#w-caption'):
             return          # The fields report their first values before the page is complete.
-        self.app.typed[self.profile, self.preset] = {name: self.query_one(f'#field-{name}', Input).value for name in self.names()} | {
+        self.app.typed[self.profile, self.preset or self.file] = {name: self.query_one(f'#field-{name}', Input).value for name in self.names()} | {
             'build': build.first(Option).at for build in [self.query('#field-build')] if build}
         self.look(self.arguments())
 
@@ -204,7 +218,7 @@ class Settings(Page):
         self.query_one('#w-title').update(Text('What will happen', f'bold {c["text"]}'))
         cpu, few = self.cpu(), self.size.height < 40
         size = f'{works["vms"]:,} VMs on {works["hosts"]:,} hosts' if works['vms'] else ''
-        others = [clean(text) for text in self.plan['warnings'] if text not in cpu_sharing.warnings(cpu)]
+        others = [clean(text) for text in self.plan['warnings'] if text not in cpu_sharing.warnings(cpu) and not text.startswith('Your placement (Given)')]
 
         def text(hint, brief, air, all_rows):
             """What the numbers assume and what is missing here is in all of them, in fewer words where there is little room."""
@@ -214,14 +228,14 @@ class Settings(Page):
                 table.add_row(Text(name, c['muted']), Text(str(value), c['text']))
             missing = [*self.short(), *(text for text in others if 'MEMORY_LOW' not in text and 'DISK_LOW' not in text)] if brief else others
             first = FROZEN[self.profile] if self.profile in FROZEN else f'{size}.' if not all_rows else f'{size}, then a second program checks every result.'
-            return Group(Text(first + space, c['muted']), table, *(Text(('' if warning else space) + said, c['warm' if warning else 'text']) for said, warning in assumed(cpu, few or brief)),
+            return Group(Text(first + space, c['muted']), table, *(Text(space + said, c['error']) for said in self.over()), *(Text(('' if warning else space) + said, c['warm' if warning else 'text']) for said, warning in assumed(cpu, few or brief)),
                          *([Text(f'\nTo change more, save it as a file: lattora config new scenario --preset {self.preset} --output my-datacenter.json', c['dim'])] if hint else []), *(Text(space + said, c['warm']) for said in missing))
 
         plan, words = self.query_one('#w-plan'), self.query_one('#w-text')
         plan.wrapped = width = plan.content_size.width
         low, caption = self.has_class('low'), min(6, self.high(self.query_one('#w-caption').content, self.size.width))
         room = min(22, self.size.height - caption - (4 if low else 8)) - 1           # Without the lines above and below, and the title.
-        ways = (self.profile == 'scenario' and not low, False, True, True), (False, False, True, True), (False, True, True, True), (False, True, False, True), (False, True, False, False)
+        ways = (bool(self.preset) and self.profile == 'scenario' and not low, False, True, True), (False, False, True, True), (False, True, True, True), (False, True, False, True), (False, True, False, False)
         words.update(next((found for way in ways if self.high(found := text(*way), width) <= room), text(*ways[-1])))
 
     def action_start(self):
@@ -235,4 +249,4 @@ class Settings(Page):
             return
         self.app.remember(heap_mib=options.heap_mib)
         size = self.profile == 'stress' and stress.PRESETS.get(self.preset) != (options.vms, options.hosts)
-        self.app.start_arguments(arguments, f'{options.vms:,} VMs on {options.hosts:,} hosts' if size else TITLES[self.preset or self.profile])
+        self.app.start_arguments(arguments, f'{options.vms:,} VMs on {options.hosts:,} hosts' if size else self.what)

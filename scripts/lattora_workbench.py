@@ -164,7 +164,7 @@ class Workbench(Jobs, App):
     def colours(self):
         if self.theme not in self.palettes:
             c = COLOURS.get(self.theme, COLOURS['cloudsim'])
-            self.palettes[self.theme] = {**c, 'faint': mix(c['ground'], c['warm'], .45), 'signs': 'halves' if self.unicode else 'colours'}
+            self.palettes[self.theme] = {**c, 'faint': mix(c['ground'], c['warm'], .45), 'signs': 'halves' if self.unicode else 'colours', 'grey': self.no_color}
         return self.palettes[self.theme]
 
     def remember(self, folder=None, **values):
@@ -355,11 +355,13 @@ class Workbench(Jobs, App):
         else:
             self.notify(f'{page.place} was not started, because you left before its question. {" ".join(reasons)}', severity='warning', timeout=20)
 
-    def action_own(self, profile='own', preset=''):
+    def action_own(self, profile='own', preset='', adjust=False):
         def start(path):
             if not path:
                 return
             path = Path(path).expanduser()
+            if adjust and self.adjust_file(path):
+                return
             try:
                 chosen = 'dynamic' if 'replanners' in json.loads(path.read_text(encoding='utf-8')) else 'scenario'
             except (OSError, ValueError, TypeError):
@@ -368,7 +370,15 @@ class Workbench(Jobs, App):
         text = 'Give the path of a JSON file with hosts, VMs and algorithms.'
         if preset:
             text += f' To change this example, first save it: lattora config new {profile} --preset {preset} --output my-datacenter.json'
-        self.push_screen(Ask('Your own VMs and hosts', text, 'Start', field='/path/to/my-datacenter.json'), start)
+        self.push_screen(Ask('Your own VMs and hosts', text, 'Show its settings' if adjust else 'Start', field='/path/to/my-datacenter.json'), start)
+
+    def adjust_file(self, path):
+        """The settings of a scenario of the user. Anything else, and a file that cannot be read, has none."""
+        with suppress(OSError, ValueError, RecursionError):
+            own = json.loads(path.read_text(encoding='utf-8'))
+            if isinstance(own, dict) and 'replanners' not in own:
+                self.push_screen(Settings('scenario', '', path, own))
+                return True
 
     def adjust(self, profile, preset):
         self.push_screen(Settings(profile, preset))
