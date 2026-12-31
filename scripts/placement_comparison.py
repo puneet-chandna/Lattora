@@ -197,7 +197,7 @@ def _unsolved(result):
         return []
     proven = sum(reference['status'] == 'INFEASIBLE' for reference in missing)
     if 'overloaded_hosts' in (result['your_placement'] or {}):        # Given has a placement, so it would be wrong to say that there is none.
-        return [f'**This run has no placement without overload in {len(missing)} of {len(result["references"])} workloads.**' + (f' Proven that none exists: {proven}.' if proven else ''), '']
+        return [f'**This run has no placement without overload in {len(missing)} of {len(result["references"])} workloads.**' + (f' Proven that none exists{placement_file.none_after(scenario_runner.cpu_of(result["resolved"]))}: {proven}.' if proven else ''), '']
     return [f'**No algorithm placed every VM in {len(missing)} of {len(result["references"])} workloads.** '
             + (f'Proven to have no placement at all: {proven}.' if proven else ''), '']
 

@@ -1005,6 +1005,13 @@ def feasibilities(resolved):
             for replication in range(resolved['replications'])]
 
 
+def infeasible_text(resolved, entry, crowd=False):
+    """Why nothing can run, from the record of a proof. The proof counts what a run counts, so if only the rounding is too much, this says so. `crowd`: the user has
+    a placement that overloads hosts, and it exists."""
+    small = placement_file.too_small(*map(generated_spec(resolved, entry['replication'])['inputs'].get, ('vms', 'hosts', 'cpu'))) if f'total {DIMENSIONS[1]} demand' in entry['reason'] else 'yes'
+    return (f'No placement {"without overload " if crowd else ""}can exist: ' if small == 'yes' else placement_file.why_too_small(small) + ': ') + entry['reason']
+
+
 def infeasible_fix(fix, resolved):
     """What to do about work that is proven impossible: `fix`, and more CPU overcommit if only the number of cores is in the way."""
     if not resolved:
@@ -1468,9 +1475,9 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
             code = 1
             metadata.update(status='failed', error=shared.sanitize(error))
         return shared.finish(control, metadata, code, on_complete=on_complete)
-    impossible = next((entry['reason'] for entry in metadata['feasibility'] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
+    impossible = next((entry for entry in metadata['feasibility'] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
     if crowd and impossible:        # The engine could only say the same, without the hosts.
-        shared.failed(metadata, CodedError('INFEASIBLE', f'No placement without overload can exist: {impossible}. {crowd.text()}'))
+        shared.failed(metadata, CodedError('INFEASIBLE', f'{infeasible_text(resolved, impossible, True)}. {crowd.text()}'))
         if not supplied_dashboard:
             print('\n'.join(['Lattora: ' + metadata['error'], *crowd.lines('add --json to see all'), infeasible_fix('Use more or larger hosts, or fewer or smaller VMs.', resolved)]), file=sys.stderr)
         return shared.finish(control, metadata, 1, on_complete=on_complete)

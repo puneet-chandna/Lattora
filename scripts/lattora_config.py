@@ -540,7 +540,7 @@ def finish(profile, document, options, chosen, inputs=(), check=True, named=True
     hosts, path = sum(host['count'] for host in resolved['hosts']), str(options.output)
     text = [f'Wrote {path}: {vms} VMs, {hosts} hosts.', *([note] if note else []), *([cpu_sharing.sentence(cpu)] if cpu else []),
             *(crowd.lines('add --json to see all') if crowd else []),
-            f'{placement_file.TOO_SMALL} "lattora run" will not start. ' + CODES['INFEASIBLE'].fix if crowd and crowd.small else
+            f'{placement_file.why_too_small(crowd.small)}. "lattora run" will not start. ' + CODES['INFEASIBLE'].fix if crowd and crowd.small else
             'Next: ' + shlex.join(['lattora', 'run', '--profile', profile, '--config', path, '--dry-run'])]
     path = str(options.output.absolute())
     return Answer('config', {'file': path, 'profile': profile, 'name': resolved['name'], 'vms': vms, 'hosts': hosts, 'config_sha256': hashlib.sha256(data).hexdigest(),
@@ -558,7 +558,7 @@ def feasible(entries, resolved, crowd=None):
     """Can all VMs be placed? Proven impossible work is a Failure. `crowd`: the hosts that the placement of the user overloads."""
     kinds = [entry['kind'] for entry in entries]
     if 'INFEASIBLE_PROVED' in kinds:
-        raise Failure('INFEASIBLE', f'No placement {"without overload " if crowd else ""}can exist: ' + entries[kinds.index('INFEASIBLE_PROVED')]['reason'], field='hosts',
+        raise Failure('INFEASIBLE', scenario.infeasible_text(resolved, entries[kinds.index('INFEASIBLE_PROVED')], bool(crowd)), field='hosts',
                       fix=' '.join((scenario.infeasible_fix(CODES['INFEASIBLE'].fix, resolved), *([crowd.text()] if crowd else []))), more=crowd and crowd.facts(), lines=crowd.lines('add --json to see all') if crowd else ())
     return 'not_checked' if not kinds else 'unknown' if 'UNPROVED' in kinds else 'yes'
 

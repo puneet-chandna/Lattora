@@ -127,7 +127,33 @@ def overloads(place, inputs):
     return {host: (needs[host][0], rooms[host], needs[host][1]) for host in sorted(needs) if needs[host][0] > rooms[host]}
 
 
-TOO_SMALL = 'All hosts together have too little CPU, so no placement without overload can exist.'
+TOO_SMALL = 'All hosts together have too little CPU, so no placement without overload can exist'
+ROUNDED = f'after the rounding to {cpu_sharing.SPEED_STEP} MIPS for each core'
+ROUNDS = f'Lattora rounds what each core needs up to a multiple of {cpu_sharing.SPEED_STEP} MIPS'
+
+
+def real_percent(exact, has):
+    """What VMs really need of a CPU, for a text about the rounding: with two decimals, and rounded up. `exact` is in hundredths of a MIPS."""
+    return cpu_sharing.text(-(-100 * exact // has))
+
+
+def too_small(vms, hosts, cpu):
+    """Do all VMs together need more MIPS than all hosts have? None, 'yes', or the percent that they really need if only the rounding makes it too much."""
+    has = sum(cpu_sharing.capacity(host, None)[MIPS] for host in hosts)
+    if sum(cpu_sharing.demand(vm, cpu)[MIPS] for vm in vms) <= has:
+        return None
+    exact = sum(vm['pes'] * vm['mipsPerPe'] for vm in vms) * (cpu['utilizationPercent'] if cpu else 100)
+    return 'yes' if exact > 100 * has else real_percent(exact, has)
+
+
+def why_too_small(small):
+    """What `too_small` has found, as a sentence. Only a real lack is a reason to say that no placement can exist."""
+    return TOO_SMALL if small == 'yes' else (f'The VMs really need {small} % of the CPU of all hosts together, but {ROUNDED} it is too much, so Lattora finds no placement')
+
+
+def none_after(cpu):
+    """What a proof that there is no placement has counted, if that can be more than the VMs really need."""
+    return f', {ROUNDED}' if cpu and cpu['utilizationPercent'] < 100 else ''
 
 
 def cpu_percent(exact, has):
@@ -139,15 +165,14 @@ def cpu_percent(exact, has):
 class Crowd:
     """The hosts that a placement overloads, for people, worst first. `at_limit` are those that only the rounding puts above their CPU.
 
-    `total` is the number of all hosts, and `small` says if all of
-    them together have too little CPU."""
+    `total` is the number of all hosts, and `small` says if all of them together have too little CPU, see `too_small`."""
 
-    def __init__(self, loads, resolved, small=False):
+    def __init__(self, loads, resolved, small=None):
         classes, names = [f'hosts.{index}' for index, kind in enumerate(resolved['hosts']) for _ in range(kind['count'])], host_names(resolved)
         every = [{'id': host, **({'name': names[host]} if names else {}), 'class': classes[host], 'needed_mips': need, 'capacity_mips': has, 'cpu_percent': cpu_percent(exact, has),
                   'vms_get_percent': min(100, 10_000 * has // exact)} for host, (need, has, exact) in sorted(loads.items(), key=lambda entry: (-Fraction(entry[1][2], entry[1][1]), entry[0]))]
         self.hosts, self.at_limit = ([host for host in every if (host['cpu_percent'] > 100) == real] for real in (True, False))
-        self.total, self.small = len(classes), small
+        self.total, self.small, self.real = len(classes), small, {host: real_percent(exact, has) for host, (_, has, exact) in loads.items()}
 
     def facts(self, limit=None):
         """For answers in JSON. `limit`: so many hosts of each list."""
@@ -162,14 +187,16 @@ class Crowd:
 
     def text(self):
         """Which hosts are too full, by how much, and what that means."""
-        rounding = 'only the rounding to 8 MIPS for each core puts '
+        limits = f'{"is at its" if len(self.at_limit) == 1 else "are at their"} limit only through the rounding'
+        needs = _named([f'{_title(host)} {self.real[host["id"]]} %' for host in self.at_limit]) if self.at_limit else ''
         if not self.hosts:
-            return (f'Your placement (Given) really overloads no host, but {len(self.at_limit):,} of {self.total:,} hosts {"is at its" if len(self.at_limit) == 1 else "are at their"} limit: '
-                    f'{rounding}{_named([_title(host) for host in self.at_limit])} above 100 % of the CPU. So Lattora cannot simulate it.')
+            return (f'Your placement (Given) overloads no host, but {len(self.at_limit):,} of {self.total:,} hosts {limits}: {ROUNDS}. '
+                    + (f'The VMs on {_title(self.at_limit[0])} really need {self.real[self.at_limit[0]["id"]]} % of its CPU.' if len(self.at_limit) == 1 else f'This is what their VMs really need of the CPU: {needs}.')
+                    + ' So Lattora cannot simulate it.')
         worst, single = self.hosts[0], len(self.hosts) == 1
         which = (f'1 of {self.total:,} hosts: the VMs on {_title(worst)} need {worst["cpu_percent"]} % of its CPU.' if single else
                  f'{len(self.hosts):,} of {self.total:,} hosts. This is what their VMs need of the CPU, the worst first: ' + _named([f'{_title(host)} {host["cpu_percent"]} %' for host in self.hosts]) + '.')
-        limit = f' {_named([_title(host) for host in self.at_limit])} {"is" if len(self.at_limit) == 1 else "are"} just full: {rounding}{"it" if len(self.at_limit) == 1 else "them"} above 100 %.' if self.at_limit else ''
+        limit = f' At the limit only through the rounding to {cpu_sharing.SPEED_STEP} MIPS for each core, with what the VMs really need: {needs}.' if self.at_limit else ''
         return (f'Your placement (Given) overloads {which} {"They" if single else "On " + _title(worst) + " they"} get {worst["vms_get_percent"]} % of what they need, and work that runs all the time takes up to '
                 f'{cpu_sharing.text(worst["cpu_percent"])} times as long, if all of them slow down equally.{limit}')
 
@@ -187,8 +214,7 @@ def _named(names):
 def planned_overload(data, resolved, inputs):
     """The Crowd before a run, from the bytes of a placement that `parse` accepts, or None without an overload."""
     loads = overloads(parse(data, resolved, inputs), inputs)
-    need, has = (sum(cpu) for cpu in ([cpu_sharing.demand(vm, inputs.get('cpu'))[MIPS] for vm in inputs['vms']], [cpu_sharing.capacity(host, None)[MIPS] for host in inputs['hosts']]))
-    return Crowd(loads, resolved, need > has) if loads else None
+    return Crowd(loads, resolved, too_small(inputs['vms'], inputs['hosts'], inputs.get('cpu'))) if loads else None
 
 
 def recorded_overload(run):
@@ -220,20 +246,21 @@ def _fits(place, vms, hosts, classes, shown, titles, cpu, limit):
                 has = f'{hosts[host]["pes"]} and may promise {room} at overcommit.cpu {number(cpu["overcommitPercent"])}' if kind == CORES and cpu and cpu['overcommitPercent'] > 100 else has
                 lacks.append((host, kind, f'the VMs on host {titles[host]} ({classes[host]}) need {need} {SHARED[kind]}{use}, but the host has {has}'))
     if lacks:
-        _, first, text = lacks[0]
+        fullest, first, text = lacks[0]
         loads = overloads(place, {'vms': vms, 'hosts': hosts, 'cpu': cpu})
         real = any(exact > 100 * has for _, has, exact in loads.values())
-        small = sum(load[MIPS] for load in used.values()) > sum(cpu_sharing.capacity(host, None)[MIPS] for host in hosts)
+        fits = real_percent(loads[fullest][2], loads[fullest][1]) if first == MIPS and loads[fullest][2] <= 100 * loads[fullest][1] else None
         # What a higher ratio cannot solve is said at once, not after somebody has set the ratio.
         hard = next((lack for _, kind, lack in lacks if kind > MIPS), None)
         advice = ('Only CPU cores can be overcommitted' if first > MIPS else f'overcommit.cpu and workload.utilization cannot solve this: {hard}' if hard
-                  else _advice(place, vms, used, hosts, cpu, limit, first == MIPS, next((lack for _, kind, lack in lacks if kind == MIPS), None), real, small))
+                  else _advice(place, vms, used, hosts, cpu, limit, first == MIPS, next((lack for _, kind, lack in lacks if kind == MIPS), None), real, fits, too_small(vms, hosts, cpu)))
         raise ValueError(f'placement does not fit: {text}. Hosts that are too full: {len({host for host, _, _ in lacks})}. {advice}')
 
 
-def _advice(place, vms, used, hosts, cpu, limit, first, busy, real, small):
+def _advice(place, vms, used, hosts, cpu, limit, first, busy, real, fits, small):
     """What to do if hosts have given out too many cores or MIPS. The numbers are those of the fullest and of the busiest host, so that they solve it for all.
-    `real`: a host needs too much also without the rounding. `small`: all hosts together have too little CPU."""
+    `real`: a host needs too much also without the rounding. `fits`: what the VMs of the first host really need of its CPU, in percent, if only the rounding makes it
+    too much. `small`: see `too_small`."""
     text = cpu_sharing.text
     ratio = max(-(-100 * load[CORES] // hosts[host]['pes']) for host, load in used.items())
     percent = max(-(-100 * load[MIPS] // (hosts[host]['pes'] * hosts[host]['mipsPerPe'])) for host, load in used.items())
@@ -245,12 +272,12 @@ def _advice(place, vms, used, hosts, cpu, limit, first, busy, real, small):
         return f'If the VMs do not use all of their CPU, set {higher} and {part}' if full and limit == 100 else 'Set ' + higher
     cores = higher + ' and ' if ratio > (cpu['overcommitPercent'] if cpu else 100) else ''
     only = (f'A host may need at most {cpu_sharing.MAX_OVERLOAD} times its CPU' if percent > 100 * cpu_sharing.MAX_OVERLOAD
-            else f'To only calculate how much the hosts are overloaded, set {cores}placement.cpu_overload to at least {text(percent)}'
-            + (f'. {TOO_SMALL[:-1]}: Lattora will then only name the overloaded hosts, and run nothing' if small else ''))
+            else f'To only calculate how {"much the hosts are overloaded" if real else "full the hosts are"}, set {cores}placement.cpu_overload to at least {text(percent)}'
+            + (f'. {why_too_small(small)}: ' + ('Lattora will then only name the overloaded hosts, and run nothing' if small == 'yes' else 'it will then only name these hosts, and run nothing') if small else ''))
     most = _largest_use(place, vms, hosts) if full else 0
     if most:
         return f'workload.utilization is 1, so every VM uses all of its CPU. If they use at most {text(most)} of it, set {cores}{part}. {only}'
-    return (('The VMs use more CPU than the host has' if real else 'The VMs would fit, and only the rounding to 8 MIPS for each core puts them above what the host has') if first else f'A higher overcommit.cpu does not solve this: {busy}') + '. ' + only
+    return ((f'The VMs really need {fits} % of its CPU, and only the rounding to 8 MIPS for each core puts them above what the host has' if fits else 'The VMs use more CPU than the host has') if first else f'A higher overcommit.cpu does not solve this: {busy}') + '. ' + only
 
 
 def _largest_use(place, vms, hosts):
@@ -408,7 +435,7 @@ def verdict(own, better, objective, unused_hosts, cpu=None, proven=False, alone=
         fits = 'without overload' if crowd.hosts else 'that fits after the rounding'
         text = crowd.text() + ' The watts and energy of this placement are not calculated' + (', because an overloaded host would look cheaper than it is. ' if crowd.hosts else '. ')
         if better is None:
-            return text + (f'It is proven that no placement {fits} exists.' if proven else 'This run has no other algorithm. Add one, such as FirstFit or HO, to see what a placement '
+            return text + (f'It is proven that no placement {fits} exists{none_after(cpu) if crowd.hosts else ""}.' if proven else 'This run has no other algorithm. Add one, such as FirstFit or HO, to see what a placement '
                            f'{fits} needs.' if alone else f'No algorithm of this run found a placement {fits}, but that is no proof that none exists.')
         text += f'The best possible placement {fits} uses {size(better)}' if proven else f'The best placement {fits} that was found, by {better["algorithm"]}, uses {size(better)}'
     else:

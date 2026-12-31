@@ -607,8 +607,12 @@ def reason(data):
     if code not in CODES:       # An older version records no code, and a newer one may have others.
         code = code_of(text)
     if code == 'INFEASIBLE':
-        reason = next((entry['reason'] for entry in data.get('feasibility') or [] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
-        text, more = reason or text, {'field': 'hosts', 'fix': ' '.join(filter(None, (scenario.infeasible_fix(CODES[code].fix, data['profile'] == 'scenario' and data.get('resolved_config')), data.get('your_placement'))))}
+        proof = next((entry for entry in data.get('feasibility') or [] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
+        resolved = data['profile'] == 'scenario' and data.get('resolved_config')
+        more = {'field': 'hosts', 'fix': ' '.join(filter(None, (scenario.infeasible_fix(CODES[code].fix, resolved), data.get('your_placement'))))}
+        if proof:
+            said = scenario.infeasible_text(resolved, proof) if resolved else ''
+            text = said if placement_file.ROUNDED in said else proof['reason']
     if code == 'MEMORY_LOW':
         more = memory(text)
     if code == 'ENGINE_FAILED' and re.search(r'OutOfMemoryError|failed with exit 3\b', text):       # Java ends with 3 only then.
