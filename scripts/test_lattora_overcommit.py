@@ -151,8 +151,14 @@ class PageTests(Base):
                 await self.until(pilot, lambda: home.scene)
                 await pilot.pause()
                 self.assertEqual(home.max_scroll_y, 0)
-                if size[0] >= 80:
-                    self.assertIn('100 % CPU, overcommit 4.5:1' if size[0] >= 100 else 'overcommit 4.5:1', drawn(self.app))
+                for turn in range(2):
+                    caption = str(home.query_one('#w-caption').content)
+                    self.assertIn(caption.split()[0], ('FirstFit', 'Your'))
+                    self.assertLessEqual(len(caption), size[0] - 4)
+                    self.assertTrue('overcommit 4.5:1' in caption if size[0] >= 80 else ' W' not in caption or 'overcommit' in caption, caption)
+                    if size[0] >= 100:
+                        self.assertIn('100 % CPU, overcommit 4.5:1', caption)
+                    home.next_case()
                 await pilot.press('r')
                 await self.until_page_of(self.app, pilot, Runs)
                 await self.until(pilot, lambda: 'vercommit 4.5:1' in drawn(self.app))
