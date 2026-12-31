@@ -204,7 +204,7 @@ class Motion(Terminal):
         """One picture of the end. Ctrl+C ends only the movement, and what it broke is drawn again, if the terminal still takes it."""
         try: draw(*given)
         except KeyboardInterrupt:
-            if not select.select([],[self.stream.fileno()],[],.5)[1]: raise
+            if self.left or not select.select([],[self.stream.fileno()],[],.5)[1]: raise
             self.hurry = True; self.rows = [None]*len(self.rows)
 
     def play(self, until):

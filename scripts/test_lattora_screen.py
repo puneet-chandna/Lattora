@@ -240,6 +240,41 @@ class ScreenTests(unittest.TestCase):
             self.assertIn('  Go back with: lattora rollback',rows); self.assertIs(signal.getsignal(signal.SIGINT),signal.default_int_handler)
             install.rollback(env=self.env,health=lambda root: None)
 
+    def ending(self, during):
+        """The end of an update that calls `during(presses, terminal)` once in its first pause. (what it said, the handler of Ctrl+C is back)"""
+        kind = motion.Motion if self.picture else screen.Terminal; pause = kind.pause; called = []
+        def pressed(steps, wait):
+            if steps.now or called: return pause(steps,wait)
+            called.append(1)
+            # Both come while it waits, as from a hand.
+            with patch.object(screen.time,'sleep',lambda _: during(lambda: os.kill(os.getpid(),signal.SIGINT),steps.stream)): pause(steps,wait)
+        with patch.object(kind,'pause',pressed): code, _, rows = self.terminal('update',animation=True)
+        self.assertTrue(called); self.assertEqual((0,'2.10.0'),(code,self.active())); self.assertIs(signal.getsignal(signal.SIGINT),signal.default_int_handler)
+        install.rollback(env=self.env,health=lambda root: None); return '  Go back with: lattora rollback' in rows
+
+    def test_ctrl_c_in_a_pause_of_the_end(self):
+        """The first one leaves only the movement out, the second one the lines too. One is enough when the terminal stands still, or the next line waits forever."""
+        self.assertTrue(self.ending(lambda press, _: press())); self.assertFalse(self.ending(lambda press, _: (press(),press())))
+        finish = threading.Timer(5,lambda: late.append(1) or termios.tcflow(kept[0],termios.TCOON)); late = []; kept = []; leave = screen.Terminal.__exit__
+        def still(press, terminal): kept.append(os.dup(terminal.fileno())); termios.tcflow(kept[0],termios.TCOOFF); finish.start(); press()
+        def left(steps, *error):
+            try: return leave(steps,*error)
+            finally: termios.tcflow(kept[0],termios.TCOON)
+        with patch.object(screen.Terminal,'__exit__',left): said = self.ending(still)
+        finish.cancel(); finish.join(); os.close(kept[0]); self.assertEqual([],late)
+        if sys.platform != 'darwin': self.assertFalse(said)        # macOS takes the last lines even now.
+
+    def test_ctrl_c_always_gets_its_usual_meaning_back(self):
+        """Also when it comes on a terminal that stands still, directly after its meaning has changed."""
+        steps = screen.Terminal('update',lambda: '2.10.0','again','2.10.0',io.StringIO(),self.env); steps.thread = threading.Thread(); usual = signal.signal; changes = []
+        def set_signal(number, handler):
+            before = usual(number,handler)
+            if number == signal.SIGINT: changes.append(handler); len(changes) == 1 and os.kill(os.getpid(),signal.SIGINT)
+            return before
+        steps.usual = signal.getsignal(signal.SIGTSTP); steps.stream = open(os.devnull,'w'); self.addCleanup(steps.stream.close)
+        with patch.object(screen.signal,'signal',set_signal), patch.object(screen.select,'select',lambda *_: ([],[],[])): self.assertTrue(steps.__exit__(None,None,None))
+        self.assertEqual(2,len(changes)); self.assertIs(signal.getsignal(signal.SIGINT),signal.default_int_handler)
+
     def test_without_a_terminal_the_lines_stay_plain(self):
         for arguments, lines in ((['update','--check'],['Installed: 2.8.0; available: 2.10.0']),
                                  (['update'],['Installed: 2.8.0; available: 2.10.0','Downloading 0 MB ...','Checking and installing it ...',

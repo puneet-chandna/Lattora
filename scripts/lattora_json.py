@@ -3,8 +3,9 @@
 A command returns an `Answer` or raises a `Failure`. The JSON format is beta. Readers must ignore unknown fields
 and stop at an unknown first number of `schema_version`. The names of the error codes do not change.
 """
+import argparse
 from collections import namedtuple
-from contextlib import contextmanager, redirect_stderr
+from contextlib import contextmanager
 from difflib import get_close_matches
 import io
 import json
@@ -24,7 +25,7 @@ SCHEMA_VERSION = '1.0'
 ROOM = 1000
 JSON_HELP = 'one JSON object on stdout, messages on stderr (beta: fields may still change)'
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-READING = threading.RLock()       # `redirect_stderr` is for the whole program, and the app reads options in its threads too.
+READING = threading.local()       # `said`: where the errors of the options go that this thread reads now. The app reads options in several threads at once.
 
 # `shown` is called when `text`, or the JSON, has arrived. `more` is text that comes after it: helpful, but nothing depends on it.
 Answer = namedtuple('Answer', 'kind data text warnings next exit shown more', defaults=('', (), (), 0, None, ()))
@@ -164,12 +165,25 @@ def failure(error, arguments=()):
     return Failure(code, text, **(memory(text) if code == 'MEMORY_LOW' else {}))
 
 
+def wrong_option(parser, message, usual=argparse.ArgumentParser.error):
+    """`ArgumentParser.error`: inside `parsed` only that thread gets the text, so nothing changes sys.stderr for the others and nobody has to wait."""
+    said = getattr(READING, 'said', None)
+    if said is None:
+        usual(parser, message)
+    parser.print_usage(said)
+    said.write(f'{parser.prog}: error: {message}\n')
+    raise SystemExit(2)
+
+
+argparse.ArgumentParser.error = wrong_option
+
+
 def parsed(parse, arguments):
     """The options of a command. A wrong option becomes a Failure instead of the usage text; --help still prints."""
-    said = io.StringIO()
+    before, said = getattr(READING, 'said', None), io.StringIO()
+    READING.said = said
     try:
-        with READING, redirect_stderr(said):
-            return parse(arguments)
+        return parse(arguments)
     except SystemExit as stop:
         if not stop.code:
             raise
@@ -185,6 +199,8 @@ def parsed(parse, arguments):
         found = Failure('PRESET_UNKNOWN' if text.startswith('argument --preset: invalid choice') else 'USAGE', text)
         found.usage = said.getvalue().strip()
         raise found from stop
+    finally:
+        READING.said = before
 
 
 def asked(parse, arguments):

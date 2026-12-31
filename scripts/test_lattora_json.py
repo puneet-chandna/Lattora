@@ -1,4 +1,5 @@
 """The commands with --json: one object on stdout for every end, exact error codes, and nothing changed without --json."""
+import argparse
 from argparse import Namespace
 from contextlib import redirect_stderr, redirect_stdout
 import errno
@@ -65,28 +66,30 @@ class Call(unittest.TestCase):
 
 class ErrorTest(Call):
     def test_two_threads_that_read_options_get_their_own_errors(self):
+        """Nobody waits for the other: a slow file in the settings must not stop the rest of the app."""
         before, said = sys.stderr, {}
         inside = {name: threading.Event() for name in ('first', 'second')}
-        written = threading.Event()
         def parse(name):
-            """The second one comes while the first one is inside, and stays until that has written. If it has to wait outside, nobody waits for long."""
             inside[name].set()
-            (inside['second'] if name == 'first' else written).wait(.3)
-            print(f'lattora run: error: {name} is wrong', file=sys.stderr)
-            if name == 'first':
-                written.set()
-            raise SystemExit(2)
+            self.assertTrue(inside['second' if name == 'first' else 'first'].wait(10))
+            argparse.ArgumentParser(prog=name).error(name + ' is wrong')
         def ask(name):
             try:
                 lattora_json.parsed(parse, name)
             except lattora_json.Failure as error:
-                said[name] = error.message
-        other = threading.Thread(target=lambda: (inside['first'].wait(10), ask('second')))
-        other.start()
-        ask('first')
-        other.join(10)
-        self.assertEqual(said, {'first': 'first is wrong', 'second': 'second is wrong'})
+                said[name] = error.message, error.usage
+        threads = [threading.Thread(target=ask, args=[name]) for name in inside]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(20)
+        self.assertEqual(said, {name: (f'{name} is wrong', f'usage: {name} [-h]\n{name}: error: {name} is wrong') for name in inside})
         self.assertIs(sys.stderr, before)
+
+    def test_outside_of_a_command_an_option_error_is_the_usual_one(self):
+        with redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as caught:
+            argparse.ArgumentParser(prog='tool').error('no')
+        self.assertEqual((caught.exception.code, said.getvalue()), (2, 'usage: tool [-h]\ntool: error: no\n'))
 
     def test_wrong_commands(self):
         for code, arguments in (('USAGE', ['nonsense']), ('USAGE', []), ('USAGE', ['--version']), ('USAGE', ['run']), ('USAGE', ['run', '--profile', 'wrong']),
