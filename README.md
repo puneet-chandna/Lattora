@@ -53,9 +53,9 @@ Then open a new terminal. If it does not find `lattora`, run this first:
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-<a name="on-windows"></a>
+### On Windows
 
-**On Windows** 11, or 10 from version 2004, Lattora runs in WSL, the Linux that Microsoft offers for Windows. If you do not have it yet,
+On Windows 11, or 10 from version 2004, Lattora runs in WSL, the Linux that Microsoft offers for Windows. If you do not have it yet,
 open PowerShell as administrator, run this once, and restart the computer:
 
 ```powershell
