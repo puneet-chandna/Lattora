@@ -168,5 +168,19 @@ class CpuSharing(unittest.TestCase):
         self.assertGreater(min(followed.values()), 20, followed)
 
 
+    def test_a_ratio_is_a_solution_only_if_it_works_in_every_replication(self):
+        """One host, and three VMs that need 1 or 10 MiB each: with this seed only the replications 20 and 31 need more memory than there is."""
+        def advice(replications, ram=(1, 10)):
+            resolved = runner.resolve_config({
+                'config_version': 1, 'name': 'replication-cap', 'master_seed': 4, 'replications': replications, 'algorithms': ['FirstFit'],
+                'hosts': [{'count': 1, 'pes': 2, 'mips_per_pe': 1000, 'ram_mib': 21, 'bw_mbps': 100, 'storage_mib': 100, 'idle_w': 100, 'max_w': 200}],
+                'vms': {'count': 3, 'pes': [1], 'mips_per_pe': [1000], 'ram_mib': list(ram), 'bw_mbps': [1], 'storage_mib': [1]},
+                'workload': {'length_seconds': [60], 'utilization': 0.5, 'release_seconds': 0.0}})
+            return runner.infeasible_fix('', resolved)
+        self.assertEqual(' Or set overcommit.cpu to 1.5 or more: only the CPU cores are too few.', advice(20))
+        self.assertEqual('', advice(21))
+        self.assertEqual('', advice(32))
+        self.assertEqual(' More CPU overcommit may help: overcommit.cpu of at least 1.5 is needed, but it is not known if that is enough.', advice(10_000, (1, 1)))
+
 if __name__ == '__main__':
     unittest.main()

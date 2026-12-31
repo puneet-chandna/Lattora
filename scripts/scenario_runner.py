@@ -1002,7 +1002,10 @@ def infeasible_fix(fix, resolved):
     cpu = cpu_of(resolved) or {'overcommitPercent': 100, 'utilizationPercent': 100}
     given, highest, text = cpu['utilizationPercent'], 100 * cpu_sharing.MAX_OVERCOMMIT, cpu_sharing.text
     measured = given if given < 100 else 1        # With full use nobody has measured the use yet, so it counts as very small.
-    every = [generated_spec(resolved, replication)['inputs'] for replication in range(min(resolved['replications'], 20))]
+    # A ratio is a solution only if a rule really places all VMs of every replication with it. For a large plan that would take too long.
+    first = generated_spec(resolved, 0)['inputs']
+    known = resolved['replications'] * len(first['vms']) * len(first['hosts']) <= 20_000
+    every = [first, *(generated_spec(resolved, replication)['inputs'] for replication in range(1, resolved['replications'] if known else min(resolved['replications'], 20)))]
 
     def fits(ratio, use):
         """Do the sums allow it? Always false if something else than the cores is in the way."""
@@ -1014,8 +1017,6 @@ def infeasible_fix(fix, resolved):
         return fits(ratio, use) and all(witness({**inputs, 'cpu': {'overcommitPercent': ratio, 'utilizationPercent': use}}) for inputs in every)
     if fits(cpu['overcommitPercent'], measured) or not fits(highest, measured):
         return fix
-    # Only a ratio with which a rule really places all VMs is a solution. With many VMs and hosts, that would take too long.
-    known = sum(len(inputs['vms']) * len(inputs['hosts']) for inputs in every) <= 20_000
     if known and not placed(highest, measured):
         return fix
     ratio = highest - cpu_sharing.largest(0, highest - cpu['overcommitPercent'], lambda less: (placed if known else fits)(highest - less, measured))
