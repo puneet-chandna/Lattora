@@ -41,8 +41,31 @@ class CpuSharingTest {
         }
     }
     @Test void wrongValues() {
-        for(var test:group("wrong")) assertEquals(test.get("error").getAsString(),
-            assertThrows(IllegalArgumentException.class,()->resolve(test),test.toString()).getMessage());
+        for(var test:group("wrong")) {
+            String error=test.get("error").getAsString();
+            assertEquals(error,assertThrows(IllegalArgumentException.class,()->resolve(test),test.toString()).getMessage());
+            // Who follows the advice has a configuration that works.
+            var advice=java.util.regex.Pattern.compile("\\. Use (\\d+)(?: with a utilization of ([\\d.]+))?$").matcher(error);
+            if(!advice.find()) continue;
+            var better=test.deepCopy(); better.addProperty("mips_per_pe",Long.parseLong(advice.group(1)));
+            if(advice.group(2)!=null) better.addProperty("utilization",advice.group(2));
+            assertDoesNotThrow(()->resolve(better),error);
+        }
+    }
+    @Test void theLargestNumbers() {
+        for(var test:group("largest")) {
+            var config=resolve(test); var inputs=ScenarioGenerator.configuredInputs(1,"scenario","x",0,config.generationSpec());
+            assertEquals(test.get("needed_mips").getAsLong(),inputs.neededMips(inputs.vms().get(0))); assertEquals(test.get("allowed_pes").getAsLong(),inputs.allowedPes(inputs.hosts().get(0)));
+            assertEquals(test.get("length_mi").getAsLong(),inputs.cloudlets().get(0).lengthMi()); assertEquals("CONSTRUCTIBLE",config.feasibility().get(0).kind());
+            assertEquals(test.get("power_w").getAsDouble(),PlacementObjective.watts(inputs,BaselinePlanner.bestFit(inputs).orElseThrow().plan()));
+        }
+    }
+    @Test void greedyCountsTheCpuThatTheVmsUse() {
+        for(var test:group("greedy")) for(boolean decreasing:new boolean[]{false,true}) {
+            var config=resolve(test); var inputs=ScenarioGenerator.configuredInputs(1,"scenario","x",0,config.generationSpec());
+            var plan=BaselinePlanner.greedy(inputs,config.objective(),decreasing).orElseThrow().plan();
+            assertEquals(test.get("place").toString(),plan.hostIds().toString().replace(" ","")); assertEquals(test.get("power_w").getAsDouble(),PlacementObjective.watts(inputs,plan));
+        }
     }
     @Test void aPartOfACoreIsNeverPromised() {
         for(var entry:CASES.getAsJsonArray("allowed")) {
@@ -79,6 +102,9 @@ class CpuSharingTest {
             try(var evidence=ScenarioOutput.create(config,temp.resolve("out"+found.size()))) { run=StaticCampaignRunner.execute(config,evidence); }
             var record=JsonParser.parseString(Files.readString(run.resolve("scenarios/replication-0.json"))).getAsJsonObject();
             found.add(record.getAsJsonObject("inputs")); texts.add(record.get("canonical_text").getAsString());
+            assertEquals(test==shared?4:3,JsonParser.parseString(Files.readString(run.resolve("run.json"))).getAsJsonObject().get("scenario_schema_version").getAsInt());
+            for(String table:List.of("raw/cases.csv","raw/placements.csv","raw/evaluations.csv","analysis/summary.csv"))
+                assertTrue(Files.readAllLines(run.resolve(table)).get(1).startsWith(test==shared?"4,":"3,"),table);
             assertEquals(config.modelLimits(),JsonParser.parseString(Files.readString(run.resolve("run.json"))).getAsJsonObject().get("model_limits").getAsString());
             String effective=Files.readString(run.resolve("effective.properties"));
             assertEquals(test==shared,effective.contains("overcommit.cpu=2.0\n") && effective.contains("utilization.model=constant\nutilization.value=0.5\n"));

@@ -11,8 +11,10 @@ import java.math.BigDecimal;
  * Both numbers are whole percent, so no limit depends on rounding. A scenario without this has null: no overcommit and full use.
  */
 public record CpuSharing(int overcommitPercent,int utilizationPercent) {
+    /** The highest ratio. It keeps out what nobody runs. */
+    public static final int MAX_OVERCOMMIT=16;
     public CpuSharing {
-        if(overcommitPercent<100 || overcommitPercent>1600 || utilizationPercent<1 || utilizationPercent>100)
+        if(overcommitPercent<100 || overcommitPercent>100*MAX_OVERCOMMIT || utilizationPercent<1 || utilizationPercent>100)
             throw new IllegalArgumentException("Invalid CPU sharing");
     }
     /** Null if nothing is shared, so that the values 1 and 1.0 give the same scenario as no values. */
@@ -21,6 +23,8 @@ public record CpuSharing(int overcommitPercent,int utilizationPercent) {
     }
     public double overcommit() { return overcommitPercent/100.0; }
     public double utilization() { return utilizationPercent/100.0; }
+    /** The simulated speed: the part of the promised speed that a VM uses. */
+    static long used(long mipsPerPe,CpuSharing cpu) { return cpu==null?mipsPerPe:mipsPerPe*cpu.utilizationPercent/100; }
     /** 150 percent as 1.5 and 200 as 2, the way people write it. */
     public static String text(long percent) { return BigDecimal.valueOf(percent,2).stripTrailingZeros().toPlainString(); }
 

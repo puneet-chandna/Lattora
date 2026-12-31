@@ -34,6 +34,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG_VERSION = 1
 PHASE = 'scenario'
 SCENARIO_SCHEMA_VERSION = 3
+# A run with overcommit or with less than full CPU use, because an older reader would call its CPU use full.
+SHARED_CPU_SCHEMA_VERSION = 4
 PROTOCOL = 'static_scenario_v3'
 OBJECTIVE_VERSION = 1
 POWER_NORMALIZATION = 'sum_host_max_w'
@@ -73,7 +75,7 @@ EVIDENCE_LIMIT = ('Scalar traces check order, budgets and eligible-best consiste
 ALLOCATION_TIMING = ('End-to-end search including synchronous buffered scalar trace writing; '
                      'not pure CPU or directly comparable to frozen allocation timing.')
 # First words of a passed validation; the rest of that line says whether the searches were replayed.
-VALID_PREFIX = 'VALID static_scenario scenario_schema_version=3; '
+VALID_PREFIXES = tuple(f'VALID static_scenario scenario_schema_version={version}; ' for version in (SCENARIO_SCHEMA_VERSION, SHARED_CPU_SCHEMA_VERSION))
 NAME_PATTERN = re.compile(CONFIG_NAME)
 NUMBER_PATTERN = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?')
 # Engine field order; every JSON path and rejection message follows it.
@@ -595,7 +597,7 @@ def _host_names(names, count, path, places):
     return names
 
 
-def _demands(value, host_classes):
+def _demands(value, host_classes, used):
     if not isinstance(value, dict):
         raise ConfigError(f'vms.count must be an integer from 1 to {LIMITS["MAX_VMS"]}')
     declared = _unknown(value, ('count',) + DEMANDS, 'vms')
@@ -608,17 +610,39 @@ def _demands(value, host_classes):
         resolved = _values(declared.get(field), 1, INT_MAX, f'vms.{field}', message, count_message)
         if field == 'mips_per_pe':
             for declared_value in resolved:
-                _exact('vms', declared_value)
+                _exact('vms', declared_value, used, host_classes)
         _admissible('vms', field, resolved[-1], host_classes)
         lists[field] = resolved
     return {'count': int(declared['count']), **{field: lists[field] for field in DEMANDS}}
 
 
-def _exact(path, mips):
-    """The simulator advances in 0.125 s steps, so per-PE speeds must divide them exactly."""
-    if mips % EXACT_EVENT_DIVISOR:
+def _exact(path, mips, used, host_classes):
+    """The simulator advances in 0.125 s steps, so the speed that a VM uses must divide them exactly. `used` is its part of the promised speed in percent."""
+    step = _speed_step(used)
+    if mips % step == 0:
+        return
+    if used == 100:
         raise ConfigError(f'{path}.mips_per_pe value {mips} must be a multiple of {EXACT_EVENT_DIVISOR}: '
                           'the 0.125 s event interval must stay exact')
+    fastest, text, advice = max(host['mips_per_pe'] for host in host_classes), cpu_sharing.text, ''
+    for use in range(used, 101):        # The measured use stays if a host is fast enough for one of the speeds that fit it.
+        nearest = _nearest(mips, _speed_step(use), fastest)
+        if nearest:
+            advice = f'. Use {nearest}' + ('' if use == used else f' with a utilization of {text(use)}')
+            break
+    raise ConfigError(f'{path}.mips_per_pe value {mips} at utilization {text(used)} must be a multiple of {step}, like that of every other VM, '
+                      f'so that the simulated times stay exact{advice}')
+
+
+def _speed_step(used):
+    """Both the speed and the used part of it are multiples of 8 if the speed is a multiple of this."""
+    return math.lcm(EXACT_EVENT_DIVISOR, 100 * EXACT_EVENT_DIVISOR // math.gcd(100 * EXACT_EVENT_DIVISOR, used))
+
+
+def _nearest(mips, step, fastest):
+    """The multiple of `step` next to `mips` that a host can offer, the lower one of two, or None."""
+    lower = min(mips, fastest) // step * step
+    return min((speed for speed in (lower, lower + step) if 0 < speed <= fastest), key=lambda speed: abs(speed - mips), default=None)
 
 
 def _admissible(path, field, demanded, host_classes):
@@ -633,7 +657,7 @@ def _bounded(declared, path, field, minimum, maximum):
     return int(declared[field])
 
 
-def _listed_vms(value, host_classes):
+def _listed_vms(value, host_classes, used):
     """The user's own VMs, in file order; count defaults to 1 and label is only recorded."""
     entries = []
     for index, raw in enumerate(value):
@@ -650,7 +674,7 @@ def _listed_vms(value, host_classes):
         for field in DEMANDS:
             entry[field] = _bounded(declared, path, field, 1, INT_MAX)
             if field == 'mips_per_pe':
-                _exact(path, entry[field])
+                _exact(path, entry[field], used, host_classes)
             _admissible(path, field, entry[field], host_classes)
         entry['length_seconds'] = _bounded(declared, path, 'length_seconds', LIMITS['MIN_SECONDS'], LIMITS['MAX_SECONDS'])
         entries.append(entry)
@@ -680,19 +704,6 @@ def _overcommit(value):
     return percent
 
 
-def _exact_use(vms, percent):
-    """The simulated speed of a core is the part that its VM uses, so that part must be a multiple of 8 too."""
-    speeds = [(f'vms[{index}]', entry['mips_per_pe']) for index, entry in enumerate(vms)] if isinstance(vms, list) else [('vms', speed) for speed in vms['mips_per_pe']]
-    whole = 100 * EXACT_EVENT_DIVISOR
-    step = whole // math.gcd(whole, *(speed for _, speed in speeds))      # Every use that is a multiple of this fits all VMs.
-    for path, speed in speeds:
-        if speed * percent % whole:
-            lower, text = percent // step * step, cpu_sharing.text
-            raise ConfigError(f'{path}.mips_per_pe value {speed} at utilization {text(percent)} is {text(speed * percent)}, which must be a multiple of '
-                              f'{EXACT_EVENT_DIVISOR}. Use a utilization of {text(lower) + " or " if lower else ""}{text(lower + step)}, or give all VMs a '
-                              f'mips_per_pe that is a multiple of {whole}')
-
-
 def _constants(declared):
     percent = cpu_sharing.percent(declared.get('utilization'), 1, 100)
     if percent is None:
@@ -710,6 +721,10 @@ def is_listed(resolved):
 def cpu_of(resolved):
     """How the VMs share the CPU, in whole percent, or None without overcommit and with full CPU use."""
     return cpu_sharing.of(round(100 * resolved.get('overcommit', {'cpu': 1})['cpu']), round(100 * resolved.get('workload', {}).get('utilization', 1)))
+
+
+def schema_version(resolved):
+    return SHARED_CPU_SCHEMA_VERSION if cpu_of(resolved) else SCENARIO_SCHEMA_VERSION
 
 
 def model_limits(resolved):
@@ -780,15 +795,18 @@ def _resolve(document):
     if sum(host_class['count'] * host_class['pes'] for host_class in host_classes) > LIMITS['MAX_HOST_PES']:
         raise ConfigError(f"total host PE count must not exceed {LIMITS['MAX_HOST_PES']}")
     overcommit = _overcommit(document.get('overcommit'))
+    speed = lambda mips: mips * used // 100      # What the cloudlets of a VM compute in a second.
+    # A speed that does not fit the utilization is named with one that does, so both are needed at once. A wrong utilization is named later.
+    used = cpu_sharing.percent(document['workload'].get('utilization'), 1, 100) if isinstance(document.get('workload'), dict) else None
+    used = 100 if used is None else used
     if isinstance(document.get('vms'), list) and document['vms']:
-        vms = _listed_vms(document['vms'], host_classes)
+        vms = _listed_vms(document['vms'], host_classes, used)
         workload = _listed_workload(document.get('workload'))
-        largest_mi = max(entry['pes'] * entry['mips_per_pe'] * entry['length_seconds'] for entry in vms)
+        largest_mi = max(entry['pes'] * speed(entry['mips_per_pe']) * entry['length_seconds'] for entry in vms)
     else:
-        vms = _demands(document.get('vms'), host_classes)
+        vms = _demands(document.get('vms'), host_classes, used)
         workload = _workload(document.get('workload'))
-        largest_mi = max(vms['pes']) * max(vms['mips_per_pe']) * max(workload['length_seconds'])
-    _exact_use(vms, round(100 * workload['utilization']))
+        largest_mi = max(vms['pes']) * speed(max(vms['mips_per_pe'])) * max(workload['length_seconds'])
     if vm_count({'vms': vms}) * host_count > INT_MAX:
         raise ConfigError(f'vms.count multiplied by total host count must not exceed {INT_MAX}')
     if replications * len(algorithms) > INT_MAX:
@@ -1002,6 +1020,46 @@ def feasibilities(resolved):
             for replication in range(resolved['replications'])]
 
 
+def infeasible_fix(fix, resolved):
+    """What to do about work that is proven impossible: `fix`, and the ratio if only the number of cores is in the way."""
+    ratio = _least_overcommit(resolved) if resolved else None
+    if ratio is None:
+        return fix
+    least = f'set overcommit.cpu to at least {cpu_sharing.text(ratio)}'
+    part = resolved['workload']['utilization'] < 1
+    return fix + ' ' + (f'Or {least}: only the CPU cores are too few.' if part else
+                        f'Or, if the VMs do not use all of their CPU, {least} and workload.utilization to the part that they use: only the CPU cores are too few.')
+
+
+def _least_overcommit(resolved):
+    """The lowest ratio in percent for which there is a placement at the given use, or None. With full use nobody has measured the use yet,
+    so it counts as very small. With too many VMs and hosts to try it, the sums decide."""
+    cpu = cpu_of(resolved) or {'overcommitPercent': 100, 'utilizationPercent': 100}
+    use = cpu['utilizationPercent'] if cpu['utilizationPercent'] < 100 else 0
+    every = [generated_spec(resolved, replication)['inputs'] for replication in range(min(resolved['replications'], 20))]
+    small = sum(len(inputs['vms']) * len(inputs['hosts']) for inputs in every) <= 50_000
+
+    def possible(ratio):
+        for number, inputs in enumerate(every):
+            changed = {**inputs, 'cpu': {'overcommitPercent': ratio, 'utilizationPercent': use}}
+            if small:
+                if feasibility(changed, number)['kind'] != 'CONSTRUCTIBLE':
+                    return False
+            else:
+                needs, rooms = ([sum(column) for column in zip(*rows)] for rows in ([cpu_sharing.demand(vm, changed['cpu']) for vm in inputs['vms']],
+                                                                                   [cpu_sharing.capacity(host, changed['cpu']) for host in inputs['hosts']]))
+                if any(need > room for need, room in zip(needs, rooms)):
+                    return False
+        return True
+    low, high = cpu['overcommitPercent'], 100 * cpu_sharing.MAX_OVERCOMMIT
+    if possible(low) or not possible(high):
+        return None
+    while high - low > 1:
+        middle = (low + high) // 2
+        low, high = (low, middle) if possible(middle) else (middle, high)
+    return high
+
+
 def planned_work(resolved):
     """Case and evaluation counts: search cases spend the optimizer budget, baselines one evaluation."""
     algorithms = resolved['algorithms']
@@ -1030,7 +1088,7 @@ def effective(resolved, config_sha256):
     seconds = [entry['length_seconds'] for entry in resolved['vms']] if is_listed(resolved) \
         else resolved['workload']['length_seconds']
     result = {'profile': PHASE, 'experiment.kind': 'static_scenario',
-              'scenario.schema.version': str(SCENARIO_SCHEMA_VERSION), 'experiment.phase': PHASE,
+              'scenario.schema.version': str(schema_version(resolved)), 'experiment.phase': PHASE,
               'config.name': resolved['name'], 'config.sha256': config_sha256,
               'master.seed': str(resolved['master_seed']), 'replication.count': str(resolved['replications']),
               'algorithms': ','.join(resolved['algorithms']), 'objective.kind': objective['kind'],
@@ -1294,7 +1352,7 @@ def completed_run(parent, digest, resolved, config_sha256, placement_sha256=None
         raise ValueError('Expected exactly one new scenario artifact')
     run = paths[0]
     data = json.loads((run/'run.json').read_text())
-    if (data.get('experiment_kind') != 'static_scenario' or data.get('scenario_schema_version') != SCENARIO_SCHEMA_VERSION
+    if (data.get('experiment_kind') != 'static_scenario' or data.get('scenario_schema_version') != schema_version(resolved)
             or data.get('protocol') != PROTOCOL or data.get('profile') != PHASE or data.get('state') != 'COMPLETE'
             or data.get('error') is not None or data.get('artifact_sha256') != digest
             or data.get('config_name') != resolved['name'] or data.get('master_seed') != resolved['master_seed']):
@@ -1346,12 +1404,13 @@ def request_digest(document):
     return hashlib.sha256(request_bytes(document)).hexdigest()
 
 
-def replay_status(log, prefix=VALID_PREFIX):
+def replay_status(log, prefixes=VALID_PREFIXES):
     """What the validator said about replaying the searches: REPLAYED or CHECKED, with the reason."""
     first = Path(log).read_text(encoding='utf-8').partition('\n')[0]
-    if not first.startswith(prefix):
-        raise ValueError(f'Validation did not report its replay status; see {log}')
-    return first.removeprefix(prefix)
+    for prefix in prefixes:
+        if first.startswith(prefix):
+            return first.removeprefix(prefix)
+    raise ValueError(f'Validation did not report its replay status; see {log}')
 
 
 def your_placement(run, resolved):
@@ -1359,6 +1418,11 @@ def your_placement(run, resolved):
         return []
     with (run/'raw/cases.csv').open(encoding='utf-8', newline='') as file:
         return [placement_file.compared(run, csv.DictReader(file), resolved['objective']['kind'], resolved['unused_hosts'], cpu_of(resolved))['text']]
+
+
+def last_lines(run, resolved, replay):
+    """What stands beside the result when a run ends."""
+    return [*your_placement(run, resolved), *cpu_lines(resolved)[:1], replay]
 
 
 def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocation=None) -> int:
@@ -1495,7 +1559,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         unplaced = f'{artifact["no_placement_cases"]} found no placement; ' if artifact['no_placement_cases'] else ''
         control.render('complete', {'done': args.expected_cases,
                                     'detail': f'VALIDATED: {args.expected_cases} configured static scenario cases; '
-                                              f'{unplaced}retained: {outer}', 'extra_lines': [*your_placement(run, resolved), *cpu_lines(resolved)[:1], record['replay']]}, force=True)
+                                              f'{unplaced}retained: {outer}', 'extra_lines': last_lines(run, resolved, record['replay'])}, force=True)
         code = 0
     except shared.Interrupted as error:
         code = 128 + error.signum

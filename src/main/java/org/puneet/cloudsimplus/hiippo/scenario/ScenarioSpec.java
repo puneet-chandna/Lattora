@@ -62,7 +62,7 @@ public record ScenarioSpec(Inputs inputs, List<Double> referenceSeconds, boolean
         /** The cores that a host may give to its VMs together. A single VM never gets more than {@link HostSpec#pes}. */
         public long allowedPes(HostSpec host) { return cpu==null?host.pes():(long)host.pes()*cpu.overcommitPercent()/100; }
         /** The CPU that one core of a VM uses all the time. Its {@link VmSpec#mipsPerPe} is what it was promised. */
-        public long neededMipsPerPe(VmSpec vm) { return cpu==null?vm.mipsPerPe():vm.mipsPerPe()*cpu.utilizationPercent()/100; }
+        public long neededMipsPerPe(VmSpec vm) { return CpuSharing.used(vm.mipsPerPe(),cpu); }
         public long neededMips(VmSpec vm) { return Math.multiplyExact(vm.pes(),neededMipsPerPe(vm)); }
         /** Is this host large and fast enough for the VM alone? Without overcommit, the limit for all cores says the same about the size. */
         public boolean hostSuits(VmSpec vm,HostSpec host) { return vm.mipsPerPe()<=host.mipsPerPe() && vm.pes()<=host.pes(); }

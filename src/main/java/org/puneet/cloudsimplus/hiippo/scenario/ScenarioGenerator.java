@@ -65,8 +65,8 @@ public final class ScenarioGenerator {
         return new Inputs(seeds,hosts,vms,cloudlets,spec.cpu());
     }
     /** What one core of a VM computes in this time. It uses only its part of the promised speed. */
-    private static long work(long mipsPerPe,int seconds,CpuSharing cpu) {
-        return Math.multiplyExact(cpu==null?mipsPerPe:mipsPerPe*cpu.utilizationPercent()/100,(long)seconds);
+    public static long work(long mipsPerPe,int seconds,CpuSharing cpu) {
+        return Math.multiplyExact(CpuSharing.used(mipsPerPe,cpu),(long)seconds);
     }
     public static ScenarioSpec generateConfigured(long master,String phase,String name,int replication,GenerationSpec spec) {
         var inputs=configuredInputs(master,phase,name,replication,spec);

@@ -2,6 +2,7 @@
 from itertools import product
 import json
 from random import Random
+import re
 import unittest
 
 import cpu_sharing
@@ -40,6 +41,24 @@ class CpuSharing(unittest.TestCase):
             with self.subTest(case), self.assertRaises(runner.ConfigError) as caught:
                 resolve(case)
             self.assertEqual(str(caught.exception), case['error'])
+            if advice := re.search(r'\. Use (\d+)(?: with a utilization of ([\d.]+))?$', case['error']):       # Who follows it has a configuration that works.
+                resolve({**case, 'mips_per_pe': int(advice[1]), 'utilization': advice[2] or case['utilization']})
+
+    def test_the_largest_numbers(self):
+        for case in CASES['largest']:
+            resolved = resolve(case)
+            inputs, objective = runner.generated_spec(resolved, 0)['inputs'], resolved['objective']
+            self.assertEqual((case['needed_mips'], case['allowed_pes'], case['length_mi']), (cpu_sharing.demand(inputs['vms'][0], inputs['cpu'])[1],
+                             cpu_sharing.allowed_cores(inputs['hosts'][0], inputs['cpu']), inputs['cloudlets'][0]['lengthMi']))
+            self.assertEqual('CONSTRUCTIBLE', runner.feasibilities(resolved)[0]['kind'])
+            self.assertEqual(case['power_w'], validator.placement_metrics(runner.generated_spec(resolved, 0), [0], objective)['power'])
+
+    def test_greedy_counts_the_cpu_that_the_vms_use(self):
+        for case in CASES['greedy']:
+            spec = runner.generated_spec(resolve(case), 0)
+            for rule in ('Greedy', 'GreedyDecreasing'):
+                self.assertEqual(case['place'], reference.constructive_placement(rule, spec['inputs'], POWER))
+            self.assertEqual(case['power_w'], validator.placement_metrics(spec, case['place'], POWER)['power'])
 
     def test_a_part_of_a_core_is_never_promised(self):
         for cores, percent, allowed in CASES['allowed']:

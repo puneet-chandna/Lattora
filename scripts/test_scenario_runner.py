@@ -898,6 +898,11 @@ class RetainedArtifacts(unittest.TestCase):
         cases.write_text(cases.read_text().replace('150.0', '199.95'))
         self.assertIn('which saves less than 0.1 % of the power', last_line('off')[0])
         self.assertEqual([], runner.your_placement(run, objective))
+        shared = {**objective, 'overcommit': {'cpu': 5}, 'workload': {'utilization': 0.4}}
+        note = ('CPU overcommit 5:1, so a host may give its VMs up to 5 times as many cores as it has. Every VM uses 40 % of its CPU all the time. '
+                'Short peaks, waiting for a core and the cost of switching are not simulated: real VMs may be slower.')
+        self.assertEqual([note, 'REPLAYED'], runner.last_lines(run, shared, 'REPLAYED'))
+        self.assertEqual(['REPLAYED'], runner.last_lines(run, objective, 'REPLAYED'))
 
     def test_rejects_a_directory_that_is_not_a_run(self):
         parent = self.base/'empty'

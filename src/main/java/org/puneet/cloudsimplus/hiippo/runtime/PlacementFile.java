@@ -166,32 +166,39 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
                 +"), but the VM has "+size.pes()+" CPU cores (pes) and the host has "+cores+". A VM cannot have more cores than its host");
             if(used[hosts[vm]]==null) used[hosts[vm]]=new long[SHARED.size()];
             long[] sizes={size.pes(),inputs.neededMips(size),size.ramMiB(),size.bwMbps(),size.storageMiB()};
-            for(int field=0;field<sizes.length;field++) used[hosts[vm]][field]+=sizes[field];
+            for(int field=0;field<sizes.length;field++) used[hosts[vm]][field]=sum(used[hosts[vm]][field],sizes[field]);
         }
-        String first=null; int full=0, kind=0; long ratio=0; var cpu=inputs.cpu();
+        // What a higher ratio cannot solve is said at once, not after somebody has set the ratio.
+        String first=null, busy=null, hard=null; int full=0, kind=0; long ratio=0, most=100; var cpu=inputs.cpu();
         for(int host=0;host<used.length;host++) {
             if(used[host]==null) continue;
             var size=inputs.hosts().get(host); long[] sizes={inputs.allowedPes(size),size.totalMips(),size.ramMiB(),size.bwMbps(),size.storageMiB()};
-            ratio=Math.max(ratio,Math.ceilDiv(100*used[host][0],size.pes()));
+            ratio=Math.max(ratio,Math.ceilDiv(100*used[host][0],size.pes())); most=Math.min(most,100*size.totalMips()/used[host][1]);
+            boolean fits=true;
             for(int field=0;field<sizes.length;field++) if(used[host][field]>sizes[field]) {
-                full++;
-                if(first==null) {
-                    kind=field; first="placement does not fit: the VMs on host "+titles.get(host)+" ("+classes.get(host)+") need "+used[host][field]+" "+SHARED.get(field)
-                        +(field==1?" at utilization "+CpuSharing.text(cpu==null?100:cpu.utilizationPercent()):"")+", but the host has "
-                        +(field==0 && cpu!=null && cpu.overcommitPercent()>100?size.pes()+" and may promise "+sizes[0]+" at overcommit.cpu "+CpuSharing.text(cpu.overcommitPercent()):sizes[field]);
-                }
-                break;
+                String lack="the VMs on host "+titles.get(host)+" ("+classes.get(host)+") need "+used[host][field]+" "+SHARED.get(field)
+                    +(field==1?" at utilization "+CpuSharing.text(cpu==null?100:cpu.utilizationPercent()):"")+", but the host has "
+                    +(field==0 && cpu!=null && cpu.overcommitPercent()>100?size.pes()+" and may promise "+sizes[0]+" at overcommit.cpu "+CpuSharing.text(cpu.overcommitPercent()):sizes[field]);
+                if(first==null) { first=lack; kind=field; }
+                if(field==1 && busy==null) busy=lack;
+                if(field>1 && hard==null) hard=lack;
+                fits=false;
             }
+            if(!fits) full++;
         }
-        if(first!=null) throw new IllegalArgumentException(first+". Hosts that are too full: "+full+". "+(kind==0?moreCores(ratio,cpu)
-            :kind==1?"The VMs use more CPU than the host has, and Lattora does not simulate that":"Only CPU cores can be overcommitted"));
+        if(first!=null) throw new IllegalArgumentException("placement does not fit: "+first+". Hosts that are too full: "+full+". "+(kind>1?"Only CPU cores can be overcommitted"
+            :hard!=null?"overcommit.cpu and workload.utilization cannot solve this: "+hard:moreCores(ratio,most,cpu,kind==1,busy)));
     }
-    /** What to do if hosts have given out too many cores. {@code percent} is the ratio of the fullest host. */
-    private static String moreCores(long percent,CpuSharing cpu) {
-        if(percent>100*ScenarioConfig.MAX_OVERCOMMIT) return "One host has given out "+CpuSharing.text(percent)+" times its cores, and at most "+ScenarioConfig.MAX_OVERCOMMIT+" is possible";
-        String least="et overcommit.cpu to at least "+CpuSharing.text(percent);
-        return cpu!=null && cpu.utilizationPercent()<100?"S"+least:"If the VMs do not use all of their CPU, s"+least+" and workload.utilization to the part that they use";
+    /** What to do if hosts have given out too many cores or MIPS. {@code ratio} and {@code most}, the part of their CPU that the VMs can use, are for all hosts, in percent. */
+    private static String moreCores(long ratio,long most,CpuSharing cpu,boolean overload,String busy) {
+        if(ratio>100*CpuSharing.MAX_OVERCOMMIT) return "One host has given out "+CpuSharing.text(ratio)+" times its cores, and at most "+CpuSharing.MAX_OVERCOMMIT+" is possible";
+        boolean enough=cpu!=null && ratio<=cpu.overcommitPercent(); String higher="overcommit.cpu to at least "+CpuSharing.text(ratio), part="workload.utilization to the part that they use";
+        if(cpu==null || cpu.utilizationPercent()==100) return most==100?"If the VMs do not use all of their CPU, set "+higher+" and "+part
+            :"workload.utilization is 1, so every VM uses all of its CPU. If they use at most "+CpuSharing.text(most)+" of it, set "+(enough?"":higher+" and ")+part;
+        return overload?"The VMs use more CPU than the host has, and Lattora does not simulate that":busy==null?"Set "+higher:"A higher overcommit.cpu does not solve this: "+busy;
     }
+    /** At most the largest number, because 100,000 VMs can need more MIPS than that. */
+    private static long sum(long a,long b) { return a>Long.MAX_VALUE-b?Long.MAX_VALUE:a+b; }
 
     /** The names that {@code lattora placement} shows: web-1 and web-2 for a label web with count 2, vm-ID without a label. */
     private static List<String> names(GenerationSpec spec) {

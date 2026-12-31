@@ -75,7 +75,7 @@ class ScenarioValidatorTest(unittest.TestCase):
         cases=[]; places=[]; traces=[]; summaries=[]; unplaced=0
         for algorithm in resolved['algorithms']:
             search=algorithm in runner.SEARCH_ALGORITHMS
-            identity=[3,'scenario-fixture','scenario',resolved['name'],0,algorithm,
+            identity=[runner.schema_version(resolved),'scenario-fixture','scenario',resolved['name'],0,algorithm,
                       optimizer['population'] if search else '', optimizer['iterations'] if search else '']
             evaluated=None
             if search and replayed: placements,evaluated=replayed(algorithm,resolved,spec)
@@ -86,7 +86,7 @@ class ScenarioValidatorTest(unittest.TestCase):
                 cases.append(identity+[str(seeds['scenarioSeed']),str(seeds['workloadSeed']),'',spec['scenario_sha256'],
                             'NO_PLACEMENT','ALGORITHM_NO_FEASIBLE_PLACEMENT','No feasible final placement',len(vms),len(hosts),1,
                             objective['kind'],1]+['']*len(validator.OUTCOME_FIELDS)+[0,0,1000])
-                summaries.append([3,'scenario-fixture','scenario',resolved['name'],algorithm,0,1,objective['kind'],1]+['']*9)
+                summaries.append([runner.schema_version(resolved),'scenario-fixture','scenario',resolved['name'],algorithm,0,1,objective['kind'],1]+['']*9)
                 continue
             metrics=validator.placement_metrics(spec,placements,objective,runner.unused_idle(resolved))
             cases.append(identity+[str(seeds['scenarioSeed']),str(seeds['workloadSeed']),
@@ -106,7 +106,7 @@ class ScenarioValidatorTest(unittest.TestCase):
                                             metrics['normalized_power'],metrics['normalized_utilization'],
                                             'true' if stage in ('INITIAL','CHILD') or stage=='RANDOM' and evaluation==1 else 'false',
                                             metrics['objective'],metrics['power']])
-            summaries.append([3,'scenario-fixture','scenario',resolved['name'],algorithm,1,0,objective['kind'],1,
+            summaries.append([runner.schema_version(resolved),'scenario-fixture','scenario',resolved['name'],algorithm,1,0,objective['kind'],1,
                               metrics['objective'],metrics['power'],metrics['reserved_peak_utilization'],
                               metrics['normalized_power'],metrics['normalized_utilization'],
                               metrics['observed_utilization'],metrics['energy'],0,1000])
@@ -121,7 +121,7 @@ class ScenarioValidatorTest(unittest.TestCase):
                      expected_evaluations=plan['expected_evaluations'],completed_evaluations=plan['expected_evaluations'],
                      expected_simulations=plan['expected_cases'],completed_simulations=plan['expected_cases']-unplaced,
                      search_simulations=0)
-        manifest=dict(experiment_kind='static_scenario',scenario_schema_version=3,protocol=runner.PROTOCOL,
+        manifest=dict(experiment_kind='static_scenario',scenario_schema_version=runner.schema_version(resolved),protocol=runner.PROTOCOL,
                       profile='scenario',run_id='scenario-fixture',config_name=resolved['name'],config_sha256=digest,
                       objective=objective,state='COMPLETE',started_at='2026-10-01T00:00:00Z',
                       finished_at='2026-10-01T00:00:01Z',master_seed=resolved['master_seed'],
@@ -244,9 +244,19 @@ class ScenarioValidatorTest(unittest.TestCase):
                             ('scenarios/replication-0.json',lambda data:data['inputs'].pop('cpu')),
                             ('scenarios/replication-0.json',lambda data:data['inputs']['cpu'].update(overcommitPercent=200)),
                             ('scenarios/replication-0.json',text('overcommit_cpu,1.5\n','')),
-                            ('run.json',lambda data:data['effective_config'].pop('overcommit.cpu'))):
+                            ('run.json',lambda data:data['effective_config'].pop('overcommit.cpu')),
+                            ('run.json',lambda data:data.update(scenario_schema_version=3)),
+                            ('config/resolved.json',lambda data:data['overcommit'].update(cpu=True))):
             self.example(crowded,**shared); self.mutate_json(path,change)
             with self.subTest(path=path),self.assertRaises(ValueError): validator.validate(self.directory)
+        # In Python, 1 == True == 1.0. A percent must be a whole number.
+        few={'overcommit':{'cpu':1.01},'workload':{'utilization':0.01,'release_seconds':0.0}}
+        for value in (True,1.0):
+            self.example((0,1,1,2,2,3,3),**few); validator.validate(self.directory)
+            self.mutate_json('scenarios/replication-0.json',lambda data:data['inputs']['cpu'].update(utilizationPercent=value))
+            with self.assertRaisesRegex(ValueError,'canonical specification'): validator.validate(self.directory)
+        self.example((0,1,1,2,2,3,3)); self.mutate_json('run.json',lambda data:data.update(scenario_schema_version=4))
+        with self.assertRaisesRegex(ValueError,'has scenario schema 3'): validator.validate(self.directory)
         for name,changed,message in (('too many cores',{**shared,'overcommit':{'cpu':1.49}},'and may promise 23 at overcommit.cpu 1.49'),
                                      ('an overload',{**shared,'workload':{'utilization':0.7,'release_seconds':0.0}},'40320 MIPS of CPU at utilization 0.7, but the host has 40000')):
             with self.subTest(name),self.assertRaisesRegex(ValueError,message): self.example(crowded,**changed)

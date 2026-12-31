@@ -63,7 +63,7 @@ def _safe_tree(root):
 def _kind(run):
     data = load(run/'run.json')
     if 'scenario_schema_version' in data:
-        require(type(data['scenario_schema_version']) is int and data['scenario_schema_version']==3
+        require(type(data['scenario_schema_version']) is int and data['scenario_schema_version'] in (scenario.SCENARIO_SCHEMA_VERSION,scenario.SHARED_CPU_SCHEMA_VERSION)
                 and data.get('experiment_kind')=='static_scenario' and data.get('profile')=='scenario'
                 and not {'schema_version','stress_schema_version'} & data.keys(), 'Unsupported scenario schema')
         kind = 'scenario'
@@ -222,7 +222,7 @@ def validate_existing(directory: Path, control: shared.ProcessControl, log_root:
             require(code==0, f'Independent validation failed with exit {code}; see {log}')
             if jar: require(shared.sha256(jar)==digest, 'Retained JAR changed during validation')
             if kind=='scenario': limitations=scenario.replay_status(log)
-            if kind=='dynamic': limitations=scenario.replay_status(log,dynamic_validator.VALID_PREFIX)
+            if kind=='dynamic': limitations=scenario.replay_status(log,(dynamic_validator.VALID_PREFIX,))
         # Recheck completeness and binding after validators, without rewriting input.
         require(_inspect(directory)==(targets,jar,digest), 'Evidence changed during validation')
     return {'scope':'campaign' if jar else 'individual_run','kind':targets[-1][1],'validation':'PASS',

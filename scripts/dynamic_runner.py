@@ -484,7 +484,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         if shared.sha256(retained) != digest:
             raise CodedError('VALIDATION_FAILED', 'Retained JAR changed during validation')
         record.update(validation='PASS', validation_wall_seconds=control.last_measurement['wall_seconds'],
-                      replay=scenario.replay_status(block/'validation.log', validator.VALID_PREFIX))
+                      replay=scenario.replay_status(block/'validation.log', (validator.VALID_PREFIX,)))
         artifact = json.loads((run/'run.json').read_text())
         record.update(artifact_revision=artifact.get('git_revision'), artifact_dirty=artifact.get('git_dirty'),
                       max_heap_bytes=artifact.get('max_heap_bytes'))

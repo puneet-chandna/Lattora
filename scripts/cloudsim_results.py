@@ -166,7 +166,7 @@ def build_result_summary(metadata):
             if metadata.get('diagnostic'): result['notes'].append('Diagnostic provenance: this is not clean-source research evidence.')
             return result
         if scenario:
-            _require(manifest.get('scenario_schema_version')==3 and manifest.get('experiment_kind')=='static_scenario'
+            _require(manifest.get('scenario_schema_version')==(4 if 'overcommit.cpu' in manifest['effective_config'] else 3) and manifest.get('experiment_kind')=='static_scenario'
                      and manifest.get('protocol')=='static_scenario_v3'
                      and manifest.get('objective',{}).get('kind') in ('power','utilization','weighted')
                      and manifest.get('objective',{}).get('version')==1

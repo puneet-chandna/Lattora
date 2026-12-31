@@ -74,6 +74,11 @@ def facts(cpu):
     return {'overcommit_cpu': cpu['overcommitPercent'] / 100, 'utilization_percent': cpu['utilizationPercent']} if cpu else {}
 
 
+def answer(cpu):
+    """The same for an answer that has no other place to say what its numbers assume."""
+    return {**facts(cpu), 'cpu_note': sentence(cpu)} if cpu else {}
+
+
 def load(cpu):
     return f'at {cpu["utilizationPercent"]} % CPU load' if cpu else 'at full CPU load'
 
