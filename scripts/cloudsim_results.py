@@ -117,6 +117,7 @@ def _tuning(result,metadata,root):
     work=metadata['planned_work'];parts=metadata['parts']
     _require(len(parts)==work['expected_runs'] and all(part['validation']=='PASS' for part in parts),'A part of the tuning run is missing or not checked')
     answer=tuning_text.answer(plan,selection,tested,metadata)
+    _require(all(isinstance(row['algorithm'],str) for row in answer['settings']),'Unsupported result schema')
     result['tuning']={'plan':plan,'selection':selection,'result':tested,'answer':answer}
     result['overview']+=[('Experiment',f'{work["workloads_for_the_choice"]} workloads for the choice / {work["workloads_for_the_test"]} for the test · {",".join(plan["algorithms"])}'),
                          ('Settings','; '.join(work['settings'])),('Master seed',str(plan['config']['master_seed'])),
