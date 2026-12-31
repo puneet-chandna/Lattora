@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 import subprocess
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 import lattora_context
@@ -169,6 +170,26 @@ class InstallTests(unittest.TestCase):
         def fetch(url): return manifest if url.endswith('/release.json') else releases
         release, asset = install.discover_release(fetch=fetch)
         self.assertEqual(release['version'],'2.1.0'); self.assertEqual(asset['sha256'],'a'*64)
+
+    def test_a_used_up_limit_of_github_does_not_stop_an_update(self):
+        """Its list of releases allows some requests per hour for a whole office. Its downloads name the same release."""
+        platform = lattora_context.target_platform(); asked = []
+        manifest = lambda version: {'schema':1,'product':'lattora','version':version,'assets':{platform:{'name':f'lattora-{version}-{platform}.tar.gz','sha256':'a'*64,'size':100}}}
+        def fetch(url, code=403):
+            asked.append(url)
+            if url.startswith(install.API_URL): raise lattora_context.NetworkError('Cannot fetch') from urllib.error.HTTPError(url,code,'rate limit exceeded',{},None)
+            return manifest('2.1.1' if url == install.LATEST_URL else url.split('/')[-2].removeprefix('v'))
+        for code in (403,429):
+            for wanted, found in ((None,'2.1.1'),('2.1.0','2.1.0'),('v2.1.0','2.1.0')):
+                with self.subTest(code=code,wanted=wanted):
+                    release, asset = install.discover_release(wanted,fetch=lambda url: fetch(url,code))
+                    self.assertEqual((found,100,[(found,'')]),(release['version'],asset['size'],release['notes']))
+        self.assertNotIn(install.LATEST_URL,asked[-2:])      # A version that somebody names needs no other.
+        for code in (404,500):
+            with self.subTest(code=code), self.assertRaises(lattora_context.NetworkError): install.discover_release(fetch=lambda url: fetch(url,code))
+        for wrong in ([],{},{'version':'../../other/v1'},{'version':7}):
+            def damaged(url): return wrong if url == install.LATEST_URL else fetch(url)
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError): install.discover_release(fetch=damaged)
 
     def test_download_checksum_failure_preserves_existing_install(self):
         self.install('2.1.0')
