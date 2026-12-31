@@ -300,7 +300,7 @@ class Runs(Pick):
     @work(thread=True, exclusive=True, group='preview')
     def read(self, data):
         time.sleep(.06)        # Holding a key down passes many runs; only the one where it stops is read.
-        if self.wanted == data['output_directory']:        # A thread never asks the list itself: the page may be closed by now.
+        if self.wanted == data['output_directory'] and self.is_open:        # A thread never asks the list itself: that may be gone.
             self.hand_over(self.show_run, Scene(data))
 
     def show_run(self, scene):

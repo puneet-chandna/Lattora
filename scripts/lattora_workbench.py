@@ -1,4 +1,5 @@
 """The app: a home screen, the choice of an experiment, a run while it works, and its result as a picture."""
+import asyncio
 from contextlib import contextmanager, suppress
 import fcntl
 import json
@@ -190,9 +191,14 @@ class Workbench(Jobs, App):
             self.notify('The settings could not be saved: ' + clean(error), severity='warning')
 
     def hand_over(self, function, *values, **more):
-        """From a thread: call this in the app, if it is still open."""
-        if self.is_running:
-            self.call_from_thread(function, *values, **more)
+        """From a thread: call this in the app, if it is still open. It can close at any moment, and then `call_from_thread` fails."""
+        async def call():
+            if self.is_running:
+                with self._context():
+                    function(*values, **more)
+        loop = self._loop       # The app forgets it at its end, but it works until the last thread has ended.
+        if self.is_running and loop:
+            asyncio.run_coroutine_threadsafe(call(), loop).result()
 
     def notify(self, message, **more):
         """A message can have words of a file or a program in it, so it is never read as markup."""

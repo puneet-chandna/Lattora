@@ -110,7 +110,8 @@ class Run(Page):
     def not_stopped(self):
         """It works on, and it can be asked again."""
         self.stopping = False
-        self.redraw()
+        if self.complete:       # Somebody can leave while it is asked.
+            self.redraw()
 
     def redraw(self):
         if self.live:

@@ -65,9 +65,14 @@ class Page(Screen):
             state.first(Words).update(Text(text, c[tone]))
 
     @property
+    def is_open(self):
+        """Has nobody left it, or the app? A thread can ask this too."""
+        return self.app.is_running and self in self.app.screen_stack
+
+    @property
     def complete(self):
         """Is every part there? The parts of a page come after it and go before it."""
-        return self.app.is_running and self in self.app.screen_stack and bool(self.query(Keys))
+        return self.is_open and bool(self.query(Keys))
 
     def hand_over(self, function, *values):
         """From a thread: call this with what it has found, if the page is still there."""

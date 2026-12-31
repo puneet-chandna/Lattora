@@ -21,7 +21,7 @@ Frozen Research results are the same as in 2.1.0.
 - `--set` with a key of `placement` now also works together with `--placement`.
 - The guide says how to use Lattora on Windows: in WSL, where it works since 2.11.1. The installer says so too if somebody starts it in Git Bash.
 - In the app, a run goes on from the moment when you press Enter. Before, closing the window in the first second cancelled it.
-- The app no longer ends with an error in the rare moment when you leave the list of runs while it still reads the selected one.
+- The app no longer ends with an error in the rare moments when you leave a page while something still works for it: the list of runs while it reads the selected one, and the page of a run while that is asked to stop.
 - A wrong option, preset or command gets two lines instead of a list of all options: what is wrong, and the nearest right name or the command that lists them. Exit codes and `--json` are the same as before.
 
 ## 2.13.0 (2026-12-31)
