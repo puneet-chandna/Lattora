@@ -138,8 +138,7 @@ def _tuning_parts(root,metadata,digest):
     records=metadata.get('parts')
     require(isinstance(records,list) and records and all(isinstance(record,dict) and record.get('validation')=='PASS' for record in records), 'Incomplete tuning campaign')
     require(shared.sha256(_inside(root,'tuning-request.json'))==metadata.get('config_sha256'), 'The configuration of the user has changed')
-    try: tuning_record.check(root)
-    except (KeyError,TypeError,AttributeError,IndexError) as error: raise ValueError(f'runner.json is damaged: {type(error).__name__}: {error}') from error
+    tuning_record.check(root)
     targets=[]
     for record in records:
         parent=_inside(root,_inside(root,record.get('directory'))/'artifacts')
