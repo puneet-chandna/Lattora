@@ -227,6 +227,19 @@ class ScreenTests(unittest.TestCase):
         self.assertTrue(keys); keys[0].join()
         self.assertEqual((0,'2.10.0'),(code,self.active())); self.assertIn('  Go back with: lattora rollback',rows)
 
+    def test_ctrl_c_at_the_end_loses_no_line_wherever_it_comes(self):
+        """In the middle of drawing, and between the last lines."""
+        kind = motion.Motion if self.picture else screen.Terminal
+        for name in ('draw','print'):
+            method = getattr(kind,name); keys = []
+            def interrupted(steps, *given, **more):
+                if threading.current_thread() is threading.main_thread() and not steps.now and not keys: keys.append(1); os.kill(os.getpid(),signal.SIGINT)
+                method(steps,*given,**more)
+            with self.subTest(at=name), patch.object(kind,name,interrupted): code, _, rows = self.terminal('update',animation=True)
+            self.assertTrue(keys); self.assertEqual((0,'2.10.0'),(code,self.active()))
+            self.assertIn('  Go back with: lattora rollback',rows); self.assertIs(signal.getsignal(signal.SIGINT),signal.default_int_handler)
+            install.rollback(env=self.env,health=lambda root: None)
+
     def test_without_a_terminal_the_lines_stay_plain(self):
         for arguments, lines in ((['update','--check'],['Installed: 2.8.0; available: 2.10.0']),
                                  (['update'],['Installed: 2.8.0; available: 2.10.0','Downloading 0 MB ...','Checking and installing it ...',

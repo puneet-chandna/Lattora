@@ -318,6 +318,8 @@ class Terminal(Steps):
         self.stop.set(); stopped = isinstance(error,KeyboardInterrupt)
         self.code = 130 if stopped else 1 if error else 0
         if stopped: self.asked = False
+        usual = signal.getsignal(signal.SIGINT)
+        if error is None and usual is signal.default_int_handler: signal.signal(signal.SIGINT,self.quicker)
         try:
             # On a terminal that stands still nothing more can be said.
             if stopped and not select.select([],[self.stream.fileno()],[],.5)[1]: return True
@@ -328,9 +330,16 @@ class Terminal(Steps):
         except KeyboardInterrupt: pass
         except (OSError,ValueError): return self.code != 1     # The terminal is gone, so an error is told in the usual way.
         finally:
+            if usual is signal.default_int_handler: signal.signal(signal.SIGINT,usual)
             signal.signal(signal.SIGTSTP,self.usual)
             if self.asked: signal.raise_signal(signal.SIGTSTP)
         return True
+
+    def quicker(self, *_):
+        """When the work is done, Ctrl+C ends only the movement, at every moment: the last lines still come.
+        Nobody has to wait for them: not after a second Ctrl+C, and not on a terminal that stands still."""
+        if self.hurry or not select.select([],[self.stream.fileno()],[],0)[1]: raise KeyboardInterrupt
+        self.hurry = True
 
     def pause(self, wait):
         try:
