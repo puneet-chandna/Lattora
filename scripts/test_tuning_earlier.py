@@ -1,11 +1,13 @@
 """What a tuning run says about the runs that are in its results folder already: only checked ones are believed, and the others are named."""
 import fcntl
 import json
+import os
 from pathlib import Path
 import shutil
 import signal
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import lattora_runs as runs
 import research_runner as shared
@@ -71,7 +73,8 @@ class EarlierTest(unittest.TestCase):
         self.expect(data, not_checked=[first.name])
         self.assertNotIn(GONE, (second/'runner.json').read_text())
         options = runner.parse_args(['--config', str(first/'tuning-request.json'), '--output-dir', str(self.base)])
-        self.assertIn('move its folder out of the results folder', ' '.join(tuning_earlier.warnings(options)))
+        self.assertIn('Only if such a run has ended and you know that it has not tested on these workloads, move its folder out of the results folder. Otherwise use a new seed.',
+                      ' '.join(tuning_earlier.warnings(options)))
         self.assertIn(f'It is not known if this test is new. {first.name} could not be checked, so it is not known if it has tested on the same workloads.', sure)
         self.assertNotIn('Very sure', sure)
         self.assertIn(f'{first.name} could not be checked', ' '.join(runs.result(runs.read(second))['claims']['say']))
@@ -207,6 +210,25 @@ class EarlierTest(unittest.TestCase):
             for file in ('plan.json', 'result.json', 'main.tf'):
                 (self.base/name/file).write_text('{}')
         self.expect(self.run_again(document=request(master_seed=8))[1])
+
+    def test_a_folder_that_cannot_be_read_stops_nothing(self):
+        """Before Python 3.14 also `Path.is_file` and `Path.is_dir` fail for something in such a folder. The system calls are replaced, because root can read everything."""
+        folder, *_ = self.run_again()
+        foreign = self.base/'other-user'
+        foreign.mkdir()
+        plan = runner.parse_args(['--config', str(folder/'tuning-request.json'), '--populations', '4']).plan
+        real = {name: getattr(os, name) for name in ('stat', 'listdir', 'scandir', 'open')}
+        for closed, expected in ((foreign, {'tested': [folder.name]}), (folder, {'not_checked': [folder.name]}), (self.base, {'not_checked': [self.base.name]})):
+            def refuse(call):
+                def instead(path, *arguments, **options):
+                    place = Path(path) if isinstance(path, (str, Path)) else Path('/')
+                    if closed in place.parents or place == closed and call in ('listdir', 'scandir'):
+                        raise PermissionError(13, 'Permission denied', str(path))
+                    return real[call](path, *arguments, **options)
+                return instead
+            with self.subTest(closed=closed.name), patch.multiple(os, **{name: refuse(name) for name in real}):
+                self.expect(tuning_earlier.earlier_runs(self.base, plan, 'x'), **expected)
+        self.expect(tuning_earlier.earlier_runs(self.base/'none', plan, 'x'))
 
     def test_runs_for_which_there_is_no_time_are_named(self):
         folders = [make(self.base, score=SCORES)[1].name for _ in range(2)]

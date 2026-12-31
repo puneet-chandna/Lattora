@@ -81,7 +81,7 @@ def same_plan(names):
 def not_new(earlier, seed):
     """All that must be said about earlier runs before the start, from what tuning_earlier.earlier_runs has found."""
     return [*repeated(earlier.get('same_experiment_as') or ()), *same_plan(earlier.get('same_plan_as') or ()), *used_before(earlier.get('tested_before') or (), seed),
-            *(text + ' If such a run has ended and you know what it was, move its folder out of the results folder.' for text in not_known(earlier.get('not_checked') or ()))]
+            *(text + ' Only if such a run has ended and you know that it has not tested on these workloads, move its folder out of the results folder. Otherwise use a new seed. A damaged run is named with every seed.' for text in not_known(earlier.get('not_checked') or ()))]
 
 
 def used_before(names, seed):

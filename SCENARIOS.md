@@ -715,7 +715,11 @@ say that the test is not new. Use another `--set master_seed=NUMBER` for a new t
 
 **Runs that cannot be checked.** Lattora believes only runs that `lattora results show` accepts. An earlier run cannot be checked if it was changed or moved, if it comes from another version, if it was
 lost during its test, or if it was deleted but an earlier run of the same experiment names it. Nobody knows what such a run has tested. So the answer names it, says that it is not known if the test is new,
-and is no longer called very sure. A damaged run is named by every later run in this folder, also with another seed. If it has ended and you know what it was, move its folder out of the results folder.
+and is no longer called very sure. A run that was moved, lost or made by another version is only named if its workloads are the same, as far as its record can still be read.
+
+If such a run has ended and you know that it has not tested on these workloads, move its folder out of the results folder. Otherwise use a new seed. A damaged run is named by every later run in this folder,
+with every seed, because nobody can read which one it used. With a seed that you have never used before, you know that it has not tested on these workloads. If you do not know that and move it away all
+the same, the next answer can say "Very sure" although it is not known if its test is new.
 
 **Two runs at the same time.** A run looks for others twice: at its start and directly before its test. A run that still works on the same workloads with another plan or engine is named as not checked, because
 it has tested on them or will do so soon. If two such runs work at the same time, the one that starts later always names the other. The first one names the later one only if that has started
