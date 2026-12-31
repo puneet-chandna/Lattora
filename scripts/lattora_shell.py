@@ -18,7 +18,7 @@ import lattora_ask
 from lattora_cases import Scene
 from lattora_follow import Following
 from lattora_names import at_home, called, TITLES
-from lattora_palette import COLOURS, EITHER, abilities, few_signs, ground, halves, mix, number, plain
+from lattora_palette import COLOURS, EITHER, SYSTEMS, abilities, few_signs, ground, halves, mix, number, plain
 import lattora_picture as picture
 from lattora_screen import Terminal
 from lattora_run_text import OVER, assumed, bar, BEYOND, checked, comparison, headline, lengths, load_bar, method, overloaded, trouble, trouble_text, working
@@ -39,8 +39,8 @@ class Shell(shared.Dashboard):
         super().__init__(terminal.Nowhere(), plain=True, heap_mib=options.heap_mib)
         self.out, self.options, self.now, self.last, self.lines, self.drawn_width = out, options, None, 0, [], 0
         self.woken = self.asked = self.broken = self.noted = self.closed = False
-        self.screen = Console(file=out, highlight=False, no_color='NO_COLOR' in os.environ)
         depth, self.unicode = abilities(out, os.environ)
+        self.screen = Console(file=out, highlight=False, no_color='NO_COLOR' in os.environ, color_system=SYSTEMS.get(depth, 'auto'))
         self.instead = plain if not self.unicode else halves if few_signs(os.environ) else None       # For signs that the terminal does not have.
         paper = cloudsim.theme() == 'cloudsim-paper'          # Somebody who has chosen it has a light terminal.
         theme = THEMES.get(ground(os.environ) or paper and 'light') or ('cloudsim' if depth < 24 else None)      # With few colours a terminal chooses the tones for its ground itself.

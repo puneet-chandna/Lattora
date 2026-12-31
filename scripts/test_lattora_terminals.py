@@ -1,5 +1,7 @@
 """What Lattora finds out about a terminal, in Python and in the installer: both must decide the same."""
+from argparse import Namespace
 import fcntl
+import io
 import os
 from pathlib import Path
 import pty
@@ -8,12 +10,16 @@ import signal
 import struct
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import termios
 import time
 import unittest
+from unittest.mock import patch
 
 from lattora_palette import abilities, depth_of, few_signs, ground, halves
 import lattora_ask
+from lattora_shell import Shell
+from lattora_workbench import Workbench
 
 ROOT = Path(__file__).resolve().parents[1]
 BASH = os.environ.get('LATTORA_TEST_BASH', 'bash')
@@ -66,6 +72,15 @@ class DecisionTests(unittest.TestCase):
                 script = f'uname() {{ if [[ $1 == -s ]]; then echo {system[0]}; else echo {system[1]}; fi; }}\n{PART}\nask() {{ seen="{said}"; }}\nappearance; echo "$depth $light $few"'
                 done = subprocess.run([BASH, '-euc', script], env={'PATH': os.environ['PATH'], **env}, capture_output=True, text=True)
                 self.assertEqual(done.stdout.split(), [str(depth), str(int(light == 'light')), str(int(few))], done.stderr)
+
+    def test_the_app_and_a_run_write_all_these_colours(self):
+        """The library below them has its own idea of a terminal."""
+        for name, env, _, said, depth, _, _ in TERMINALS:
+            if env.get('TERM_PROGRAM') != 'Apple_Terminal':         # There it depends on this computer.
+                with self.subTest(name), TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home, 'LANG': 'C.UTF-8', 'LATTORA_TERMINAL': said, **env}, clear=True):
+                    names = {24: 'truecolor', 8: '256', 4: 'standard'}
+                    self.assertEqual(Workbench().console.color_system, names[depth])
+                    self.assertEqual(Shell(Namespace(profile='stress', heap_mib=1024), io.StringIO()).screen.color_system, names[depth])
 
     def test_no_colour_and_wide_blocks(self):
         class Stream:

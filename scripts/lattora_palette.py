@@ -25,6 +25,7 @@ def ramp(stops, place):
 
 # Terminals with 24 bits that may not say so in COLORTERM: ssh and sudo keep only TERM. packaging/install.sh.in has the same lists.
 DEEP_TERMS = re.compile(r'(xterm-)?(ghostty|kitty|alacritty|wezterm|foot|rio|contour|mintty|ms-terminal)(-.*)?$|.*-direct$')
+SYSTEMS = {24: 'truecolor', 8: '256', 4: 'standard'}           # What Rich calls them. Alone it would find 16 colours for `xterm-ghostty` and `xterm`.
 DEEP_PROGRAMS = ('iTerm.app', 'WezTerm', 'ghostty', 'WarpTerminal', 'vscode', 'mintty')
 
 

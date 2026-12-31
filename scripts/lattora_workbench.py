@@ -12,6 +12,7 @@ from unicodedata import category
 
 from rich.cells import cell_len
 from rich.color import Color
+from rich.console import COLOR_SYSTEMS
 from rich.segment import Segment
 from rich.style import Style
 from textual import work
@@ -33,7 +34,7 @@ from lattora_json import Failure, failure, parsed
 from lattora_names import TITLES, titled
 from lattora_page import Job, Page, Reading
 from lattora_pages import Home, New, Runs
-from lattora_palette import COLOURS, abilities, few_signs, halves, mix, number, plain, theme_for
+from lattora_palette import COLOURS, SYSTEMS, abilities, few_signs, halves, mix, number, plain, theme_for
 import lattora_picture as picture
 from lattora_run_page import Run
 from lattora_run_text import plan, trouble
@@ -143,7 +144,10 @@ class Workbench(Jobs, App):
                                       dark=name != 'cloudsim-paper', variables={'text-muted': c['muted']}))
         self.theme = theme_for(self.preferences.get('theme'), os.environ)
         depth, self.unicode = abilities(sys.__stderr__, os.environ)
-        depth = 24 if self.no_color else depth          # Textual has made greys then.
+        if self.no_color:
+            depth = 24          # Textual has made greys then.
+        else:
+            self.console._color_system = COLOR_SYSTEMS[SYSTEMS[depth]]
         self._filters.append(Terminal(self, depth, plain if not self.unicode else halves if few_signs(os.environ) else None))
         self.motion = os.environ.get('LATTORA_MOTION', '').lower() not in ('off', '0', 'no') and self.animation_level != 'none'
 
