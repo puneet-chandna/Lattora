@@ -9,7 +9,7 @@ from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 
 from lattora_cases import Scene, empty_hosts, waiting
 from lattora_follow import Following
@@ -19,7 +19,7 @@ from lattora_names import called, DAMAGED, spoken, titled
 from lattora_page import contained, Log, NOT_DRAWN, Page
 from lattora_picture import apart, missing_sign, towers
 import lattora_placement
-from lattora_run_text import BEYOND, OVER, assumed, bar, checked, comparison, elsewhere, headline, lengths, load_bar, method, overloaded, plan, trouble, trouble_text, working
+from lattora_run_text import BEYOND, OVER, assumed, bar, checked, comparison, elsewhere, headline, hosts_text, lengths, load_bar, method, overloaded, plan, trouble, trouble_text, working
 import lattora_runs as runs
 from lattora_settings import CHANGES, FIELDS
 from lattora_widgets import Curve, Keys, Lattice, Progress, Words
@@ -42,6 +42,7 @@ class Side(Vertical):
 class Run(Page):
     """One run: while it works, and then its result, on the same picture."""
     BINDINGS = [Binding('left', 'turn(-1)', show=False), Binding('right', 'turn(1)', show=False), Binding('up', 'workload(-1)', show=False), Binding('down', 'workload(1)', show=False),
+                Binding('pageup', 'page(-1)', show=False), Binding('pagedown', 'page(1)', show=False), Binding('home', 'page(-9999)', show=False), Binding('end', 'page(9999)', show=False),
                 Binding('m', 'resource', show=False), Binding('e', 'evidence', show=False), Binding('l', 'log', show=False), Binding('v', 'validate', show=False), Binding('x', 'export', show=False),
                 Binding('o', 'report', show=False), Binding('a', 'again', show=False), Binding('comma', 'host(-1)', show=False), Binding('full_stop', 'host(1)', show=False)]
 
@@ -64,12 +65,14 @@ class Run(Page):
                 yield Words('', id='w-side-title')
                 yield Curve(id='w-curve')
                 yield Words('', id='w-side-text')
+            with VerticalScroll(id='w-over', can_focus=False):
+                yield Words('', id='w-over-text')
         yield Words('', id='w-caption')
         yield Progress(id='w-progress')
         yield Keys([])
 
     def opened(self):
-        self.query_one('#w-curve').display = False
+        self.query_one('#w-curve').display = self.query_one('#w-over').display = False
         if self.live:
             if self.data:           # It was started elsewhere, or before the app was opened.
                 data = self.data
@@ -240,9 +243,23 @@ class Run(Page):
         self.query_one('#w-side').display = False
         self.show_empty(data)
         self.query_one('#w-title').update(Text(found.title, f'bold {c["text" if found.calm else "error"]}'))
-        self.query_one('#w-text').update(trouble_text(found, c, max(1, min(92, self.size.width - 6))) + Text.assemble(('\n\nWhat helps\n', c['muted']), (found.help, c['text'])))
+        width, over = max(1, min(92, self.size.width - 6)), self.query_one('#w-over')
+        gap = '\n\n'
+        if found.hosts and self.size.height < 22:       # The hosts say more than the sum of them, and need the room.
+            found.bars, gap = [], '\n'
+        self.query_one('#w-text').update(trouble_text(found, c, width) + Text.assemble((f'{gap}What helps\n', c['muted']), (found.help, c['text']),
+                                                                                       (f'{gap}CPU that the VMs of each host need, and get of that' if found.hosts else '', c['muted'])))
         self.query_one('#w-caption').display = False
-        self.query_one(Keys).set(*[('a', 'run again', 'again')] if data or self.arguments else (), *[('l', 'log', 'log'), ('e', 'details', 'evidence')] if data and not lost else (),
+        over.display = bool(found.hosts)
+        if found.hosts:
+            self.query_one(Lattice).display = False
+            self.query_one('#w-over-text').update(hosts_text(found, c, width))
+            self.call_after_refresh(self.trouble_keys, data, lost)
+        self.trouble_keys(data, lost)
+
+    @contained
+    def trouble_keys(self, data, lost):
+        self.query_one(Keys).set(*[('↑↓', 'all hosts', 'workload(1)')] if self.query_one('#w-over').max_scroll_y else (), *[('a', 'run again', 'again')] if data or self.arguments else (), *[('l', 'log', 'log'), ('e', 'details', 'evidence')] if data and not lost else (),
                                  *[('e', 'settings', 'evidence')] if self.adjustable() else (), ('n', 'new run', 'app.new'), ('f5', 'this computer', 'app.computer'), ('esc', 'back', 'back'))
 
     def show_empty(self, data):
@@ -470,6 +487,12 @@ class Run(Page):
 
     @contained
     def action_workload(self, by):
+        if self.problem:
+            self.query_one('#w-over').scroll_relative(y=by, animate=False)
+
+    def action_page(self, by):
+        over = self.query_one('#w-over')
+        over.scroll_relative(y=by * max(1, over.size.height - 1), animate=False)
         if self.ready() and len(self.workloads()) > 1:
             many = self.workloads()
             if self.scene.day:

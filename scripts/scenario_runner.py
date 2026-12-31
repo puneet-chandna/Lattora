@@ -1478,6 +1478,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
     impossible = next((entry for entry in metadata['feasibility'] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
     if crowd and impossible:        # The engine could only say the same, without the hosts.
         shared.failed(metadata, CodedError('INFEASIBLE', f'{infeasible_text(resolved, impossible, True)}. {crowd.text()}'))
+        metadata['your_hosts'] = crowd.lines('add --json to see all')       # For a dashboard: this run has no folder where they could be read.
         if not supplied_dashboard:
             print('\n'.join(['Lattora: ' + metadata['error'], *crowd.lines('add --json to see all'), infeasible_fix('Use more or larger hosts, or fewer or smaller VMs.', resolved)]), file=sys.stderr)
         return shared.finish(control, metadata, 1, on_complete=on_complete)

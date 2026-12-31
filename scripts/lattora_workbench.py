@@ -109,6 +109,7 @@ class Workbench(Jobs, App):
     Ask Static { height: auto; } .ask-title { text-style: bold; } .ask-text { color: $text-muted; margin: 1 0; }
     Ask Horizontal { height: 1; align-horizontal: right; } Ask Button { height: 1; min-width: 10; margin-left: 2; padding: 0 2; background: $panel; } Ask Input { margin-bottom: 1; background: $background; }
     Ask Button:focus { background: $primary; color: $background; text-style: bold; } Ask Button.-error { color: $error; } Ask Button.-error:focus { background: $error; color: $background; }
+    #w-over { height: 1fr; margin-top: 0; scrollbar-size-vertical: 1; scrollbar-background: $background; scrollbar-color: $panel; }
     #w-paper { height: 1fr; margin-bottom: 1; scrollbar-size-vertical: 1; scrollbar-background: $background; scrollbar-color: $panel; }
     .row { height: 1; } .label { width: 17; } .row Input, .row Option { width: 1fr; height: 1; padding: 0; background: $surface; } .row Option { background: $background; }
     .row Input:focus { background: $panel; } Input > .input--placeholder { color: $text-muted; } Input > .input--cursor { background: $foreground; color: $background; }

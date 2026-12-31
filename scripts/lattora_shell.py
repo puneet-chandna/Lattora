@@ -265,7 +265,7 @@ def run(options):
             shell.result(data)
         elif ended:
             problem = runs.problem({'exit_code': code, 'error': '', **ended[0], 'state': runs.ENDED.get(ended[0].get('status'), 'failed')})
-            shell.say(Text(trouble(problem).title, f'bold {shell.c["error"]}'), problem.message, '', Text.assemble(('What helps  ', shell.c['muted']), problem.fix))
+            shell.say(Text(trouble(problem).title, f'bold {shell.c["error"]}'), problem.message, '', Text.assemble(('What helps  ', shell.c['muted']), problem.fix), *(['', *hosts] if (hosts := ended[0].get('your_hosts')) else []))
     except Exception as error:
         with suppress(OSError, ValueError):
             shell.say(f'The result cannot be shown here ({shared.sanitize(error)}). Its files are in {at_home(folder)}.')

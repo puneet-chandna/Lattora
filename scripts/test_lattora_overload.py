@@ -23,6 +23,7 @@ import lattora_run_text as words
 import lattora_runs as runs
 from lattora_settings import Settings
 import lattora_shell
+from lattora_widgets import Keys
 from lattora_workbench import Workbench
 import test_lattora_app
 from test_lattora_app import words as said
@@ -193,6 +194,16 @@ class TextTests(Base):
         problem = Failure('INFEASIBLE', 'replication 0 total mips demand 200 exceeds total host mips capacity 100', fix='Use more hosts. Your placement (Given) overloads 1 of 2 hosts: the VMs on esx1 need 200 % of its CPU.')
         self.assertIn('Your placement overloads 1 of 2 hosts: the VMs on esx1 need 200 % of its CPU.', words.trouble(problem).said)
         self.assertNotIn('Your placement', words.trouble(Failure('INFEASIBLE', problem.message, fix='Use more hosts.')).said)
+        # If only the rounding is too much, nobody reads that the hosts are too small.
+        problem = Failure('INFEASIBLE', 'The VMs really need 2 % of the CPU of all hosts together, but after the rounding to 8 MIPS for each core it is too much, so Lattora finds no placement: '
+                          'replication 0 total mips demand 16 exceeds total host mips capacity 8 at utilization 0.01', fix='Use more hosts. Your placement (Given) overloads no host, but 1 of 1 hosts is at its '
+                          'limit only through the rounding: Lattora rounds.', more={'overloaded_hosts': [], 'hosts_at_limit': [{'id': 0, 'cpu_percent': 2, 'vms_get_percent': 100}]})
+        found = words.trouble(problem)
+        self.assertEqual('Only the rounding is too much for these hosts', found.title)
+        self.assertEqual('The VMs really need 2 % of the CPU of all hosts together, but after the rounding to 8 MIPS for each core it is too much, so Lattora finds no placement. '
+                         'Your placement overloads no host, but 1 of 1 hosts is at its limit only through the rounding.', found.said)
+        self.assertEqual('After rounding', found.bars[0][0])
+        self.assertRegex(words.hosts_text(found, PLAIN, 60).plain, r'^Host 1 \(id 0\) .+ 2 %  at its limit$')
 
 
 class PageTests(Base):
@@ -225,6 +236,40 @@ class PageTests(Base):
                     text = said(page, '#w-words')
                     self.assertRegex(text, r'Your placement +0 +overloaded')
                     self.assertRegex(text, r'esx05 +160 % +62 %\n')
+
+    async def test_a_placement_that_cannot_run_shows_every_overloaded_host(self):
+        """No folder has them, so the page has all of them, the worst first."""
+        size = {'ram_mib': 1024, 'bw_mbps': 10, 'storage_mib': 100}
+        kind = {'pes': 8, 'mips_per_pe': 2400, 'ram_mib': 262144, 'bw_mbps': 100000, 'storage_mib': 9000000, 'idle_w': 150, 'max_w': 350}
+        names = [f'esx{number:02}' for number in range(40)]
+        place = [host for host in range(40) for _ in range(5 + (host == 33) + (host == 7) * 2)]
+        config = {'config_version': 1, 'name': 'full', 'master_seed': 1, 'replications': 1, 'algorithms': ['FirstFit', 'Given'], 'hosts': [{**kind, 'count': 40, 'names': names}],
+                  'vms': [{'count': len(place), 'pes': 2, 'mips_per_pe': 2400, 'length_seconds': 60, **size}], **shared(4, .9), 'placement': {'file': 'now.csv', 'cpu_overload': 4}}
+        (self.root/'now.csv').write_text('vm_id,host\n' + ''.join(f'{vm},{names[host]}\n' for vm, host in enumerate(place)))
+        (self.root/'full.json').write_text(json.dumps(config))
+        for columns, lines in ((120, 60), (80, 24), (60, 16)):
+            self.app = Workbench(self.root/'results')
+            with self.subTest(columns=columns, lines=lines), patch('lattora_workbench.launch') as launch:
+                async with self.app.run_test(size=(columns, lines)) as pilot:
+                    await self.until_page_of(self.app, pilot, Home)
+                    self.app.start_arguments(['--profile', 'scenario', '--config', str(self.root/'full.json'), '--output-dir', str(self.root/'results')], 'full')
+                    page = await self.until_page_of(self.app, pilot, Run)
+                    await self.until(pilot, lambda: page.problem and said(page, '#w-over-text'))
+                    launch.assert_not_called()
+                    text, over = said(page, '#w-over-text'), page.query_one('#w-over')
+                    self.assertEqual(['esx07', 'esx33', *(name for name in names if name not in ('esx07', 'esx33'))], [line.split()[0] for line in text.splitlines()])
+                    self.assertRegex(text.splitlines()[0], r'^esx07 .+ 158 %  get  63 %$')
+                    self.assertIn('Your placement overloads 40 of 40 hosts.', said(page, '#w-text'))
+                    self.assertNotIn('more', said(page, '#w-text').partition('What helps')[0])
+                    await self.until(pilot, lambda: over.size.height)
+                    self.assertGreaterEqual(over.size.height, 40 if lines == 60 else 3)
+                    if lines < 60:
+                        await self.until(pilot, lambda: ('↑↓', 'all hosts', 'workload(1)') in page.query_one(Keys).keys)
+                        for key, at in (('down', 1), ('up', 0), ('pagedown', over.size.height - 1), ('home', 0), ('end', 40 - over.size.height)):
+                            await pilot.press(key)
+                            await self.until(pilot, lambda: over.scroll_offset.y == at)
+                    else:
+                        self.assertNotIn('all hosts', [label for _, label, _ in page.query_one(Keys).keys])
 
     async def test_no_floor_is_warm_without_watts(self):
         """Neither the picture nor the words below it promise power, with every measure."""

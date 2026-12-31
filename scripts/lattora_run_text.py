@@ -13,7 +13,7 @@ from algorithm_table import GIVEN, SEARCHES
 from lattora_names import called, METHODS, PLANNERS, RULES, lasted, spoken
 from lattora_picture import missing_sign
 import lattora_runs as runs
-from placement_file import ROUNDS
+from placement_file import ROUNDED, ROUNDS
 import scenario_runner as scenario
 
 BEYOND = 'The line beside a host: what is above its real cores.'
@@ -173,6 +173,7 @@ class Trouble:
     help: str
     bars: list = field(default_factory=list)      # (label, amount, its text). The first is what was needed.
     calm: bool = False                            # Somebody wanted it, so it is no error.
+    hosts: list = field(default_factory=list)     # (name, percent of its CPU, the percent of that which its VMs get) of all hosts that the placement of the user fills too much, the worst first.
 
 
 KINDS = {'ram_mib': ('memory', 1024, 'GiB'), 'storage_mib': ('disk', 1024, 'GiB'), 'bw_mbps': ('network', 1000, 'Gbit/s'), 'pes': ('cores', 1, 'cores'), 'mips': ('computing power', 1, 'MIPS')}
@@ -225,7 +226,9 @@ def trouble(problem, data=None, came=None):
         (name, unit, word), need, there, (key, value) = *short[:3], short[3] or ('', '')
         amount = lambda number: (f'{number:,} ' if unit == 1 else f'{number / unit:,.1f} ') + word
         found.said = f'All hosts together have too {"few" if name == "cores" else "little"} {name}' + {'overcommit.cpu': f', also with overcommit {value}:1', 'utilization': f' for VMs at {float(value or 0):.0%} CPU load'.replace('%', ' %')}.get(key, '') + '.'
-        found.bars = [('The VMs use' if key == 'utilization' else 'The VMs need', need, amount(need)), ('May be promised' if key == 'overcommit.cpu' else 'The hosts have', there, amount(there))]
+        if ROUNDED in problem.message:
+            found.title, found.said = 'Only the rounding is too much for these hosts', sentence(problem.message.partition(': replication ')[0])
+        found.bars = [('After rounding' if ROUNDED in problem.message else 'The VMs use' if key == 'utilization' else 'The VMs need', need, amount(need)), ('May be promised' if key == 'overcommit.cpu' else 'The hosts have', there, amount(there))]
     elif code == 'MEMORY_LOW' and isinstance(details['value'], int):
         need = int(re.match(r'\d+', details['allowed'])[0])
         found.said = 'Java was not started, because it could run out of memory in the middle.'
@@ -252,7 +255,8 @@ def trouble(problem, data=None, came=None):
         found.said, found.help = 'Java needed more memory than it may use.', 'Give Java more memory with F5, or make the run smaller.'
     _, mark, own = problem.fix.partition('Your placement (Given)')
     if code == 'INFEASIBLE' and mark:           # Which hosts are too full is known, although nothing can run.
-        found.said += ' Your placement' + own
+        found.hosts = [(host.get('name') or f'Host {host["id"] + 1} (id {host["id"]})', host['cpu_percent'], host['vms_get_percent']) for name in ('overloaded_hosts', 'hosts_at_limit') for host in problem.more.get(name, ())]
+        found.said += ' Your placement' + (re.split('[:.] ', own)[0] + '.' if found.hosts else own)       # The list says the rest.
     if not found.bars and came and came[1]:
         done, total = came
         found.bars = [('Finished', done, f'{done:,} of {spoken(total, "case")}'), ('', total, '')]
@@ -275,6 +279,14 @@ def trouble_text(found, c, width):
     held = min(room, round(room * two / one))
     return text.append_text(Text.assemble((f'\n\n{first:<16}', c['muted']), ('█' * held, c['high']), ('▒' * (room - held), c['error']), (f'  {said}\n\n', c['text']),
                                           (f'{second:<16}', c['muted']), ('█' * held, c['line']), (' ' * (room - held), c['text']), (f'  {other}', c['text'])))
+
+
+def hosts_text(found, c, width):
+    """Every host that a placement fills too much, with the same bars as a result has."""
+    size = min(max(len(name) for name, *_ in found.hosts), max(8, width // 3))
+    room = max(4, width - size - 23)
+    return Text('\n').join(Text.assemble((f'{name[:size]:<{size}}  ', c['text']), load_bar(percent, found.hosts[0][1], room, c), (f'{percent:>6,} %', f'bold {c["error"]}' if percent > 100 else c['muted']),
+                                         (f'  get {get:>3} %' if percent > 100 else '  at its limit', c['muted']), no_wrap=True) for name, percent, get in found.hosts)
 
 
 def headline(scene, key=None, short=False):

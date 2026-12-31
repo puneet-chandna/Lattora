@@ -10,7 +10,8 @@ Frozen Research results are the same as in 2.1.0.
 - If the VMs on a host really use more CPU than it has, Lattora still refuses the placement, but now names one more number that allows it: `--set placement.cpu_overload=1.3`, up to 4. It is only for your own placement (`Given`). No algorithm ever overloads a host.
 - `lattora inventory` then says at once which hosts are too full, the worst first, how much of their CPU the VMs get and how much longer their work takes. The run adds what the best placement without overload needs, and `lattora compare` can prove it. See [the guide](SCENARIOS.md#an-overloaded-host-in-your-own-placement) with an example to copy.
 - The app and the picture of `lattora run` show it: the overloaded hosts with their percent, the worst first, and on each host the part of the CPU that it does not have. In the app, `e` on your own file opens its settings, with the new number.
-- If all hosts together have too little CPU, `lattora run` stops before anything runs, and the message lists the overloaded hosts.
+- If all hosts together have too little CPU, `lattora run` stops before anything runs, and the message lists the overloaded hosts. The app shows all of them.
+- A host that is above 100 % only because Lattora rounds up what each core needs is never called overloaded. The text says what its VMs really need.
 - An overloaded placement has no watts and no energy, and is not compared with the algorithms. It does its work more slowly, and that would look like a saving.
 - Memory, network, disk and the promised cores (`overcommit.cpu`) stay limits, and the message names the smallest numbers that work.
 - Versions before 2.14.0 refuse to show or check a run with this number. Runs without it have the same files, numbers and hashes as before.

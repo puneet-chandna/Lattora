@@ -47,7 +47,7 @@ def prepare(options):
     try:
         plan, reasons = commands.planned(options)
     except Failure as error:
-        if error.code != 'INFEASIBLE':
+        if error.code != 'INFEASIBLE' or error.more:        # `more` are the hosts that the placement of the user overloads. Such a run stops before it has a folder.
             raise
         return None, []         # The run records the proof, so that it can be looked at later.
     options.yes = True
