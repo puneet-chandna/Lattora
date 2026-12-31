@@ -170,6 +170,7 @@ class ScenarioRunTest {
             assertEquals(14,rows(dir,"raw/placements.csv",PLACE).stream().filter(row->row.get("algorithm").equals("Given") && row.get("host_id").equals("2")).count());
             var hosts=rows(dir,"analysis/overloaded_hosts.csv","scenario_schema_version,run_id,host_id,needed_mips,capacity_mips"); assertEquals(1,hosts.size());
             assertEquals(List.of("2","57600","40000"),List.of(hosts.get(0).get("host_id"),hosts.get(0).get("needed_mips"),hosts.get(0).get("capacity_mips")));
+            assertEquals(RunOutput.sha256(dir.resolve("analysis/overloaded_hosts.csv")),manifest.getAsJsonObject("files").get("analysis/overloaded_hosts.csv").getAsString());
             var summary=rows(dir,"analysis/summary.csv",SUMMARY).stream().filter(row->row.get("algorithm").equals("Given")).findFirst().orElseThrow();
             assertEquals(List.of("0","0",""),List.of(summary.get("n"),summary.get("no_placement"),summary.get("observed_energy_mean_j")));
         }
