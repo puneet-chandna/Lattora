@@ -780,7 +780,7 @@ def named(path, output_dir=None):
 def blamed(error, arguments):
     """What a command about a run can raise only because a value of the record has a wrong type or size: then it is the Failure of a damaged run, not a bug.
     Any other error stays what it is, with its own text."""
-    wrong = isinstance(error, WRONG) or 'not JSON compliant' in str(error)
+    wrong = isinstance(error, WRONG) or type(error) is ValueError and 'not JSON compliant' in str(error)      # A number that JSON does not have.
     if arguments[:1] and arguments[0] in OF_RUNS and wrong:
         parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
         parser.add_argument('--output-dir')
