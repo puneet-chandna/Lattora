@@ -242,7 +242,9 @@ class Motion(Terminal):
         if self.active() != self.new: self.give_up(); return           # Changed during the last scene.
         self.hurry = self.warned; self.shown(self.end_with,[[]]+self.still(hall.over+99)[:name]+words+[[]])
 
-    def end_with(self, rows): self.put(rows); self.rows = []
+    def end_with(self, rows):
+        self.rows = [None]*len(self.rows)       # The picture that stays is painted whole: some terminals keep specks at the edge of a block that is gone.
+        self.put(rows); self.rows = []
 
     def last_number(self, took, idle):
         counter = self.picture; now = self.clock()

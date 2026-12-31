@@ -137,7 +137,7 @@ class ScreenTests(unittest.TestCase):
 
     def test_other_terminals_get_the_same_text(self):
         expected = self.words(self.terminal('update','--check')[2])
-        for env in ({'NO_COLOR':'1'},{'COLORTERM':''},{'COLORTERM':'','TERM':'xterm'}):
+        for env in ({'NO_COLOR':'1'},{'COLORTERM':''},{'COLORTERM':'','TERM':'rxvt'}):
             with self.subTest(env=env):
                 _, written, rows = self.terminal('update','--check',env=env)
                 self.assertEqual(expected,self.words(rows)); self.assertNotIn('38;2;',written)

@@ -42,7 +42,7 @@ def depth_of(env, system=None):
     if env.get('COLORTERM') in ('truecolor', '24bit') or DEEP_TERMS.match(term) or \
             not inner and (program in DEEP_PROGRAMS or env.get('LC_TERMINAL') == 'iTerm2' or env.get('WT_SESSION') or env.get('WSL_DISTRO_NAME') and term == 'xterm-256color'):
         return 24
-    return 8 if inner or '256' in term else 4
+    return 8 if inner or '256' in term or term == 'xterm' else 4        # Docker and PuTTY call themselves xterm, and today everything with this name knows 256 colours.
 
 
 def asked(env):

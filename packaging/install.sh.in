@@ -54,7 +54,7 @@ picture() {
 }
 # What the terminal can do. lattora_palette.py and lattora_ask.py decide the same way, and the tests compare them.
 colours() {
-  depth=4; case "$TERM" in *256*|tmux*|screen*) depth=8 ;; esac
+  depth=4; case "$TERM" in *256*|tmux*|screen*|xterm) depth=8 ;; esac
   if [[ -n "${STY:-}" ]]; then depth=8; return; fi         # GNU screen loses 24 bits, and hands on what the terminal around it says about itself.
   case "${TERM#xterm-}" in ghostty|ghostty-*|kitty|kitty-*|alacritty|alacritty-*|wezterm|wezterm-*|foot|foot-*|rio|rio-*|contour|contour-*|mintty|mintty-*|ms-terminal|ms-terminal-*) depth=24 ;; esac
   case "$TERM" in *-direct) depth=24 ;; esac
