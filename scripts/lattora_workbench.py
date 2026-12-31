@@ -92,7 +92,7 @@ class Workbench(Jobs, App):
     #w-body { height: 1fr; margin-top: 1; } #w-body #w-lattice { width: 1fr; height: 1fr; } #w-side { width: 41; padding-left: 5; height: 1fr; }
     #w-curve { height: 6; margin: 1 0; } #w-progress { height: 1; margin-bottom: 1; }
     Page.slim #w-body { layout: vertical; } Page.slim #w-side { width: 100%; height: auto; max-height: 11; padding: 0; margin: 0 0 1 0; } Page.slim #w-curve { height: 3; margin: 0; }
-    Page.low #w-caption { margin-top: 0; height: 1; } Page.low #w-progress { margin: 0; } Home.low #w-caption { margin: 0 0 1 0; }
+    Page.low #w-caption { margin-top: 0; height: 1; } Page.low #w-progress { margin: 0; } Home.low #w-caption { margin: 0 0 1 0; } Home.low Lattice { min-height: 3; }
     Ask { align: center middle; background: $background 60%; }
     Ask > Vertical { width: 90%; max-width: 62; height: auto; padding: 1 3; background: $surface; }
     Ask Static { height: auto; } .ask-title { text-style: bold; } .ask-text { color: $text-muted; margin: 1 0; }
@@ -103,7 +103,7 @@ class Workbench(Jobs, App):
     .row Input:focus { background: $panel; } Input > .input--placeholder { color: $text-muted; } Input > .input--cursor { background: $foreground; color: $background; }
     #w-form { height: auto; max-height: 14; } #w-fields { width: 41; height: auto; max-height: 14; scrollbar-size-vertical: 1; } #w-plan { width: 1fr; height: auto; padding-left: 4; }
     #w-computer { height: 1fr; margin-top: 1; } #w-computer .column { height: 1fr; } #w-facts-column { padding-left: 4; } #w-computer #w-facts { margin: 0; }
-    Settings #w-lattice { height: 1fr; margin: 1 0; } Settings.low #w-lattice { margin: 0; } Settings.low #w-form { max-height: 80%; } Settings.slim #w-fields { width: 36; } Settings.slim #w-plan { padding-left: 3; } Settings.low #w-caption { margin: 0 0 1 0; }
+    Settings #w-form { max-height: 22; } Settings #w-lattice { height: 1fr; margin: 1 0; } Settings.low #w-lattice { margin: 0; } Settings.low #w-form { max-height: 80%; } Settings.slim #w-fields { width: 36; } Settings.slim #w-plan { padding-left: 3; } Settings.low #w-caption { margin: 0 0 1 0; } Settings #w-caption, Settings.low #w-caption { height: auto; min-height: 1; max-height: 6; }
     Toast { background: $surface; color: $foreground; }
     '''
     BINDINGS = [Binding('ctrl+n,f2', 'new', show=False), Binding('f3', 'runs', show=False), Binding('f4,f5', 'computer', show=False), Binding('f1', 'help', show=False),
@@ -270,7 +270,7 @@ class Workbench(Jobs, App):
             'Everywhere\n  n    a new run\n  r    all runs\n  F5   this computer: Java, memory, folders, colours, checks\n  t    the next theme\n  ?    this page\n  q    quit; a run goes on\n  ctrl+z  back to the shell; fg brings it back\n  esc  back\n\n'
             'In "New run"\n  e    the settings of an experiment\n\n'
             'In a result\n  ← →  the next algorithm: the VMs move to where it put them\n  ↑ ↓  the next workload\n  , .  one host after another, or point at it\n'
-            '  m    the height of a block: network, cores, memory or disk\n  e    all numbers, checks and files\n  l    the log\n  v    check the run again\n  o    write a report\n  x    write the placement to a CSV file\n  a    run it again\n\n'
+            '  m    the height of a block: network, cores, CPU use, memory or disk\n  e    all numbers, checks and files\n  l    the log\n  v    check the run again\n  o    write a report\n  x    write the placement to a CSV file\n  a    run it again\n\n'
             'While a run works\n  ctrl+c  stop it, after a question\n  esc     go back; the run goes on, also when you quit\n\n'
             'LATTORA_MOTION=off shows every picture without movement. In a shell, \n"lattora --help" lists all commands.'))
 
