@@ -540,11 +540,9 @@ Only a validated `COMPLETE` manifest is eligible evidence. `RUNNING` and `FAILED
 directories remain for diagnosis. Logs rotate at 10 MiB with three retained
 archives, including DEBUG. Existing local logs/results are never cleaned by the app.
 
-The Results tab distinguishes experiments, setup checks and validation reports.
-Completed experiments show case/evaluation totals, elapsed time, runtime limits
-and algorithm means with explicit units. Recorded independent validation is
-separate from the lightweight integrity check used to display a summary.
-Stress remains descriptive; Research shows its recorded claim decisions.
-Saved evidence includes paths, commands and raw metadata.
+The [app](docs/app.md) shows a completed run as a picture with the comparison of its algorithms.
+`e` opens the details: all numbers with their units, what the second program checked, what the
+run can and cannot tell, its files and its command. For Research they say in how many comparisons a difference can be claimed.
+`m` there shows everything that was recorded.
 
 [Quickstart](README.md#a-first-result-in-a-minute) · [Development](DEVELOPMENT.md) · [Distribution](DISTRIBUTION.md)

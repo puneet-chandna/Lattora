@@ -23,8 +23,8 @@ For direct Maven/JAR commands, set `JAVA_HOME` to the selected JDK and put its
 `bin` directory on `PATH`. The source launcher selects the project JDK itself.
 
 For the integrated Linux/macOS terminal app, start `./lattora.sh`. First launch offers
-to install the pinned terminal UI into `.cloudsim/venv`; Setup can download a
-checksum-verified JDK 21 into `.cloudsim/jdk` or select an installed JDK.
+to install the pinned terminal UI into `.cloudsim/venv`; the page "This computer" (`F5`) can download a
+checksum-verified JDK 21 into `.cloudsim/jdk` or use an installed JDK.
 `./lattora.sh --setup` performs project-local setup directly (automatic JDK
 download supports Linux x86-64, Linux ARM64 and native Apple Silicon macOS). No global Java alternatives or shell
 settings are changed. The launcher uses the selected JDK for checks, Maven and
@@ -41,7 +41,7 @@ the app, `lattora run`, and the pictures of the installation and the update.
 Automation uses `--profile smoke|explore|research|stress`, `--check`, `--build`,
 `--test` or `--validate DIRECTORY`. Add `--plain` for plain progress. Help,
 dry-run and existing-output validation do not need Java or the terminal UI.
-Setup is explicit; direct experiment actions never download a JDK automatically.
+Nothing is set up without asking; direct experiment actions never download a JDK automatically.
 
 ## macOS source prerequisites (Apple Silicon)
 
@@ -61,8 +61,8 @@ From the source checkout:
 ./lattora.sh                    # the app
 ```
 
-Setup installs the pinned UI and a checksum-verified ARM64 Temurin JDK 21 only
-under `.cloudsim`. You can instead select a full installed JDK in Setup using
+`--setup` installs the pinned UI and a checksum-verified ARM64 Temurin JDK 21 only
+under `.cloudsim`. You can instead choose a full installed JDK in the app (`F5`) using
 its `Contents/Home` directory. Selection honors `JAVA_HOME`, saved project
 settings, the managed JDK, then `/usr/libexec/java_home -v 21`; it does not treat
 Apple's `/usr/bin/java` stub as a JDK. An explicit `JAVA_HOME` must point to JDK
