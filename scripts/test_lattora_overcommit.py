@@ -194,7 +194,7 @@ class PageTests(Base):
                     page.query_one('#field-use', Input).value = '0.5'
                     await self.until(pilot, lambda: page.problem)
                     self.assertEqual(page.wrong(), 'use')
-                    await self.until(pilot, lambda: 'Use a utilization of 0.48 or 0.52' in self.visible(page))
+                    await self.until(pilot, lambda: 'CPU use of a VM cannot be 0.5 here' in self.visible(page) and 'Use 0.48 or 0.52' in self.visible(page))
                     page.query_one('#field-overcommit', Input).value = '17'
                     await self.until(pilot, lambda: page.problem and page.wrong() == 'overcommit' and 'CPU overcommit must be a number from 1 to 16' in self.visible(page))
                     page.query_one('#field-overcommit', Input).value = '1.5'

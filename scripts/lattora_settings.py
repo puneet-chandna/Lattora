@@ -38,6 +38,25 @@ CHANGES = ('overcommit', 'use')         # Values of the configuration, given wit
 BUILDS = (('if it has changed', None), ('always', '--force-build'), ('never, diagnostic only', '--skip-build'))
 
 
+def accepted(arguments):
+    try:
+        return bool(parsed(cloudsim.parse_args, arguments))
+    except (Failure, ValueError, OSError):
+        return False
+
+
+def trouble(error, arguments):
+    """The Failure. If the speed of the VMs does not fit their CPU use, it names the closest uses that fit, because the speed cannot be changed here."""
+    problem, key = failure(error), f'{FIELDS["use"][1]}='
+    use = next((value.removeprefix(key) for value in arguments if value.startswith(key)), None)
+    if not use or 'at utilization' not in problem.message or 'must be a multiple of' not in problem.message:
+        return problem
+    percent = round(100 * float(use))
+    near = [next((cpu_sharing.text(other) for other in others if accepted([key + cpu_sharing.text(other) if value.startswith(key) else value for value in arguments])), None)
+            for others in (range(percent - 1, 0, -1), range(percent + 1, 101))]
+    return Failure(problem.code, f'{key[:-1]} cannot be {use} here, because the simulated times must stay exact with the speed of these VMs. Use {" or ".join(filter(None, near))}')
+
+
 class Settings(Page):
     """`profile` is stress, scenario or a frozen one. The values stay until the app ends."""
     BINDINGS = [Binding('down,tab', 'app.focus_next', show=False, priority=True), Binding('up,shift+tab', 'app.focus_previous', show=False, priority=True), Binding('ctrl+r,enter', 'start', show=False)]
@@ -139,7 +158,7 @@ class Settings(Page):
             plan = commands.planned(options)[0]
             took = commands.estimate(options)['seconds']
         except (Failure, ValueError, OSError) as error:
-            problem = failure(error)
+            problem = trouble(error, arguments)
         self.hand_over(self.show, arguments, options, plan, took, problem)
 
     def show(self, arguments, options, plan, took, problem):
@@ -199,7 +218,7 @@ class Settings(Page):
         try:
             options = parsed(cloudsim.parse_args, arguments)
         except (Failure, ValueError, OSError) as error:
-            self.problem = failure(error)
+            self.problem = trouble(error, arguments)
             self.redraw()
             self.query_one(f'#field-{self.wrong()}').focus()
             return
