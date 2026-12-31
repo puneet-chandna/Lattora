@@ -16,6 +16,7 @@ import dynamic_runner as dynamic
 import lattora_json
 import lattora_runs as runs
 import research_runner as shared
+from test_apart import setUpModule
 import test_cloudsim_results
 import test_dynamic_runner
 

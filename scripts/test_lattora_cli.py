@@ -10,6 +10,7 @@ from unittest.mock import patch
 import lattora
 import lattora_context
 import release_version
+from test_apart import setUpModule
 
 
 class CliTests(unittest.TestCase):

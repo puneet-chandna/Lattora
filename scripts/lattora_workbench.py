@@ -241,7 +241,9 @@ class Workbench(Jobs, App):
         self.silence = self.set_timer(seconds, self.quiet) if seconds else None
 
     def quiet(self):
-        self.saying = None
+        if self.silence:
+            self.silence.stop()
+        self.saying = self.silence = None
         self.refresh_tops()
 
     def refresh_tops(self):
@@ -296,6 +298,7 @@ class Workbench(Jobs, App):
         """Show the page of the run at once. The run itself follows, or the reason why it cannot start."""
         page = Run(None, title)
         page.arguments = arguments
+        self.quiet()            # What was said is about something older.
         try:
             options = parsed(cloudsim.parse_args, arguments)
         except (Failure, ValueError, OSError) as error:

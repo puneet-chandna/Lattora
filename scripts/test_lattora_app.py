@@ -1,4 +1,5 @@
 """The screens of the app: what the keys do, what starts, and what stays when something fails."""
+from argparse import Namespace
 import hashlib
 import io
 import json
@@ -27,10 +28,13 @@ from lattora_page import Job, Log, Reading
 from lattora_pages import Home, New, Runs
 from lattora_palette import MARK_ROWS
 from lattora_run_page import Run
+import lattora_runs as runs
 from lattora_settings import Settings
+from lattora_shell import Shell
 import lattora_splash as splash
 from lattora_widgets import Ask, Choices, Lattice, Mark
 from lattora_workbench import Workbench
+from test_apart import apart
 import test_dynamic_runner
 import test_lattora_placement
 
@@ -57,7 +61,8 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
         self.folder = TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.root = Path(self.folder.name).resolve()
-        for change in (patch.dict(os.environ, {'HOME': str(self.root)}), patch.object(Jobs, 'check'),
+        apart(self.root, self.addCleanup, HOME=str(self.root))
+        for change in (patch.object(Jobs, 'check'),
                        patch.object(Workbench, 'NOTIFICATION_TIMEOUT', 60)):          # A busy computer must not hide a message before the test has read it.
             change.start()
             self.addCleanup(change.stop)
@@ -448,6 +453,18 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(sum(cell_len(part[0]) for part in line), 40)
             self.assertIsNone(self.app.return_code)
 
+    async def test_what_was_said_about_an_older_run_goes_when_another_one_starts(self):
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            await self.until_page(pilot, Home)
+            self.app.say('small: lost', 'warm')
+            with patch.object(self.app, 'prepare_run'):
+                self.app.start_arguments(['--profile', 'stress', '--preset', 'tiny'], 'x')
+            await self.until_page(pilot, Run)
+            self.assertNotIn('lost', self.app.state_line()[0])
+            self.app.say('This is new')
+            await pilot.pause(.1)
+            self.assertEqual(self.app.state_line()[0], 'This is new')
+
     async def test_a_damaged_record_never_ends_the_app(self):
         folder, output = self.dynamic_run()
         path = folder/'runner.json'
@@ -518,6 +535,12 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 page = await self.until_page(pilot, Details)
                 await self.until(pilot, lambda: page.found)
                 self.assertRegex(words(page, '#w-words'), r'Your placement +1 .* –\n')
+        out = Terminal()
+        Shell(Namespace(heap_mib=1024), out).result(runs.read(folder))
+        text = ' '.join(re.sub(r'\x1b\[[^m]*m', '', out.getvalue()).split())
+        self.assertIn('Your placement uses 2 of', text)
+        self.assertNotIn('see the details', text)               # A shell has none, so the text is there.
+        self.assertIn('The watts are calculated with', text)
 
     async def test_a_run_in_which_nothing_was_placed_says_so(self):
         folder = self.scenario_run({(0, 'FirstFit'): None, (0, 'BestFit'): None}, algorithms=['FirstFit', 'BestFit'])

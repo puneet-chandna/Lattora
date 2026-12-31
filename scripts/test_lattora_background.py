@@ -17,6 +17,7 @@ import lattora_commands as commands
 import lattora_context as context
 import research_runner as shared
 import run_validation
+from test_apart import setUpModule
 import test_dynamic_runner
 import test_lattora_json
 import test_lattora_runs

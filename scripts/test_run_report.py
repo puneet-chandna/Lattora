@@ -12,6 +12,7 @@ from unittest.mock import patch
 import dynamic_validator
 import lattora
 import run_report
+from test_apart import setUpModule
 import test_scenario_validator
 from test_dynamic_validator import busy_config, rehash, write_run
 

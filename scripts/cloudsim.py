@@ -195,7 +195,7 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
     context = lattora_context.get_context(ROOT)
     if context.bundled and (options.action in ('build','test','setup') or options.skip_build or options.force_build):
         parser.error('Build/test/setup controls require a source checkout; use lattora doctor or lattora update.')
-    default_output = context.results if context.bundled else ROOT/('results/stress' if options.profile == 'stress' else 'results')
+    default_output = context.results/'stress' if options.profile == 'stress' and not context.bundled else context.results
     options.output_dir = (options.output_dir or default_output).resolve()
     if options.validate is not None: options.validate = options.validate.resolve()
     options.stdin = given = None
