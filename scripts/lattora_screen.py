@@ -204,6 +204,7 @@ class Terminal(Steps):
 
     def write(self, text):
         """One picture at once, and the cursor is hidden only inside it: whatever ends or stops the program, nothing has to be given back.
+        Only a second Ctrl+C on a terminal that stands still ends inside one, and then nothing can be written that gives it back.
         Not through the stream: its lock would stop the end of the program while the terminal stands still."""
         data = ('\x1b[?2026h\x1b[?25l'+text+'\x1b[?25h\x1b[?2026l').encode(self.stream.encoding or 'ascii','replace')
         while data: data = data[os.write(self.stream.fileno(),data):]

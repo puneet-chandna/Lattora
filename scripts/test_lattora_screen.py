@@ -92,7 +92,7 @@ class ScreenTests(unittest.TestCase):
             finally:
                 for item in reversed(patches): item.stop()
 
-    def terminal(self, *arguments, columns=80, lines=24, env=(), animation=False, live=True, **options):
+    def terminal(self, *arguments, columns=80, lines=24, env=(), animation=False, live=True, whole=True, **options):
         """(exit code, everything written, the rows at the end) of a command in a terminal."""
         master, slave = pty.openpty(); kept = os.dup(slave); fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',lines,columns,0,0)); got = []
         def read():
@@ -102,8 +102,9 @@ class ScreenTests(unittest.TestCase):
         try:
             with patch.object(motion.Motion if self.picture else screen.Terminal,'finish',quick), open(slave,'w',encoding='utf-8',newline='') as stream: code = self.run_in(stream,list(arguments),env,**options)
         finally: os.write(kept,b'\0'); reader.join(10); os.close(kept); os.close(master)     # macOS may drop what is unread at the last close.
-        written = b''.join(got).decode().removesuffix('\0')
-        self.assertCursor(written); self.assertEqual(live,'\x1b' in written)
+        written = b''.join(got).decode(errors='strict' if whole else 'replace').removesuffix('\0')
+        if whole: self.assertCursor(written)
+        self.assertEqual(live,'\x1b' in written)
         # A busy computer can need some seconds.
         return code, written, [re.sub(r'(, in)? +\d+ s$','',row) for row in shown(written,columns,lines)]
 
@@ -240,7 +241,7 @@ class ScreenTests(unittest.TestCase):
             self.assertIn('  Go back with: lattora rollback',rows); self.assertIs(signal.getsignal(signal.SIGINT),signal.default_int_handler)
             install.rollback(env=self.env,health=lambda root: None)
 
-    def ending(self, during):
+    def ending(self, during, whole=True):
         """The end of an update that calls `during(presses, terminal)` once in its first pause. (what it said, the handler of Ctrl+C is back)"""
         kind = motion.Motion if self.picture else screen.Terminal; pause = kind.pause; called = []
         def pressed(steps, wait):
@@ -248,7 +249,7 @@ class ScreenTests(unittest.TestCase):
             called.append(1)
             # Both come while it waits, as from a hand.
             with patch.object(screen.time,'sleep',lambda _: during(lambda: signal.raise_signal(signal.SIGINT),steps.stream)): pause(steps,wait)
-        with patch.object(kind,'pause',pressed): code, _, rows = self.terminal('update',animation=True)
+        with patch.object(kind,'pause',pressed): code, _, rows = self.terminal('update',animation=True,whole=whole)
         self.assertTrue(called); self.assertEqual((0,'2.10.0'),(code,self.active())); self.assertIs(signal.getsignal(signal.SIGINT),signal.default_int_handler)
         install.rollback(env=self.env,health=lambda root: None); return '  Go back with: lattora rollback' in rows
 
@@ -258,18 +259,18 @@ class ScreenTests(unittest.TestCase):
 
     def stopped_at_the_end(self, *then):
         """Stops the terminal in a pause of the end, presses Ctrl+C, and does `then` (seconds, what) as long as the end has not come. (it said the last lines, what it did)"""
-        kept = []; did = []; timers = []; leave = screen.Terminal.__exit__; main = threading.get_ident()
+        self.stopped_now = False; kept = []; did = []; timers = []; leave = screen.Terminal.__exit__; main = threading.get_ident()
         what = {'on':lambda: termios.tcflow(kept[0],termios.TCOON),'press':lambda: signal.pthread_kill(main,signal.SIGINT)}
         def still(press, terminal):
-            kept.append(os.dup(terminal.fileno())); termios.tcflow(kept[0],termios.TCOOFF)
+            kept.append(os.dup(terminal.fileno())); termios.tcflow(kept[0],termios.TCOOFF); self.stopped_now = True
             for seconds, name in (*then,(8,'on')): timers.append(threading.Timer(seconds,lambda name=name: did.append(name) or what[name]())); timers[-1].start()
             press()
         def left(steps, *error):
             try: return leave(steps,*error)
             finally:
                 for timer in timers: timer.cancel(); timer.join()
-                what['on']()
-        with patch.object(screen.Terminal,'__exit__',left): said = self.ending(still)
+                self.stopped_now = False; what['on']()
+        with patch.object(screen.Terminal,'__exit__',left): said = self.ending(still,whole=False)       # It can end inside a picture.
         os.close(kept[0]); return said, did
 
     def test_one_ctrl_c_keeps_the_lines_on_a_terminal_that_is_only_busy(self):
@@ -278,9 +279,19 @@ class ScreenTests(unittest.TestCase):
     def test_ctrl_c_at_the_end_on_a_terminal_that_stands_still(self):
         """One is enough where the system says that nothing can be written. macOS still takes some lines and then waits: there the second one ends it."""
         said, did = self.stopped_at_the_end((2,'press'))
-        if sys.platform == 'darwin': self.assertNotIn('on',did)
-        else: self.assertEqual((False,[]),(said,did))
-        with patch.object(screen.select,'select',lambda _, files, *__: ([],files,[])): self.assertNotIn('on',self.stopped_at_the_end((1,'press'))[1])
+        if sys.platform == 'darwin': self.assertNotIn('on',did); return
+        self.assertEqual((False,[]),(said,did))
+        write = os.write
+        for more in (0,60,300,1000):
+            left = [more]
+            def some(number, data):
+                # A terminal that is stopped, and takes this many more.
+                if not self.stopped_now or not left[0]: return write(number,data)
+                part = data[:left[0]]; left[0] -= len(part); termios.tcflow(number,termios.TCOON)
+                try: return write(number,part)
+                finally: termios.tcflow(number,termios.TCOOFF)
+            with self.subTest(more=more), patch.object(screen.os,'write',some), patch.object(screen.select,'select',lambda _, files, *__: ([],files,[])):
+                self.assertNotIn('on',self.stopped_at_the_end((.5,'press'))[1])
 
     def test_nothing_moves_after_ctrl_c_at_the_end(self):
         """Not even the light over the version in the last lines."""
