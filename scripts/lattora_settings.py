@@ -38,6 +38,15 @@ CHANGES = ('overcommit', 'use')         # Values of the configuration, given wit
 BUILDS = (('if it has changed', None), ('always', '--force-build'), ('never, diagnostic only', '--skip-build'))
 
 
+class Plan(Vertical):
+    """What will happen. Its words are chosen for its width."""
+    wrapped = None
+
+    def on_resize(self):
+        if self.content_size.width != self.wrapped and self.screen.plan:
+            self.screen.redraw()
+
+
 class Settings(Page):
     """`profile` is stress, scenario or a frozen one. The values stay until the app ends."""
     BINDINGS = [Binding('down,tab', 'app.focus_next', show=False, priority=True), Binding('up,shift+tab', 'app.focus_previous', show=False, priority=True), Binding('ctrl+r,enter', 'start', show=False)]
@@ -71,7 +80,7 @@ class Settings(Page):
                     with Horizontal(classes='row'):
                         yield Static('Build first', classes='label')
                         yield Option([text for text, _ in BUILDS], values.get('build', 0), id='field-build')
-            with Vertical(id='w-plan'):
+            with Plan(id='w-plan'):
                 yield Static('', id='w-title')
                 yield Static('', id='w-text')
         yield Static('', id='w-caption')
@@ -110,8 +119,18 @@ class Settings(Page):
         else:
             lines = [Text(FIELDS[name][2] if name in FIELDS else '← → change it. A run without a build is no clean evidence.' if name == 'build' else '', c['muted'])]
             if self.size.width < 70:
-                lines += [Text(text, c['warm' if warning else 'text']) for text, warning in assumed(self.cpu(), True)]
+                more = [*(Text(text, c['warm']) for text in self.short()), *(Text(text, c['warm' if warning else 'text']) for text, warning in assumed(self.cpu(), True))]
+                lines = [*lines, *more] if self.high(Group(*lines, *more), self.size.width) <= 6 else more
         self.query_one('#w-caption').update(Text('\n').join(lines))
+
+    def high(self, what, width):
+        """The lines that this text has in so many columns."""
+        return len(self.app.console.render_lines(what, self.app.console.options.update(width=max(1, width), height=None), pad=False))
+
+    def short(self):
+        """What this computer does not have for the run, in one short sentence each."""
+        needs = self.plan['data']['needs'] if self.plan and not self.problem else {}
+        return [f'Too little {what}: {free:,} of {need:,} MiB are free.' for what in ('memory', 'disk') if (free := needs.get(f'{what}_free_mib')) is not None and free < (need := needs[f'{what}_mib'])]
 
     def cpu(self):
         return cloudsim.scenario.cpu_of(self.options.scenario_options.resolved) if self.profile == 'scenario' and self.options else None
@@ -182,17 +201,28 @@ class Settings(Page):
         found = cloudsim.shared.execution_settings(options.workers, options.heap_mib)['workers']
         rows += [('At once', spoken(found, 'case')), ('Needs', f'{needs["memory_mib"]:,} MiB of memory, {needs["disk_mib"]:,} MiB of disk'),
                  ('Time', f'{lasted(self.took)} the last time here' if self.took else 'not measured here yet')]
-        table = Table.grid(padding=(0, 2))
-        table.add_column(no_wrap=True)
-        for name, value in rows:
-            table.add_row(Text(name, c['muted']), Text(str(value), c['text']))
         self.query_one('#w-title').update(Text('What will happen', f'bold {c["text"]}'))
-        parts = [Text(FROZEN[self.profile] + '\n', c['muted'])] if self.profile in FROZEN else [Text(f'{works["vms"]:,} VMs on {works["hosts"]:,} hosts, then a second program checks every result.\n', c['muted'])]
-        cpu, low = self.cpu(), self.size.height < 40
-        said = [Text(('' if warning else '\n') + text, c['warm' if warning else 'text']) for text, warning in assumed(cpu, low)]
-        if self.profile == 'scenario' and not self.has_class('low'):
-            said.append(Text(f'\nTo change more, save it as a file: lattora config new scenario --preset {self.preset} --output my-datacenter.json', c['dim']))
-        self.query_one('#w-text').update(Group(*parts, table, *said, *(Text('\n' + clean(text), c['warm']) for text in self.plan['warnings'] if text not in cpu_sharing.warnings(cpu))))
+        cpu, few = self.cpu(), self.size.height < 40
+        size = f'{works["vms"]:,} VMs on {works["hosts"]:,} hosts' if works['vms'] else ''
+        others = [clean(text) for text in self.plan['warnings'] if text not in cpu_sharing.warnings(cpu)]
+
+        def text(hint, brief, air, all_rows):
+            """What the numbers assume and what is missing here is in all of them, in fewer words where there is little room."""
+            table, space = Table.grid(padding=(0, 2)), '\n' if air else ''
+            table.add_column(no_wrap=True)
+            for name, value in rows if all_rows else rows[:2]:
+                table.add_row(Text(name, c['muted']), Text(str(value), c['text']))
+            missing = [*self.short(), *(text for text in others if 'MEMORY_LOW' not in text and 'DISK_LOW' not in text)] if brief else others
+            first = FROZEN[self.profile] if self.profile in FROZEN else f'{size}.' if not all_rows else f'{size}, then a second program checks every result.'
+            return Group(Text(first + space, c['muted']), table, *(Text(('' if warning else space) + said, c['warm' if warning else 'text']) for said, warning in assumed(cpu, few or brief)),
+                         *([Text(f'\nTo change more, save it as a file: lattora config new scenario --preset {self.preset} --output my-datacenter.json', c['dim'])] if hint else []), *(Text(space + said, c['warm']) for said in missing))
+
+        plan, words = self.query_one('#w-plan'), self.query_one('#w-text')
+        plan.wrapped = width = plan.content_size.width
+        low, caption = self.has_class('low'), min(6, self.high(self.query_one('#w-caption').content, self.size.width))
+        room = min(22, self.size.height - caption - (4 if low else 8)) - 1           # Without the lines above and below, and the title.
+        ways = (self.profile == 'scenario' and not low, False, True, True), (False, False, True, True), (False, True, True, True), (False, True, False, True), (False, True, False, False)
+        words.update(next((found for way in ways if self.high(found := text(*way), width) <= room), text(*ways[-1])))
 
     def action_start(self):
         arguments = self.arguments()

@@ -16,6 +16,7 @@ Frozen Research results are the same as in 2.1.0.
 - One line says what an algorithm is, for example "a search, 130 tries". It also says if the search was too short to show what it can do, or if a simple rule was better.
 - Your own placement (`Given`) comes first, with its answer and the names of your hosts.
 - The app and `lattora run` show [CPU overcommit](SCENARIOS.md#cpu-overcommit-hosts-that-promised-more-cores-than-they-have): a line beside a host marks what is above its real cores, and the page says what the simulation leaves out. `e` on a scenario changes the overcommit and the CPU use of its VMs.
+- The settings of a run say what this computer has too little of, memory or disk, in every size of the window.
 - A run that failed says why, what helps, and shows it: how much memory the VMs need and how much the hosts have, or how far the run came.
 - A run whose record is damaged says so on its own page. All other runs still work.
 - The details of a run are in plain words. `m` shows the exact terms and everything that was recorded.

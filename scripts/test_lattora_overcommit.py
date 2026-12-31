@@ -191,8 +191,40 @@ class PageTests(Base):
         for name, frame in (('#w-text', '#w-form'), ('#w-caption', None)):
             part = page.query_one(name)
             if part.region.height and part.region.bottom <= (page.query_one(frame).region.bottom if frame else page.size.height):
-                found += said(page, name, part.size.width).split()
+                text = said(page, name, part.size.width)
+                found += text.split() if len(text.rstrip().splitlines()) <= part.size.height else ['(cut off)']
         return ' '.join(found)
+
+    async def test_a_page_that_was_too_high_for_a_moment_has_all_its_room_again(self):
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            await self.until_page_of(self.app, pilot, Home)
+            await pilot.press('n', 'e')
+            page = await self.until_page_of(self.app, pilot, Settings)
+            await self.until(pilot, lambda: page.plan)
+            page.query_one('#field-overcommit', Input).value = '4.5'
+            await self.until(pilot, lambda: page.plan['data'].get('overcommit_cpu') == 4.5)
+            caption = page.query_one('#w-caption')
+            caption.styles.height = 20
+            await pilot.pause()
+            caption.styles.height = None
+            await self.until(pilot, lambda: 'overcommit helps only slower VM cores.' in self.visible(page))
+
+    async def test_a_computer_with_little_memory_or_disk_says_so_in_every_window(self):
+        preview = cloudsim.preview
+        with patch('cloudsim.preview', lambda options: {**preview(options), 'memory_evidence': {'usable_memory_bytes': 2761 << 20}}), patch('lattora_commands.shutil.disk_usage', return_value=Namespace(free=5 << 20)):
+            for size in SIZES:
+                for value in ('1', '4.5'):
+                    self.app = Workbench(self.root/'results')
+                    async with self.app.run_test(size=size) as pilot:
+                        await self.until_page_of(self.app, pilot, Home)
+                        await pilot.press('n', 'e')
+                        page = await self.until_page_of(self.app, pilot, Settings)
+                        page.query_one('#field-overcommit', Input).value = value
+                        with self.subTest(size=size, overcommit=value):
+                            await self.until(pilot, lambda: page.plan and page.plan['data'].get('overcommit_cpu', 1) == float(value) and all(re.search(part, self.visible(page)) for part in ('Too little memory: 2,761 of 3,072 MiB|Only 2761 MiB of memory is free', 'Too little disk: 5 of 10 MiB|Only 5 MiB of disk is free')))
+                            if value != '1':
+                                await self.until(pilot, lambda: 'At 100 % load, overcommit helps only slower VM cores.' in self.visible(page))
+                            self.assertIn('esc back', drawn(self.app))
 
     async def test_the_settings_of_a_scenario_can_be_changed(self):
         with patch('lattora_workbench.prepare', return_value=(None, [])), patch('lattora_workbench.launch', side_effect=Failure('DISK_LOW', 'full')) as launch:

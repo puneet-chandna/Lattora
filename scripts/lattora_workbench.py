@@ -83,7 +83,7 @@ class Workbench(Jobs, App):
     TITLE = 'Lattora'
     ENABLE_COMMAND_PALETTE = False
     CSS = '''
-    Page { background: $background; padding: 1 3 0 3; layout: vertical; }
+    Page { background: $background; padding: 1 3 0 3; layout: vertical; overflow: hidden; }     /* Its parts scroll. A bar for the whole page would take the room that keeps it there. */
     Page Static { height: auto; }
     Page Keys { dock: bottom; height: 2; margin: 0 0 0 0; padding: 0; }
     Page.low { padding: 0 2; } Page.low Keys { height: 1; }
