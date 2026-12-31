@@ -71,7 +71,7 @@ sys.path.insert(0, sys.argv[1])
 takes, step, there, real = sys.argv[2], sys.argv[3], sys.argv[4], os.write
 left = [None if takes == 'None' else int(takes)]
 def write(number, data):
-    if step == 'job' and os.path.exists(there + '.job'):
+    if step == 'job' and os.path.exists(there + '.job') and splash.owner.process:         # The app knows its job.
         left[0] = 0
     if left[0] is None or not os.isatty(number):
         return real(number, data)
@@ -91,7 +91,8 @@ if step == 'job':           # It says nothing and works on.
     with open(there + '.py', 'w') as worker:
         worker.write(f'import os, time\\nwith open({there!r} + ".new", "w") as file: file.write(str(os.getpid()))\\nos.rename({there!r} + ".new", {there!r} + ".job")\\ntime.sleep(100)')
     jobs.WORKER = there + '.py'
-    from textual.drivers._writer_thread import WriterThread
+    from textual.drivers import _writer_thread as writer
+    writer.MAX_QUEUED_WRITES, WriterThread = 1, writer.WriterThread         # A slow computer would need minutes to draw 30 pictures.
     put = WriterThread.write
     def putting(self, text):
         if self._queue.full():          # Now the whole app waits.
@@ -298,7 +299,7 @@ class SignalTests(unittest.TestCase):
                 end = time.monotonic() + 60
                 while not Path(home, 'there').exists():
                     self.assertLess(time.monotonic(), end)
-                    if step == 'job':
+                    if step == 'job' and Path(home, 'there.job').exists():
                         os.write(master, b't')
                     time.sleep(.03)
                 time.sleep(.5)
