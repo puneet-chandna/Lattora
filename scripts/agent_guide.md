@@ -35,6 +35,7 @@ lattora config new scenario --name web --host count=2,pes=16,mips_per_pe=3000,ra
 - `lattora inventory --vms vms.csv --hosts hosts.csv --output FILE --json`: a scenario from two CSV files. Columns: `label,count,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,length_seconds` and `name,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w`.
 - Placement of today: add `--placement now.csv` to `inventory`. Columns `vm,host`: names as in the other files. Every run keeps them. Quote all of `your_placement.text`. Only `compare` can prove a best placement.
 - CPU overcommit (`scenario`): `--set overcommit.cpu=1.5 --set workload.utilization=0.4`: up to 1.5 promised cores for each real one, every VM uses 40 % of its CPU. Ask for both numbers. Say that waiting for a core is not simulated.
+- Hosts of `now.csv` that need more CPU than they have: `--set placement.cpu_overload=1.3` (up to 4). `your_placement.overloaded_hosts` names them. They have no watts: never call them a saving.
 
 `dynamic` takes your VMs from a CSV file with this header, sorted by arrival. Its hosts need three more keys:
 

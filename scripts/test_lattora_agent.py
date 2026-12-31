@@ -332,7 +332,7 @@ class SkillTest(unittest.TestCase):
 class GuideTest(unittest.TestCase):
     def test_it_is_small_and_names_only_what_exists(self):
         text = agent.GUIDE.read_text(encoding='utf-8')
-        self.assertLess(len(text.encode()), 7.25 * 1024)
+        self.assertLess(len(text.encode()), 7.5 * 1024)
         for source in (text, agent.SKILL.read_text(encoding='utf-8')):
             named = set(re.findall(r'`lattora ([a-z]+)', source))
             self.assertLessEqual(named, set(lattora.COMMANDS.split()))

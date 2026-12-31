@@ -140,6 +140,13 @@ def overcommit_session(command, env, cwd, logs, place):
             and [(row['energy_kj_mean'],row['hosts_in_use']['max']) for row in shown['algorithms']]==[(33,3)]*4,'Wrong result with overcommit')
     require(ask(command,['validate',directory,*place],env,cwd,logs)['data']['validation']=='PASS','Validation of overcommit failed')
     require(ask(command,['compare',directory,*place],env,cwd,logs)['data']['proven_workloads']==1,'No proof with overcommit')
+    # Five of the VMs on the first host need 24,000 of its 19,200 MIPS. That is calculated and checked, and the algorithms are as good as before.
+    (cwd/'crowded.csv').write_text('vm_id,host_id\n'+''.join(f'{vm},{host}\n' for vm,host in enumerate([0]*5+[1]*3+[2]*2)))
+    found=ask(command,['run','--profile','scenario','--config','crowded.json',*(word for change in ('overcommit.cpu=2.5','algorithms=["FirstFit","Given"]','optimizer=null','placement.file=crowded.csv',
+                       'placement.cpu_overload=1.25') for word in ('--set',change)),*place],env,cwd,logs)['data']
+    own=found['your_placement']
+    require([(host['id'],host['cpu_percent'],host['vms_get_percent']) for host in own['overloaded_hosts']]==[(0,125,80)] and own['power_w'] is None and own['better']['power_w']==550,'Wrong overload')
+    require(ask(command,['validate',found['run']['directory'],*place],env,cwd,logs)['data']['validation']=='PASS','Validation of an overload failed')
 
 
 LONG=['--profile','stress','--vms','500','--hosts','100','--population','30','--iterations','40','--replications','2']
@@ -397,7 +404,7 @@ def accept(archive, report):
                 evidence['checks'].append(profile+' offline execution and independent validation')
             agent_session(command,env,cwd,logs)
             evidence['checks'].append('JSON output of a whole agent session, a run in the background, and a killed runner')
-            evidence['checks'].append('CPU overcommit: known energy, repeated searches and a proven optimum')
+            evidence['checks'].append('CPU overcommit: known energy, repeated searches and a proven optimum; an overloaded host in the placement of the user')
             # A small dynamic run on a supplied trace; its path is relative to the configuration, not to the caller.
             workload=cwd/'dynamic workload'; workload.mkdir()
             (workload/'vms.csv').write_text('vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib\n'

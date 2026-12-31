@@ -98,7 +98,7 @@ In the exact terms of the project, configured campaigns are descriptive: they me
 predicted components and simulated observed outcomes on the configured instance. They do
 not change, extend or re-interpret the [frozen research profiles](EXPERIMENTS.md#frozen-profiles);
 they record their own protocol identity (`static_scenario_v3`, `scenario_schema_version=3`,
-`objective_version=1`). Only runs with [CPU overcommit](#cpu-overcommit-hosts-that-promised-more-cores-than-they-have) or with less than full CPU use have `scenario_schema_version=4`.
+`objective_version=1`). Only runs with [CPU overcommit](#cpu-overcommit-hosts-that-promised-more-cores-than-they-have) or with less than full CPU use have `scenario_schema_version=4`, and with [`placement.cpu_overload`](#an-overloaded-host-in-your-own-placement) it is 5.
 
 ## Configuration document
 
@@ -137,6 +137,7 @@ optional; unknown and duplicate keys are rejected.
 | `replications` | – | yes | 1..10000; each replication has its own draws |
 | `algorithms` | – | optional | non-empty, no duplicates, from the [algorithms](#algorithms-and-controls) or `Given`; default `HO`,`GA`,`FirstFit`,`BestFit`; always recorded in canonical order |
 | `placement.file` | – | iff `algorithms` has `Given` | CSV file with [your own placement](#compare-where-your-vms-run-now), relative to the folder of the configuration |
+| `placement.cpu_overload` | – | optional | how many times its CPU the VMs of your own placement may need from one host: 1..4 with at most 2 decimals, `1` if left out. Only for `Given`, see [an overloaded host](#an-overloaded-host-in-your-own-placement) |
 | `objective` | – | optional | `{"kind":"power"}` (default), `{"kind":"utilization"}` or `{"kind":"weighted","weights":{"power":0.4,"utilization":0.6}}`; see [objectives](#objectives-and-normalization) |
 | `objective.weights.power`, `objective.weights.utilization` | – | iff `objective.kind` is `weighted` | finite numbers from 0.0 to 1.0 whose exact decimal sum is 1.0; `sla` weights are rejected |
 | `unused_hosts` | – | optional | `off` (default) or `idle`; whether a host without a VM draws its idle power, see [unused hosts](#unused-hosts) |
@@ -365,6 +366,7 @@ To see which VM goes on which host, by their names, use `lattora placement lates
 * **Your placement must fit.** If the VMs on a host need more than it has, the message names the host, what they need and what is
   there: `the VMs on host esx01 (hosts.0) need 40 CPU cores (pes), but the host has 16`. Only for CPU cores you can
   [allow more](#cpu-overcommit-hosts-that-promised-more-cores-than-they-have), and the message says how much more you need.
+  If the VMs really use more CPU than the host has, you can let Lattora [calculate the overload](#an-overloaded-host-in-your-own-placement).
 
 In a configuration, the same is `"placement": {"file": "now.csv"}` together with `"Given"` in `algorithms`. The path is relative to the
 folder of the configuration. `lattora config new scenario` has the option `--placement` too. `Given` needs the same VMs in every
@@ -404,7 +406,7 @@ In the [app](docs/app.md), `e` on a scenario changes them.
 **What stays a hard limit**
 
 * The CPU that the VMs of a host really use (cores x `mips_per_pe` x `workload.utilization`) never exceeds what the host has.
-  More than that is an overload, not overcommit, and Lattora does not simulate it.
+  More than that is an overload, not overcommit. No algorithm may do it. For your own placement you can let Lattora [calculate it](#an-overloaded-host-in-your-own-placement).
 * The speed that a core uses is rounded up to the next multiple of 8 MIPS, because the simulated times must stay exact. So the calculated use is
   never too low, and too high by less than 8 MIPS for each core. A placement that fits a host only to the last few MIPS can therefore be refused,
   and a proven optimum is the best one for these rounded numbers.
@@ -483,6 +485,54 @@ the repeated searches and the independent check use the same two numbers. Runs w
 The simulator gives every VM the speed that it uses, on `VmSchedulerTimeShared` hosts. A dynamic experiment refuses `overcommit`.
 The key is only recorded when it is above 1. A run with overcommit, or with less than full CPU use, has `scenario_schema_version` 4 instead of 3.
 Older versions than 2.12.0 refuse to show or check it, because they would call its CPU use full.
+
+### An overloaded host in your own placement
+
+If the VMs of a host really need more CPU than it has, the host is overloaded: they all get less than they need. Lattora refuses such a placement
+unless you allow it with one more number. Then it calculates which hosts are too full and by how much, and shows what the best placement
+*without* overload needs. With the files of the example above:
+
+```sh
+lattora inventory --vms vms.csv --hosts hosts.csv --placement now.csv --set overcommit.cpu=1.5 --set workload.utilization=0.8 --set placement.cpu_overload=1.1 --output busy.json
+lattora run --profile scenario --config busy.json
+```
+
+`inventory` says it already before any run, and the run ends with this answer:
+
+```text
+Your placement (Given) overloads 1 of 4 hosts: the VMs on esx01 need 110 % of its CPU. They get 90 % of what they
+need, and work that runs all the time takes up to 1.1 times as long, if all of them slow down equally. The watts and
+energy of this placement are not calculated, because an overloaded host would look cheaper than it is. The best
+placement without overload that was found, by HO, uses 4 hosts and 1,240.0 W. GA, FirstFit and BestFit found equally
+good ones. It is not proven that this is the best possible one. The watts are calculated with every VM at the given 80
+% CPU load and empty hosts switched off. Moving the VMs and keeping a host free for a failure are not part of this
+answer.
+```
+
+**What the numbers mean**
+
+* **110 %** is what the VMs of the host need, compared with what it has. It is rounded up, so 100.1 % is shown as 101 %.
+* **"They get 90 %"** and **"1.1 times as long"** are true only if all VMs of the host slow down equally. Real systems use shares and priorities, so
+  some VMs lose more and others nothing.
+* **Services do not finish later.** A web server or a database runs all the time. On an overloaded host its users wait. "Takes longer" is only
+  the whole truth for work that has an end.
+* The use is the same for all VMs all the time, as in every scenario. A host that needs 90 % on average can still be overloaded at some moments.
+
+**Why there are no watts for such a placement.** One host at 130 % needs less power than two hosts that have enough CPU, because it does the work
+more slowly or not at all. That would look like a saving, and it is none. So an overloaded placement has no watts, no energy and no objective, no table or
+chart shows it next to the algorithms, and `lattora report --baseline Given` is refused. `lattora compare` proves the best placement without overload.
+
+**The rules**
+
+* `placement.cpu_overload` is from 1 to 4. With 1, or without it, nothing changes. If no host is overloaded, your placement is simulated and compared as always.
+* It is only for `Given`. No algorithm ever overloads a host.
+* The other limits stay: `overcommit.cpu` for the promised cores, memory, network, disk, and no VM with more or faster cores than its host.
+* If something is not allowed, the message names the smallest numbers that are, for all hosts together.
+* If all hosts together have too little CPU, no placement without overload exists. Then nothing runs, and the message still names your overloaded hosts.
+
+`lattora placement RUN --algorithm Given` shows every host with its `CPU USE`. In the evidence, the case has the status `OVERLOADED`, `run.json` counts it
+in `overloaded_cases`, and `analysis/overloaded_hosts.csv` has the needed and the available MIPS of each such host. The check calculates them
+again from your file. A run with this key has `scenario_schema_version` 5, and versions before 2.14.0 refuse to show or check it.
 
 ### Draw order and seed identity
 
@@ -994,9 +1044,10 @@ A run directory `scenario-<uuid>` contains:
 | `raw/cases.csv`, `raw/placements.csv`, `raw/evaluations.csv` | the case matrix, final placements and (for search algorithms only) scalar optimizer traces |
 | `scenarios/replication-<r>.json` | regenerated inputs, reference seconds, censor, canonical text and `scenario_sha256` for that replication |
 | `analysis/summary.csv` | per-algorithm means over placed cases, with the count of cases without a placement |
+| `analysis/overloaded_hosts.csv` | the MIPS that the VMs of each overloaded host need and that it has, only if `Given` [overloads a host](#an-overloaded-host-in-your-own-placement) |
 | `run.json`, `progress.json` | manifest with provenance, `resolved_config`, `effective_config`, `feasibility`, counters and hash-bound `files`; atomic progress snapshot |
 
-`run.json` records `protocol=static_scenario_v3`, `scenario_schema_version` 3 (4 with CPU overcommit or less than full use),
+`run.json` records `protocol=static_scenario_v3`, `scenario_schema_version` 3 (4 with CPU overcommit or less than full use, 5 with `placement.cpu_overload`),
 `config_name`, `config_sha256`, `algorithm_definitions`, `expected_cases`, `expected_evaluations`, case counters,
 `model_limits`, `evidence_limit` and `allocation_timing`. `files` lists every hash-bound
 artifact; the run is reproducible from `config/requested.json` alone, or together with
@@ -1007,7 +1058,7 @@ document, the effective map, each replication's specification and hash, the feas
 classes, placements, the constructive rules, `Given` against `config/placement.csv`, objective version/weights, every predicted component and normalization,
 the observed energy/SLA/horizon/counters, scalar trace order and the eligible-best chain,
 and compares them with the recorded bytes and hashes. It prints
-`VALID static_scenario scenario_schema_version=3; ` (or `4`) followed by the replay status below, or
+`VALID static_scenario scenario_schema_version=3; ` (or `4` or `5`) followed by the replay status below, or
 `INVALID: ...`.
 
 ### Replaying the searches
