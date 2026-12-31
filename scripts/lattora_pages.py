@@ -17,7 +17,7 @@ import lattora_commands as commands
 from lattora_json import Failure, parsed
 from algorithm_table import GIVEN
 from lattora_names import ago, called, FIRST, FROZEN, GROUPS, lasted, spoken, TITLES, titled
-from lattora_page import Page
+from lattora_page import contained, Page
 import cpu_sharing
 import lattora_picture as picture
 import lattora_runs as runs
@@ -89,10 +89,7 @@ class Home(Page):
         self.found = found
         self.query_one('#w-recent').fill(rows or [('Your runs will be listed here.', '', '', None)])
         if scene is None:
-            config = cloudsim.scenario.resolve_config(cloudsim.scenario.preset_config(FIRST[0][1]))
-            self.scene = False
-            self.query_one(Lattice).show(waiting(config))
-            self.query_one('#w-caption').update(Text('18 empty hosts. The first run fills them.', self.app.colours['muted']))
+            self.empty('18 empty hosts. The first run fills them.')
         elif self.scene is not scene:
             self.scene, best = scene, scene.best()
             self.order = [best] + [key for key in scene.cases if key[:2] == best[:2] and key != best]
@@ -100,6 +97,11 @@ class Home(Page):
             self.show_case()
             if self.app.motion and len(self.order) > 1:
                 self.cycle.resume()
+
+    def empty(self, said):
+        self.scene = False
+        self.query_one(Lattice).show(waiting(cloudsim.scenario.resolve_config(cloudsim.scenario.preset_config(FIRST[0][1]))))
+        self.query_one('#w-caption').update(Text(said, self.app.colours['muted']))
 
     def redraw(self):
         if self.scene:
@@ -114,6 +116,12 @@ class Home(Page):
         if self.turn >= len(self.order):
             self.cycle.pause()
 
+    def broken(self, error):
+        """This run cannot be shown here, so the empty hosts are, as before the first run. Its own page says what is wrong."""
+        self.cycle.pause()
+        self.empty('Every run is in the list.')
+
+    @contained
     def show_case(self):
         c, key = self.app.colours, self.order[self.turn % len(self.order)]
         case = self.scene.cases[key]
@@ -292,6 +300,13 @@ class Runs(Pick):
         if scene:
             self.hand_over(self.draw, scene)
 
+    def broken(self, error):
+        self.query_one(Lattice).display = False
+        self.query_one('#w-title').update(Text('The files of this run have changed', f'bold {self.app.colours["error"]}'))
+        self.query_one('#w-text').update(Text('A part of its record is missing or damaged. Do not use its numbers.', self.app.colours['muted']))
+        self.query_one('#w-facts').update('')
+
+    @contained
     def draw(self, scene):
         if self.query_one('#w-list').value != scene.data['output_directory']:
             return

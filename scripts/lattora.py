@@ -83,7 +83,7 @@ def refresh_skill(ctx, arguments):
     """An older version installs an update without knowing about the skill, so the first command of the active version writes it."""
     own = arguments[:1] == ['agent'] and {'install','remove'} & set(arguments)
     if active(ctx) and not own and not (arguments and arguments[0] in WITHOUT_SKILL):
-        for line in agent.refresh(ctx,lambda: active(ctx)): print(line,file=sys.stderr)
+        for line in agent.refresh(ctx,lambda: active(ctx)): print(cloudsim.shared.sanitize(line),file=sys.stderr)
 
 
 def _main(arguments, as_json):
@@ -155,7 +155,7 @@ def _main(arguments, as_json):
         if len(arguments) != 1 or not ctx.bundled: raise ValueError('Internal health check requires a standalone bundle')
         health(ctx); return 0
     if arguments == ['_skill']:
-        for line in agent.after_install(ctx,lambda: active(ctx)) if ctx.bundled else (): print(line)
+        for line in agent.after_install(ctx,lambda: active(ctx)) if ctx.bundled else (): print(cloudsim.shared.sanitize(line))
         return 0
     # Help reads nothing that an update could take away.
     with nullcontext() if wants_help else working(ctx):
@@ -163,7 +163,7 @@ def _main(arguments, as_json):
             with redirect_stdout(sys.stderr) if as_json else nullcontext():
                 ctx.verify()
                 print('Lattora '+ctx.version+' ('+('installed' if ctx.bundled else 'source')+')')
-                print('Application: '+str(ctx.root)+'\nSettings: '+str(ctx.config)+'\nResults: '+str(ctx.results)+'\nCache: '+str(ctx.cache))
+                for name, path in (('Application',ctx.root),('Settings',ctx.config),('Results',ctx.results),('Cache',ctx.cache)): print(name+': '+cloudsim.shared.sanitize(path))
                 if ctx.bundled: health(ctx)
         if arguments and arguments[0] == '_start': return commands.background(*arguments[1:])
         if arguments and (arguments[0] in commands.READERS or as_json and not wants_help):

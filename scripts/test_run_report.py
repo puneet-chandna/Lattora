@@ -41,6 +41,12 @@ class ReportCommandTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return run_report.main([str(directory or self.run_directory), *map(str, options)])
 
+    def test_the_path_of_the_report_is_shown_without_control_characters(self):
+        with patch.object(run_report, 'make', return_value=Path('/a\x1b[31m\x07b')), contextlib.redirect_stdout(io.StringIO()) as out:
+            run_report.main([str(self.run_directory)])
+        self.assertIn('Report: /a b/report.html', out.getvalue())
+        self.assertNotRegex(out.getvalue(), '[\x1b\x07]')
+
     def refused(self, message, *options, directory=None):
         before = tree(self.folder)
         with self.assertRaisesRegex(ValueError, message):

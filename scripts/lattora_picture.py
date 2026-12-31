@@ -142,6 +142,14 @@ class Placement:
     named: list = field(default_factory=list)       # The names of the hosts, or empty.
     real: list = field(default_factory=list)        # The part of each host that it really has, when it may promise more; else empty.
 
+    def __post_init__(self):
+        """What comes from a damaged file must fail here, where the run is read, and not while the window is drawn."""
+        numbers = *self.capacity, *self.sizes, *self.shade, *self.power, *self.real, self.peak
+        if not all(type(value) in (int, float) and 0 <= value < 1e18 for value in numbers) or not all(isinstance(name, str) for name in (*self.names, *self.named)):
+            raise ValueError('a size or a name of a host or VM is wrong')
+        if self.places is not None and (len(self.places) != len(self.sizes) or not all(type(host) is int and 0 <= host < len(self.capacity) for host in self.places)):
+            raise ValueError('a VM is on a host that does not exist')
+
 
 class Picture:
     """The placement on a canvas of one size, and the way from the last placement to this one."""

@@ -12,13 +12,13 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
-from lattora_cases import Scene, waiting
+from lattora_cases import Scene, empty_hosts, waiting
 from lattora_follow import Following
 from lattora_jobs import clean
 from algorithm_table import GIVEN
 from lattora_names import called, DAMAGED, spoken, titled
-from lattora_page import Log, Page
-from lattora_picture import Placement, towers
+from lattora_page import contained, Log, Page
+from lattora_picture import towers
 import lattora_placement
 from lattora_run_text import BEYOND, assumed, bar, checked, comparison, elsewhere, headline, lengths, method, plan, trouble, trouble_text, working
 import lattora_runs as runs
@@ -133,6 +133,11 @@ class Run(Page):
         self.draw_live(now)
 
     def draw_live(self, now):
+        """A record that is damaged, or that is written at this moment, changes nothing."""
+        with suppress(*DAMAGED):
+            self.draw_work(now)
+
+    def draw_work(self, now):
         c = self.app.colours
         elapsed = runs.seconds({**self.data, 'state': 'running'}) if self.data else time.monotonic() - self.started
         title, facts, share, step = working(now, elapsed)
@@ -197,6 +202,19 @@ class Run(Page):
             found = trouble(problem)
             self.app.notify(f'{self.place}: {found.title}. {found.said} {elsewhere(found.help)}', severity='error', timeout=20)
 
+    def broken(self, error):
+        """The record of this run cannot be shown. The page says so, and keeps the keys that need nothing of it."""
+        self.problem, self.key, self.came = runs.damaged(self.data, error), None, (0, 0)
+        if self.scene:
+            self.scene.fail(error)
+        c, found = self.app.colours, trouble(self.problem)
+        for name in ('#w-body', '#w-caption', '#w-progress'):
+            self.query_one(name).display = False
+        self.query_one('#w-title').update(Text(found.title, f'bold {c["error"]}'))
+        self.query_one('#w-text').update(Text.assemble((found.said, c['muted']), ('\n\nWhat helps\n', c['muted']), (found.help, c['text'])))
+        self.query_one(Keys).set(('l', 'log', 'log'), ('e', 'details', 'evidence'), ('n', 'new run', 'app.new'), ('esc', 'back', 'back'))
+
+    @contained
     def draw_trouble(self, c):
         """Why there is no result, and what helps."""
         now, data = self.following, self.scene.data if self.scene else self.data
@@ -220,7 +238,8 @@ class Run(Page):
         """The hosts of a run without a result are empty."""
         lattice, config = self.query_one(Lattice), (data or {}).get('resolved_config')
         if not self.hosts and data and data['profile'] == 'stress' and 'hosts' in (data.get('effective_config') or {}):
-            self.hosts = Placement([1] * data['effective_config']['hosts'], [], None)
+            with suppress(*DAMAGED):
+                self.hosts = empty_hosts(data['effective_config']['hosts'])
         elif config and not self.hosts:
             with suppress(*DAMAGED):
                 self.hosts = waiting(config)
@@ -234,6 +253,7 @@ class Run(Page):
         scene = Scene(data)
         self.hand_over(self.show, scene)
 
+    @contained
     def show(self, scene):
         self.scene, self.place = scene, titled(scene.data)
         self.refresh_top()
@@ -246,6 +266,7 @@ class Run(Page):
             lattice.display = False
         self.draw()
 
+    @contained
     def draw(self, moved=True):
         c, scene, lattice = self.app.colours, self.scene, self.query_one(Lattice)
         if scene.problem:
@@ -279,6 +300,7 @@ class Run(Page):
                                  *[('o', 'report', 'report')] if scene.profile in ('scenario', 'dynamic') else (), *[('x', 'export', 'export')] if scene.profile == 'scenario' else (),
                                  ('a', 'again', 'again'), ('?', 'keys', 'app.help'), ('esc', 'back', 'back'))
 
+    @contained
     def settle(self):
         """The words beside the picture have another height, for example because the text above has other lines now: they are written again."""
         if self.complete and self.scene and not self.scene.problem and not self.has_class('slim') and self.query_one('#w-side').size.height != self.high:
@@ -298,6 +320,7 @@ class Run(Page):
         """The first text that fits in the window: a sentence never ends in the middle."""
         self.query_one('#w-caption').update(Text(next((text for text in texts if len(text) <= self.room()), texts[-1]), self.app.colours['muted']))
 
+    @contained
     def legend(self):
         c, case = self.app.colours, self.scene.cases[self.key]
         host, caption = self.query_one(Lattice).marked, self.query_one('#w-caption')
@@ -457,7 +480,7 @@ class Run(Page):
         target = Path.cwd()/f'placement-{self.scene.name}-{self.key[2]}.csv'
         try:
             lattora_placement.answer(Namespace(run=str(self.scene.folder), output_dir=None, algorithm=self.key[2], replication=self.key[1], output=target, replace=False))
-        except (runs.Failure, OSError, ValueError) as error:
+        except (runs.Failure, *DAMAGED) as error:
             self.app.notify(clean(error), severity='error')
         else:
             self.app.say(f'Written: {target}')

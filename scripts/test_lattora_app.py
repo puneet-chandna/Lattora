@@ -33,7 +33,7 @@ from lattora_settings import Settings
 from lattora_shell import Shell
 import lattora_splash as splash
 from lattora_widgets import Ask, Choices, Lattice, Mark
-from lattora_workbench import Workbench
+from lattora_workbench import harmless, Workbench
 from test_apart import apart
 import test_dynamic_runner
 import test_lattora_placement
@@ -452,6 +452,21 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
             for line in page.query_one('#w-list').paint(40, 20):
                 self.assertEqual(sum(cell_len(part[0]) for part in line), 40)
             self.assertIsNone(self.app.return_code)
+
+    async def test_no_control_character_reaches_the_terminal_from_anywhere(self):
+        bad = 'a\x1b[31m\x07\x9b2J\u202eb'
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            home = await self.until_page(pilot, Home)
+            home.query_one('#w-caption').update(bad)
+            self.app.say(bad)
+            self.app.open_page(Reading(bad, bad))
+            for page in (await self.until_page(pilot, Reading), home):
+                self.app.go_home() if page is home else None
+                await pilot.pause()
+                shown = '\n'.join(''.join(part.text for part in line) for line in self.app.screen._compositor.render_strips())
+                self.assertRegex(shown, r'a.*b')
+                self.assertNotRegex(shown, '[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e]')
+        self.assertEqual(harmless('日本\x1b x'), '日本' + ' ' * cell_len('\x1b') + ' x')
 
     async def test_what_was_said_about_an_older_run_goes_when_another_one_starts(self):
         async with self.app.run_test(size=(80, 24)) as pilot:

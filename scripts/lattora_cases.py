@@ -24,12 +24,25 @@ CPU_USE = 'CPU use'
 RESOURCES = {'memory': (2, 1024, 'GiB'), 'cores': (0, 1, 'cores'), 'network': (3, 1000, 'Gbit/s'), 'disk': (4, 1024, 'GiB'), CPU_USE: (1, 1, 'MIPS')}      # The place in cpu_sharing.demand, the unit and its name.
 RENAMED = dict(zip(('pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib', 'idle_w', 'max_w'), ('pes', 'mipsPerPe', 'ramMiB', 'bwMbps', 'storageMiB', 'idleW', 'maxW')))
 CASE = itemgetter('scenario', 'replication', 'algorithm')
+MOST_HOSTS = 1_000_000      # No configuration allows as many.
 MOST_TRIES = 16 << 20       # Bytes of recorded tries that are read to say when a search stopped getting better.
+
+
+def possible(count, most=MOST_HOSTS):
+    """This number of hosts or of sets. A wrong one must fail here: a list of its length could take all memory, and no page would come back."""
+    if type(count) is not int or not 0 < count <= most:
+        raise ValueError(f'the number {str(count)[:20]} is wrong')
+    return count
+
+
+def empty_hosts(count):
+    """Hosts of which only the number is known."""
+    return Placement([1] * possible(count), [], None)
 
 
 def host_list(config):
     """The hosts of a configuration, one entry for each."""
-    return [{RENAMED[key]: value for key, value in kind.items() if key in RENAMED} for kind in config['hosts'] for _ in range(kind['count'])]
+    return [{RENAMED[key]: value for key, value in kind.items() if key in RENAMED} for kind in config['hosts'] for _ in range(possible(kind['count']))]
 
 
 class Case:
@@ -37,7 +50,7 @@ class Case:
     def __init__(self, key, places, inputs, empty='off', names=(), hosts=None, named=None):
         self.key, self.places, self.inputs, self.empty, self.names, self.named = key, places, inputs, empty, names, named or ()
         self.scenario, self.replication, self.algorithm = key
-        self.hosts = inputs['hosts'] if inputs else [None] * (hosts or max(places) + 1)
+        self.hosts = inputs['hosts'] if inputs else [None] * possible(hosts or max(places) + 1)
         self.used = len(set(places))
         self.cpu = inputs.get('cpu') if inputs else None        # The entry of cpu_sharing: how the VMs share the cores.
 
@@ -153,9 +166,9 @@ class Scene:
         self.data, self.folder = data, Path(data['output_directory'])
         self.profile, self.name = data['profile'], titled(data)
         self.cases, self.result, self.problem, self.energy, self.improved = {}, None, None, {}, {}
-        self.day, self.found = None, {}
-        self.cpu = scenario.cpu_of(data.get('resolved_config') or {}) if self.profile == 'scenario' else None
+        self.day, self.found, self.cpu = None, {}, None
         try:
+            self.cpu = scenario.cpu_of(data.get('resolved_config') or {}) if self.profile == 'scenario' else None
             self.problem = None if runs.works(data) else runs.problem(data)
             if data['state'] == 'complete':
                 self.result = runs.result(data)
@@ -163,10 +176,18 @@ class Scene:
                     self.day = Day(data)
                 else:
                     self.read_cases()
+                    if self.cases:          # What the pages show first.
+                        first = self.cases[self.best()]
+                        first.placement(first.resources()[0])
+                        self.power_of(self.best())
         except runs.Failure as failure:
             self.problem = failure
         except DAMAGED as error:
-            self.problem = runs.Failure('VALIDATION_FAILED', f'A part of its record is missing or damaged ({type(error).__name__}: {error})', run=self.folder.name)
+            self.fail(error)
+
+    def fail(self, error):
+        """Something in the files of this run is not as Lattora wrote it. Then nothing of it is a result, and no other run suffers from it."""
+        self.problem, self.cases, self.day, self.cpu = runs.damaged(self.data, error), {}, None, None
 
     def read_cases(self):
         run, config = Path(self.data['run_directory']), self.data.get('resolved_config')
@@ -270,7 +291,7 @@ class Day:
     def __init__(self, data):
         run, config = Path(data['run_directory']), data['resolved_config']
         self.horizon, self.hosts = config['horizon_ms'], host_list(config)
-        self.names, self.replications = config['replanners'], config['replications']
+        self.names, self.replications = config['replanners'], possible(config['replications'], dynamic.model.MAX_REPLICATIONS)
         runs.unchanged(data, 'raw/vms.csv', 'raw/moves.csv', *(f'traces/replication-{number}.csv' for number in range(self.replications)))
         cores = {}
         for number in range(self.replications):

@@ -72,7 +72,7 @@ class Progress:
         self.say(f'[{stage}] ' + (cases or clip(progress.get('detail', ''))[:200]))
 
     def say(self, text):
-        print(text, file=sys.stderr, flush=True)
+        print(shared.sanitize(text), file=sys.stderr, flush=True)
 
     def set_log(self, path):
         pass

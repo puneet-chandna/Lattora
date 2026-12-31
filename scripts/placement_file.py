@@ -42,6 +42,8 @@ def vm_names(resolved, count):
     """A name for each VM id. An entry with `label` web and `count` 3 gives web-1, web-2 and web-3; without a label it is vm-ID.
     A name that is there twice also gets the id. No label can have a parenthesis, so every name is unique."""
     entries = resolved['vms'] if isinstance(resolved['vms'], list) else [{'count': count}]
+    if not all(0 < entry['count'] <= count for entry in entries) or sum(entry['count'] for entry in entries) != count:
+        raise ValueError('the configuration has another number of VMs')         # Before a wrong number becomes a list without an end.
     names = []
     for entry in entries:
         label = entry.get('label')

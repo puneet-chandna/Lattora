@@ -24,6 +24,7 @@ import report_static
 import report_stats
 import report_text_dynamic
 import report_text_static
+from research_runner import sanitize
 import run_validation
 import scenario_validator
 from stress_validator import digest
@@ -195,7 +196,7 @@ def make(args, say):
 
 def main(argv=None, options=None):
     output = make(options or parse_args(argv), lambda text: print(text, flush=True))
-    print(f'Report: {output/"report.html"}\nAlso there: report.md, tables/ (CSV), evidence.json and {MANIFEST}')
+    print(f'Report: {sanitize(output/"report.html")}\nAlso there: report.md, tables/ (CSV), evidence.json and {MANIFEST}')
     return 0
 
 
@@ -203,5 +204,5 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError) as error:
-        print(f'Report failed: {error}', file=sys.stderr)
+        print(f'Report failed: {sanitize(error)}', file=sys.stderr)
         sys.exit(1)

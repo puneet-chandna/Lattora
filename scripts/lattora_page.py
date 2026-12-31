@@ -1,4 +1,5 @@
 """What every screen of the app has, and the screens that only show text."""
+from functools import wraps
 import time
 
 from rich.text import Text
@@ -11,6 +12,17 @@ from textual.widgets import Static
 from lattora_jobs import tail
 from lattora_names import lasted
 from lattora_widgets import Keys
+
+
+def contained(draw):
+    """A method that draws a run. What nobody has thought of in a damaged record ends the drawing of this run, never the app."""
+    @wraps(draw)
+    def safely(self, *values, **more):
+        try:
+            return draw(self, *values, **more)
+        except Exception as error:
+            self.broken(error)
+    return safely
 
 
 class Page(Screen):

@@ -8,6 +8,7 @@ import shutil
 import signal
 import sys
 import time
+from unicodedata import category
 
 from rich.console import Console
 from rich.text import Text
@@ -52,7 +53,9 @@ class Shell(shared.Dashboard):
 
     def say(self, *lines):
         for line in lines:
-            line = Text(line) if isinstance(line, str) else line
+            line = Text(line) if isinstance(line, str) else line.copy()
+            # What comes from a file or a path must not reach the terminal as a command. This changes only what is shown.
+            line.plain = ''.join(' ' if character != '\n' and category(character)[0] == 'C' else character for character in line.plain)
             if not self.unicode:
                 line = Text.assemble(*((plain(part.text), part.style or '') for part in line.render(self.screen, end='')), style=line.style, no_wrap=line.no_wrap, overflow=line.overflow)
             self.screen.print(line, no_wrap=line.no_wrap, overflow=line.overflow, width=self.width)

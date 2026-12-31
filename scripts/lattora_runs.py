@@ -39,6 +39,9 @@ STATES = (*ENDED.values(), 'preparing', 'running', 'validating', 'lost', 'unknow
 WORKING = ('preparing', 'running', 'validating')
 PARTS = ('console', 'engine', 'validation', 'build')
 MAX_BYTES = 16 * 1024 ** 2
+KINDS = {str: ('status', 'started_at', 'finished_at', 'host', 'validation', 'error', 'error_code', 'run_directory', 'build', 'config', 'config_file', 'request_file', 'config_sha256', 'trace_sha256', 'placement_sha256'),
+         dict: ('resolved_config', 'effective_config', 'planned_work', 'execution', 'invocation', 'production', 'results'), list: ('arguments', 'changes', 'feasibility'), int: ('exit_code',)}
+KIND = {name: kind for kind, names in KINDS.items() for name in names}       # What a runner writes into runner.json, for all that is read here.
 SHOWN = 20
 LOOK_RUNS, LOOK_SECONDS, LIKE_RUNS = 500, 1, 5       # Limits of the search for runs like a plan.
 CAUTIONS = {'UNEQUAL_WORK': report_stats.REASONS['UNEQUAL_WORK'],
@@ -66,10 +69,15 @@ def metadata(folder):
             return None
         damaged = []
         data = json.loads(path.read_text(encoding='utf-8'), parse_constant=damaged.append)      # NaN and Infinity are no JSON.
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
-    if not isinstance(data, dict) or data.get('action') not in (None, 'profile') or data.get('profile') not in PROFILES or data.get('status') == 'checked':
+    if not isinstance(data, dict) or data.get('action') not in (None, 'profile') or not isinstance(data.get('profile'), str) or data['profile'] not in PROFILES or data.get('status') == 'checked':
         return None
+    # Everybody who reads a run may rely on the kind of its parts. What has another one is left out, and the run counts as damaged.
+    for name, value in [*data.items()]:
+        if value is not None and name in KIND and (type(value) is not KIND[name] or name == 'arguments' and not all(isinstance(argument, str) for argument in value)):
+            damaged.append(name)
+            data[name] = 1 if name == 'exit_code' else None         # It has ended, so it is not lost.
     return {**data, 'output_directory': str(folder), 'damaged': bool(damaged)}
 
 
@@ -253,6 +261,13 @@ def workload(data):
 
 def repeat(data):
     """(the command that runs the same experiment again, None) or (None, why there is none)."""
+    try:
+        return again(data)
+    except (AttributeError, LookupError, OSError, RecursionError, StopIteration, TypeError, ValueError):
+        return None, 'A part of its record is missing or damaged.'
+
+
+def again(data):
     kept = []
     arguments = iter(data.get('arguments') or [])
     for argument in arguments:
@@ -413,6 +428,11 @@ def claims(data, pairs=(), overall=(), unplaced=False, resolved=None):
     return {'kind': 'research' if research else 'descriptive', 'validation': 'PASS', 'replay': replay, 'say': say, 'do_not_say': forbidden}
 
 
+def damaged(data, error=None):
+    """The Failure of a run whose record cannot be read as Lattora wrote it. Nothing of it is shown as a result."""
+    return Failure('VALIDATION_FAILED', 'A part of its record is missing or damaged' + (f' ({type(error).__name__}: {shared.sanitize(error)[:200]})' if error else ' in runner.json') + '.', run=Path(data['output_directory']).name)
+
+
 def result(data, shown=SHOWN):
     """Everything about one run, with so many comparisons. A finished run without checked numbers is a Failure, never a result."""
     run = {**row(data), 'exit_code': data.get('exit_code'), 'elapsed_s': seconds(data)}
@@ -422,7 +442,7 @@ def result(data, shown=SHOWN):
         found['workload'].update(cpu_sharing.facts(cpu_of(data)))
         return {**found, 'claims': claims(data)}
     if data.get('damaged'):
-        raise Failure('VALIDATION_FAILED', 'runner.json has a number that is not finite.', run=run['id'])
+        raise damaged(data)
     if not Path(data.get('run_directory') or run['directory']).resolve().is_relative_to(Path(run['directory']).resolve()):
         raise Failure('RUN_MOVED', f'This run was made in {Path(data["run_directory"])} and then moved or copied.', run=run['id'])
     summary = build_result_summary(data)
@@ -542,6 +562,13 @@ def files(data):
 
 def problem(data):
     """The Failure of a run that ended badly or never ended; None for a complete run."""
+    try:
+        return reason(data)
+    except (ArithmeticError, AttributeError, LookupError, RecursionError, TypeError, ValueError) as error:
+        return damaged(data, error)
+
+
+def reason(data):
     state, text = data['state'], str(data.get('error') or '')
     folder = data.get('output_directory') if data.get('profile') else None      # A run that could not start has none, and a check is no run.
     name = folder and Path(folder).name
@@ -569,6 +596,8 @@ def problem(data):
         number = data['exit_code'] - 128
         return Failure('CANCELLED', 'The run was stopped by ' + ('"lattora cancel" or Ctrl+C.' if number == signal.SIGINT else f'the signal {signal.Signals(number).name}.'),
                        run=name, exit=data['exit_code'])
+    if not text and name and (data.get('damaged') or data.get('status') not in ENDED):
+        return damaged(data)
     code, more = data.get('error_code'), {}
     if code not in CODES:       # An older version records no code, and a newer one may have others.
         code = code_of(text)

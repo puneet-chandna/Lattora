@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import pty
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -67,6 +68,27 @@ class ShellTests(unittest.TestCase):
             self.assertIn(part, last)
         self.assertIn('my-day', text)
         self.assertLessEqual(max(map(len, last.splitlines())), 100)
+
+    def test_no_control_character_of_a_path_or_a_name_reaches_the_terminal(self):
+        folder = self.folder.parent.parent/'a\x1b[31m\x1b]0;b\x07\u202ec\nd'
+        shutil.move(self.folder.parent, folder)
+        self.folder = folder/self.folder.name
+        for whole in (False, True):             # Moved, which is an error of its own, and then as if it had been made there.
+            if whole:
+                record = json.loads((self.folder/'runner.json').read_text())
+                record['run_directory'] = str(next(self.folder.rglob('run.json')).parent)
+                (self.folder/'runner.json').write_text(json.dumps(record))
+            self.options.dynamic_options.resolved['name'] = 'my\x1b[2J-day'
+            text, code = self.shown()
+            last = COLOUR.sub('', text.rpartition('\x1b[?25h')[2])
+            self.assertIn('Checked by a second program' if whole else 'This run was moved', last)
+            self.assertNotRegex(last, '[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e]')
+            self.assertNotIn('\x1b[2J', text)
+            self.assertNotIn('\x1b[31m', text)
+            self.assertNotIn('\x1b]', text)
+            self.assertIn(self.folder.name, ''.join(last.split()))
+        with patch.object(lattora_shell.runs, 'read', side_effect=ValueError('x\x1b[31m')):
+            self.assertNotRegex(COLOUR.sub('', self.shown()[0].rpartition('\x1b[?25h')[2]), '[\x00-\x09\x0b-\x1f\x7f]')
 
     def test_the_moving_lines_go_away_and_the_cursor_comes_back(self):
         text, _ = self.shown()

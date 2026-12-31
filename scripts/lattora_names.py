@@ -1,4 +1,5 @@
 """The plain names of experiments, and what each algorithm does. The real name of a preset stays visible beside its plain one."""
+import csv
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -6,7 +7,8 @@ from pathlib import Path
 from algorithm_table import GIVEN
 import lattora_runs as runs
 
-DAMAGED = (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError)      # What a record can raise that somebody has changed or cut off.
+# What a record can raise that somebody has changed or cut off.
+DAMAGED = (ArithmeticError, AttributeError, csv.Error, LookupError, MemoryError, OSError, RecursionError, StopIteration, TypeError, ValueError)
 
 TITLES = {
     'heterogeneous-hosts': 'Pack 48 VMs onto unequal hosts', 'resource-pressure': 'Pack 36 VMs that only just fit', 'provable-optimum': 'Nine algorithms, ten small puzzles',
@@ -75,19 +77,18 @@ def real(data):
 def titled(data):
     """The plain name of a run. A file of the user, or a preset with changes, keeps the name that it gives itself."""
     try:
-        name, arguments = str(runs.name_of(data) or data['profile']), data.get('arguments') or []
+        name, arguments, size = str(runs.name_of(data) or data['profile']), data.get('arguments') or [], data.get('effective_config')
+        if data['profile'] == 'stress' and name not in TITLES and isinstance(size, dict) and isinstance(size.get('vms'), int) and isinstance(size.get('hosts'), int):
+            return f'{size["vms"]:,} VMs on {size["hosts"]:,} hosts'
+        ready = data['profile'] in FROZEN or data['profile'] == 'stress' or ('--preset', name) in zip(arguments, arguments[1:]) and not data.get('changes')
+        return TITLES[name] if ready and name in TITLES else runs.shared.sanitize(name)
     except DAMAGED:
         return 'A damaged record'
-    size = data.get('effective_config')
-    if data['profile'] == 'stress' and name not in TITLES and isinstance(size, dict) and isinstance(size.get('vms'), int) and isinstance(size.get('hosts'), int):
-        return f'{size["vms"]:,} VMs on {size["hosts"]:,} hosts'
-    ready = data['profile'] in FROZEN or data['profile'] == 'stress' or ('--preset', name) in zip(arguments, arguments[1:]) and not data.get('changes')
-    return TITLES.get(name, name) if ready else runs.shared.sanitize(name)
 
 
 def at_home(path):
-    """A path as a shell understands it, but shorter."""
-    home, path = os.environ.get('HOME', ''), str(path)
+    """A path to be read: shorter, and without control characters that a terminal would obey. Only a path that has some is another one for a shell."""
+    home, path = runs.shared.sanitize(os.environ.get('HOME', '')), runs.shared.sanitize(path)
     return '~' + path[len(home):] if len(home) > 1 and path.startswith(home + '/') else path
 
 
@@ -106,7 +107,7 @@ def results_table(found, width):
     if over > 0:        # Names from files can be very long, so both columns give way; the short RUN never does.
         wide[2] = max(min(wide[2], 23), wide[2] - over)
         wide[1] = max(12, wide[1] - max(0, sum(wide) + 8 - width))
-    return ['  '.join(shortened(cell, size).ljust(size) for cell, size in zip(row, wide)).rstrip() for row in rows]
+    return ['  '.join(shortened(runs.shared.sanitize(cell), size).ljust(size) for cell, size in zip(row, wide)).rstrip() for row in rows]
 
 
 def presets_table(found):

@@ -19,6 +19,7 @@ from lattora_context import CodedError, error_code
 import cpu_sharing
 import placement_file
 import placement_reference
+from research_runner import sanitize
 import run_validation
 import scenario_runner
 import scenario_validator
@@ -289,8 +290,7 @@ def compare(args, default_output=None):
 
 def main(argv=None, *, options=None, default_output=None):
     output, _ = compare(options or parse_args(argv), default_output)
-    print((output/'report.md').read_text(encoding='utf-8'))
-    print(f'Comparison written to: {output}')
+    print('\n'.join(map(sanitize, [*(output/'report.md').read_text(encoding='utf-8').split('\n'), f'Comparison written to: {output}'])))
     return 0
 
 
@@ -298,5 +298,5 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError) as error:
-        print(f'Comparison failed: {error}', file=sys.stderr)
+        print(f'Comparison failed: {sanitize(error)}', file=sys.stderr)
         sys.exit(1)

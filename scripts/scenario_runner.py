@@ -1110,7 +1110,7 @@ STRESS_FLAGS = ('--vms', '--hosts', '--population', '--iterations', '--seed', '-
 
 
 def unreadable(error):
-    print(f'IO_ERROR: {error}', file=sys.stderr)
+    print(f'IO_ERROR: {shared.sanitize(error)}', file=sys.stderr)
     raise SystemExit(1) from error
 
 

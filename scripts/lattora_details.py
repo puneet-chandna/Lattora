@@ -13,7 +13,7 @@ import cpu_sharing
 from lattora_jobs import clean
 from algorithm_table import GIVEN
 from lattora_names import at_home, called, DAMAGED, lasted, real, titled
-from lattora_page import Log, Reading
+from lattora_page import contained, Log, Reading
 import lattora_runs as runs
 import scenario_runner as scenario
 from lattora_run_text import trouble
@@ -59,22 +59,29 @@ class Details(Reading):
     @work(thread=True, exclusive=True)
     def collect(self):
         """Reading and comparing the files of a large run takes a moment."""
-        folder = self.data['output_directory']
-        try:
-            again = runs.repeat(self.data)
-        except DAMAGED:
-            again = None, 'A part of its record is missing or damaged.'
         try:
             files = runs.files(self.data)
         except DAMAGED:
-            files = {'log': f'{folder}/console.log', 'run_directory': None, 'tables': []}
-        found = build_result_summary(self.data), again, files
-        self.hand_over(self.show, found)
+            files = {'log': f'{self.data["output_directory"]}/console.log', 'run_directory': None, 'tables': []}
+        try:
+            found = build_result_summary(self.data), runs.repeat(self.data), files
+        except Exception as error:
+            self.hand_over(self.broken, error)
+        else:
+            self.hand_over(self.show, found)
+
+    def broken(self, error):
+        """The record cannot be shown as numbers. What is known for sure is where its files are."""
+        c, self.found = self.app.colours, None
+        self.query_one(Keys).set(('l', 'log', 'log'), ('esc', 'back', 'back'))
+        self.query_one('#w-words').update(Group(Text('The files of this run have changed', f'bold {c["error"]}'), Text(clean(runs.damaged(self.data, error).message) + ' Do not use its numbers.', c['text']),
+                                                Text('\nFiles', f'bold {c["text"]}'), Text(clean(self.data['output_directory']), c['text'])))
 
     def show(self, found):
         self.found = found
         self.redraw()
 
+    @contained
     def redraw(self):
         if not self.found:
             return

@@ -58,6 +58,8 @@ def answer(options):
     name = f'scenarios/replication-{replication}.json'
     runs.unchanged(data, name)
     inputs = json.loads((run/name).read_text(encoding='utf-8'))['inputs']
+    if sum(kind['count'] for kind in resolved['hosts']) != len(inputs['hosts']):
+        raise ValueError('the configuration has another number of hosts')
     names, classes = vm_names(resolved, len(place)), [f'hosts.{index}' for index, kind in enumerate(resolved['hosts']) for _ in range(kind['count'])]
     named, cpu = host_names(resolved), scenario.cpu_of(resolved)
     hosts = used_hosts(inputs, place, names, classes, named)

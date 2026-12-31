@@ -7,7 +7,9 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+from unicodedata import category
 
+from rich.cells import cell_len
 from rich.color import Color
 from rich.segment import Segment
 from rich.style import Style
@@ -52,8 +54,13 @@ def alone(folder):
         os.close(place)
 
 
+def harmless(text):
+    """The same text, as wide as before, without characters that a terminal obeys or that turn the direction of a line."""
+    return ''.join(character if category(character)[0] != 'C' else ' ' * cell_len(character) for character in text)
+
+
 class Terminal(LineFilter):
-    """The last look at every line: a terminal with few colours or without UTF-8 gets what it can show."""
+    """The last look at every line: a terminal with few colours or without UTF-8 gets what it can show, and none gets a control character from a name or a path."""
     def __init__(self, app, depth, unicode):
         super().__init__()
         self.app, self.depth, self.unicode, self.styles = app, depth, unicode, {}
@@ -66,6 +73,9 @@ class Terminal(LineFilter):
         return self.styles[style, theme]
 
     def apply(self, segments, background):
+        segments = [Segment(text if control or text.isprintable() else harmless(text), style, control) for text, style, control in segments]
+        if self.unicode and self.depth == 24:
+            return segments
         return [Segment(text if self.unicode else plain(text), self.style(style) if style and self.depth < 24 else style, control) for text, style, control in segments]
 
 
@@ -131,8 +141,7 @@ class Workbench(Jobs, App):
         self.theme = theme_for(self.preferences.get('theme'), os.environ)
         depth, self.unicode = abilities(sys.__stderr__, os.environ)
         depth = 24 if self.no_color else depth          # Textual has made greys then.
-        if depth < 24 or not self.unicode:
-            self._filters.append(Terminal(self, depth, self.unicode))
+        self._filters.append(Terminal(self, depth, self.unicode))
         self.motion = os.environ.get('LATTORA_MOTION', '').lower() not in ('off', '0', 'no') and self.animation_level != 'none'
 
     def get_driver_class(self):
