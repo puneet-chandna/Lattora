@@ -55,14 +55,16 @@ export PATH="$HOME/.local/bin:$PATH"
 
 <a name="on-windows"></a>
 
-**On Windows**, Lattora runs in WSL, the Linux that Microsoft offers for Windows 10 and 11. If you do not have it yet, open PowerShell
-as administrator, run this once, and restart the computer:
+**On Windows** 11, or 10 from version 2004, Lattora runs in WSL, the Linux that Microsoft offers for Windows. If you do not have it yet,
+open PowerShell as administrator, run this once, and restart the computer:
 
 ```powershell
 wsl --install
 ```
 
-Then open **Ubuntu** from the start menu and use the command above there, not in PowerShell. Everything in this guide works the same in that window.
+Then open **Ubuntu** from the start menu. The first time, it asks you to choose a user name and a password; you do not see the password while
+you type it. Use the `curl` command from above in this window, not in PowerShell, and everything else in this guide too. To open a report,
+run `explorer.exe .` in the folder that contains it, and double-click `report.html`.
 
 <p align="center">
   <picture>
@@ -236,7 +238,7 @@ so they are rough. [All measurements and their limits](docs/measured-limits.md) 
 
 <br>
 
-- Linux on x86-64 or ARM64 with glibc, or macOS on Apple Silicon. On Windows 10 and 11 it runs in [WSL 2](#on-windows), not in PowerShell itself.
+- Linux on x86-64 or ARM64 with glibc, or macOS on Apple Silicon. On Windows it runs in [WSL 2](#on-windows), not in PowerShell itself.
   Intel Macs, 32-bit ARM and Alpine (musl) are not supported.
 - At least 3 GiB of usable memory, and enough for the Java heap you choose. `lattora doctor` checks your computer.
 - The installer adds `~/.local/bin` to the settings of Bash, Zsh or Fish once. [Installer options](DISTRIBUTION.md#installer-options) can stop
