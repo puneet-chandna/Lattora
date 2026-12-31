@@ -271,7 +271,7 @@ class Runs(Pick):
     """Every run, with its picture."""
     BINDINGS = [Binding('v', 'validate', show=False)]
     place = 'Runs'
-    scene = None        # The last run that was read.
+    scene = wanted = None        # The last run that was read, and the folder of the one that the list stands on.
 
     def opened(self):
         self.data = {}
@@ -294,14 +294,14 @@ class Runs(Pick):
     def action_validate(self): self.app.validate(self.data.get(self.query_one('#w-list').value))
 
     def preview(self, folder):
+        self.wanted = folder
         self.read(self.data[folder])
 
     @work(thread=True, exclusive=True, group='preview')
     def read(self, data):
         time.sleep(.06)        # Holding a key down passes many runs; only the one where it stops is read.
-        scene = Scene(data) if self.query_one('#w-list').value == data['output_directory'] else None
-        if scene:
-            self.hand_over(self.show_run, scene)
+        if self.wanted == data['output_directory']:        # A thread never asks the list itself: the page may be closed by now.
+            self.hand_over(self.show_run, Scene(data))
 
     def show_run(self, scene):
         self.scene = scene

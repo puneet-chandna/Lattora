@@ -276,6 +276,30 @@ class ScreenTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(runs_words(self.app).count('cannot be listed'), 1)
                 self.assertIsNone(self.app.return_code)
 
+    async def test_the_list_of_runs_can_be_left_before_its_run_is_read(self):
+        """The reader goes on in the short moment when the list has gone and nobody has stopped its threads yet."""
+        folder, output = self.dynamic_run()
+        self.app = Workbench(output)
+        asleep, gone = threading.Event(), threading.Event()
+        def until_the_list_is_gone(seconds):
+            page, end = self.app.screen, time.monotonic() + 20
+            asleep.set()
+            while page.query('#w-list'):
+                if time.monotonic() > end:
+                    return
+            gone.set()
+        async with self.app.run_test(size=(80, 24)) as pilot:
+            home = await self.until_page(pilot, Home)
+            await self.until(pilot, lambda: home.found)
+            with patch('lattora_pages.time', Namespace(**{**vars(time), 'sleep': until_the_list_is_gone})):
+                await pilot.press('r')
+                await self.until(pilot, asleep.is_set)
+                self.assertEqual(self.app.screen.wanted, str(folder))
+                await pilot.press('escape')
+                await self.until(pilot, gone.is_set)
+            await pilot.pause(.1)
+            self.assertEqual((self.app.return_code, self.app.screen), (None, home))
+
     async def test_a_file_with_a_mistake_gets_a_page_and_no_run(self):
         path = self.root/'mine.json'
         path.write_text('{ not json')
