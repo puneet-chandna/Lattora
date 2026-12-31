@@ -607,6 +607,8 @@ def reason(data):
     code, more = data.get('error_code'), {}
     if code not in CODES:       # An older version records no code, and a newer one may have others.
         code = code_of(text)
+    elif code == 'ENGINE_FAILED' and code_of(text) == 'DISK_LOW':
+        code = 'DISK_LOW'       # The engine noticed the full disk before the runner recorded it.
     if code == 'INFEASIBLE':
         proof = next((entry for entry in data.get('feasibility') or [] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
         resolved = data['profile'] == 'scenario' and data.get('resolved_config')

@@ -176,6 +176,8 @@ class ErrorTest(Call):
                            ('production child failed with exit 1: SCENARIO_INFEASIBLE: total ram', 'INFEASIBLE'), ('Production child failed with exit 1', 'ENGINE_FAILED'),
                            ('Distribution integrity failed: payload', 'INSTALL_DAMAGED'), ('something new', 'FAILED'),
                            ('[Errno 69] Disc quota exceeded', 'DISK_LOW'),        # The spelling of macOS.
+                           ('production child failed with exit 1: OUTPUT_ERROR: disk is full', 'DISK_LOW'),
+                           ('The disk was full: [Errno 28] No space left on device', 'DISK_LOW'),
                            ("[Errno 13] Permission denied: '/home/me/Maven/Distribution/manifest/reinstall Lattora'", 'FAILED')):
             self.assertEqual(code, lattora_json.code_of(text), text)
         for number in (errno.ENOSPC, errno.EDQUOT):
@@ -313,6 +315,13 @@ class RunTest(Call, test_lattora_runs.RunFolder):
         found = self.frame('explain', 'latest', '--output-dir', self.output)[1]['data']
         self.assertEqual(('lost', 'RUN_LOST'), (found['state'], found['error']['code']))
         self.assertIn('RUN_LOST', self.call('explain', 'latest', '--output-dir', self.output)[1])
+
+    def test_a_full_disk_noticed_by_the_engine_is_explained_as_disk_low(self):
+        self.save(status='failed', exit_code=1, error_code='ENGINE_FAILED',
+                  error='production child failed with exit 1: OUTPUT_ERROR: java.io.IOException: No space left on device; retained: /run')
+        found = self.frame('explain', 'latest', '--output-dir', self.output)[1]['data']
+        self.assertEqual(('failed', 'DISK_LOW'), (found['state'], found['error']['code']))
+        self.assertIn('No space left on device', found['error']['message'])
 
     def test_the_next_command_fits_the_state(self):
         place = ['--output-dir', self.output]

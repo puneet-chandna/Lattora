@@ -20,6 +20,7 @@ REPOSITORY = 'puneet-chandna/Lattora'
 VERSION_PATTERN = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
 READ_ONLY = (errno.EROFS, errno.EACCES, errno.EPERM)
 DISK_FULL = (errno.ENOSPC, errno.EDQUOT)
+DISK_FULL_TEXT = re.compile(r'No space left on device|Dis[ck] quota exceeded|\bdisk (?:is |was )?full\b', re.IGNORECASE)
 READING = threading.local()       # `said`: the text of the command whose options this thread reads now. The app reads options in several threads at once.
 
 
