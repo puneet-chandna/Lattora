@@ -1,7 +1,7 @@
 """Revalidate retained runs without changing their scientific evidence.
 
 Campaign validation checks every required block and the retained JAR identity.
-This is not authentication of the producer. --replay repeats every search of scenario and dynamic runs, whatever their size.
+This is not authentication of the producer. --replay repeats every search of scenario, dynamic and tuning runs, whatever their size.
 """
 import io
 import math
@@ -16,11 +16,13 @@ import stress_runner as stress
 import scenario_runner as scenario
 import dynamic_runner as dynamic
 import dynamic_validator
+import tuning_runner as tuning
+import tuning_validator
 from lattora_context import CodedError, error_code
 from stress_validator import load, require
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILES = (*shared.FROZEN_PROFILES,'stress','scenario','dynamic')
+PROFILES = (*shared.FROZEN_PROFILES,'stress','scenario','dynamic','tuning')
 
 
 def campaign_selection_error(metadata):
@@ -130,6 +132,22 @@ def _dynamic_config(metadata,request):
     return resolved
 
 
+def _tuning_parts(root,metadata,digest):
+    """The parts that a tuning run says it has. Whether these are the right ones is for tuning_validator."""
+    records=metadata.get('parts')
+    require(isinstance(records,list) and records and all(isinstance(record,dict) and record.get('validation')=='PASS' for record in records), 'Incomplete tuning campaign')
+    require(shared.sha256(_inside(root,'tuning-request.json'))==metadata.get('config_sha256'), 'The configuration of the user has changed')
+    require(metadata.get('files')=={name:shared.sha256(_inside(root,name)) for name in tuning.FILES}, 'The plan, the choice or the result has changed')
+    targets=[]
+    for record in records:
+        parent=_inside(root,_inside(root,record.get('directory'))/'artifacts')
+        run=scenario.completed_run(parent,digest,scenario.resolve_config(scenario.load_config(parent.parent/'scenario-request.json')),record.get('config_sha256'))
+        require(_inside(root,record.get('run_directory'))==run, 'Campaign run path mismatch')
+        require(_kind(run)=='scenario', 'Wrong scenario experiment schema')
+        targets.append((run,'scenario'))
+    return targets
+
+
 @error_code('VALIDATION_FAILED')
 def _inspect(directory):
     directory=Path(directory)
@@ -178,6 +196,7 @@ def _inspect(directory):
         require(_kind(run)==profile, f'Wrong {profile} experiment schema')
         targets.append((run,profile))
         require(_inside(root,metadata.get('run_directory'))==targets[-1][0], 'Production run path mismatch')
+    elif profile=='tuning': targets=_tuning_parts(root,metadata,digest)
     else:
         config=_stress_config(metadata.get('effective_config'))
         pilots=stress.calibrations(config)
@@ -199,6 +218,7 @@ def _inspect(directory):
     # The user's trace can have any name.
     found={path for path in root.rglob('run.json') if not path.is_relative_to(root/shared.INPUT)}
     require(found=={p/'run.json' for p,_ in targets}, 'Multiple unrelated or unrecorded campaign runs')
+    if profile=='tuning': targets.append((root,'tuning'))      # Last, because it is about all of them.
     return targets,jar,digest
 
 
@@ -211,17 +231,19 @@ def validate_existing(directory: Path, control: shared.ProcessControl, log_root:
     root=Path(directory).resolve(); logs=Path(log_root).resolve()
     require(not logs.is_relative_to(root), 'Validation logs must be outside selected evidence')
     targets,jar,digest=_inspect(directory)
-    if replay and not any(kind in ('scenario','dynamic') for _,kind in targets): raise CodedError('NOT_SUPPORTED', '--replay needs a scenario or dynamic run')
+    if replay and not any(kind in ('scenario','dynamic') for _,kind in targets): raise CodedError('NOT_SUPPORTED', '--replay needs a scenario, dynamic or tuning run')
     limitations='Independent validators retain their documented evidence limits; this is not optimizer replay.'
     logs.mkdir(parents=True,exist_ok=True)
+    parts=[]
     with error_code('VALIDATION_FAILED'):
         for index,(run,kind) in enumerate(targets,1):
-            command=[sys.executable,'-B',str(ROOT/'scripts'/f'{kind}_validator.py'),str(run),*(['--replay'] if replay else [])]
+            command=[sys.executable,'-B',str(ROOT/'scripts'/f'{kind}_validator.py'),str(run),*(['--without-parts'] if kind=='tuning' else ['--replay'] if replay else [])]
             log=logs/f'validation-{index}.log'
             code=control.run(command,log,'validation',cwd=ROOT)
             require(code==0, f'Independent validation failed with exit {code}; see {log}')
             if jar: require(shared.sha256(jar)==digest, 'Retained JAR changed during validation')
-            if kind=='scenario': limitations=scenario.replay_status(log)
+            if kind=='scenario': limitations=scenario.replay_status(log); parts.append({'replay':limitations})
+            if kind=='tuning': limitations=tuning.replay_status(parts)+'; '+scenario.replay_status(log,(tuning_validator.VALID_PREFIX,))
             if kind=='dynamic': limitations=scenario.replay_status(log,(dynamic_validator.VALID_PREFIX,))
         # Recheck completeness and binding after validators, without rewriting input.
         require(_inspect(directory)==(targets,jar,digest), 'Evidence changed during validation')
