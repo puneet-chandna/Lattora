@@ -63,8 +63,8 @@ wsl --install
 ```
 
 Then open **Ubuntu** from the start menu. The first time, it asks you to choose a user name and a password; you do not see the password
-while you type it. Use the `curl` command from above in this window, and everything else in this guide too. PowerShell and
-the Command Prompt cannot run it and stop with an error. On Windows 10, the free Windows Terminal from the Microsoft Store should show
+while you type it. Use the `curl` command from above in this window, and everything else in this guide too. It does not
+work in PowerShell or the Command Prompt. On Windows 10, the free Windows Terminal from the Microsoft Store should show
 the pictures better than the old window. To open a report, run `explorer.exe .` in the folder that contains it, and double-click
 `report.html`.
 
