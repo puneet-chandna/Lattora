@@ -14,7 +14,7 @@ from lattora_names import called, METHODS, PLANNERS, RULES, lasted, spoken
 import lattora_runs as runs
 import scenario_runner as scenario
 
-BEYOND = 'The line beside a host: promised beyond its real cores.'
+BEYOND = 'The line beside a host: what is above its real cores.'
 LATE = .01      # A search whose second half still saved so much was stopped, not finished.
 
 

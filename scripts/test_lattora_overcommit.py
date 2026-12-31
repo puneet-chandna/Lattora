@@ -138,7 +138,7 @@ class PageTests(Base):
                     self.app.open_run(folder)
                     page = await self.until_page_of(self.app, pilot, Run)
                     await self.until(pilot, lambda: page.scene and 'Blocks are VMs' in drawn(self.app))
-                    self.assertEqual('The line beside a host: promised beyond its real cores.' in drawn(self.app), there)
+                    self.assertEqual('The line beside a host: what is above its real cores.' in drawn(self.app), there)
                     await pilot.press('m')
                     await self.until(pilot, lambda: ('as tall as their CPU use' if there else 'as tall as their') in drawn(self.app))
                     self.assertNotIn('The line beside', drawn(self.app))

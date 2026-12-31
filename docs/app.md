@@ -14,7 +14,7 @@ Everywhere in the app the servers look the same:
 - If there are too many hosts for that, each one is a small tile: the brighter, the fuller.
 - Red is only for errors.
 - With [CPU overcommit](../SCENARIOS.md#cpu-overcommit-hosts-that-promised-more-cores-than-they-have), a host is as tall as the cores that it may
-  promise. A line beside a host shows the part that goes beyond its real cores.
+  promise. A line beside a host marks what is above its real cores.
 
 When you choose another algorithm, the VMs move to where it has put them.
 

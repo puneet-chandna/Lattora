@@ -209,7 +209,7 @@ class Picture:
             watts = now.power[host] if now.power else 0
             power = .3 + .7 * watts / now.peak if host in self.used else .3         # The power of a host goes out with its light.
             canvas.box(tower.x, tower.foot, tower.width, self.floor if canvas.signs == 'halves' else 5, mix(c['off'], c['warm'], power * life if now.places is not None else 0))
-            if now.real and self.beside():          # The part of the host that it has promised beyond what it has, in the gap beside it.
+            if now.real and self.beside():          # The part of the host above its real cores, in the gap beside it.
                 beyond = round(tower.height * (1 - now.real[host]) / 4) * 4
                 canvas.box(tower.x + tower.width, tower.foot - tower.height, 1, beyond, mix(c['line'], c['muted'], life))
             if tower.label is not None:
