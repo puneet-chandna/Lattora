@@ -104,6 +104,8 @@ class DecisionTests(unittest.TestCase):
 LIGHT, DARK, END = b'\x1b]11;rgb:fcfc/fcfc/fcfc\x1b\\', b'\x1b]11;rgb:0c0c/0c0c/0c0c\x07', b'\x1b[?62;22c'
 # A computer in a test can be very slow, so here it waits longer for a late answer than usual.
 PATIENT = 'import lattora_ask\nlattora_ask.LATE = 10\n'
+# While the app stops, after its last look at the keys, there is time for an answer.
+STOPPING = 'import os, threading, time\nfirst = threading.Thread.join\ndef join(self, *given):\n    first(self, *given)\n    if self.name == "textual-input":\n        os.write(1, b"STOPPING")\n        time.sleep(1)\nthreading.Thread.join = join\n'
 REAL = PATIENT + 'import cloudsim\nfrom lattora_jobs import Jobs\nJobs.check = lambda self, java=None: None\ncloudsim.main([])\nprint("went", "on", flush=True)\n'
 PAPER = b'48;2;246;243;236'          # The ground of the light colours.
 PLACES = b'\x1b[3;1R\x1b[3;2R'
@@ -202,8 +204,8 @@ print("went", "on", "waited", len(waits), max(waits) <= .3)
                     self.assertNotRegex(self.shell(*said, name=name, number=number, program=PATIENT + APP)[0], RUBBISH)
             with self.subTest('Ctrl+Z', shell=name):
                 # The real app stops itself when it is there, and goes on.
-                for said in ((.1, b'\x1a'), (.6, PLACES + LIGHT + END)), *(((b'Everything else', b'\x1a'), (sign, PLACES + LIGHT + END)) for sign in (b'\x1b[?2004l', b'\x1b[?1049l')):       # While it stops, and after that.
-                    text, _ = self.shell(*said, name=name, program=REAL, env={'COLORTERM': 'truecolor'}, after=b'fg\n', key=(PAPER, b'q'))
+                for said in ((.1, b'\x1a'), (.6, PLACES + LIGHT + END)), *(((b'Everything else', b'\x1a'), (sign, PLACES + LIGHT + END)) for sign in (b'\x1b[?2004l', b'STOPPING', b'\x1b[?1049l')):       # While it stops, and after that.
+                    text, _ = self.shell(*said, name=name, program=(STOPPING if b'STOPPING' in said[-1] else '') + REAL, env={'COLORTERM': 'truecolor'}, after=b'fg\n', key=(PAPER, b'q'))
                     self.assertNotRegex(text, RUBBISH)
                     self.assertIn('Stopped', text)
 

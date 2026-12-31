@@ -153,6 +153,18 @@ def attached(driver):
             if lattora_ask.answer and lattora_ask.learn():          # It came after Ctrl+Z, and the app goes on.
                 self._app.call_later(self._app.heard)
 
+        def disable_input(self):
+            """At the end Textual throws away what has come and was not read. An answer that is still missing can be in it, so then it stays for `tidy`."""
+            if not lattora_ask.missing:
+                super().disable_input()
+            elif not self.exit_event.is_set():
+                signal.signal(signal.SIGWINCH, signal.SIG_DFL)
+                self._disable_mouse_support()
+                self.exit_event.set()
+                if self._key_thread:
+                    self._key_thread.join()
+                self.exit_event.clear()
+
         def run_input_thread(self):
             """Every key, from the first one that came while the app was loaded. As long as a part of the answer to `lattora_ask` is missing, this takes it
             out. A character can come in two pieces, also with an answer between them, and no byte ends the app."""
@@ -169,8 +181,6 @@ def attached(driver):
                             self._app.call_later(self._app.heard)
                     for event in self.events(decode(data)):
                         self.process_message(event)
-                if lattora_ask.missing and select.select([self.fileno], [], [], 0)[0]:          # Textual throws away what comes at the end.
-                    lattora_ask.heed(os.read(self.fileno, 4096))
             except OSError:             # Between the question and the reading.
                 self.gone(True)
 
