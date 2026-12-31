@@ -122,7 +122,8 @@ def look(stream, env=os.environ):
             atexit.register(tidy, stream)
             os.write(quiet.number, QUESTION)
             quiet.listen()
-            quiet.listen(whole=bool(signal.sigpending() & HELD))            # It may end now, so nothing may come later.
+            if signal.sigpending() & HELD:          # It may end now, so nothing may come later.
+                quiet.listen(whole=True)
             learn(env)
     except (OSError, ValueError, AttributeError, termios.error):
         return

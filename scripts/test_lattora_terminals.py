@@ -177,6 +177,16 @@ class QuestionTests(unittest.TestCase):
                 self.assertIn('went on light 1' if said and said[0][0] == 0 and len(said) == 1 else 'went on unknown 1', text)
                 self.assertLess(took, 12)
 
+    def test_the_first_picture_waits_only_once(self):
+        """The seconds that it wants to wait, because a slow computer can need more."""
+        text, _ = self.shell(program="""import select, sys, lattora_ask
+waits, real = [], select.select
+select.select = lambda *given: (waits.append(given[3]), real(*given))[1]
+lattora_ask.look(sys.stdout)
+print("went", "on", "waited", len(waits), max(waits) <= .3)
+""")
+        self.assertIn('went on waited 1 True', text)
+
     def test_no_part_of_an_answer_gets_to_the_shell(self):
         """In any order, and however the program ends."""
         bash = subprocess.check_output(['/bin/sh', '-c', 'command -v "$0"', BASH], text=True).strip()
