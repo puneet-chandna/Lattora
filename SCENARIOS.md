@@ -386,6 +386,7 @@ lattora compare latest
 
 `lattora config new scenario` and `lattora run` take the same `--set`. In a configuration it is `"overcommit": {"cpu": 1.5}` and
 `"workload": {"utilization": 0.4, "release_seconds": 0.0}`. Both numbers are for all hosts and all VMs.
+In the [app](docs/app.md), `e` on a scenario changes them.
 
 **Which numbers fit your servers**
 

@@ -156,7 +156,7 @@ can create a draft; publishing a stable release requires launch approval.
 The raw JAR has its own CLI contract. Unlike `lattora`, invoking the JAR without
 arguments prints information and exits. Its default output parent is `results`
 relative to the working directory; the installed app uses the central library.
-Direct JAR invocation does not provide the workbench or supervised campaign
+Direct JAR invocation does not provide the terminal app or supervised campaign
 management. Prefer `lattora run` for installed experiments and `./lattora.sh`
 for supervised source runs.
 

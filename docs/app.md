@@ -13,6 +13,8 @@ Everywhere in the app the servers look the same:
 - The floor of a host is its **power**: the lighter, the more. A dark host is switched off.
 - If there are too many hosts for that, each one is a small tile: the brighter, the fuller.
 - Red is only for errors.
+- With [CPU overcommit](../SCENARIOS.md#cpu-overcommit-hosts-that-promised-more-cores-than-they-have), a host is as tall as the cores that it may
+  promise. A line beside a host shows the part that goes beyond its real cores.
 
 When you choose another algorithm, the VMs move to where it has put them.
 
@@ -23,7 +25,8 @@ does, how many cases it has and how long it took here the last time. Press Enter
 
 `e` on an experiment opens its **settings**. You see at once what they lead to: how many placements are tried, and how much memory and disk
 the run needs. A value that does not work is marked, with the reason. The settings of `smoke`, `explore` and `research` are fixed; only the seed
-and the speed can be changed. Scenario and dynamic experiments are changed in a file, see
+and the speed can be changed. In a scenario you can also change the CPU overcommit
+and how much of their CPU the VMs use. Everything else in scenario and dynamic experiments is changed in a file, see
 [experiments without a JSON file](../EXPERIMENTS.md#experiments-without-a-json-file).
 
 **Your own VMs and hosts:** choose "Your own VMs and hosts" and give the path of a file that
@@ -49,7 +52,7 @@ gives the command that ends it, because Lattora does not end such a process by i
 | `←` `→` | The next algorithm: the VMs move |
 | `↑` `↓` | The next set of VMs, or the next day |
 | `,` `.` | One host after another. You can also point at a host with the mouse |
-| `m` | What the height of a block means: cores, memory, network or disk |
+| `m` | What the height of a block means: cores, CPU use, memory, network or disk |
 | `e` | Details: all numbers, what was checked, what it means, the files, and the command that repeats the run |
 | `v` | Let the second program check the run again |
 | `o` | Write a [report](../EXPERIMENTS.md#turn-a-run-into-a-report) for your browser (scenario and dynamic runs) |
@@ -68,6 +71,9 @@ Below the bars is one line about the algorithm that you see:
 
 If the run has a placement of your own ([`Given`](../SCENARIOS.md#compare-where-your-vms-run-now)), it comes first, with the answer whether a
 better one was found.
+
+If the VMs use only a part of their CPU, or hosts may promise more cores than they have, the page says so beside the numbers, with what the
+simulation leaves out. The details have the full text.
 
 In a small window the numbers and this line stay, and the picture makes room for them. In the details, `m` shows everything that was recorded,
 with the exact terms.
