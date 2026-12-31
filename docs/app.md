@@ -61,9 +61,12 @@ gives the command that ends it, because Lattora does not end such a process by i
 | `m` | What the height of a block means: cores, CPU use, memory, network or disk |
 | `e` | Details: all numbers, what was checked, what it means, the files, and the command that repeats the run |
 | `v` | Let the second program check the run again |
-| `o` | Write a [report](../EXPERIMENTS.md#turn-a-run-into-a-report) for your browser (scenario and dynamic runs) |
+| `o` | Write a [report](../EXPERIMENTS.md#turn-a-run-into-a-report) for your browser (scenario, tuning and dynamic runs) |
 | `x` | Write the placement to a CSV file (scenario runs) |
 | `a` | Run it again |
+
+A run that looked for [the best method and setting](../SCENARIOS.md#find-the-best-method-and-setting) has no picture of a placement. Its page says in words what to use and how sure
+that is. You start such a run with `lattora run` or `lattora start`, and the app shows it.
 
 The bars compare the energy of all algorithms, and only on the same work: the sets of VMs that all of them placed, or the days on which all
 of them finished the same VMs. The heading says how many these are. If there are none, the page says so and shows no percentage. With several

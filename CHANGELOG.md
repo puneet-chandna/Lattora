@@ -3,6 +3,18 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.15.0 (2027-01-01)
+
+**New: find the best method and setting for VMs like yours**
+
+- `lattora run --profile tuning` tries several populations of `HO`, `GA` and `RuleStartHO` with the same number of tries. It chooses on one set of workloads and tests the choice
+  on another set, because a setting that looks best is often only lucky. See [the guide](SCENARIOS.md#find-the-best-method-and-setting).
+- The answer is in words: what to use, as a command to copy, how sure that is, and what it cost. Often the default stays, and the answer says so. A simple rule can win too.
+- It takes any scenario with drawn VMs. `--dry-run` shows the runs, tries, minutes and disk first, and `lattora start` asks for `--yes` if it takes more than about 30 minutes or much disk.
+- The checker makes the plan, the choice, the test and the recommendation again with its own code. `lattora validate RUN --replay` repeats every search.
+- `lattora report`, `compare`, `results`, `status`, `logs`, `explain` and the app know these runs. The app shows the answer on its own page. Each part is an ordinary scenario run.
+- The defaults, all other profiles and their results are the same as before. Versions before 2.15.0 do not list tuning runs.
+
 ## 2.14.1 (2027-01-01)
 
 **Fixed: the pictures look right in more terminals**

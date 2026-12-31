@@ -20,6 +20,7 @@ RUN is a folder name, its last part, `latest` or a path. Prefer `run.directory`:
 | --- | --- |
 | `scenario` | One fixed set of VMs and hosts. |
 | `dynamic` | VMs arrive, finish and move. Does moving save energy? |
+| `tuning` | Which algorithm and which population is best for VMs like these? Takes a `scenario` with drawn VMs. |
 | `stress` | Many drawn VMs, to test speed and size. Start with `--iterations 10`: long searches take hours for almost nothing. |
 | `smoke`, `explore` | Quick fixed tests of the installation |
 | `research` | The fixed study with 450 cases. Ask first. |
@@ -54,6 +55,17 @@ lattora config new dynamic --trace vms.csv --host count=3,pes=16,mips_per_pe=250
 
 In a scenario, `mips_per_pe` of a VM is a multiple of 8 and `length_seconds` at most 1440 (24 minutes). Longer: `dynamic`.
 
+## Which setting is best
+
+```sh
+lattora run --profile tuning --preset heterogeneous-hosts --set replications=30 --set 'algorithms=["HO","GA"]' --dry-run --json
+```
+
+- It takes a scenario whose `vms` are ranges, not a list. `optimizer` is the default and sets the number of tries; every other population gets the same number. `--populations 4,10,20` chooses them.
+- `replications` (30 is good, at least 10) is the number of workloads for the choice, and again for the test.
+- `tuning.answer` has the result in words: quote `title`, `why` and `how_sure`. `command` runs a scenario with the recommended setting.
+- Often the default stays. That is a result: do not look for a better one in `selection`, whose numbers are too good. Do not repeat it with other seeds until something wins.
+
 ## Other commands
 
 - `lattora results --json`: the newest ten runs (`--limit 1000`: more). `lattora results show RUN --json`: numbers, files and `repeat`, the command for the same experiment.
@@ -66,13 +78,13 @@ In a scenario, `mips_per_pe` of a VM is a multiple of 8 and `length_seconds` at 
 
 ## Long and big runs
 
-- `--time-limit 30m` stops a scenario, dynamic or stress run after that time.
+- `--time-limit 30m` stops a scenario, tuning, dynamic or stress run after that time.
 - In a sandbox, use `run --json` in the background tool of your agent: the sandbox can end a started run. The first line of stderr with `started` names the run.
 - Outside a sandbox, `lattora start --profile PROFILE --json` takes the options of `run` and outlives your session.
 - `lattora wait RUN --json` returns the result and exit code of the run. **Exit code 3: it still works**, so wait again. It looks for 100 seconds, or `--timeout SECONDS`.
 - `lattora cancel RUN --json` stops a run. Stop only your own. After `CANCELLED`, ask before you start it again.
 - Start one run at a time: each needs about 3 GiB. After `MEMORY_LOW`, `wait` for other runs or ask the user.
-- `CONFIRMATION_NEEDED` means the run is big (research, 10,000 or more VMs, or much disk). Tell the user the numbers, and add `--yes` only after they agree.
+- `CONFIRMATION_NEEDED` means the run is big (research, 10,000 or more VMs, much disk, or a tuning run of more than about 30 minutes). Tell the user the numbers, and add `--yes` only after they agree.
 
 ## Sandbox
 
