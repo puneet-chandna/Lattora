@@ -78,7 +78,7 @@ understood() {
 }
 # How light its ground is, and how wide a block. Every terminal answers the last part, so after that answer no other can come and end up in the shell.
 ask() {
-  local part said='' limit=1
+  local part='' said=''
   if [[ -n "${LATTORA_TERMINAL:-}" ]]; then seen="$LATTORA_TERMINAL"; return; fi        # Somebody has asked already.
   case "${LATTORA_THEME:-}" in light|dark) return ;; esac
   if [[ -n "${STY:-}" ]]; then return; fi
@@ -86,17 +86,18 @@ ask() {
   case "$(ps -o stat= -p $$)" in *+*) ;; *) return 0 ;; esac        # Not in the background.
   exec 6<>/dev/tty || return 0
   settings="$(stty -g <&6)" || { settings=''; return 0; }
-  stty -icanon -echo min 1 time 0 <&6 || return 0
+  # Ctrl+C and Ctrl+Z are letters until the answer is here, or it would end up in the shell. `read` itself undoes -isig.
+  stty -icanon -echo intr '^-' quit '^-' susp '^-' min 1 time 0 <&6 || return 0
   if ((BASH_VERSINFO[0] < 4)) || ! read -r -t 0 -u 6; then        # Nobody has typed ahead.
-    if [[ -n "${SSH_CONNECTION:-}${SSH_TTY:-}" ]]; then limit=2; fi
     printf '\033%s' 7 '[6n' '[8m█' '[0m' '[6n' 8 '[K' ']11;?' '\' '[c' >&6; silent=1
-    while IFS= read -r -s -t "$limit" -d c -u 6 part; do
+    while IFS= read -r -s -t 4 -d c -u 6 part; do
       said="$said${part}c"; if [[ "$part" == *$'\033[?'* ]]; then silent=''; break; fi
     done
     understood "$said"
   fi
   stty "$settings" <&6 || true; settings=''
   if [[ -z "$silent" ]]; then exec 6>&-; fi
+  case "$said$part" in *$'\003'*) kill -INT 0 ;; *$'\032'*) kill -TSTP 0 ;; esac
 }
 appearance() {
   colours; ask || true; light=0; few=0

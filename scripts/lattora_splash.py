@@ -2,18 +2,22 @@
 
 It needs the terminal only, so it is there at once also on a slow computer. The app draws over it and does not clear the screen again.
 """
+from codecs import getincrementaldecoder
 from contextlib import contextmanager, suppress
 import os
+import select
 import shutil
 import signal
 import sys
 import threading
+import time
 
 import lattora_ask
 from lattora_palette import COLOURS, MARK_ROWS, NAME_ROWS, abilities, number, theme_for
 import lattora_terminal as terminal
 
 ENTER, LEAVE = '\x1b[?1049h', '\x1b[0m\x1b[?25h\x1b[?1049l'
+PAUSE = .4          # Seconds after which the rest of a key, or of an answer, does not come any more.
 shown = False
 owner = None        # The app, as soon as there is one.
 asked = 0           # The signal that came when the app was there but did not listen yet.
@@ -30,9 +34,11 @@ def show(theme, out=None):
     global shown
     columns, rows = shutil.get_terminal_size()
     out = out or sys.__stderr__          # Where the app will draw.
-    if not out.isatty() or os.environ.get('TERM', 'dumb') in ('', 'dumb') or columns < 50 or rows < 14:
+    if not out.isatty() or os.environ.get('TERM', 'dumb') in ('', 'dumb'):
         return
-    lattora_ask.look(out)
+    lattora_ask.look(out)           # Also for the app in a window that is too small for the mark.
+    if columns < 50 or rows < 14:
+        return
     depth, unicode = abilities(out, os.environ)
     if not unicode:
         return
@@ -54,6 +60,8 @@ def ended(number, frame):
         if shown:
             with suppress(OSError):
                 os.write(sys.__stderr__.fileno(), LEAVE.encode())
+        if lattora_ask.waiting:
+            lattora_ask.tidy(sys.__stderr__)
         signal.signal(number, signal.SIG_DFL)
         signal.raise_signal(number)
 
@@ -122,7 +130,20 @@ def attached(driver):
 
         def run_input_thread(self):
             try:
+                if lattora_ask.typed or lattora_ask.waiting:
+                    self.first_keys()
                 super().run_input_thread()
             except OSError:             # Between the question and the reading.
                 self.gone(True)
+
+        def first_keys(self):
+            """The keys that came during the question of `lattora_ask`. If its answer is still missing, this reads all keys and takes the answer out."""
+            from textual._xterm_parser import XTermParser
+            parser, decode, last = XTermParser(self._debug), getincrementaldecoder('utf-8')('replace').decode, time.monotonic()
+            while not self.exit_event.is_set() and (lattora_ask.waiting or time.monotonic() - last < PAUSE):
+                data = os.read(self.fileno, 4096) if select.select([self.fileno], [], [], .05)[0] else b''
+                last = time.monotonic() if data else last
+                text = decode(lattora_ask.keys(data, time.monotonic() - last > PAUSE))
+                for event in (*(parser.feed(text) if text else ()), *parser.tick()):
+                    self.process_message(event)
     return Attached

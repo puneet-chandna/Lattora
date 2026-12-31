@@ -61,6 +61,74 @@ if len(sys.argv) > 3:
 sys.exit(cloudsim.main([]))
 '''
 
+# The real app. It writes down every key that it gets, and that it is there.
+KEYS = '''
+import sys
+sys.path.insert(0, sys.argv[1])
+import cloudsim, lattora_workbench as workbench
+from lattora_jobs import Jobs
+from textual import events
+Jobs.check = lambda self, java=None: None
+told, first, usual = open(sys.argv[2], 'a', buffering=1), workbench.Home.opened, workbench.Workbench.on_event
+workbench.Home.opened = lambda self: (first(self), print('ready', self.app.theme, file=told))
+heard = []
+async def on_event(self, event):
+    if isinstance(event, events.Key) and not any(event is one for one in heard):         # It comes back from the screen.
+        heard.append(event)
+        print(event.key, file=told)
+    await usual(self, event)
+workbench.Workbench.on_event = on_event
+sys.exit(cloudsim.main([]))
+'''
+
+
+class KeyTests(unittest.TestCase):
+    ANSWER = b'\x1b[3;1R', b'\x1b[3;2R', b'\x1b]11;rgb:ffff/ffff/ffff\x1b\\', b'\x1b[?62;22c'
+
+    def told(self, *said, size=(30, 100)):
+        """What the app hears when this comes at these seconds after the question."""
+        with TemporaryDirectory() as home:
+            process, master = pty.fork()
+            if not process:
+                time.sleep(.1)
+                os.execve(sys.executable, [sys.executable, '-B', '-c', KEYS, str(Path(__file__).parent), home + '/told'],
+                          {'PATH': os.environ['PATH'], 'HOME': home, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8'})
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', *size, 0, 0))
+            got, asked, said, told, end = b'', None, sorted(said), Path(home, 'told'), time.monotonic() + 40
+            try:
+                while not (asked and not said and time.monotonic() > last and 'ready' in told.read_text()):
+                    self.assertLess(time.monotonic(), end, got[-300:])
+                    if select.select([master], [], [], .01)[0]:
+                        got += os.read(master, 65536)
+                    if not asked and b'\x1b[c' in got:
+                        asked = time.monotonic()
+                    while asked and said and time.monotonic() - asked >= said[0][0]:
+                        os.write(master, said.pop(0)[1])
+                        last = time.monotonic() + 1.2
+                    if 'ready' not in (told.read_text() if told.exists() else ''):
+                        last = time.monotonic() + 1.2
+                return told.read_text().split('\n')[:-1]
+            finally:
+                os.kill(process, signal.SIGKILL)
+                os.close(master)
+                os.waitpid(process, 0)
+
+    def test_the_keys_of_the_question_reach_the_app_and_its_answer_never(self):
+        whole = b''.join(self.ANSWER)
+        pieces = lambda at: [(at + .01 * number, whole[number:number + 1]) for number in range(len(whole))]
+        for name, theme, said in (
+                ('soon', 'light', [(.05, b'n'), (.1, whole)]), ('slow', 'light', [(.2, b'n'), (.8, whole)]), ('in pieces', 'light', [(.1, b'n'), (.2, self.ANSWER[0]), (.3, b'\x1b[B'), *pieces(.4)]),
+                ('never', 'dark', [(.2, b'n')]), ('too late', 'dark', [(.2, b'n'), (4.5, whole)]), ('too late, in pieces, with a key', 'dark', [(3.8, b'n'), *pieces(4.6), (6, b'\x1b')])):
+            with self.subTest(name):
+                heard = self.told(*said)
+                self.assertEqual([line for line in heard if line.startswith('ready')][:1], [{'light': 'ready cloudsim-paper', 'dark': 'ready cloudsim'}[theme]])
+                self.assertEqual([line for line in heard if not line.startswith('ready')], ['n'] + ['down'] * (name == 'in pieces') + ['escape'] * ('with a key' in name))
+
+    def test_a_small_window_knows_its_ground_too(self):
+        for size in ((20, 48), (13, 100)):
+            with self.subTest(size):
+                self.assertEqual(self.told((0, b''.join(self.ANSWER)), size=size), ['ready cloudsim-paper'])
+
 
 class SignalTests(unittest.TestCase):
     def left(self, step, number):

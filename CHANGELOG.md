@@ -7,12 +7,14 @@ Frozen Research results are the same as in 2.1.0.
 
 **Fixed: the pictures look right in more terminals**
 
-- On a light background the installation, the update, the app and `lattora run` now use their light colours. They ask the terminal once how light it is. Most terminals answer, also Terminal on a Mac, but before Lattora only knew it from a few. `LATTORA_THEME` still decides if you set it, and then nobody is asked.
-- All colours in Windows Terminal, in the Terminal of macOS 26, and over `ssh` from Ghostty, kitty, Alacritty, WezTerm, foot and iTerm2. These had 256 or only 16 before. Terminals that call themselves only `xterm`, such as PuTTY and containers, get 256 instead of 16.
+Tested on Linux in Warp, Ghostty, GNOME Terminal, kitty, Alacritty, WezTerm and xterm, and in tmux and GNU screen. Lattora now also knows the terminals of Windows and macOS, but this version was not tried there yet, so for them this list says "should".
+
+- On a light background the installation, the update, the app and `lattora run` now use their light colours. They ask the terminal once how light it is. If it does not answer, everything looks as before. `LATTORA_THEME` still decides if you set it, and then nobody is asked.
+- Terminals that call themselves only `xterm` get 256 colours instead of 16. Windows Terminal, the Terminal of macOS 26, and `ssh` from a terminal with all colours should now show all of them.
 - In GNU screen the pictures had wrong colours everywhere. It cannot show all colours and does not say so.
-- The old console window of Windows gets only signs that its font has. Before, there were empty boxes in the picture.
+- The old console window of Windows should show no more empty boxes: it gets only signs that its font has.
 - A terminal that draws blocks two cells wide gets simple lines instead of a broken picture.
-- In Git Bash on Windows, where Lattora cannot run, the installer says in two steps what to do.
+- In Git Bash on Windows, where Lattora cannot run, the installer should say in two steps what to do.
 
 ## 2.14.0 (2026-12-31)
 

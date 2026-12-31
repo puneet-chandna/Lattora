@@ -160,18 +160,76 @@ class QuestionTests(unittest.TestCase):
                     self.assertEqual((found, left), (expected, "left b''"))
                     self.assertLess(took, .8)
 
-    def test_a_silent_terminal_costs_only_a_moment(self):
+    def test_a_silent_terminal_costs_only_a_few_seconds(self):
         for how in ('python', 'bash'):
             with self.subTest(how):
                 found, _, took, left = self.ask(how, 'none', end=b'')
                 self.assertEqual((found, left), ('unknown 1', "left b''"))
-                self.assertLess(took, 2.5)
+                self.assertLess(took, 7)
 
-    def test_an_answer_that_comes_too_late_is_not_left_in_the_shell(self):
+    def test_a_slow_answer_counts_and_one_that_comes_too_late_is_not_left_in_the_shell(self):
         for how in ('python', 'bash'):
-            with self.subTest(how):
-                found, _, _, left = self.ask(how, 'light', wait=1.2, works=1)
-                self.assertEqual((found, left), ('unknown 1', "left b''"))
+            for wait, works, expected in ((1.2, 0, 'light 1'), (4.6, 1.5, 'unknown 1')):
+                with self.subTest(how=how, wait=wait):
+                    found, _, _, left = self.ask(how, 'light', wait=wait, works=works)
+                    self.assertEqual((found, left), (expected, "left b''"))
+
+    def in_a_shell(self, shell, how, key, wait):
+        """What a shell shows after somebody pressed `key` during the question. The terminal answers after `wait` seconds, or never."""
+        with TemporaryDirectory() as folder:
+            program = Path(folder)/'program'
+            if how == 'bash':
+                program.write_text(PART + '\nask || true; tidy; echo "went on"\n')
+            else:
+                program.write_text('import sys, time, lattora_ask, lattora_splash as splash\n' + ('with splash.guarded():\n    splash.show("auto")\n    splash.hide()\n' if how == 'app' else 'lattora_ask.look(sys.stdout)\n') + 'print("went", "on")\n')
+            process, master = pty.fork()
+            if not process:
+                os.chdir(folder)
+                os.execve(shell[0], [*shell, '-i'], {'PATH': os.environ['PATH'], 'HOME': folder, 'PS1': 'ready> ', 'TERM': 'xterm-256color', 'PYTHONPATH': str(ROOT/'scripts'), 'LC_ALL': 'C.UTF-8'})
+            got = b''
+
+            def until(sign, start=0):
+                nonlocal got
+                end = time.monotonic() + 20
+                while sign not in got[start:]:
+                    self.assertLess(time.monotonic(), end, got)
+                    if select.select([master], [], [], .1)[0]:
+                        got += os.read(master, 4096)
+                return got.index(sign, start) + len(sign)
+            try:
+                fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
+                until(b'ready> ')
+                os.write(master, f'{BASH if how == "bash" else sys.executable + " -B"} program\n'.encode())
+                at = until(b'\x1b[c')
+                time.sleep(.1)
+                os.write(master, key)
+                if wait is not None:
+                    time.sleep(wait)
+                    os.write(master, b'\x1b[3;1R\x1b[3;2R' + ANSWERS['light'] + b'\x1b[?62;22c')
+                until(b'ready> ', at)
+                time.sleep(.2)
+                os.write(master, b'fg\n' if key == b'\x1a' else b'echo "went" "on"\n')
+                until(b'ready> ', until(b'went on\r\n', at))
+                return got[at:].decode(errors='replace')
+            finally:
+                for number in (signal.SIGHUP, signal.SIGCONT, signal.SIGKILL):
+                    try:
+                        os.kill(process, number)
+                    except OSError:
+                        break
+                os.close(master)
+                os.waitpid(process, 0)
+
+    def test_ctrl_c_and_ctrl_z_during_the_question_leave_a_clean_shell(self):
+        """The answer never gets to the prompt, and the shell is still there: `sh` ends if it finds a terminal that gives nothing."""
+        for shell in (['/bin/sh'], [subprocess.check_output(['/bin/sh', '-c', 'command -v "$0"', BASH], text=True).strip(), '--norc', '--noprofile']):
+            for how in ('app', 'python', 'bash'):
+                for key, wait in ((b'\x03', .7), (b'\x1a', .3)):
+                    with self.subTest(shell=shell[0], how=how, key=key):
+                        text = self.in_a_shell(shell, how, key, wait)
+                        self.assertNotRegex(text, r'rgb:|fcfc|62;22|;1R|not found')
+                        self.assertEqual(text.count('went on'), 1, text)
+        self.assertEqual(self.in_a_shell(['/bin/sh'], 'app', b'\x03', None).count('went on'), 1)
 
     def test_who_is_not_asked(self):
         for how in ('python', 'bash'):
