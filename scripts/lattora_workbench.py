@@ -23,6 +23,7 @@ from textual.filter import LineFilter
 from textual.theme import Theme
 
 import cloudsim
+import lattora_ask
 import lattora_commands as commands
 import lattora_context as context
 from lattora_cases import waiting
@@ -162,6 +163,8 @@ class Workbench(Jobs, App):
     def on_mount(self):
         self.watch_signals()
         self.app_resume_signal.subscribe(self, lambda _: self.screen.refresh(layout=True))       # After Ctrl+Z and `fg` the terminal is empty.
+        if lattora_ask.heard:           # `lattora run` and `lattora update` do not ask.
+            self.remember(terminal={'name': lattora_ask.named(os.environ), 'said': lattora_ask.heard})
         self.check()
         if self.unreadable:
             self.notify(f'The settings cannot be read, so they are not used and stay as they are. {clean(self.unreadable)}', severity='warning')
@@ -192,7 +195,8 @@ class Workbench(Jobs, App):
                     install._atomic_json(path, self.preferences)
         except (OSError, ValueError) as error:
             self.preferences.update(values)
-            self.notify('The settings could not be saved: ' + clean(error), severity='warning')
+            if 'terminal' not in values:        # Nobody has set that.
+                self.notify('The settings could not be saved: ' + clean(error), severity='warning')
 
     def hand_over(self, function, *values, **more):
         """From a thread: call this in the app, if it is still open. It can close at any moment, and then `call_from_thread` fails."""

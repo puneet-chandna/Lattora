@@ -193,7 +193,7 @@ class InstallerTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix='lattora motion '); self.addCleanup(folder.cleanup); self.folder = Path(folder.name).resolve()
         for name in ('home','tools','tmp'): (self.folder/name).mkdir()
-        self.closed = []; self.answer = None
+        self.closed = []
         self.env = {'HOME':str(self.folder/'home'),'PATH':f'{self.folder}/tools:/usr/bin:/bin:/usr/sbin:/sbin','TMPDIR':str(self.folder/'tmp'),'TERM':'xterm-256color',
                     'COLORTERM':'truecolor','LANG':'en_US.UTF-8','LATTORA_TERMINAL':'unknown 1','TEST':str(self.folder),'TEST_AWK':AWK}
         self.tool('awk','case "$*" in *columns=*) echo $$ > "$TEST/awk"; echo "$*" > "$TEST/how" ;; esac\nexec "$TEST_AWK" "$@"')
@@ -211,7 +211,7 @@ class InstallerTests(unittest.TestCase):
         with tarfile.open(self.folder/'archive','w:gz') as stream: stream.add(root,arcname=name)
         self.asset = {'name':name+'.tar.gz','sha256':lattora_context.sha256(self.folder/'archive'),'size':(self.folder/'archive').stat().st_size}
 
-    def start(self, columns=80, lines=24, env=(), before='', piped=True, errors=None, asking=False):
+    def start(self, columns=80, lines=24, env=(), before='', piped=True, errors=None):
         """(process, what the terminal got so far, the terminal). It is the terminal of the process, so the keys work too."""
         for name in ('waits','go','installed'): (self.folder/name).unlink(missing_ok=True)
         script = self.folder/'install.sh'; script.write_text(builder.installer_script('2.10.0',{lattora_context.target_platform():self.asset}))
@@ -226,9 +226,7 @@ class InstallerTests(unittest.TestCase):
         process = subprocess.Popen(command,stdin=source,stdout=slave,stderr=errors or slave,env={**self.env,**dict(env)},cwd=self.folder,preexec_fn=ready); os.close(source)
         def read():
             try:
-                while data := os.read(master,65536):
-                    got.append(data)
-                    if self.answer and data.endswith(b'\x1b[c'): os.write(master,self.answer)
+                while data := os.read(master,65536): got.append(data)
             except OSError: pass
         reader = threading.Thread(target=read,daemon=True); reader.start()
         def close():
@@ -242,7 +240,7 @@ class InstallerTests(unittest.TestCase):
             reader.join(5)
             if process not in self.closed: os.close(master)
         self.master = master; self.addCleanup(close); self.slave = slave
-        self.until(lambda: (self.folder/'waits').exists() or process.poll() is not None or asking and b'\x1b[c' in b''.join(got))
+        self.until(lambda: (self.folder/'waits').exists() or process.poll() is not None)
         return process, got
 
     def until(self, ready):
@@ -378,21 +376,10 @@ class InstallerTests(unittest.TestCase):
             with self.subTest(language=language):
                 self.tool('locale','echo '+charmap); process, got = self.start(env={'LANG':language}); self.go(); self.assertEnd(process,got); self.assertEqual(painted,'▄' in self.text(got))
 
-    def test_the_terminal_says_what_its_ground_is(self):
-        """And the program in the archive does not ask again."""
-        self.launcher(f'echo "$LATTORA_TERMINAL" > "$TEST/told"\nexec "{sys.executable}" -B "{Path(__file__).resolve()}" child "$@"')
-        for wide, ground, light in ((1,b'ffff/ffff/ffff','light=1'),(1,b'0101/0404/0909','light=0'),(2,b'ffff/ffff/ffff',None)):
-            with self.subTest(wide=wide,ground=ground):
-                self.answer = b'\x1b[3;1R\x1b[3;%dR\x1b]11;rgb:%s\x1b\\\x1b[?62;22c'%(1+wide,ground); (self.folder/'how').unlink(missing_ok=True)
-                process, got = self.start(env={'LATTORA_TERMINAL':''}); self.go(); rows = self.assertEnd(process,got); text = self.text(got)
-                self.assertEqual(1,text.count('\x1b]11;?')); self.assertFalse([row for row in rows if 'rgb' in row or ';' in row]); self.assertEqual(self.usual,termios.tcgetattr(self.slave))
-                self.assertEqual(f"{'light' if light != 'light=0' else 'dark'} {wide}\n",(self.folder/'told').read_text())
-                if light: self.assertIn(light,(self.folder/'how').read_text()); self.assertIn('▄',text)
-                else: self.assertNotIn('▄',text); self.assertIn('Checking and unpacking the download',rows)
-
-    def test_ctrl_c_during_the_question(self):
-        process, got = self.start(env={'LATTORA_TERMINAL':''},asking=True); os.write(self.master,b'\x03'); self.assertEnd(process,got,(130,-signal.SIGINT))
-        self.assertEqual(self.usual,termios.tcgetattr(self.slave)); self.assertFalse((self.folder/'waits').exists())
+    def test_the_installer_asks_the_terminal_nothing(self):
+        """What somebody types meanwhile belongs to the shell."""
+        process, got = self.start(env={'LATTORA_TERMINAL':''}); os.write(self.master,b'ls\n'); self.go(); self.assertEnd(process,got); text = self.text(got)
+        self.assertIn('▄',text); self.assertNotRegex(text,'\x1b\\[6n|\x1b\\[c|\x1b\\]11'); self.assertEqual(self.usual,termios.tcgetattr(self.slave)); self.assertEqual(b'ls\n',os.read(self.slave,9))
 
     def test_where_no_picture_fits_there_are_lines(self):
         for env, columns, lines in (({'NO_COLOR':'1'},80,24),({'LATTORA_MOTION':'off'},80,24),({'LC_ALL':'C'},80,24),({'TERM':'linux'},80,24),({},56,24),({},80,16)):

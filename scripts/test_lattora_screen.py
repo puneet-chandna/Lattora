@@ -21,7 +21,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import lattora
-import lattora_ask
 import lattora_context
 import lattora_install as install
 import lattora_motion as motion
@@ -30,7 +29,6 @@ import lattora_screen as screen
 
 def shown(written, width, height):
     """All rows of a terminal after this output, also those that left the window at the top. It knows only what the screen uses."""
-    written = written.replace(lattora_ask.QUESTION.decode(),'')          # It leaves nothing.
     above, rows, row, column, wrap = [], [[] for _ in range(height)], 0, 0, True
     for code, end, char in re.findall(r'\x1b\[([?\d;]*)([A-Za-z])|([^\x1b])', written):
         if char == '\r': column = 0

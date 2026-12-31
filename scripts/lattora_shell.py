@@ -251,7 +251,7 @@ class Shell(shared.Dashboard):
 
 
 def run(options):
-    lattora_ask.look(sys.stdout)
+    lattora_ask.recall()
     shell, ended = Shell(options, sys.stdout), []
     shell.safely(shell.say, shell.name(), '')
     shell.hold()

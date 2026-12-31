@@ -60,8 +60,7 @@ def ended(number, frame):
         if shown:
             with suppress(OSError):
                 os.write(sys.__stderr__.fileno(), LEAVE.encode())
-        if lattora_ask.waiting:
-            lattora_ask.tidy(sys.__stderr__)
+        lattora_ask.tidy(sys.__stderr__)
         signal.signal(number, signal.SIG_DFL)
         signal.raise_signal(number)
 
@@ -128,19 +127,23 @@ def attached(driver):
                 self._app.call_later(self._app.leave, signal.SIGHUP)
             return self.over
 
+        def stop_application_mode(self):
+            super().stop_application_mode()
+            lattora_ask.tidy(self._file)        # Also before Ctrl+Z.
+
         def run_input_thread(self):
             try:
-                if lattora_ask.typed or lattora_ask.waiting:
+                if lattora_ask.typed or lattora_ask.missing:
                     self.first_keys()
                 super().run_input_thread()
             except OSError:             # Between the question and the reading.
                 self.gone(True)
 
         def first_keys(self):
-            """The keys that came during the question of `lattora_ask`. If its answer is still missing, this reads all keys and takes the answer out."""
+            """The keys that came during the question of `lattora_ask`. As long as a part of its answer is missing, this reads all keys and takes it out."""
             from textual._xterm_parser import XTermParser
             parser, decode, last = XTermParser(self._debug), getincrementaldecoder('utf-8')('replace').decode, time.monotonic()
-            while not self.exit_event.is_set() and (lattora_ask.waiting or time.monotonic() - last < PAUSE):
+            while not self.exit_event.is_set() and (lattora_ask.missing or time.monotonic() - last < PAUSE):
                 data = os.read(self.fileno, 4096) if select.select([self.fileno], [], [], .05)[0] else b''
                 last = time.monotonic() if data else last
                 text = decode(lattora_ask.keys(data, time.monotonic() - last > PAUSE))

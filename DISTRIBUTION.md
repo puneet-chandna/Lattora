@@ -91,9 +91,8 @@ curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/in
 
 In a terminal the bootstrap shows the download as a moving picture; for plain steps
 and a progress bar, end the command with `| LATTORA_MOTION=off bash`. Small windows and
-`NO_COLOR` get the plain steps too. Without a terminal curl reports as usual. The bootstrap
-asks the terminal once if its background is light or dark. If a terminal does not answer,
-`LATTORA_THEME=light` or `dark` chooses the colours, and then it does not ask.
+`NO_COLOR` get the plain steps too. Without a terminal curl reports as usual. The colours can
+be read on a light and on a dark background; `LATTORA_THEME=light` or `dark` chooses the best ones.
 The picture only watches: if it cannot go on, the installation does. The screen of an
 update belongs to the version that is installed before it, so a new look appears one
 update later.

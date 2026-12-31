@@ -1,6 +1,7 @@
 """A signal at any moment of the start leaves the terminal as it was, with the exit code that a shell expects."""
 from contextlib import suppress
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
@@ -85,14 +86,14 @@ sys.exit(cloudsim.main([]))
 class KeyTests(unittest.TestCase):
     ANSWER = b'\x1b[3;1R', b'\x1b[3;2R', b'\x1b]11;rgb:ffff/ffff/ffff\x1b\\', b'\x1b[?62;22c'
 
-    def told(self, *said, size=(30, 100)):
+    def told(self, *said, size=(30, 100), env=()):
         """What the app hears when this comes at these seconds after the question."""
         with TemporaryDirectory() as home:
             process, master = pty.fork()
             if not process:
                 time.sleep(.1)
                 os.execve(sys.executable, [sys.executable, '-B', '-c', KEYS, str(Path(__file__).parent), home + '/told'],
-                          {'PATH': os.environ['PATH'], 'HOME': home, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8'})
+                          {'PATH': os.environ['PATH'], 'HOME': home, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', **dict(env)})
             fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', *size, 0, 0))
             got, asked, said, told, end = b'', None, sorted(said), Path(home, 'told'), time.monotonic() + 40
             try:
@@ -118,11 +119,22 @@ class KeyTests(unittest.TestCase):
         pieces = lambda at: [(at + .01 * number, whole[number:number + 1]) for number in range(len(whole))]
         for name, theme, said in (
                 ('soon', 'light', [(.05, b'n'), (.1, whole)]), ('slow', 'light', [(.2, b'n'), (.8, whole)]), ('in pieces', 'light', [(.1, b'n'), (.2, self.ANSWER[0]), (.3, b'\x1b[B'), *pieces(.4)]),
-                ('never', 'dark', [(.2, b'n')]), ('too late', 'dark', [(.2, b'n'), (4.5, whole)]), ('too late, in pieces, with a key', 'dark', [(3.8, b'n'), *pieces(4.6), (6, b'\x1b')])):
+                ('never', 'dark', [(.2, b'n')]), ('the colour last', 'dark', [(.1, b'n'), (.2, self.ANSWER[3]), (.3, self.ANSWER[2])]), ('too late', 'dark', [(.2, b'n'), (4.5, whole)]), ('too late, in pieces, with a key', 'dark', [(3.8, b'n'), *pieces(4.6), (6, b'\x1b')])):
             with self.subTest(name):
                 heard = self.told(*said)
                 self.assertEqual([line for line in heard if line.startswith('ready')][:1], [{'light': 'ready cloudsim-paper', 'dark': 'ready cloudsim'}[theme]])
                 self.assertEqual([line for line in heard if not line.startswith('ready')], ['n'] + ['down'] * (name == 'in pieces') + ['escape'] * ('with a key' in name))
+
+    def test_the_app_remembers_what_it_has_heard(self):
+        """For `lattora run` and `lattora update`, which do not ask. Other settings stay, and without a colour nothing is written."""
+        for answer, before, after in ((b''.join(self.ANSWER), {'heap_mib': 2048}, {'heap_mib': 2048, 'terminal': {'name': 'xterm-256color', 'said': 'light 1'}}), (self.ANSWER[3], None, None)):
+            with self.subTest(before=before), TemporaryDirectory() as folder:
+                config = Path(folder, 'lattora/settings.json')
+                if before:
+                    config.parent.mkdir()
+                    config.write_text(json.dumps(before))
+                self.told((0, answer), env={'LATTORA_BUNDLED': '1', 'XDG_CONFIG_HOME': folder})
+                self.assertEqual(json.loads(config.read_text()) if config.exists() else None, after)
 
     def test_a_small_window_knows_its_ground_too(self):
         for size in ((20, 48), (13, 100)):

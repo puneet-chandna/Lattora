@@ -1,7 +1,9 @@
 """What Lattora finds out about a terminal, in Python and in the installer: both must decide the same."""
 from argparse import Namespace
+from contextlib import suppress
 import fcntl
 import io
+import json
 import os
 from pathlib import Path
 import pty
@@ -18,6 +20,7 @@ from unittest.mock import patch
 
 from lattora_palette import abilities, depth_of, few_signs, ground, halves
 import lattora_ask
+import lattora_context
 from lattora_shell import Shell
 from lattora_workbench import Workbench
 
@@ -69,9 +72,10 @@ class DecisionTests(unittest.TestCase):
             with self.subTest(name):
                 known = {**env, 'LATTORA_TERMINAL': said}
                 self.assertEqual((depth_of(env, system), ground(known), few_signs(known)), (depth, light, few))
-                script = f'uname() {{ if [[ $1 == -s ]]; then echo {system[0]}; else echo {system[1]}; fi; }}\n{PART}\nask() {{ seen="{said}"; }}\nappearance; echo "$depth $light $few"'
+                # The installer does not ask.
+                script = f'uname() {{ if [[ $1 == -s ]]; then echo {system[0]}; else echo {system[1]}; fi; }}\n{PART}\nappearance; echo "$depth $light $few"'
                 done = subprocess.run([BASH, '-euc', script], env={'PATH': os.environ['PATH'], **env}, capture_output=True, text=True)
-                self.assertEqual(done.stdout.split(), [str(depth), str(int(light == 'light')), str(int(few))], done.stderr)
+                self.assertEqual(done.stdout.split(), [str(depth), str(int(ground(env) == 'light')), str(int(few_signs(env)))], done.stderr)
 
     def test_the_app_and_a_run_write_all_these_colours(self):
         """The library below them has its own idea of a terminal."""
@@ -97,178 +101,121 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(halves('▙ Lattora ▁▆ ✓ ━╾─ ⠋'), '█ Lattora ▄█ √ ══─ •')
 
 
-ANSWERS = {'light': b'\x1b]11;rgb:fcfc/fcfc/fcfc\x1b\\', 'dark': b'\x1b]11;rgb:0c0c/0c0c/0c0c\x07', 'glass': b'\x1b]11;rgba:0000/1111/0000/cccc\x1b\\', 'short': b'\x1b]11;rgb:ff/ff/ff\x07', 'none': b''}
+LIGHT, DARK, END = b'\x1b]11;rgb:fcfc/fcfc/fcfc\x1b\\', b'\x1b]11;rgb:0c0c/0c0c/0c0c\x07', b'\x1b[?62;22c'
+PLACES = b'\x1b[3;1R\x1b[3;2R'
+RUBBISH = r'rgb:|fcfc|62;22|;1R|;2R|not found'
+APP = 'import sys, lattora_splash as splash\nwith splash.guarded():\n    splash.show("auto")\n    splash.hide()\nimport os\nprint("went", "on", os.environ.get("LATTORA_TERMINAL"), flush=True)\n'
 
 
 class QuestionTests(unittest.TestCase):
-    """A real pseudo terminal whose other side answers as a terminal does, or not."""
-    def ask(self, how, colour='light', wide=1, wait=0, works=0, end=b'\x1b[?62;22c', typed=b'', env=()):
-        """(What was found, what the program wrote, seconds, what somebody finds in the terminal after it.)"""
-        if how == 'python':
-            command = [sys.executable, '-B', '-c', 'import os, sys, lattora_ask\nlattora_ask.look(sys.stdout)\nimport time\ntime.sleep(' + str(works) + ')\nprint("found", os.environ.get("LATTORA_TERMINAL"))']
-        else:
-            command = [BASH, '-euc', PART + '\nask || true; sleep ' + str(works) + '; tidy; echo "found ${seen:-None}"']
-        code = 'import os, subprocess, sys, termios, time\nbefore = termios.tcgetattr(0)\ntime.sleep(.05)\nsubprocess.run(sys.argv[1:])\n' \
-               'print("same" if termios.tcgetattr(0) == before else "changed", flush=True)\nq = termios.tcgetattr(0); q[3] &= ~(termios.ICANON | termios.ECHO); q[6][termios.VMIN] = q[6][termios.VTIME] = 0\n' \
-               'termios.tcsetattr(0, termios.TCSANOW, q); time.sleep(.1); print("left", os.read(0, 999), flush=True)'
-        process, master = pty.fork()
-        if not process:
-            os.environ.pop('LATTORA_TERMINAL', None)
-            for name in ('STY', 'TMUX', 'LATTORA_THEME', 'SSH_CONNECTION', 'SSH_TTY'):
-                os.environ.pop(name, None)
-            os.environ.update({'TERM': 'xterm-256color', 'PYTHONPATH': str(ROOT/'scripts'), 'LC_ALL': 'C.UTF-8', **dict(env)})
-            os.execvp(sys.executable, [sys.executable, '-B', '-c', code, *command])
-        try:
-            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
-            got, answered, began, took = b'', False, time.monotonic(), None
-            if typed:
-                os.write(master, typed)
-            while time.monotonic() - began < 20:
-                if not select.select([master], [], [], .2)[0]:
-                    continue
-                try:
-                    part = os.read(master, 4096)
-                except OSError:
-                    break
-                if not part:
-                    break
-                got += part
-                if not answered and b'\x1b[c' in got:
-                    answered, began_ = True, time.monotonic()
-                    time.sleep(wait)
-                    if end or ANSWERS[colour]:
-                        os.write(master, b'\x1b[3;1R' + b'\x1b[3;%dR' % (1 + wide) + ANSWERS[colour] + end)
-                if answered and took is None and b'found' in got:
-                    took = time.monotonic() - began_
-        finally:
-            os.close(master)
-            try:
-                os.kill(process, signal.SIGKILL)
-            except OSError:
-                pass
-            os.waitpid(process, 0)
-        text = got.decode(errors='replace')
-        lines = [line for line in text.replace('\r', '').split('\n') if line]
-        self.assertIn('same', lines, text)
-        return next(line for line in lines if 'found' in line).rpartition('found ')[2], text, took, next(line for line in lines if line.startswith('left'))
-
-    def test_it_understands_every_way_to_say_a_colour(self):
-        for how in ('python', 'bash'):
-            for colour, wide, expected in (('light', 1, 'light 1'), ('dark', 1, 'dark 1'), ('glass', 1, 'dark 1'), ('short', 1, 'light 1'), ('none', 1, 'unknown 1'), ('dark', 2, 'dark 2')):
-                with self.subTest(how=how, colour=colour, wide=wide):
-                    found, _, took, left = self.ask(how, colour, wide)
-                    self.assertEqual((found, left), (expected, "left b''"))
-                    self.assertLess(took, .8)
-
-    def test_a_silent_terminal_costs_only_a_few_seconds(self):
-        for how in ('python', 'bash'):
-            with self.subTest(how):
-                found, _, took, left = self.ask(how, 'none', end=b'')
-                self.assertEqual((found, left), ('unknown 1', "left b''"))
-                self.assertLess(took, 7)
-
-    def test_a_slow_answer_counts_and_one_that_comes_too_late_is_not_left_in_the_shell(self):
-        for how in ('python', 'bash'):
-            for wait, works, expected in ((1.2, 0, 'light 1'), (4.6, 1.5, 'unknown 1')):
-                with self.subTest(how=how, wait=wait):
-                    found, _, _, left = self.ask(how, 'light', wait=wait, works=works)
-                    self.assertEqual((found, left), (expected, "left b''"))
-
-    def in_a_shell(self, shell, how, key, wait):
-        """What a shell shows after somebody pressed `key` during the question. The terminal answers after `wait` seconds, or never."""
+    """A real shell in a real pseudo terminal, whose other side answers as a terminal does, or not."""
+    def shell(self, *said, name='/bin/sh', env=(), program=APP, after=b'\x15echo went" on"\n', ahead=b'', number=None):
+        """(What the terminal got from the question on, seconds until the prompt, what waits in the terminal after it.) `said`: (seconds after the question, bytes)."""
         with TemporaryDirectory() as folder:
-            program = Path(folder)/'program'
-            if how == 'bash':
-                program.write_text(PART + '\nask || true; tidy; echo "went on"\n')
-            else:
-                program.write_text('import sys, time, lattora_ask, lattora_splash as splash\n' + ('with splash.guarded():\n    splash.show("auto")\n    splash.hide()\n' if how == 'app' else 'lattora_ask.look(sys.stdout)\n') + 'print("went", "on")\n')
+            Path(folder, 'program').write_text(program)
             process, master = pty.fork()
             if not process:
                 os.chdir(folder)
-                os.execve(shell[0], [*shell, '-i'], {'PATH': os.environ['PATH'], 'HOME': folder, 'PS1': 'ready> ', 'TERM': 'xterm-256color', 'PYTHONPATH': str(ROOT/'scripts'), 'LC_ALL': 'C.UTF-8'})
-            got = b''
+                os.execve(name, [name, *(['--norc', '--noprofile'] if name != '/bin/sh' else []), '-i'],
+                          {'PATH': os.environ['PATH'], 'HOME': folder, 'PS1': 'ready> ', 'TERM': 'xterm-256color', 'PYTHONPATH': str(ROOT/'scripts'), 'LC_ALL': 'C.UTF-8', **dict(env)})
+            got, said, asked = b'', sorted(said), None
 
             def until(sign, start=0):
-                nonlocal got
+                """The place after this sign. Without a sign it waits until all of `said` has been said."""
+                nonlocal got, asked, number
                 end = time.monotonic() + 20
-                while sign not in got[start:]:
+                while sign not in got[start:] if sign else said:
                     self.assertLess(time.monotonic(), end, got)
-                    if select.select([master], [], [], .1)[0]:
+                    if select.select([master], [], [], .01)[0]:
                         got += os.read(master, 4096)
-                return got.index(sign, start) + len(sign)
+                    if asked is None and b'\x1b[c' in got:
+                        asked = time.monotonic()
+                    while asked and said and time.monotonic() - asked >= said[0][0]:
+                        os.write(master, said.pop(0)[1])
+                    if asked and number and time.monotonic() - asked > .1:
+                        os.killpg(os.tcgetpgrp(master), number)
+                        number = None
+                return sign and got.index(sign, start) + len(sign)
             try:
                 fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
                 until(b'ready> ')
-                os.write(master, f'{BASH if how == "bash" else sys.executable + " -B"} program\n'.encode())
-                at = until(b'\x1b[c')
+                mode = termios.tcgetattr(master)
+                os.write(master, f'{sys.executable} -B program\n'.encode() + ahead)
+                at = until(b'ready> ', until(b'program'))
+                took = time.monotonic() - (asked or time.monotonic())
+                until(None)
                 time.sleep(.1)
-                os.write(master, key)
-                if wait is not None:
-                    time.sleep(wait)
-                    os.write(master, b'\x1b[3;1R\x1b[3;2R' + ANSWERS['light'] + b'\x1b[?62;22c')
-                until(b'ready> ', at)
-                time.sleep(.2)
-                os.write(master, b'fg\n' if key == b'\x1a' else b'echo "went" "on"\n')
-                until(b'ready> ', until(b'went on\r\n', at))
-                return got[at:].decode(errors='replace')
+                if name == '/bin/sh' and b'Stopped' not in got:
+                    self.assertEqual(termios.tcgetattr(master)[3], mode[3])
+                os.write(master, after)
+                until(b'ready> ', until(b'went on', at))
+                return got[got.index(b'program') + 9:].decode(errors='replace'), took
             finally:
-                for number in (signal.SIGHUP, signal.SIGCONT, signal.SIGKILL):
-                    try:
-                        os.kill(process, number)
-                    except OSError:
-                        break
+                for one in (signal.SIGHUP, signal.SIGCONT, signal.SIGKILL):
+                    with suppress(OSError):
+                        os.kill(process, one)
                 os.close(master)
                 os.waitpid(process, 0)
 
-    def test_ctrl_c_and_ctrl_z_during_the_question_leave_a_clean_shell(self):
-        """The answer never gets to the prompt, and the shell is still there: `sh` ends if it finds a terminal that gives nothing."""
-        for shell in (['/bin/sh'], [subprocess.check_output(['/bin/sh', '-c', 'command -v "$0"', BASH], text=True).strip(), '--norc', '--noprofile']):
-            for how in ('app', 'python', 'bash'):
-                for key, wait in ((b'\x03', .7), (b'\x1a', .3)):
-                    with self.subTest(shell=shell[0], how=how, key=key):
-                        text = self.in_a_shell(shell, how, key, wait)
-                        self.assertNotRegex(text, r'rgb:|fcfc|62;22|;1R|not found')
-                        self.assertEqual(text.count('went on'), 1, text)
-        self.assertEqual(self.in_a_shell(['/bin/sh'], 'app', b'\x03', None).count('went on'), 1)
+    def test_it_understands_every_way_to_say_a_colour(self):
+        for colour, places, expected in ((LIGHT, PLACES, 'light 1'), (DARK, PLACES, 'dark 1'), (b'\x1b]11;rgba:0000/1111/0000/cccc\x1b\\', PLACES, 'dark 1'), (b'\x1b]11;rgb:ff/ff/ff\x07', PLACES, 'light 1'),
+                                         (b'', PLACES, 'unknown 1'), (DARK, b'\x1b[3;1R\x1b[3;3R', 'dark 2'), (LIGHT, b'\x1b[3;' + b'9' * 4350 + b'R\x1b[3;2R', 'light 1'), (b'\x1b]11;?;\xff\x07', b'\x1b[;R', 'unknown 1')):
+            with self.subTest(expected, colour=colour):
+                self.assertEqual(lattora_ask.understood(places + colour + END), expected)
+        text, took = self.shell((0, PLACES + LIGHT + END))
+        self.assertIn('went on light 1', text)
+        self.assertLess(took, .9)
+        self.assertNotRegex(text, RUBBISH)
+
+    def test_the_question_has_one_end(self):
+        """Also if somebody holds a key, or the terminal never says the last part."""
+        for said in ((), [(.1 * number, b'c') for number in range(45)], [(0, PLACES + LIGHT)]):
+            with self.subTest(said[:1]):
+                text, took = self.shell(*said)
+                self.assertIn('went on light 1' if said and said[0][0] == 0 and len(said) == 1 else 'went on unknown 1', text)
+                self.assertLess(took, 6)
+
+    def test_no_part_of_an_answer_gets_to_the_shell(self):
+        """In any order, and however the program ends."""
+        bash = subprocess.check_output(['/bin/sh', '-c', 'command -v "$0"', BASH], text=True).strip()
+        for name in ('/bin/sh', bash):
+            for how, said, number in (('slow', [(1.2, PLACES + LIGHT + END)], None), ('the colour last', [(0, PLACES + END), (.3, LIGHT)], None), ('Ctrl+C', [(.1, b'\x03'), (.8, PLACES + LIGHT + END)], None),
+                                      ('Ctrl+C, the colour last', [(.1, b'\x03'), (.2, PLACES + END), (.5, LIGHT)], None), ('SIGTERM', [(.5, PLACES + LIGHT + END)], signal.SIGTERM), ('SIGHUP', [(.5, PLACES + LIGHT + END)], signal.SIGHUP)):
+                with self.subTest(how, shell=name):
+                    self.assertNotRegex(self.shell(*said, name=name, number=number)[0], RUBBISH)
+            with self.subTest('Ctrl+Z', shell=name):
+                text, _ = self.shell((.1, b'\x1a'), (.4, PLACES + LIGHT + END), name=name, after=b'fg\n')
+                self.assertNotRegex(text, RUBBISH)
+                self.assertIn('went on light 1', text)
 
     def test_who_is_not_asked(self):
-        for how in ('python', 'bash'):
-            for env in ({'STY': '1.pts'}, {'TERM': 'screen-256color'}, {'TERM': 'vt100'}, {'TERM': 'linux'}, {'LATTORA_THEME': 'dark'}):
-                with self.subTest(how=how, env=env):
-                    found, text, _, _ = self.ask(how, env=env)
-                    self.assertEqual(found, 'None')
-                    self.assertNotIn('\x1b', text)
-
-    @unittest.skipIf(subprocess.run([BASH, '-c', 'echo $BASH_VERSINFO'], capture_output=True, text=True).stdout.strip() == '3', 'Bash 3.2 cannot look without reading')
-    def test_what_somebody_typed_ahead_is_kept(self):
-        for how in ('python', 'bash'):
-            with self.subTest(how):
-                found, text, _, left = self.ask(how, typed=b'ls')
+        for env in ({'STY': '1.pts'}, {'TERM': 'screen-256color'}, {'TERM': 'vt100'}, {'TERM': 'linux'}, {'LATTORA_THEME': 'dark'}):
+            with self.subTest(env):
+                text, _ = self.shell(env=env)
+                self.assertIn('went on None', text)
                 self.assertNotIn('\x1b]11', text)
-                self.assertEqual(left, "left b'ls'")
+        text, _ = self.shell(ahead=b'echo ah""ead\n')
+        self.assertNotIn('\x1b]11', text)
+        self.assertIn('ahead\r\n', text)
 
     def test_nobody_asks_in_the_background(self):
         """There the shell has the terminal."""
-        self.assertIsNone(lattora_ask.look(sys.__stdout__, env := {'TERM': 'xterm', 'STY': '1'}))
-        self.assertNotIn(lattora_ask.ASKED, env)
-        found, text, _, _ = self.ask('python', env={'PYTHONSTARTUP': ''})
-        self.assertIn('\x1b]11', text)
-        code = f'set -m; {sys.executable} -B -c "import sys, lattora_ask; lattora_ask.look(sys.stdout); print(42)" & wait; echo'
-        process, master = pty.fork()
-        if not process:
-            os.environ.update({'TERM': 'xterm', 'PYTHONPATH': str(ROOT/'scripts')})
-            os.environ.pop('LATTORA_TERMINAL', None)
-            os.execvp(BASH, [BASH, '-c', code])
-        got = b''
-        try:
-            while part := os.read(master, 999):
-                got += part
-        except OSError:
-            pass
-        os.close(master)
-        os.waitpid(process, 0)
-        self.assertIn(b'42', got)
-        self.assertNotIn(b'\x1b]11', got)
+        text, _ = self.shell(program=f'import subprocess, sys\nsubprocess.run([sys.executable, "-B", "-c", "import sys, lattora_ask; lattora_ask.look(sys.stdout)"], process_group=0)\nprint("went", "on")\n')
+        self.assertNotIn('\x1b]11', text)
+
+    def test_other_commands_use_what_the_app_has_heard_in_this_terminal(self):
+        with TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home, 'LATTORA_BUNDLED': '1', 'TERM': 'xterm-ghostty', 'TERM_PROGRAM': 'ghostty'}, clear=True):
+            config = lattora_context.get_context().config
+            self.assertTrue(config.is_relative_to(home))
+            config.parent.mkdir(parents=True)
+            for terminal, expected in (({'name': 'ghostty xterm-ghostty', 'said': 'light 1'}, 'light 1'), ({'name': 'kitty', 'said': 'light 1'}, None), ({'name': 'ghostty xterm-ghostty', 'said': 'x'}, None), ('light 1', None), (None, None)):
+                with self.subTest(terminal):
+                    config.write_text(json.dumps({'terminal': terminal}))
+                    lattora_ask.recall()
+                    self.assertEqual(os.environ.pop('LATTORA_TERMINAL', None), expected)
+            config.write_text('[')
+            lattora_ask.recall()
+            self.assertNotIn('LATTORA_TERMINAL', os.environ)
 
 
 if __name__ == '__main__':

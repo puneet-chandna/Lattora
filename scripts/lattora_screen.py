@@ -85,7 +85,7 @@ def show(kind, active, *, retry, new=None):
     and `new` is the version that will be active, if that is known already."""
     stream = sys.stdout
     if not stream or not stream.isatty() or os.environ.get('TERM','dumb') == 'dumb' or not fits(stream): return Plain()
-    lattora_ask.look(stream)
+    if kind != 'install': lattora_ask.recall()          # The picture of an installation has begun without it.
     import lattora_motion           # It needs this module.
     return lattora_motion.for_terminal(kind, active, retry, new, stream, os.environ)
 
