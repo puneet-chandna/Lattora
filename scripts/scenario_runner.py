@@ -1574,7 +1574,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         metadata.update(status='complete', validation='PASS', diagnostic=diagnostic,
                         artifact_revision=record['artifact_revision'], artifact_dirty=record['artifact_dirty'])
         unplaced = (f'{artifact["no_placement_cases"]} found no placement; ' if artifact['no_placement_cases'] else '') + (
-            f'{artifact["overloaded_cases"]} with overloaded hosts, calculated and not simulated; ' if artifact.get('overloaded_cases') else '')
+            f'{artifact["overloaded_cases"]} of Given, calculated and not simulated; ' if artifact.get('overloaded_cases') else '')
         control.render('complete', {'done': args.expected_cases,
                                     'detail': f'VALIDATED: {args.expected_cases} configured static scenario cases; '
                                               f'{unplaced}retained: {outer}', 'extra_lines': last_lines(run, resolved, record['replay'])}, force=True)

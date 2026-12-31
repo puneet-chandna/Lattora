@@ -303,7 +303,7 @@ class ScenarioValidatorTest(unittest.TestCase):
         for algorithms in (['FirstFit','Given'],['Given']):
             self.build({**self.EXAMPLE,**self.CROWDED,'algorithms':algorithms,'hosts':hosts,'vms':vms,'overcommit':{'cpu':2}},given=b'vm_id,host_id\n0,0\n1,0\n2,1\n3,2\n')
             report=placement_comparison.report(placement_comparison.analyze(self.directory),'scenario-fixture')
-            self.assertIn('**This run has no placement without overload in 1 of 1 workloads.** Proven that none exists: 1.',report); self.assertNotIn('No algorithm placed',report)
+            self.assertIn('**This run has no placement that could be simulated in 1 of 1 workloads.** Proven that none exists: 1.',report); self.assertNotIn('No algorithm placed',report)
 
     def test_altered_evidence_of_an_overload_is_refused(self):
         def table(row,column,value): return lambda rows:rows[row].__setitem__(rows[0].index(column),value)

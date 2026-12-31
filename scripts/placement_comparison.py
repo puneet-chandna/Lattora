@@ -197,7 +197,7 @@ def _unsolved(result):
         return []
     proven = sum(reference['status'] == 'INFEASIBLE' for reference in missing)
     if 'overloaded_hosts' in (result['your_placement'] or {}):        # Given has a placement, so it would be wrong to say that there is none.
-        return [f'**This run has no placement without overload in {len(missing)} of {len(result["references"])} workloads.**' + (f' Proven that none exists{placement_file.none_after(scenario_runner.cpu_of(result["resolved"]))}: {proven}.' if proven else ''), '']
+        return [f'**This run has no placement that could be simulated in {len(missing)} of {len(result["references"])} workloads.**' + (f' Proven that none exists{placement_file.none_after(scenario_runner.cpu_of(result["resolved"]))}: {proven}.' if proven else ''), '']
     return [f'**No algorithm placed every VM in {len(missing)} of {len(result["references"])} workloads.** '
             + (f'Proven to have no placement at all: {proven}.' if proven else ''), '']
 
@@ -224,7 +224,7 @@ def report(result, run_id):
              *(['The VMs are an explicit list, so every replication is the same workload; only the search seed differs.', '']
                if scenario_runner.is_listed(resolved) else []), '## Findings', '', *['- ' + line for line in findings(result)], '', '## Algorithms', '',
              *_table(('Algorithm', 'Placed', 'Optimal', 'Mean gap', 'Worst gap', 'Evaluations', 'Until best', 'Feasible candidates', 'Time ms'),
-                     [(row['algorithm'], 'overloaded' if row['placed'] + row['no_placement'] < row['cases'] else f'{row["placed"]}/{row["cases"]}', f'{row["optimal"]}/{row["proven_placed"]}',
+                     [(row['algorithm'], placement_file.called(result['your_placement']) if row['placed'] + row['no_placement'] < row['cases'] else f'{row["placed"]}/{row["cases"]}', f'{row["optimal"]}/{row["proven_placed"]}',
                        percent(row['mean_gap']), percent(row['max_gap']), f'{row["evaluations_per_case"]:,}',
                        number(row['mean_evaluations_to_best'], 1), percent(row['candidate_feasibility_rate']),
                        '-' if row['algorithm'] == GIVEN else number(row['mean_allocation_wall_ns'] / 1e6, 2)) for row in result['algorithms']]), '',

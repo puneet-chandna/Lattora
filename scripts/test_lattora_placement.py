@@ -166,6 +166,22 @@ class PlacementTest(test_lattora_json.Call):
         table.write_text(table.read_text().replace('24000', '16008'))
         self.assertIn('overloaded_hosts.csv', self.refused('VALIDATION_FAILED', 'results', 'show', self.folder)['error']['message'])
 
+    def test_a_host_at_its_limit_is_nowhere_called_overloaded(self):
+        shared = {'overcommit': {'cpu': 4}, 'placement': {'file': 'now.csv', 'cpu_overload': 2}, 'workload': {'utilization': 0.5, 'release_seconds': 0.0}}
+        vms = [{'pes': 4, 'mips_per_pe': speed, 'ram_mib': 16, 'bw_mbps': 1} for speed in (1000, 1000, 1000, 992)]
+        self.make(config(vms, ['FirstFit', 'Given'], ({'count': 2, **SMALL, 'pes': 4},), **shared), {(0, 'FirstFit'): [0, 0, 0, 1], (0, 'Given'): [0] * 4})
+        found = self.frame('results', 'show', self.folder)[1]['data']
+        self.assertEqual((0, 1), (found['your_placement']['overloaded_hosts_total'], found['your_placement']['hosts_at_limit_total']))
+        self.assertIn('Which hosts are at their limit with Given only through the rounding, and what their VMs really need', found['claims']['say'])
+        self.assertIn('Watts, energy or a saving of Given, or that it is better or worse in them: it was not simulated', found['claims']['do_not_say'])
+        self.assertEqual(found['claims'], self.frame('explain', self.folder)[1]['data']['claims'])
+        shown, placed = self.call('results', 'show', self.folder)[1], self.call('placement', self.folder, '--algorithm', 'Given')[1]
+        self.assertRegex(shown, r'Given +1 +at its limit +- +- +-')
+        self.assertIn('The VMs on host 0 really need 99.8 % of its CPU.', shown)
+        self.assertIn('The hosts at their limit come first. CPU USE is without the rounding', placed)
+        for text in (shown, placed, json.dumps(found['claims'])):
+            self.assertNotRegex(text, r'overloads (?!no host)|(?<!cpu_)overloaded')
+
     def test_overloaded_hosts_are_shown_first(self):
         """40 hosts are more than one answer shows. Host 37 has 170 %, host 35 has 100.2 % and is shown as 101 %, and host 33 is above its CPU only because of the rounding."""
         hosts = ({'count': 40, **SMALL, 'pes': 4},)      # 8000 MIPS

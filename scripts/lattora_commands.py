@@ -27,6 +27,7 @@ from lattora_names import presets_table, results_table, WRONG
 import lattora_placement
 import lattora_runs as runs
 import placement_comparison
+import placement_file
 import research_runner as shared
 import run_report
 import scenario_runner as scenario
@@ -291,7 +292,7 @@ def show_text(data, found):
         # A scenario has only one workload, and its name is above.
         extra = ('Hosts in use', lambda row: hosts_range(row['hosts_in_use'])) if data['profile'] == 'scenario' else ('Workload', lambda row: row['workload'])
         lines += ['', *table([('Algorithm', extra[0], 'Cases', 'Mean energy kJ', 'SLA %', 'Mean time ms'), *(
-            (row['name'], extra[1](row), 'overloaded' if 'overloaded_cases' in row else row['cases'], cell(row['energy_kj_mean'], 2), cell(row['sla_percent'], 2), cell(row['time_ms_mean'], 2))
+            (row['name'], extra[1](row), placement_file.called(found['your_placement']) if 'overloaded_cases' in row else row['cases'], cell(row['energy_kj_mean'], 2), cell(row['sla_percent'], 2), cell(row['time_ms_mean'], 2))
             for row in found['algorithms'])]), '', *found['notes']]
         if (options := runs.placement_options(data)) is not None:
             lines += ['', 'Which VM goes where: ' + command('placement', run['directory'], *options)]
@@ -640,7 +641,7 @@ def compare(arguments):
     # A run directory on its own has no record of the build.
     data = runs.around(options.directory) or {'state': 'complete', 'validation': 'PASS', 'profile': 'scenario'}
     crowded = 'overloaded_hosts' in (result['your_placement'] or {})
-    claims = runs.claims(data, unplaced=any(row['no_placement'] for row in result['algorithms']), resolved=result['resolved'], crowded=crowded)
+    claims = runs.claims(data, unplaced=any(row['no_placement'] for row in result['algorithms']), resolved=result['resolved'], crowded=crowded and placement_file.called(result['your_placement']))
     percent = lambda value: None if value is None else runs.number(100 * value)
     proven = sum(entry['status'] == 'PROVEN' for entry in result['references'])
     return Answer('compare', {

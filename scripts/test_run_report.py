@@ -104,12 +104,24 @@ class ReportCommandTest(unittest.TestCase):
         text = (output / 'report.md').read_text()
         self.assertIn('overloads 1 of 4 hosts: the VMs on host 0 need 144 % of its CPU', text.partition('## Short answer')[2].partition('\n## ')[0])
         self.assertIn('This run places the same VMs with FirstFit.', text)
-        self.assertIn('1 of 2 cases have a placement without overload and were simulated. Cases of Given: 1. They have a placement for every VM too, but it overloads hosts', text)
+        self.assertIn('1 of 2 cases were simulated. Cases of Given: 1. They have a placement for every VM too, but it overloads hosts', text)
         self.assertIn('| Simulated cases | 1 |', text)
         self.assertNotIn('1 of 2 cases have a placement for every VM', text)
         self.assertIn('57,600', text)
         self.assertNotIn('ended without a placement', text)
         with self.assertRaisesRegex(ValueError, 'Given overloads hosts, so it has no watts'):
+            self.report('--output', self.folder / 'none', '--baseline', 'Given', directory=fixture.directory)
+        self.assertIn('Hosts that Given overloads', text)
+        # 24 cores with 1665.36 MIPS each are 99.93 % of the host, and 1672 each are too much for it. That is never called an overload.
+        limit = {**fixture.CROWDED, 'vms': [{**vm, 'mips_per_pe': 2056} for vm in fixture.CROWDED['vms']], 'workload': {'utilization': 0.81, 'release_seconds': 0.0}}
+        fixture.example((0,) * 7, **limit)
+        self.report('--output', output, '--overwrite', directory=fixture.directory)
+        text = (output / 'report.md').read_text()
+        self.assertIn('at its limit only through the rounding: Lattora rounds what each core needs up to a multiple of 8 MIPS. The VMs on host 0 really need 99.93 % of its CPU.', text)
+        self.assertIn('Hosts at their limit with Given only through the rounding', text)
+        self.assertIn('but it has hosts at their limit, only through the rounding, so they are calculated and not simulated', text)
+        self.assertNotRegex(text, r'(?i)overloads hosts|overloaded hosts|Given overloads|their users wait')
+        with self.assertRaisesRegex(ValueError, 'Given has hosts at their limit, only through the rounding, so it has no watts'):
             self.report('--output', self.folder / 'none', '--baseline', 'Given', directory=fixture.directory)
         fixture.example((0,) * 7, **{**fixture.CROWDED, 'algorithms': ['Given']})
         with self.assertRaisesRegex(ValueError, 'Add an algorithm, such as FirstFit'):

@@ -255,7 +255,7 @@ def build_result_summary(metadata):
                      'Result evaluation counts disagree')
             counts+=f' · {evaluations:,} evaluations'
             if unplaced: counts+=f' · {unplaced:,} without a placement'
-            if overloaded: counts+=f' · {overloaded:,} with overloaded hosts, calculated and not simulated'
+            if overloaded: counts+=f' · {overloaded:,} of Given, calculated and not simulated'
         result['overview'].append(('Completed',counts))
         if placed and all('failed_cloudlets' in r and 'censored_cloudlets' in r for r in placed):
             failures=sum(_integer(r['failed_cloudlets'])+_integer(r['censored_cloudlets']) for r in placed)

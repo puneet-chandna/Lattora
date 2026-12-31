@@ -253,6 +253,7 @@ def text(found, resolved, compare):
         lines += [row, *textwrap.wrap(', '.join(vm['name'] for vm in host['vms']) + (f' and {hidden:,} more' if hidden else ''), 80, initial_indent='      ',
                                       subsequent_indent='      ', break_on_hyphens=False)]
     lines += ['', *(['More than 100 % of the CORES is overcommit. CPU USE is the part of the CPU that the VMs really use.'] if cpu else []),
-              *(['The overloaded hosts come first. With more than 100 % of CPU USE, the VMs of a host together get', 'less than they need.'] if crowded else []), 'Used/total. Memory and disk are in MiB, network in Mbit/s. KIND is the place in the configuration.', '',
+              *([] if not crowded else ['The overloaded hosts come first. With more than 100 % of CPU USE, the VMs of a host together get', 'less than they need.']
+                if crowded['overloaded_hosts_total'] else ['The hosts at their limit come first. CPU USE is without the rounding, so it is not more than 100 %.']), 'Used/total. Memory and disk are in MiB, network in Mbit/s. KIND is the place in the configuration.', '',
               'Nobody checked if fewer hosts are enough. This shows if a better placement is possible:', compare]
     return '\n'.join(lines + (['Wrote ' + found['file']] if found['file'] else []))

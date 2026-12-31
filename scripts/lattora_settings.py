@@ -144,7 +144,7 @@ class Settings(Page):
             return []
         worst = data['overloaded_hosts'][:1]
         return [f'Your placement overloads {data["overloaded_hosts_total"]:,} of {data["work"]["hosts"]:,} hosts' + (', the worst is ' if data['overloaded_hosts_total'] > 1 else ': ') + f'{worst[0].get("name", "host " + str(worst[0]["id"]))} with {worst[0]["cpu_percent"]:,} %.'
-                if worst else f'Your placement fills {spoken(data["hosts_at_limit_total"], "host")} to the limit, so it cannot be simulated.']
+                if worst else f'Your placement has {data["hosts_at_limit_total"]:,} of {data["work"]["hosts"]:,} hosts at {"its" if data["hosts_at_limit_total"] == 1 else "their"} limit, only through the rounding, so it cannot be simulated.']
 
     def cpu(self):
         return cloudsim.scenario.cpu_of(self.options.scenario_options.resolved) if self.profile == 'scenario' and self.options else None

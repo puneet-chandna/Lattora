@@ -130,7 +130,7 @@ class Home(Page):
         self.query_one(Lattice).show(case.placement(case.resources()[0]))
         watts = self.scene.power_of(key)
         said = Text.assemble((f'{called(case.algorithm)} ', f'bold {c["text"]}'), (f'{"puts" if case.algorithm == GIVEN else "packs"} {len(case.places):,} VMs onto {case.used:,} of {len(case.hosts):,} hosts', c['text']))
-        watts, label = f'   {watts:,.0f} W' if watts else f'   {len(case.worst):,} overloaded' if case.worst else '', f'   {cpu_sharing.label(self.scene.cpu)}' if self.scene.cpu else ''
+        watts, label = f'   {watts:,.0f} W' if watts else f'   {len(case.worst):,} overloaded' if case.worst else f'   {len(case.full):,} at the limit' if case.full else '', f'   {cpu_sharing.label(self.scene.cpu)}' if self.scene.cpu else ''
         short, room = label and '   ' + label.strip().rpartition(', ')[2], self.size.width - 2 - len(said)
         # What the watts assume stands beside them. If there is no room for both, there are no watts.
         watts, label = next((form for form in ((watts, label), (watts, short), ('', short)) if len(''.join(form)) <= room), ('', '')) if label else (watts, '')

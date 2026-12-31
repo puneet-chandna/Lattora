@@ -13,6 +13,7 @@ from algorithm_table import GIVEN, SEARCHES
 from lattora_names import called, METHODS, PLANNERS, RULES, lasted, spoken
 from lattora_picture import missing_sign
 import lattora_runs as runs
+from placement_file import ROUNDS
 import scenario_runner as scenario
 
 BEYOND = 'The line beside a host: what is above its real cores.'
@@ -135,7 +136,8 @@ def comparison(scene, key):
 
 def overloaded(case):
     """(the heading, [(host, percent of its CPU)] the worst first) of an overloaded placement."""
-    return 'Overloaded hosts, the worst first' if len(case.worst) > 1 else 'The overloaded host' if case.worst else 'Hosts at their limit', [(case.called(host), case.load[host][0]) for host in (*case.worst, *case.full)]
+    heading = 'Overloaded or at the limit' if case.worst and case.full else 'Overloaded hosts, the worst first' if len(case.worst) > 1 else 'The overloaded host' if case.worst else 'At the limit through the rounding'
+    return heading, [(case.called(host), case.load[host][0]) for host in (*case.worst, *case.full)]
 
 
 def load_bar(percent, worst, width, c):
@@ -325,8 +327,8 @@ def crowded(scene, case, short):
         said = [(f'The VMs on {case.called(case.worst[0])} need' if count == 1 else f'The worst is {case.called(case.worst[0])}: its VMs need') + f' {percent:,} % of its CPU and get {get} % of that.',
                 'No watts: an overloaded host looks cheaper than it is.' if short else 'Your placement has no watts and no energy, because an overloaded host looks cheaper than it is.']
     else:
-        title = f'Your placement fills {spoken(len(case.full), "host")} of {total} to the limit'
-        said = [f'No host is really overloaded. Only the rounding to 8 MIPS for each core puts {case.called(case.full[0]) if len(case.full) == 1 else "them"} above 100 % of the CPU. So Lattora cannot simulate your placement, and it has no watts.']
+        title, name = f'Your placement has {len(case.full):,} of {total} hosts at {"its" if len(case.full) == 1 else "their"} limit, only through the rounding', case.called(case.full[0])
+        said = [f'No host is overloaded{": the VMs on " + name if len(case.full) == 1 else ". The fullest is " + name + ": its VMs"} really need {case.real} % of its CPU. But {ROUNDS}, so it cannot simulate your placement, and there are no watts.']
     fits = 'without overload' if count else 'that fits after the rounding'
     said.append(f'{called(better["algorithm"])} found the best placement {fits}: {spoken(better["hosts_in_use"], "host")}, {better["power_w"]:,.0f} W.' if better else
                 f'Add another algorithm, such as FirstFit, to see what a placement {fits} needs.' if len(scene.result['algorithms']) == 1 else f'No algorithm found a placement {fits}, but that is no proof that none exists.')

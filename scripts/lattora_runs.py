@@ -391,7 +391,7 @@ def cpu_of(data, resolved=None):
 
 def claims(data, pairs=(), overall=(), unplaced=False, resolved=None, crowded=False):
     """What may be said about a run. It travels with the numbers. `unplaced`: an algorithm found no placement for some workload.
-    `crowded`: Given overloads hosts."""
+    `crowded`: what `placement_file.called` says if Given has no numbers."""
     if data['state'] != 'complete' or data.get('validation') != 'PASS':
         return {'kind': 'none', 'validation': data.get('validation'), 'replay': 'none', 'say': ['This run is not valid evidence.'],
                 'do_not_say': ['Any number of this run as a result']}
@@ -417,8 +417,9 @@ def claims(data, pairs=(), overall=(), unplaced=False, resolved=None, crowded=Fa
     if algorithm_table.GIVEN in ((resolved or data.get('resolved_config') or {}).get('algorithms') or ()):
         forbidden.append('Given is faster or needs less effort than an algorithm: it was made before the run, and nobody measured how')
     if crowded:
-        say.append('Which hosts Given overloads and by how much. What the VMs get and how much longer their work takes only with: if all VMs of a host slow down equally')
-        forbidden.append('Watts, energy or a saving of Given, or that it is better or worse in them: an overloaded host would look cheaper than it is')
+        say.append('Which hosts Given overloads and by how much. What the VMs get and how much longer their work takes only with: if all VMs of a host slow down equally' if crowded == 'overloaded' else
+                   'Which hosts are at their limit with Given only through the rounding, and what their VMs really need')
+        forbidden.append('Watts, energy or a saving of Given, or that it is better or worse in them: ' + ('an overloaded host would look cheaper than it is' if crowded == 'overloaded' else 'it was not simulated'))
     if cpu := cpu_of(data, resolved):
         say.append(f'With every watt and joule: {cpu_sharing.sentence(cpu)}')
         forbidden.append('Real VMs stay as fast with this placement: nobody simulated how they wait for a core')
@@ -471,7 +472,7 @@ def result(data, shown=SHOWN):
             entry['hosts_in_use'] = used.get(entry['name'])
         if 'your_placement' in summary:
             found['your_placement'] = summary['your_placement']
-    return {**found, 'notes': summary['notes'], 'claims': claims(data, unplaced=any(entry['without_placement'] for entry in found['algorithms']), crowded=bool(crowded))}
+    return {**found, 'notes': summary['notes'], 'claims': claims(data, unplaced=any(entry['without_placement'] for entry in found['algorithms']), crowded=crowded and placement_file.called(summary['your_placement']))}
 
 
 def diagnostic_warnings(data, resolved=None):

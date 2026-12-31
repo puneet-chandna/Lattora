@@ -156,6 +156,11 @@ def none_after(cpu):
     return f', {ROUNDED}' if cpu and cpu['utilizationPercent'] < 100 else ''
 
 
+def called(facts):
+    """What a table says about a placement with these `overloaded_hosts_total` and `hosts_at_limit_total`, where others have a number of cases."""
+    return 'overloaded' if facts['overloaded_hosts_total'] else 'at its limit'
+
+
 def cpu_percent(exact, has):
     """What the VMs of a host need of its CPU, in whole percent, from the exact need in hundredths of a MIPS. Rounded up, so that no host looks better than it
     is: above 100 always means overloaded. Everything that shows such a percent uses this."""
@@ -177,6 +182,10 @@ class Crowd:
     def facts(self, limit=None):
         """For answers in JSON. `limit`: so many hosts of each list."""
         return {'overloaded_hosts': self.hosts[:limit], 'overloaded_hosts_total': len(self.hosts), **({'hosts_at_limit': self.at_limit[:limit], 'hosts_at_limit_total': len(self.at_limit)} if self.at_limit else {})}
+
+    def short(self):
+        """What Given does, for a sentence that is about something else."""
+        return 'overloads hosts' if self.hosts else 'has hosts at their limit, only through the rounding'
 
     def lines(self, rest):
         """All overloaded hosts, one in a line, if the text does not name all of them. `rest` says where to find those that are too many for a text."""

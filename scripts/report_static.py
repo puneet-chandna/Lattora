@@ -83,14 +83,14 @@ def collect(run, baseline=None, validation=None):
     """Every table of the report, in a dictionary by name, plus the facts about the run the text needs."""
     run = Path(run)
     resolved, manifest = load(run/'config/resolved.json'), load(run/'run.json')
-    # An overloaded host would look cheaper than it is, so Given has no numbers then, and nothing is compared with it.
-    crowded = [int(row['replication']) for row in rows(run/'raw/cases.csv') if row['status'] == 'OVERLOADED']
-    names = [name for name in resolved['algorithms'] if not crowded or name != GIVEN]
+    # An overloaded host would look cheaper than it is, so Given has no numbers then, and nothing is compared with it. It has none either if its hosts are only at their limit.
+    crowd = placement_file.recorded_overload(run) if any(row['status'] == 'OVERLOADED' for row in rows(run/'raw/cases.csv')) else None
+    names = [name for name in resolved['algorithms'] if not crowd or name != GIVEN]
     if not names:
-        raise CodedError('NOT_SUPPORTED', 'This run has only Given, and it overloads hosts, so there are no numbers for a report. "lattora results show RUN" has the overloaded hosts. '
+        raise CodedError('NOT_SUPPORTED', f'This run has only Given, and it {crowd.short()}, so there are no numbers for a report. "lattora results show RUN" names these hosts. '
                          'Add an algorithm, such as FirstFit or HO, to get a report.')
-    if crowded and baseline == GIVEN:
-        raise CodedError('NOT_SUPPORTED', 'Given overloads hosts, so it has no watts and energy to compare with. Choose another baseline: ' + ', '.join(names))
+    if crowd and baseline == GIVEN:
+        raise CodedError('NOT_SUPPORTED', f'Given {crowd.short()}, so it has no watts and energy to compare with. Choose another baseline: ' + ', '.join(names))
     default = default_baseline(names)
     baseline = baseline or default
     if baseline not in names:
@@ -120,10 +120,9 @@ def collect(run, baseline=None, validation=None):
         tables.append(pair_table(names, baseline, by_key, resolved['replications']))
     if searches:
         tables.append(convergence_table(searches, points, traces, by_key, resolved['replications']))
-    if crowded:
-        crowd = placement_file.recorded_overload(run)
+    if crowd:
         found = [*crowd.hosts, *crowd.at_limit]
-        tables.append(Table('overloaded_hosts', 'Hosts that Given overloads', ('id',), [
+        tables.append(Table('overloaded_hosts', 'Hosts at their limit with Given only through the rounding' if not crowd.hosts else 'Hosts that Given overloads' + (', and hosts at their limit only through the rounding' if crowd.at_limit else ''), ('id',), [
             Column('id', 'Host ID'), *([Column('name', 'Host')] if 'name' in found[0] else []), Column('class', 'Kind'), Column('needed_mips', 'MIPS that the VMs need, rounded up'),
             Column('capacity_mips', 'MIPS of the host'), Column('cpu_percent', 'CPU needed (%), without the rounding'), Column('vms_get_percent', 'VMs get (%)')], found))
     failed = [case for case in cases if case['status'] != 'RUN_OK']
@@ -132,7 +131,7 @@ def collect(run, baseline=None, validation=None):
             Column('replication', 'Replication'), Column('algorithm', 'Algorithm'), Column('status', 'Status'),
             Column('error_code', 'Code'), Column('error_message', 'Message')], failed))
     return {'tables': {table.name: table for table in tables}, 'resolved': resolved, 'manifest': manifest, 'names': names,
-            'baseline': baseline, 'default_baseline': default, 'searches': searches, 'budget': budget, 'workloads': workloads,
+            'crowd': crowd, 'baseline': baseline, 'default_baseline': default, 'searches': searches, 'budget': budget, 'workloads': workloads,
             'listed': scenario.is_listed(resolved), 'unused_idle': scenario.unused_idle(resolved),
             'your_placement': placement_file.compared(run, rows(run/'raw/cases.csv'), resolved['objective']['kind'], resolved['unused_hosts'], scenario.cpu_of(resolved)) if GIVEN in resolved['algorithms'] else None}
 

@@ -18,7 +18,7 @@ import dynamic_runner as dynamic
 from lattora_names import DAMAGED, RULES, titled
 import lattora_runs as runs
 import scenario_runner as scenario
-from placement_file import cpu_percent, host_names, overloads, vm_names
+from placement_file import cpu_percent, host_names, overloads, real_percent, vm_names
 import report_stats as stats
 
 CPU_USE = 'CPU use'
@@ -54,20 +54,21 @@ class Case:
         self.hosts = inputs['hosts'] if inputs else [None] * possible(hosts or max(places) + 1)
         self.used = len(set(places))
         self.cpu = inputs.get('cpu') if inputs else None        # The entry of cpu_sharing: how the VMs share the cores.
-        self.load, self.worst, self.full, self.cpu_first = [], [], [], False
+        self.load, self.worst, self.full, self.real, self.cpu_first = [], [], [], '', False
         if self.algorithm == GIVEN and inputs and (over := overloads(places, inputs)):
             self.measure_load(over)
 
     def measure_load(self, over):
         """An overloaded placement has no watts. It has this instead: `load`, what the VMs of each host need of its CPU, as (percent, the percent of that which they
         get), `worst`, the hosts above 100 %, the worst first, and `full`, those that only the rounding of a run puts there. The percent is without that rounding,
-        as everywhere where people read it."""
+        as everywhere where people read it. `real` is the exact one of the first full host."""
         need, has = [0] * len(self.hosts), [host['pes'] * host['mipsPerPe'] for host in self.hosts]
         for vm, host in zip(self.inputs['vms'], self.places):
             need[host] += vm['pes'] * vm['mipsPerPe'] * (self.cpu['utilizationPercent'] if self.cpu else 100)
         self.load = [(cpu_percent(exact, room), min(100, 10_000 * room // exact) if exact else 100) for exact, room in zip(need, has)]
         order = sorted(over, key=lambda host: (-Fraction(need[host], has[host]), host))
         self.worst, self.full, self.cpu_first = [host for host in order if self.load[host][0] > 100], [host for host in order if self.load[host][0] <= 100], True
+        self.real = real_percent(need[self.full[0]], has[self.full[0]]) if self.full else ''
 
     def called(self, host):
         """Hosts without a name have a number in the picture. An overloaded one is looked for in the file of the user, where the first is 0."""

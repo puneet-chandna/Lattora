@@ -135,7 +135,8 @@ class TextTests(Base):
                 (self.crowded([1, 1, 1, 0], hosts=None), 'Your placement overloads 1 of 12 hosts', 'The VMs on Host 2 (id 1) need 120 % '),
                 (test_lattora_app.ScreenTests.scenario_run(self, {(0, 'FirstFit'): [vm // 16 for vm in range(32)], (0, 'Given'): [0] * 32}, rounding, algorithms=['FirstFit', 'Given'], **rounded,
                                                            placement={'file': 'now.csv', 'cpu_overload': 2}, **shared(2, .6)),
-                 'Your placement fills 1 host of 2 to the limit', 'No host is really overloaded. Only the rounding to 8 MIPS for each core puts Host 1 (id 0) above 100 %')):
+                 'Your placement has 1 of 2 hosts at its limit, only through the rounding',
+                 'No host is overloaded: the VMs on Host 1 (id 0) really need 99.97 % of its CPU. But Lattora rounds what each core needs up to a multiple of 8 MIPS, so it cannot simulate your placement')):
             with self.subTest(title=title, facts=facts):
                 scene, case = self.seen(folder)
                 for short in (False, True):
