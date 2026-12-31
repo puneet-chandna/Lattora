@@ -86,7 +86,7 @@ sys.exit(cloudsim.main([]))
 class KeyTests(unittest.TestCase):
     ANSWER = b'\x1b[3;1R', b'\x1b[3;2R', b'\x1b]11;rgb:ffff/ffff/ffff\x1b\\', b'\x1b[?62;22c'
 
-    def told(self, *said, size=(30, 100), env=()):
+    def told(self, *said, size=(30, 100), env=(), ahead=b''):
         """What the app hears when this comes at these seconds after the question."""
         with TemporaryDirectory() as home:
             process, master = pty.fork()
@@ -95,6 +95,7 @@ class KeyTests(unittest.TestCase):
                 os.execve(sys.executable, [sys.executable, '-B', '-c', KEYS, str(Path(__file__).parent), home + '/told'],
                           {'PATH': os.environ['PATH'], 'HOME': home, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', **dict(env)})
             fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', *size, 0, 0))
+            os.write(master, ahead)
             got, asked, said, told, end = b'', None, sorted(said), Path(home, 'told'), time.monotonic() + 40
             try:
                 while not (asked and not said and time.monotonic() > last and 'ready' in told.read_text()):
@@ -135,6 +136,9 @@ class KeyTests(unittest.TestCase):
                     config.write_text(json.dumps(before))
                 self.told((0, answer), env={'LATTORA_BUNDLED': '1', 'XDG_CONFIG_HOME': folder})
                 self.assertEqual(json.loads(config.read_text()) if config.exists() else None, after)
+
+    def test_keys_from_before_the_question_do_not_stop_it(self):
+        self.assertEqual(self.told((.1, b''.join(self.ANSWER)), ahead=b'n'), ['ready cloudsim-paper', 'n'])
 
     def test_a_small_window_knows_its_ground_too(self):
         for size in ((20, 48), (13, 100)):

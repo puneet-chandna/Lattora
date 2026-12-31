@@ -109,7 +109,7 @@ APP = 'import sys, lattora_splash as splash\nwith splash.guarded():\n    splash.
 
 class QuestionTests(unittest.TestCase):
     """A real shell in a real pseudo terminal, whose other side answers as a terminal does, or not."""
-    def shell(self, *said, name='/bin/sh', env=(), program=APP, after=b'\x15echo went" on"\n', ahead=b'', number=None):
+    def shell(self, *said, name='/bin/sh', env=(), program=APP, after=b'\x15echo went" on"\n', number=None):
         """(What the terminal got from the question on, seconds until the prompt, what waits in the terminal after it.) `said`: (seconds after the question, bytes)."""
         with TemporaryDirectory() as folder:
             Path(folder, 'program').write_text(program)
@@ -140,7 +140,7 @@ class QuestionTests(unittest.TestCase):
                 fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
                 until(b'ready> ')
                 mode = termios.tcgetattr(master)
-                os.write(master, f'{sys.executable} -B program\n'.encode() + ahead)
+                os.write(master, f'{sys.executable} -B program\n'.encode())
                 at = until(b'ready> ', until(b'program'))
                 took = time.monotonic() - (asked or time.monotonic())
                 until(None)
@@ -194,9 +194,6 @@ class QuestionTests(unittest.TestCase):
                 text, _ = self.shell(env=env)
                 self.assertIn('went on None', text)
                 self.assertNotIn('\x1b]11', text)
-        text, _ = self.shell(ahead=b'echo ah""ead\n')
-        self.assertNotIn('\x1b]11', text)
-        self.assertIn('ahead\r\n', text)
 
     def test_nobody_asks_in_the_background(self):
         """There the shell has the terminal."""

@@ -1,12 +1,12 @@
 """Asks the terminal what no variable says: how light its ground is, and whether a block takes one cell.
 
 Most terminals set no variable for a light ground, and macOS starts with one. Only the app asks, because it reads all keys itself: what a person types
-during the question gets to the app, and an answer never does, however late it comes. A command such as `lattora run` could not give a key back to the
+before and during the question gets to the app, and an answer never does, however late it comes. A command such as `lattora run` could not give a key back to the
 shell, so it uses what the app has heard before in such a terminal (`recall`), and else colours that can be read on both grounds.
 
 The last part of the question is one that every terminal answers. This waits for it, and until then Ctrl+C, Ctrl+Z and the like wait, too, so that no
 answer ends up in the shell. That takes a few milliseconds, also over most networks, and never more than `LIMIT`. Nobody is asked in the background, in
-GNU screen, which loses the answer, on a terminal that may write the question down, or if somebody has typed ahead.
+GNU screen, which loses the answer, or on a terminal that may write the question down.
 """
 import atexit
 import os
@@ -29,7 +29,7 @@ PART = re.compile(rb'\x1b(?:\[\??[\d;]*|\](?:1(?:1(?:;[^\x07\x1b]*\x1b?)?)?)?)?$
 LIMIT, AFTER = 3.5, .5          # Seconds for the whole answer, and for a colour that comes after the last part.
 HELD = {signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP}
 
-typed = b''             # What has come since the question, and the app has not got yet.
+typed = b''             # What has come, and the app has not got yet.
 heard = ''              # What `ASKED` got from the terminal, if it said its colour.
 missing, end = set(), 0          # The parts that may still come, and the time after which they are not expected any more.
 
@@ -99,13 +99,12 @@ def look(stream, env=os.environ):
             os.close(quiet.number)
             return
         with quiet:
-            if not select.select([quiet.number], [], [], 0)[0]:
-                missing.update((COLOUR, LAST))
-                end = time.monotonic() + LIMIT
-                atexit.register(tidy, stream)
-                os.write(quiet.number, QUESTION)
-                quiet.listen()
-                quiet.listen(whole=bool(signal.sigpending() & HELD))            # It may end now, so nothing may come later.
+            missing.update((COLOUR, LAST))
+            end = time.monotonic() + LIMIT
+            atexit.register(tidy, stream)
+            os.write(quiet.number, QUESTION)
+            quiet.listen()
+            quiet.listen(whole=bool(signal.sigpending() & HELD))            # It may end now, so nothing may come later.
             env[ASKED] = understood(typed)
             heard = '' if env[ASKED].startswith('unknown') else env[ASKED]
     except (OSError, ValueError, AttributeError, termios.error):
