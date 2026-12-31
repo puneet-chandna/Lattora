@@ -113,6 +113,33 @@ class PlacementTest(test_lattora_json.Call):
                 self.assertIn('web-1 (id 1), web-2, web-1 (id 4)\n', text)
                 self.assertLessEqual(max(len(line) for line in text.splitlines() if str(self.folder) not in line), 100)
 
+    def test_a_host_that_promised_more_cores_than_it_has(self):
+        shared = {'overcommit': {'cpu': 1.5}, 'workload': {'utilization': 0.4, 'release_seconds': 0.0}}
+        self.make(config([{'pes': 6, 'mips_per_pe': 2000}, {'pes': 6, 'mips_per_pe': 2000}], ['FirstFit'], **shared), {(0, 'FirstFit'): [0, 0]})
+        data = self.shown()
+        self.assertEqual((1.5, 40), (data['overcommit_cpu'], data['utilization_percent']))
+        host = data['hosts'][0]
+        self.assertEqual(({'used': 12, 'total': 8}, 1.5, 12, 60.0, 160.0), tuple(host[key] for key in ('pes', 'overcommit', 'cores_allowed', 'cpu_percent', 'power_w')))
+        text = self.call('placement', self.folder)[1]
+        self.assertRegex(text, r'0 +hosts\.0 +12/8 \(150 %\) +60 % ')
+        self.assertIn('CPU overcommit 1.5:1, so a host may give its VMs up to 1.5 times as many cores', text)
+        self.assertLessEqual(max(len(line) for line in text.splitlines() if str(self.folder) not in line), 100)
+        found = self.frame('results', 'show', self.folder)[1]
+        sentence = ('CPU overcommit 1.5:1, so a host may give its VMs up to 1.5 times as many cores as it has. Every VM uses 40 % of its CPU all the time. '
+                    'Short peaks, waiting for a core and the cost of switching are not simulated: real VMs may be slower.')
+        self.assertIn(sentence, found['data']['notes'])
+        self.assertIn('With every watt and joule: ' + sentence, found['data']['claims']['say'])
+        self.assertIn('Real VMs stay as fast', ' '.join(found['data']['claims']['do_not_say']))
+        self.assertEqual(([], 1.5), (found['warnings'], found['data']['workload']['overcommit_cpu']))
+        self.make(config([{}], ['FirstFit'], overcommit={'cpu': 4.01}), {(0, 'FirstFit'): [0]})
+        found = self.frame('results', 'show', self.folder)[1]['warnings']
+        self.assertEqual(['overcommit.cpu is 4.01. Above 4', 'workload.utilization is 1, so every VM uses'], [found[0][:31], found[1][:43]])
+        # Without it nothing is new.
+        self.make(config([{}], ['FirstFit'], overcommit={'cpu': 1}), {(0, 'FirstFit'): [0]})
+        data = self.shown()
+        self.assertFalse({'overcommit_cpu', 'utilization_percent'} & data.keys() or {'overcommit', 'cores_allowed'} & data['hosts'][0].keys())
+        self.assertNotIn('CPU USE', self.call('placement', self.folder)[1])
+
     def test_the_best_case_and_ties(self):
         apart, together, large = [0, 1], [0, 0], [2, 2]
         self.make(config([{'label': 'a'}, {'label': 'b'}], replications=2, algorithms=['FirstFit', 'BestFit', 'Greedy']), {
@@ -134,6 +161,13 @@ class PlacementTest(test_lattora_json.Call):
         self.assertIn('BestFit found one in replication 1:', found['fix'])
         used = {row['name']: row['hosts_in_use'] for row in self.frame('results', 'show', self.folder)[1]['data']['algorithms']}
         self.assertEqual({'FirstFit': {'min': 2, 'max': 2}, 'BestFit': {'min': 1, 'max': 1}, 'Greedy': {'min': 1, 'max': 1}}, used)
+
+    def test_the_answer_about_the_placement_of_the_user_names_the_cpu_use(self):
+        own = {'algorithms': ['FirstFit', 'BestFit', 'Given'], 'placement': {'file': 'now.csv'}}
+        shared = {'overcommit': {'cpu': 2}, 'workload': {'utilization': 0.4, 'release_seconds': 0.0}}
+        self.make(config([{}, {}], **own, **shared), {(0, 'FirstFit'): [0, 0], (0, 'BestFit'): [1, 1], (0, 'Given'): [0, 1]})
+        self.assertIn('uses 1 host and 110.0 W, which saves 47.6 % of the power. BestFit found an equally good one. It is not proven that this is the best possible one. '
+                      'The watts are calculated with every VM at 40 % CPU load and empty hosts switched off.', self.frame('results', 'show', self.folder)[1]['data']['your_placement']['text'])
 
     def test_the_placement_of_the_user_next_to_the_best_one(self):
         own = {'algorithms': ['FirstFit', 'BestFit', 'Given'], 'placement': {'file': 'now.csv'}}

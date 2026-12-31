@@ -202,6 +202,8 @@ def put(document, profile, path, text, option, chosen):
                 here.append(None)
         else:
             names = _below(profile, pattern) if isinstance(here, dict) else ()
+            if profile == 'dynamic' and part == 'overcommit' and not pattern:
+                raise scenario.ConfigError(model.NO_OVERCOMMIT)
             if part not in names:
                 known = ', '.join(names)
                 raise WrongKey(f'{option}: {place or "the configuration"} has no key "{part}". ' + (f'Keys there: {known}' if known else 'It is a single value'),

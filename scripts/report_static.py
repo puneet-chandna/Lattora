@@ -38,7 +38,7 @@ def provenance(manifest, validation):
             'independent_check': validation}
 
 
-FACT_NAMES = {'vms': 'VMs', 'vms_per_replication': 'VMs per replication', 'horizon_h': 'Horizon (hours)', 'max_wait_s': 'Longest wait (s)',
+FACT_NAMES = {'vms': 'VMs', 'overcommit_cpu': 'CPU overcommit (promised cores for each core)', 'utilization_percent': 'CPU use of every VM (%)', 'vms_per_replication': 'VMs per replication', 'horizon_h': 'Horizon (hours)', 'max_wait_s': 'Longest wait (s)',
               'replan_every_s': 'Time between planning rounds (s)', 'move_price_j_per_gib': 'Price of a move (J per GiB)',
               'migration_slowdown_percent': 'Slowdown during a move (%)', 'run_id': 'Run ID', 'config_name': 'Configuration',
               'config_sha256': 'Configuration SHA-256', 'engine_sha256': 'Engine SHA-256', 'evaluation_budget': 'Evaluations per search'}

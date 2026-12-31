@@ -422,6 +422,25 @@ class NewTest(test_lattora_json.Call):
                 self.assertIn('input', self.refused('USAGE', *example, *given)['error']['message'])
                 self.assertEqual(TRACE, (self.folder/'out/vms.csv').read_text())
 
+    def test_overcommit_says_what_it_assumes(self):
+        own = ['config', 'new', 'scenario', '--host', HOST_OPTION, '--vm', VM_OPTION, '--replace', '--output']
+        sentence = 'CPU overcommit 2:1, so a host may give its VMs up to 2 times as many cores as it has.'
+        for changes, warned, not_given in ((('overcommit.cpu=2',), ['workload.utilization is 1, so every VM uses all of its CPU.'], True),
+                                           (('overcommit.cpu=2', 'workload.utilization=0.4'), [], False),
+                                           (('overcommit.cpu=5', 'workload.utilization=0.4'), ['overcommit.cpu is 5. Above 4'], False),
+                                           (('overcommit.cpu=1', 'workload.utilization=1'), [], False), ((), [], False)):
+            with self.subTest(changes):
+                found = self.frame(*own, 'a.json', *(word for change in changes for word in ('--set', change)))[1]
+                self.assertEqual(len(warned), len(found['warnings']))
+                self.assertTrue(all(text.startswith(start) for text, start in zip(found['warnings'], warned)))
+                self.assertEqual(not_given, 'workload' in found['data']['not_given'])
+                self.assertEqual('overcommit.cpu=1' not in changes and bool(changes), 'overcommit_cpu' in found['data'])
+        self.assertIn(sentence, self.call(*own, 'a.json', '--set', 'overcommit.cpu=2')[1])
+        self.assertIn('Warning: workload.utilization is 1', self.call(*own[:-2], '--output', '-', '--set', 'overcommit.cpu=2')[2])
+        self.assertIn('vms[0].mips_per_pe value 1000 at utilization 0.5 is 500, which must be a multiple of 8. Use a utilization of 0.48 or 0.52, or give',
+                      self.refused('CONFIG_INVALID', *own, 'a.json', '--set', 'workload.utilization=0.5')['error']['message'])
+        self.assertIn('overcommit is only possible in a scenario', self.refused('CONFIG_INVALID', 'config', 'new', 'dynamic', '--preset', 'day-hosts-off', '--set', 'overcommit.cpu=2', '--output', 'b.json')['error']['message'])
+
     def test_every_value_that_nobody_chose_is_named(self):
         own = ['scenario', '--name', 'a', '--host', HOST_OPTION, '--vm', VM_OPTION, '--vm', VM_OPTION, '--vm', 'count=1,' + VM_OPTION, '--vm', VM_OPTION, '--replace']
         base = {'master_seed': 123456, 'replications': 1, 'algorithms': ['HO', 'GA', 'FirstFit', 'BestFit'], 'optimizer': {'population': 10, 'iterations': 4},

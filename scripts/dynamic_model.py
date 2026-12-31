@@ -42,6 +42,7 @@ MAX_HOST_MIPS = 1000000
 MAX_LISTED_VALUES = 4096
 DEFAULT_SLOWDOWN = 10
 
+NO_OVERCOMMIT = 'overcommit is only possible in a scenario: in a dynamic experiment every VM uses all of its CPU'
 TOP_KEYS = ('config_version', 'name', 'master_seed', 'replications', 'horizon_ms', 'unused_hosts', 'arrival_rule',
             'max_wait_ms', 'replanners', 'replan_every_ms', 'max_moves_per_round', 'move_price_j_per_gib',
             'migration_slowdown_percent', 'optimizer', 'hosts', 'trace', 'generate')
@@ -182,7 +183,7 @@ def _optimizer(value, resolved):
 def resolve(document):
     """The document with defaults filled in and re-planners in canonical order, or a ConfigError naming the field."""
     if isinstance(document, dict) and 'overcommit' in document:
-        raise ConfigError('overcommit is only possible in a scenario: in a dynamic experiment every VM uses all of its CPU')
+        raise ConfigError(NO_OVERCOMMIT)
     given = _fields(document, TOP_KEYS, '')
     resolved = {'config_version': _number(given, 'config_version', (1, 1))}
     name = given.get('name')

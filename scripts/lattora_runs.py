@@ -437,7 +437,9 @@ def result(data, shown=SHOWN):
 
 
 def diagnostic_warnings(data):
-    return ['Made with --skip-build or from changed source: not clean evidence.'] if data.get('diagnostic') else []
+    """What limits the worth of every number of this run."""
+    return [*(['Made with --skip-build or from changed source: not clean evidence.'] if data.get('diagnostic') else []),
+            *(scenario.cpu_warnings(data.get('resolved_config') or {}) if data.get('profile') == 'scenario' else [])]
 
 
 def unchanged(data, *names):

@@ -80,7 +80,7 @@ def load(cpu):
 
 def sentence(cpu):
     """What the numbers of a run assume. It stands beside them, because it decides if they mean anything for real servers."""
-    return ((f'CPU overcommit up to {ratio(cpu)}:1: a host may give its VMs {ratio(cpu)} times as many cores as it has. ' if cpu['overcommitPercent'] > 100 else '')
+    return ((f'CPU overcommit {ratio(cpu)}:1, so a host may give its VMs up to {ratio(cpu)} times as many cores as it has. ' if cpu['overcommitPercent'] > 100 else '')
             + f'Every VM uses {cpu["utilizationPercent"]} % of its CPU all the time. Short peaks'
             + (', waiting for a core and the cost of switching are not simulated: real VMs may be slower.' if cpu['overcommitPercent'] > 100 else ' are not simulated.'))
 
