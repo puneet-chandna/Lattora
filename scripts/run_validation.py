@@ -154,6 +154,8 @@ def _inspect(directory):
     require(directory.is_dir() and not directory.is_symlink(), 'Select a run or campaign directory, not a file or symlink')
     root=directory.resolve(); _safe_tree(root)
     has_run=(root/'run.json').exists(); has_runner=(root/'runner.json').exists()
+    if not has_run and not has_runner and len(found:=list((root/'artifacts').glob('*/run.json')))==1:      # A part of a tuning run, for example tuning/N10T40.
+        root=found[0].parent; has_run=True
     if has_run == has_runner: raise CodedError('RUN_NOT_FOUND', 'Select exactly one supported Java run or runner campaign')
     if has_run:
         require(set(root.rglob('run.json'))=={root/'run.json'}, 'Multiple unrelated runs in selected directory')
