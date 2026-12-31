@@ -1499,10 +1499,11 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         control.render('configuration', {'detail': f"R{resolved['replications']} x {len(resolved['algorithms'])} algorithms; "
                                                      f"V{vm_count(resolved)}/H{sum(h['count'] for h in resolved['hosts'])}; "
                                                      f"seed {resolved['master_seed']}",
-                                         'extra_lines': [f'Time limit: {args.time_limit if args.time_limit is not None else "none"} seconds; heap {args.heap_mib} MiB',
+                                         'extra_lines': [*overload_note(args), *cpu_lines(resolved),       # First, because plain output shows only three lines.
+                                                         f'Time limit: {args.time_limit if args.time_limit is not None else "none"} seconds; heap {args.heap_mib} MiB',
                                                          'Deadline: production + validation; excludes build/tests',
                                                          f'Production workers: {metadata["execution"]["workers"]}; shared heap {args.heap_mib} MiB.',
-                                                         *[f'Replication {entry["replication"]}: {entry["kind"]}' for entry in metadata['feasibility']], *cpu_lines(resolved), *overload_note(args)]},
+                                                         *[f'Replication {entry["replication"]}: {entry["kind"]}' for entry in metadata['feasibility']]]},
                        force=True)
         metadata.update(artifact_sha256=digest, artifact_source=str(artifact_source), deadline_started_at=shared.stamp())
         deadline = time.monotonic() + args.time_limit if args.time_limit is not None else None
