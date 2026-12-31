@@ -31,7 +31,9 @@ and how much of their CPU the VMs use. Everything else in scenario and dynamic e
 [experiments without a JSON file](../EXPERIMENTS.md#experiments-without-a-json-file).
 
 **Your own VMs and hosts:** choose "Your own VMs and hosts" and give the path of a file that
-[`lattora inventory`](../SCENARIOS.md#your-own-vms-and-hosts) or `lattora config new` has made.
+[`lattora inventory`](../SCENARIOS.md#your-own-vms-and-hosts) or `lattora config new` has made. `e` opens the settings of that file. With a
+placement of your own there is one more, the **CPU overload**: the page says at once which hosts are overloaded. What you change there is
+only for this run, your file stays as it is.
 
 A big run asks first. If something stops a run before it starts, for example too little memory, the page says why and what helps.
 
@@ -75,6 +77,10 @@ Below the bars is one line about the algorithm that you see:
 
 If the run has a placement of your own ([`Given`](../SCENARIOS.md#compare-where-your-vms-run-now)), it comes first, with the answer whether a
 better one was found.
+
+If your placement [overloads a host](../SCENARIOS.md#an-overloaded-host-in-your-own-placement), the page lists the overloaded hosts, the worst
+first, and each one says how much of its CPU its VMs need, such as **135 %**. The hatched part on top of a host is the CPU that it does not
+have. Such a placement has no watts, no energy and no bar, because it is not simulated. The other algorithms are compared as always.
 
 If the VMs use only a part of their CPU, or hosts may promise more cores than they have, the page says so beside the numbers, with what the
 simulation leaves out. The details have the full text.
