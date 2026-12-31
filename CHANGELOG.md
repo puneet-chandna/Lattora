@@ -18,6 +18,7 @@ Tested on Linux in Warp, Ghostty, GNOME Terminal, kitty, Alacritty, WezTerm and 
 - The old console window of Windows should show no more empty boxes: it gets only signs that its font has.
 - In a terminal that draws blocks two cells wide the app shows a simple picture instead of a broken one.
 - In Git Bash on Windows, where Lattora cannot run, the installer should say in two steps what to do.
+- `lattora update` also works when GitHub's hourly limit is used up, as can happen in an office where many people share one internet address. It then finds the newest version through the normal download address, without the list of what is new.
 
 ## 2.14.0 (2026-12-31)
 
