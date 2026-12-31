@@ -26,7 +26,7 @@ Frozen Research results are the same as in 2.1.0.
 
 **Changed**
 
-- Every command starts faster, because the package now brings its Python files compiled. `lattora --version` needs a fifth of the time. The first picture of the app is there after a tenth of a second.
+- Every command starts faster, because the package now brings its Python files compiled. `lattora --version` needs a fifth of the time. On the computer where it was measured, the first picture of an installed app is there after a tenth of a second, and the whole first page after a fifth.
 - The app works in terminals with 16, 256 or all colours, without colours, without UTF-8, on a light background, and from 60 × 18 up to very large windows. `LATTORA_MOTION=off` shows everything without movement. After `Ctrl+Z` and `fg`, the app and `lattora run` go on properly.
 - In the app, `F2` to `F5` open a new run, all runs, and this computer (`F4` and `F5`). `Ctrl+1` to `Ctrl+4` are gone.
 - The check of the computer no longer leaves a folder in your results. Folders that are there already stay.
