@@ -282,7 +282,7 @@ class PackagedCliIT {
             validate(directory,"scenario_validator.py");
         }
         Files.writeString(temp.resolve("unknown.json"),Files.readString(temp.resolve("tight.json")).replace("\"replications\":1,","\"replications\":1,\"bogus\":2,"));
-        Files.writeString(temp.resolve("utilization.json"),Files.readString(temp.resolve("tight.json")).replace("\"utilization\":1.0","\"utilization\":0.5"));
+        Files.writeString(temp.resolve("utilization.json"),Files.readString(temp.resolve("tight.json")).replace("\"utilization\":1.0","\"utilization\":1.5"));
         Files.writeString(temp.resolve("version.json"),Files.readString(temp.resolve("tight.json")).replace("\"config_version\":1","\"config_version\":2"));
         Files.writeString(temp.resolve("optimizer.json"),Files.readString(temp.resolve("tight.json")).replace("\"optimizer\":{\"population\":10,\"iterations\":4}","\"optimizer\":{\"population\":10,\"iterations\":4}").replace("\"algorithms\":[\"HO\",\"GA\",\"FirstFit\",\"BestFit\"]","\"algorithms\":[\"FirstFit\",\"BestFit\"]"));
         for(var invalid:List.of("unknown.json","utilization.json","version.json","optimizer.json"))
