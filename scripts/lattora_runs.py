@@ -67,7 +67,7 @@ def metadata(folder):
     """The runner.json of an experiment, or None for any other folder."""
     path = folder/'runner.json'
     try:
-        if path.is_symlink() or path.stat().st_size > MAX_BYTES:
+        if path.is_symlink() or context.regular(path).stat().st_size > MAX_BYTES:
             return None
         damaged = []
         data = json.loads(path.read_text(encoding='utf-8'), parse_constant=damaged.append)      # NaN and Infinity are no JSON.
@@ -87,7 +87,7 @@ def metadata(folder):
 def locked(folder, name='run.lock'):
     """Does a runner or its Java process hold the lock? None if there is no lock to look at. Only the runner itself holds `runner.lock`."""
     try:
-        with (folder/name).open('rb') as file:
+        with context.regular(folder/name).open('rb') as file:
             fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
         return False
     except BlockingIOError:
@@ -319,7 +319,7 @@ def earlier(plan, output_dir):
         if len(found) == LIKE_RUNS or time.monotonic() > end:
             break
         try:
-            with (folder/'runner.json').open('rb') as file:
+            with context.regular(folder/'runner.json').open('rb') as file:
                 if digest and digest.encode() not in file.read(MAX_BYTES):       # Faster than to read all of it as JSON.
                     continue
         except OSError:

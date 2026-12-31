@@ -469,7 +469,7 @@ def save_metadata(outer,metadata):
 
 
 def sha256(path):
-    with path.open('rb') as source: return hashlib.file_digest(source,'sha256').hexdigest()
+    with lattora_context.regular(path).open('rb') as source: return hashlib.file_digest(source,'sha256').hexdigest()
 
 
 def heap_value(value):

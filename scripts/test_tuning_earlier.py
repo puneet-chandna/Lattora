@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import signal
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -229,6 +230,47 @@ class EarlierTest(unittest.TestCase):
             with self.subTest(closed=closed.name), patch.multiple(os, **{name: refuse(name) for name in real}):
                 self.expect(tuning_earlier.earlier_runs(self.base, plan, 'x'), **expected)
         self.expect(tuning_earlier.earlier_runs(self.base/'none', plan, 'x'))
+
+    def in_time(self, work, pipe):
+        """What `work` returns. If it waits at the pipe, the test fails and the pipe is opened, so nothing hangs."""
+        found = []
+        thread = threading.Thread(target=lambda: found.append(work()), daemon=True)
+        thread.start()
+        thread.join(60)
+        waits = thread.is_alive()
+        while thread.is_alive():
+            os.close(os.open(pipe, os.O_RDWR | os.O_NONBLOCK))
+            thread.join(.1)
+        self.assertFalse(waits, f'It waits at {pipe.name}')
+        return found[0]
+
+    def test_a_pipe_in_the_place_of_a_file_stops_nothing(self):
+        """To open a pipe waits for ever if nobody writes into it."""
+        folder, data, _ = self.run_again()
+        plan = runner.parse_args(['--config', str(folder/'tuning-request.json'), '--populations', '4']).plan
+        search = lambda: tuning_earlier.earlier_runs(self.base, plan, 'x')
+        blocked = self.base/'tuning-blocked'
+        blocked.mkdir()
+        os.mkfifo(blocked/'runner.json')
+        self.expect(self.in_time(search, blocked/'runner.json'), tested=[folder.name], not_checked=[blocked.name])
+        self.assertEqual([], self.in_time(lambda: runs.earlier({'profile': 'tuning', 'config_sha256': 'f' * 64}, self.base), blocked/'runner.json'))      # The time that --dry-run guesses.
+        shutil.rmtree(blocked)
+        part = folder/data['parts'][0]['directory']
+        for file in (*(folder/name for name in ('runner.json', *runner.FILES, 'tuning-request.json', 'tuning.jar')), part/'validation.log', next(part.glob('artifacts/*/run.json'))):
+            with self.subTest(file=file.name):
+                file.rename(self.base/'kept')
+                os.mkfifo(file)
+                self.expect(self.in_time(search, file), not_checked=[folder.name])
+                file.unlink()
+                (self.base/'kept').rename(file)
+        self.expect(search(), tested=[folder.name])
+        edit(folder, lambda data: [data.pop(name) for name in ('exit_code', 'finished_at', 'record_sha256')] and data.update(status='evaluation'))
+        for name in ('run.lock', 'runner.lock'):
+            with self.subTest(file=name):
+                (folder/name).unlink(missing_ok=True)
+                os.mkfifo(folder/name)
+                self.expect(self.in_time(search, folder/name), not_checked=[folder.name])
+                (folder/name).unlink()
 
     def test_runs_for_which_there_is_no_time_are_named(self):
         folders = [make(self.base, score=SCORES)[1].name for _ in range(2)]

@@ -25,7 +25,7 @@ import time
 
 import algorithm_table
 import cpu_sharing
-from lattora_context import CodedError, error_code, option_errors
+from lattora_context import CodedError, error_code, option_errors, regular
 import placement_file
 import research_runner as shared
 from statistics_validator import JavaRandom, seed
@@ -1426,7 +1426,7 @@ def request_digest(document):
 
 def replay_status(log, prefixes=VALID_PREFIXES):
     """What the validator said about replaying the searches: REPLAYED or CHECKED, with the reason."""
-    first = Path(log).read_text(encoding='utf-8').partition('\n')[0]
+    first = regular(Path(log)).read_text(encoding='utf-8').partition('\n')[0]
     for prefix in prefixes:
         if first.startswith(prefix):
             return first.removeprefix(prefix)
