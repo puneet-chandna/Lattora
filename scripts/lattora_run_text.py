@@ -6,17 +6,28 @@ import textwrap
 
 from rich.text import Text
 
+import cpu_sharing
 from lattora_cases import waiting
 from lattora_json import CODES
 from algorithm_table import GIVEN
 from lattora_names import called, METHODS, PLANNERS, RULES, lasted, spoken
 import lattora_runs as runs
+import scenario_runner as scenario
 
+BEYOND = 'The line beside a host: promised beyond its real cores.'
 LATE = .01      # A search whose second half still saved so much was stopped, not finished.
+
+
+def assumed(cpu, short=False):
+    """[(what the numbers of a run assume, is it a warning)]: it belongs beside them, because it decides if they mean anything for real servers."""
+    if not cpu:
+        return []
+    return [((cpu_sharing.brief if short else cpu_sharing.sentence)(cpu), False), *((text, True) for text in (cpu_sharing.brief_warnings if short else cpu_sharing.warnings)(cpu))]
 
 
 def plan(options, resolved):
     """What a run is going to do, in the order in which it does it."""
+    cpu = scenario.cpu_of(resolved) if options.profile == 'scenario' else None
     if options.profile == 'scenario':
         sets, names = resolved['replications'], resolved['algorithms']
         vms = resolved['vms']
@@ -29,7 +40,7 @@ def plan(options, resolved):
     else:
         return 'The frozen workloads', '', 'HO, GA, FirstFit and BestFit', '  place the same VMs.', '', 'Then a second program', '  checks every result.'
     named = textwrap.wrap(', '.join(map(called, names)), 34)
-    return (first, *([f'  {sets:,} different sets of them.'] if sets > 1 else []), '', *named,
+    return (first, *([f'  {sets:,} different sets of them.'] if sets > 1 else []), *([f'  {cpu_sharing.label(cpu)}.'] if cpu else []), '', *named,
             f'  {"each" if len(names) > 1 else "alone"} {second}.', '', 'Then a second program', '  checks every result.')
 
 
@@ -163,14 +174,15 @@ TROUBLES = {
 
 
 def shortage(message):
-    """(what is missing, how much the VMs need, how much the hosts have), when the engine says so."""
-    found = re.search(r'total (\w+) demand (\d+) exceeds total host \w+ capacity (\d+)', message)
-    return (KINDS[found[1]], int(found[2]), int(found[3])) if found and found[1] in KINDS else None
+    """(what is missing, how much the VMs need, how much the hosts have, the overcommit or the use of the CPU that was counted), when the engine says so."""
+    found = re.search(r'total (\w+) demand (\d+) exceeds total host \w+ capacity (\d+)(?: at (overcommit\.cpu|utilization) ([\d.]+))?', message)
+    return (KINDS[found[1]], int(found[2]), int(found[3]), (found[4], found[5].rstrip('.')) if found[4] else None) if found and found[1] in KINDS else None
 
 
 def sentence(text):
     text = text.strip().rstrip('.')
-    return text[:1].upper() + text[1:] + '.' if text else ''
+    start = text[:1] if re.match(r'\w+[._]\w', text) else text[:1].upper()       # The name of a key stays as it is written in the file.
+    return start + text[1:] + '.' if text else ''
 
 
 def trouble(problem, data=None, came=None):
@@ -180,9 +192,10 @@ def trouble(problem, data=None, came=None):
     found = Trouble(title, sentence(problem.message), helps, calm=code == 'CANCELLED')
     short = shortage(problem.message)
     if code == 'INFEASIBLE' and short:
-        (name, unit, word), need, there = short
-        found.said = f'All hosts together have too little {name}.'
-        found.bars = [('The VMs need', need, f'{need / unit:,.1f} {word}'), ('The hosts have', there, f'{there / unit:,.1f} {word}')]
+        (name, unit, word), need, there, (key, value) = *short[:3], short[3] or ('', '')
+        amount = lambda number: (f'{number:,} ' if unit == 1 else f'{number / unit:,.1f} ') + word
+        found.said = f'All hosts together have too {"few" if name == "cores" else "little"} {name}' + {'overcommit.cpu': f', also with overcommit {value}:1', 'utilization': f' for VMs at {float(value or 0):.0%} CPU load'.replace('%', ' %')}.get(key, '') + '.'
+        found.bars = [('The VMs use' if key == 'utilization' else 'The VMs need', need, amount(need)), ('May be promised' if key == 'overcommit.cpu' else 'The hosts have', there, amount(there))]
     elif code == 'MEMORY_LOW' and isinstance(details['value'], int):
         need = int(re.match(r'\d+', details['allowed'])[0])
         found.said = 'Java was not started, because it could run out of memory in the middle.'

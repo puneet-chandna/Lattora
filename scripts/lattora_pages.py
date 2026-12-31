@@ -18,9 +18,10 @@ from lattora_json import Failure, parsed
 from algorithm_table import GIVEN
 from lattora_names import ago, called, FIRST, FROZEN, GROUPS, lasted, spoken, TITLES, titled
 from lattora_page import Page
+import cpu_sharing
 import lattora_picture as picture
 import lattora_runs as runs
-from lattora_run_text import headline, trouble, trouble_text
+from lattora_run_text import assumed, headline, trouble, trouble_text
 from lattora_widgets import Choices, Keys, Lattice, Mark
 
 
@@ -118,8 +119,13 @@ class Home(Page):
         case = self.scene.cases[key]
         self.query_one(Lattice).show(case.placement(case.resources()[0]))
         watts = self.scene.power_of(key)
-        self.query_one('#w-caption').update(Text.assemble((f'{called(case.algorithm)} ', f'bold {c["text"]}'), (f'{"puts" if case.algorithm == GIVEN else "packs"} {len(case.places):,} VMs onto {case.used:,} of {len(case.hosts):,} hosts', c['text']),
-            (f'   {watts:,.0f} W' if watts else '', c['warm']), (f'   {titled(self.scene.data)}, {ago(self.scene.data["started_at"])}' if self.size.width > 90 else '', c['muted'])))
+        said = Text.assemble((f'{called(case.algorithm)} ', f'bold {c["text"]}'), (f'{"puts" if case.algorithm == GIVEN else "packs"} {len(case.places):,} VMs onto {case.used:,} of {len(case.hosts):,} hosts', c['text']),
+            (f'   {watts:,.0f} W' if watts else '', c['warm']))
+        label = cpu_sharing.label(self.scene.cpu) if self.scene.cpu else ''
+        for forms in ((label, label.rpartition(', ')[2]), (f'{titled(self.scene.data)}, {ago(self.scene.data["started_at"])}' if self.size.width > 90 else '',)):
+            if more := next((form for form in forms if form and (not label or len(said) + 3 + len(form) <= self.size.width)), ''):
+                said.append(f'   {more}', c['muted'])
+        self.query_one('#w-caption').update(said)
 
     def action_other(self):
         start, recent = self.query_one('#w-start'), self.query_one('#w-recent')
@@ -189,7 +195,7 @@ class New(Pick):
 
     def action_adjust(self):
         profile, preset = self.query_one('#w-list').value
-        if profile in ('scenario', 'dynamic', 'own'):
+        if profile in ('dynamic', 'own'):
             self.app.action_own(profile, preset)
         else:
             self.app.adjust(profile, preset)
@@ -287,10 +293,13 @@ class Runs(Pick):
         if self.query_one('#w-list').value != scene.data['output_directory']:
             return
         c, lattice = self.app.colours, self.query_one(Lattice)
-        title, facts = headline(scene)
-        self.query_one('#w-title').update(Text(title, f'bold {c["error"] if scene.problem and scene.problem.code not in ("CANCELLED", "RUN_NOT_COMPLETE") else c["text"]}'))
         room = self.query_one('#w-text').size.width
-        self.query_one('#w-text').update(trouble_text(trouble(scene.problem, scene.data), c, room) if scene.problem and room > 40 else Text(facts, c['muted']))
+        title, facts = headline(scene, None, room <= 40)
+        self.query_one('#w-title').update(Text(title, f'bold {c["error"] if scene.problem and scene.problem.code not in ("CANCELLED", "RUN_NOT_COMPLETE") else c["text"]}'))
+        cpu, narrow = None if scene.problem else scene.cpu, room <= 40
+        said = [Text(text, c['text' if warning else 'muted']) for text, warning in assumed(cpu, True)] if not narrow else [Text(cpu_sharing.label(cpu), c['text'])] if cpu else []
+        self.query_one('#w-text').update(trouble_text(trouble(scene.problem, scene.data), c, room) if scene.problem and not narrow else
+                                         Text('\n').join([*(said if narrow else []), Text(facts, c['muted']), *(said if not narrow else [])]))         # In a narrow window the end is cut.
         lattice.display = bool(scene.cases or scene.day)
         if scene.cases:
             case = scene.cases[scene.best()]

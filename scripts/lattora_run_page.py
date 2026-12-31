@@ -20,7 +20,7 @@ from lattora_names import called, DAMAGED, spoken, titled
 from lattora_page import Log, Page
 from lattora_picture import Placement, towers
 import lattora_placement
-from lattora_run_text import bar, checked, comparison, headline, lengths, method, plan, trouble, trouble_text, working
+from lattora_run_text import assumed, bar, BEYOND, checked, comparison, headline, lengths, method, plan, trouble, trouble_text, working
 import lattora_runs as runs
 from lattora_widgets import Curve, Keys, Lattice, Progress
 
@@ -251,6 +251,7 @@ class Run(Page):
         if len(many) > 1:
             which = f'   {"day" if scene.day else "workload"} {many.index(self.key[0] if scene.day else self.key[:2]) + 1} of {len(many)}'
             (title if len(facts.plain.splitlines()[-1] + which) > room >= len(title.plain + which) else facts).append(which, f'not bold {c["muted"]}')
+        facts = self.with_assumed(facts, room)
         self.query_one('#w-title').update(title)
         self.query_one('#w-text').update(facts)
         self.above = sum(len(text.wrap(self.app.console, room)) for text in (title, facts))        # The lines that these two will have.
@@ -266,14 +267,27 @@ class Run(Page):
                 self.shown = self.key[:2]
             self.call_after_refresh(lambda: self.complete and self.scene is scene and self.legend())        # The room for the picture is known then.
         self.draw_side(c)
+        self.call_after_refresh(self.settle)
         more = [('m', 'measure', 'resource'), ('e', 'details', 'evidence')][0 if scene.cases and lattice.display and next(iter(scene.cases.values())).inputs else 1:]
         self.query_one(Keys).set(*[('←→', 'planner' if scene.day else 'algorithm', 'turn(1)')] if len(self.around()) > 1 else (), *[('↑↓', 'day' if scene.day else 'workload', 'workload(1)')] if len(self.workloads()) > 1 else (),
                                  *more[::-1 if self.has_class('slim') else 1], ('v', 'check again', 'validate'),
                                  *[('o', 'report', 'report')] if scene.profile in ('scenario', 'dynamic') else (), *[('x', 'export', 'export')] if scene.profile == 'scenario' else (),
                                  ('a', 'again', 'again'), ('?', 'keys', 'app.help'), ('esc', 'back', 'back'))
 
+    def settle(self):
+        """The text above has its lines only now. If they took room from the words beside the picture, these are written again."""
+        if self.complete and self.scene and not self.scene.problem and not self.has_class('slim') and self.query_one('#w-side').size.height != self.high:
+            self.draw_side(self.app.colours)
+
+    def with_assumed(self, facts, room):
+        """What the numbers assume stands directly below them. In fewer words, where all of them would take the place of the picture; never less than that."""
+        c = self.app.colours
+        high = sum(len(Text(text).wrap(self.app.console, room)) for text, _ in assumed(self.scene.cpu))
+        said = assumed(self.scene.cpu, self.has_class('slim') or 12 * high > self.size.height)
+        return Text('\n').join([facts, *(Text(text, c['text' if warning else 'muted']) for text, warning in said)])
+
     def room(self):
-        return self.size.width - (4 if self.has_class('low') else 6)
+        return self.size.width          # Without the edges of the page.
 
     def caption(self, *texts):
         """The first text that fits in the window: a sentence never ends in the middle."""
@@ -295,6 +309,9 @@ class Run(Page):
             return
         scarce = not self.resource % len(names) and self.size.width >= 100
         warm = f' Warm is power, {"pale" if self.app.theme.endswith("paper") else "dark"} is off.'
+        if name == 'cores' and case.overcommitted() and lattice.picture.beside():
+            self.caption(*(f'Blocks are VMs, as tall as their cores{which}. {BEYOND}{more}' for which, more in ((', the scarcest here' * scarce, warm), (', the scarcest here' * scarce, ''), ('', ''))), f'Blocks are VMs. {BEYOND}', BEYOND)
+            return
         first = [f'Blocks are VMs, as tall as their {name}{", the scarcest here" if scarce else ""}.'] if case.inputs else ['Blocks are VMs. Their sizes are not recorded here.', 'Blocks are VMs, their sizes unknown.']
         self.caption(*(text + warm for text in first), *first)
 
@@ -307,6 +324,7 @@ class Run(Page):
         scene, side, slim = self.scene, self.query_one('#w-side'), self.has_class('slim')
         side.display, self.query_one('#w-side-title').display = True, False
         width, high = max(20, side.size.width or 36), side.size.height
+        self.high = high
         title, rows, lost, warned = comparison(scene, self.key)
         chosen, there = self.key[-1] if self.key else None, bool(scene.cases or scene.day)
         tight = len(rows) > 5 or self.has_class('low') or slim or high and 3 * len(rows) + 7 > high
@@ -338,10 +356,12 @@ class Run(Page):
         if slim:
             body, low = self.query_one('#w-body'), self.has_class('low')
             whole = self.query_one(Keys).region.y - self.query_one('#w-title').region.y - self.above
-            for short, proofs, picture, air in [way for way in ((False, 3, 5, 1), (True, 3, 3, 1), (True, 1, 2, 1), (True, 3, 0, 1), (True, 1, 0, 1), (True, 1, 0, 0)) if there or not way[2]]:
+            for short, proofs, picture, air in [way for way in ((False, 3, 5, 1), *[(True, 1, 5, 1)] * bool(scene.cpu), (True, 3, 3, 1), (True, 1, 2, 1), (True, 3, 0, 1), (True, 1, 0, 1), (True, 1, 0, 0)) if there or not way[2]]:
                 text, high = lines(short, proofs, False), whole - air - picture - (1 if low else 4) * bool(picture)
                 if len(text) <= high:
                     break
+            while len(text) > high and (gaps := [index for index, line in enumerate(text) if not line.plain]):         # The words of another algorithm have no right to a place before a bar.
+                del text[gaps[-1]]
             there, body.styles.margin = bool(picture), (air, 0, 0, 0)
             side.styles.margin, side.styles.max_height = (0, 0, 0 if low or not picture else 1, 0), len(text)
         else:

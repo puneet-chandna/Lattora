@@ -9,11 +9,13 @@ from textual import work
 from textual.binding import Binding
 
 from cloudsim_results import build_result_summary
+import cpu_sharing
 from lattora_jobs import clean
 from algorithm_table import GIVEN
 from lattora_names import at_home, called, DAMAGED, lasted, real, titled
 from lattora_page import Log, Reading
 import lattora_runs as runs
+import scenario_runner as scenario
 from lattora_run_text import trouble
 from lattora_widgets import Keys
 import lattora_words as words
@@ -106,7 +108,8 @@ class Details(Reading):
             for title, text, passed in map(words.check, summary['checks']):
                 parts += [Text.assemble(('✓ ' if passed else '  ', c['high']), (clean(title), c['text'])), Padding(Text(clean(text), c['muted']), (0, 0, 0, 2))]
         if summary['notes'] and not summary['error']:
-            parts += [heading('What it means'), *(Text(clean(words.note(note, unplaced)), c['text']) for note in summary['notes'])]
+            parts += [heading('What it means'), *(Text(clean(words.note(note, unplaced)), c['text']) for note in summary['notes']),
+                      *(Text(text, c['text']) for text in cpu_sharing.warnings(scenario.cpu_of(data['resolved_config']) if data['profile'] == 'scenario' and data.get('resolved_config') else None))]
         parts += [heading('Files'), facts([('Folder', at_home(data['output_directory'])), ('Log', at_home(files['log'])), *([('Tables', f'{at_home(files["run_directory"])}:\n' + '\n'.join(files['tables']))] if files['tables'] else [])], c),
                   heading('Again in a shell'), Text(clean(again.removesuffix(' --json') if again else why), c['text']), Text('')]
         self.query_one('#w-words').update(Group(*parts))

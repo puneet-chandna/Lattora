@@ -19,7 +19,7 @@ from lattora_names import at_home, called, TITLES
 from lattora_palette import COLOURS, EITHER, abilities, ground, mix, number, plain
 import lattora_picture as picture
 from lattora_screen import Terminal
-from lattora_run_text import bar, checked, comparison, headline, lengths, method, trouble, trouble_text, working
+from lattora_run_text import assumed, bar, BEYOND, checked, comparison, headline, lengths, method, trouble, trouble_text, working
 import lattora_runs as runs
 import research_runner as shared
 
@@ -203,6 +203,8 @@ class Shell(shared.Dashboard):
                 colour = None if colour == '#000001' else colour
                 found.append(text, f'{self.fit(colour) or "default"}' + (f' on {self.fit(back)}' if back else '') + (' bold' if bold else ''))
             yield found
+        if not scene.day and drawn.now.real and drawn.beside():
+            yield Text('  ' + BEYOND, self.c['muted'])
         if scene.day:
             hours, marks = scene.day.horizon / 3600000, ''
             for part in range(5):
@@ -225,7 +227,7 @@ class Shell(shared.Dashboard):
         if key:
             self.say(*self.picture(scene, key), '')
         heading, rows, lost, warned = comparison(scene, key)
-        self.say(Text(title, 'bold'), Text(facts, c['muted']), '')
+        self.say(Text(title, 'bold'), Text(facts, c['muted']), *(Text(text, '' if warning else c['muted']) for text, warning in assumed(scene.cpu)), '')
         room = max(10, self.width - 65)
         self.say(Text(heading, c['muted']))
         for (name_, _, amount, more, note), size in zip(rows, lengths([row[1] for row in rows], room, 2)):
