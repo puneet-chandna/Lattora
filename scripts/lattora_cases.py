@@ -195,6 +195,8 @@ class Scene:
         runs.unchanged(self.data, 'raw/placements.csv', main)
         with (run/main).open(encoding='utf-8', newline='') as file:
             self.energy = {(row['scenario'], int(row['replication']), row['algorithm']): row for row in csv.DictReader(file) if row['status'] == 'RUN_OK'}
+        for row in self.energy.values():        # All of them now, not while a page is drawn.
+            energy(row), watts(row)
         inputs = {}
         for key, places in read_places(run/'raw/placements.csv'):
             replication = key[1]
@@ -252,14 +254,24 @@ class Scene:
         return energy(row) if row else None
 
     def power_of(self, key):
-        row = self.energy.get(key, {})
-        value = row.get('predicted_power_w') or row.get('objective_w')
-        return float(value) if value else None
+        return watts(self.energy.get(key, {}))
 
 
 def energy(row):
     """The simulated energy of a recorded case in kJ."""
-    return float(row.get('observed_energy_j') or row.get('energy_j')) / 1000
+    return amount(row.get('observed_energy_j') or row.get('energy_j')) / 1000
+
+
+def watts(row):
+    value = row.get('predicted_power_w') or row.get('objective_w')
+    return amount(value) if value else None
+
+
+def amount(text):
+    """A number of a table that cannot be less than nothing."""
+    if not 0 <= (value := float(text)) < 1e18:         # Also not a number at all.
+        raise ValueError(f'the number {str(text)[:20]} is wrong')
+    return value
 
 
 def read_places(path):
@@ -290,7 +302,9 @@ class Day:
     """When each host had a VM on it in a dynamic run, for each replication and re-planner."""
     def __init__(self, data):
         run, config = Path(data['run_directory']), data['resolved_config']
-        self.horizon, self.hosts = config['horizon_ms'], host_list(config)
+        self.horizon, self.hosts = possible(config['horizon_ms'], 1 << 53), host_list(config)
+        for host in config['hosts']:
+            possible(host['pes'], 1 << 53)
         self.names, self.replications = config['replanners'], possible(config['replications'], dynamic.model.MAX_REPLICATIONS)
         runs.unchanged(data, 'raw/vms.csv', 'raw/moves.csv', *(f'traces/replication-{number}.csv' for number in range(self.replications)))
         cores = {}

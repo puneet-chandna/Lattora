@@ -16,7 +16,32 @@ import lattora_palette as palette
 import lattora_picture as picture
 
 
-class Drawn(Widget):
+class Contained:
+    """A part of a page. What it cannot draw leaves it empty, and its page says so; the app goes on."""
+    def lost(self, error):
+        if give_up := getattr(self.screen, 'give_up', None):
+            self.app.call_later(give_up, error)
+
+    def render_lines(self, crop):
+        try:
+            return super().render_lines(crop)
+        except Exception as error:
+            self.lost(error)
+            return [Strip.blank(crop.width)] * crop.height
+
+    def get_content_height(self, container, viewport, width):
+        try:
+            return super().get_content_height(container, viewport, width)
+        except Exception as error:
+            self.lost(error)
+            return 1
+
+
+class Words(Contained, Static):
+    """Text of a page."""
+
+
+class Drawn(Contained, Widget):
     """A widget that paints rows of (text, colour, background, bold)."""
     rows = drawn = None
 

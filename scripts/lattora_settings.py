@@ -5,7 +5,7 @@ from rich.text import Text
 from textual import work
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Input, Static
+from textual.widgets import Input
 
 import cloudsim
 import cpu_sharing
@@ -17,7 +17,7 @@ from lattora_names import FROZEN, TITLES, lasted, spoken
 from lattora_page import Page
 from lattora_run_text import assumed
 from lattora_picture import Placement
-from lattora_widgets import Keys, Lattice, Option
+from lattora_widgets import Keys, Lattice, Option, Words
 import stress_runner as stress
 
 FIELDS = {      # name: (label, option, what it does)
@@ -74,16 +74,16 @@ class Settings(Page):
             with VerticalScroll(id='w-fields', can_focus=False):
                 for name in self.names():
                     with Horizontal(classes='row'):
-                        yield Static(FIELDS[name][0], classes='label', id=f'label-{name}')
+                        yield Words(FIELDS[name][0], classes='label', id=f'label-{name}')
                         yield Input(str(values.get(name, '')), id=f'field-{name}', compact=True)
                 if not self.app.context.bundled:
                     with Horizontal(classes='row'):
-                        yield Static('Build first', classes='label')
+                        yield Words('Build first', classes='label')
                         yield Option([text for text, _ in BUILDS], values.get('build', 0), id='field-build')
             with Plan(id='w-plan'):
-                yield Static('', id='w-title')
-                yield Static('', id='w-text')
-        yield Static('', id='w-caption')
+                yield Words('', id='w-title')
+                yield Words('', id='w-text')
+        yield Words('', id='w-caption')
         yield Lattice(id='w-lattice')
         yield Keys([('enter', 'start', 'start'), ('↑↓', 'next field', 'app.focus_next'), ('esc', 'back', 'back')])
 

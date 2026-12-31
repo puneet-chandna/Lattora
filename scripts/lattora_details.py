@@ -13,7 +13,7 @@ import cpu_sharing
 from lattora_jobs import clean
 from algorithm_table import GIVEN
 from lattora_names import at_home, called, DAMAGED, lasted, real, titled
-from lattora_page import contained, Log, Reading
+from lattora_page import contained, Log, NOT_DRAWN, Reading
 import lattora_runs as runs
 import scenario_runner as scenario
 from lattora_run_text import trouble
@@ -66,11 +66,15 @@ class Details(Reading):
         try:
             found = build_result_summary(self.data), runs.repeat(self.data), files
         except Exception as error:
-            self.hand_over(self.broken, error)
+            self.hand_over(self.changed, error)
         else:
             self.hand_over(self.show, found)
 
     def broken(self, error):
+        c = self.app.colours
+        self.query_one('#w-words').update(Text.assemble((NOT_DRAWN + '\n', f'bold {c["error"]}'), (f'Something in it cannot be shown in this window ({clean(error)[:120] or type(error).__name__}). Any key and any other size of the window try it again.', c['text'])))
+
+    def changed(self, error):
         """The record cannot be shown as numbers. What is known for sure is where its files are."""
         c, self.found = self.app.colours, None
         self.query_one(Keys).set(('l', 'log', 'log'), ('esc', 'back', 'back'))

@@ -155,6 +155,8 @@ class Placement:
 
     def __post_init__(self):
         """What comes from a damaged file must fail here, where the run is read, and not while the window is drawn."""
+        if not all(value > 0 for value in self.capacity):
+            raise ValueError('a host has no room')
         numbers = *self.capacity, *self.sizes, *self.shade, *self.power, *self.real, self.peak
         if not all(type(value) in (int, float) and 0 <= value < 1e18 for value in numbers) or not all(isinstance(name, str) for name in (*self.names, *self.named)):
             raise ValueError('a size or a name of a host or VM is wrong')
@@ -349,7 +351,7 @@ def day(canvas, c, rows, horizon, gap=None):
         canvas.box(0, y, canvas.width, thick, c['off'])
         for start, end, full in sorted((part for parts in rows[line * shared:(line + 1) * shared] for part in parts), key=lambda part: part[2]):       # The fullest is on top.
             x = min(canvas.width - 2, 2 * round(start / horizon * canvas.width / 2))       # Whole characters: with the gap below, a cell has no room for a third colour.
-            canvas.box(x, y, max(2, 2 * round(end / horizon * canvas.width / 2) - x), thick, mix(c['low'], c['high'], full))
+            canvas.box(x, y, max(2, 2 * round(end / horizon * canvas.width / 2) - x), thick, mix(c['low'], c['high'], min(1, full)))
 
 
 def curve(canvas, c, values, total):

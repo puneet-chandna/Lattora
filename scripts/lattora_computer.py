@@ -5,7 +5,6 @@ from pathlib import Path
 from rich.table import Table
 from rich.text import Text
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Static
 
 from lattora_jobs import clean
 from lattora_names import at_home
@@ -13,7 +12,7 @@ from lattora_page import Page
 from lattora_palette import NAMES
 import lattora_runs as runs
 from lattora_run_text import trouble, trouble_text
-from lattora_widgets import Ask, Choices, Keys
+from lattora_widgets import Ask, Choices, Keys, Words
 import research_runner as shared
 
 MIB = 1 << 20
@@ -24,13 +23,13 @@ class Computer(Page):
 
     def compose(self):
         yield from self.top()
-        yield Static('', id='w-title')
-        yield Static('', id='w-text')
+        yield Words('', id='w-title')
+        yield Words('', id='w-text')
         with Horizontal(id='w-computer'):
             with Vertical(classes='column'):
                 yield Choices(id='w-list')
             with Vertical(classes='column', id='w-facts-column'):
-                yield Static('', id='w-facts')
+                yield Words('', id='w-facts')
         yield Keys([('enter', 'do it', 'choose'), ('↑↓', 'choose', 'next'), ('t', 'theme', 'app.next_theme'), ('esc', 'back', 'back')])
 
     def opened(self):

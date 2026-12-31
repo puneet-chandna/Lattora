@@ -9,7 +9,6 @@ from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Static
 
 import cloudsim
 from lattora_cases import Scene, waiting
@@ -22,7 +21,7 @@ import cpu_sharing
 import lattora_picture as picture
 import lattora_runs as runs
 from lattora_run_text import assumed, headline, trouble, trouble_text
-from lattora_widgets import Choices, Keys, Lattice, Mark
+from lattora_widgets import Choices, Keys, Lattice, Mark, Words
 
 
 class Home(Page):
@@ -33,15 +32,15 @@ class Home(Page):
     def compose(self) -> ComposeResult:
         with Horizontal(id='w-hero'):
             yield Mark(id='w-mark')
-            yield Static('', classes='state')
+            yield Words('', classes='state')
         yield Lattice(id='w-lattice')
-        yield Static('', id='w-caption')
+        yield Words('', id='w-caption')
         with Horizontal(id='w-choices'):
             with Vertical(classes='column'):
-                yield Static('Start', classes='heading')
+                yield Words('Start', classes='heading')
                 yield Choices(id='w-start')
             with Vertical(classes='column', id='w-recent-column'):
-                yield Static('Recent', classes='heading')
+                yield Words('Recent', classes='heading')
                 yield Choices(id='w-recent')
         yield Keys([('enter', 'start', 'enter'), ('n', 'all experiments', 'app.new'), ('r', 'runs', 'app.runs'), ('t', 'theme', 'app.next_theme'), ('?', 'help', 'app.help'), ('q', 'quit', 'app.leave')])
 
@@ -100,6 +99,9 @@ class Home(Page):
 
     def empty(self, said):
         self.scene = False
+        self.show_waiting(said)
+
+    def show_waiting(self, said):
         self.query_one(Lattice).show(waiting(cloudsim.scenario.resolve_config(cloudsim.scenario.preset_config(FIRST[0][1]))))
         self.query_one('#w-caption').update(Text(said, self.app.colours['muted']))
 
@@ -119,7 +121,7 @@ class Home(Page):
     def broken(self, error):
         """This run cannot be shown here, so the empty hosts are, as before the first run. Its own page says what is wrong."""
         self.cycle.pause()
-        self.empty('Every run is in the list.')
+        self.show_waiting('Every run is in the list.')
 
     @contained
     def show_case(self):
@@ -168,10 +170,10 @@ class Pick(Page):
         with Horizontal(id='w-pick'):
             yield Choices(id='w-list')
             with Vertical(id='w-preview'):
-                yield Static('', id='w-title')
-                yield Static('', id='w-text')
+                yield Words('', id='w-title')
+                yield Words('', id='w-text')
                 yield Lattice(id='w-lattice')
-                yield Static('', id='w-facts')
+                yield Words('', id='w-facts')
         yield Keys([])
 
     def opened(self):
@@ -302,8 +304,8 @@ class Runs(Pick):
 
     def broken(self, error):
         self.query_one(Lattice).display = False
-        self.query_one('#w-title').update(Text('The files of this run have changed', f'bold {self.app.colours["error"]}'))
-        self.query_one('#w-text').update(Text('A part of its record is missing or damaged. Do not use its numbers.', self.app.colours['muted']))
+        self.query_one('#w-title').update(Text('This run could not be drawn', f'bold {self.app.colours["error"]}'))
+        self.query_one('#w-text').update(Text('Its own page says more: press Enter.', self.app.colours['muted']))
         self.query_one('#w-facts').update('')
 
     @contained

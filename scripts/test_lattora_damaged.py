@@ -1,28 +1,38 @@
 """Records in which somebody has changed any value to anything: no page may end the app, and no healthy run beside them may disappear."""
 from argparse import ArgumentParser, Namespace
+import fcntl
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import platform
 import random
 import shutil
 import signal
 import unittest
+from unittest.mock import patch
 
 from lattora_cases import Scene, waiting
+from lattora_computer import Computer
 from lattora_details import Details
 from lattora_names import results_table
-from lattora_pages import Home, Runs
+from lattora_page import Log
+from lattora_pages import Home, New, Runs
 import lattora_placement
 from lattora_run_page import Run
 import lattora_runs as runs
 from lattora_shell import Shell
+from lattora_settings import Settings
+from lattora_widgets import Lattice, Progress, Words
 from lattora_workbench import Workbench
 import test_lattora_app
 
 DAMAGES, SEED = (int(os.environ.get(name, usual)) for name, usual in (('LATTORA_TEST_DAMAGES', 16), ('LATTORA_TEST_SEED', 1)))       # Others for a longer search.
 OTHERS = ([], {}, ['x'], [[1], {}], {'a': 1}, 17, 0, -1, 2.5, 1e300, 10 ** 30, True, None, '', 'x', '\x1b[31m\x07', '\x00', '9' * 5000, 'long ' * 40000, list(range(3000)))
+
+
+NUMBERS = 0, -1, 1e309, float('nan'), 0.5, 10 ** 30
 
 
 def deep(levels=400):
@@ -48,6 +58,23 @@ def damage(record, chance):
         inside = inside[key]
     inside[way[-1]] = other = chance.choice((*OTHERS, deep()))
     return found, f'{way} = {str(other)[:40]!r}'
+
+
+def spoiled(path, chance):
+    """(another text for this file, with one other value; what was changed)."""
+    text = path.read_text()
+    if path.suffix == '.json':
+        found, ways = json.loads(text), [way for way in places(json.loads(text)) if way[0] != 'files']
+        way = inside = chance.choice(ways)
+        inside = found
+        for key in way[:-1]:
+            inside = inside[key]
+        inside[way[-1]] = other = chance.choice((*NUMBERS, *NUMBERS, *OTHERS))
+        return json.dumps(found), f'{path.name} {way} = {str(other)[:40]!r}'
+    rows = [line.split(',') for line in text.splitlines()]
+    row, column, other = chance.randrange(min(1, len(rows) - 1), len(rows)), chance.randrange(len(rows[0])), chance.choice((*map(str, NUMBERS), '', 'x', '\x00'))
+    rows[row][column] = other
+    return '\n'.join(map(','.join, rows)) + '\n', f'{path.name} line {row + 1}, {rows[0][column]} = {other!r}'
 
 
 class DamagedTests(unittest.IsolatedAsyncioTestCase):
@@ -87,14 +114,17 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         app.motion = False
         async with app.run_test(size=(100, 30)) as pilot:
             home = await self.until_page_of(app, pilot, Home)
-            for change, said in records:
+            for number, (change, said) in enumerate(records):
                 change()
                 try:
-                    await self.look(pilot, home, folder, healthy)
+                    size, slim = (((100, 30), (60, 18))[::1 if number % 2 else -1])
+                    await pilot.resize_terminal(*size)
+                    await self.look(pilot, home, folder, healthy, slim)
                 except Exception as error:
                     raise AssertionError(said) from (app._exception or error)
 
-    async def look(self, pilot, home, folder, healthy):
+    async def look(self, pilot, home, folder, healthy, other):
+        """Every page draws this run, and its own page and the details also in the other size."""
         app = self.app
         home.load()
         await self.rest(pilot)
@@ -118,6 +148,11 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
                 page = await self.until_page_of(app, pilot, Details)
                 await self.rest(pilot)
                 page.action_record()
+                await pilot.pause()
+                await pilot.resize_terminal(*other)
+                await pilot.pause()
+                app.pop_screen()
+                await self.until_page_of(app, pilot, Run)
                 await pilot.pause()
         app.go_home()
         await self.until_page_of(app, pilot, Home)
@@ -149,6 +184,150 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_any_value_of_a_day(self):
         await self.any_value('dynamic')
+
+    async def any_file(self, kind):
+        """The other files of a run, also with a hash that fits, as if somebody had made the whole folder; and the same for a run that failed."""
+        folder, record = self.made(kind)
+        run = Path(record['run_directory'])
+        if not (run/'progress.json').exists():
+            (run/'progress.json').write_text(json.dumps({'expected_cases': 2, 'successful_cases': 2, 'expected_evaluations': 4, 'completed_evaluations': 4, 'current_case': None}))
+        files = [path for path in sorted(run.rglob('*')) if path.suffix in ('.csv', '.json')]
+        usual, chance = {path: path.read_text() for path in (*files, folder/'runner.json')}, random.Random(f'{kind} files {SEED}')
+        failed = {**record, 'status': 'failed', 'exit_code': 1, 'validation': 'NOT_RUN', 'error': 'x'}
+
+        def write(record, path, text, fits):
+            for other, whole in usual.items():
+                other.write_text(whole)
+            (folder/'runner.json').write_text(json.dumps(record))
+            path.write_text(text)
+            name, manifest = str(path.relative_to(folder)), json.loads(usual[run/'run.json'])
+            name = str(path.relative_to(run)) if path.is_relative_to(run) else name
+            if fits and name in manifest['files']:
+                manifest['files'][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+                (run/'run.json').write_text(json.dumps(manifest))
+
+        def changes():
+            hosts = record['resolved_config']['hosts']
+            for change in ({'successful_cases': 1e309, 'completed_cases': 1e309, 'expected_cases': 3}, {'completed_cases': 5, 'successful_cases': 5, 'expected_cases': 3}):
+                yield (lambda: write(failed, run/'progress.json', json.dumps(change), False)), str(change)
+            for value in (0, -1, 1e309):
+                yield (lambda: write({**failed, 'resolved_config': {**record['resolved_config'], 'hosts': [{**hosts[0], 'ram_mib': value}]}}, run/'progress.json', '{}', False)), f'a failed run, ram_mib = {value}'
+            for number in range(DAMAGES):
+                path = chance.choice(files)
+                text, said = spoiled(path, chance)
+                yield (lambda: write(failed if number % 4 == 3 else record, path, text, number % 4 != 2)), f'{kind}: {said}, {number % 4}'
+        await self.visit(folder, changes())
+
+    async def test_any_value_in_the_other_files_of_a_scenario(self):
+        await self.any_file('shared')
+
+    async def test_any_value_in_the_other_files_of_a_day(self):
+        await self.any_file('dynamic')
+
+    async def test_every_page_in_any_size_of_the_window(self):
+        """Also in one that is too small for a word: nothing is wrong with the run then, and the same page is there again when the window is large again."""
+        chance = random.Random(f'windows {SEED}')
+        for kind in ('shared', 'dynamic'):
+            folder = self.made(kind)[0]
+            self.app = app = Workbench(folder.parent)
+            app.motion = False
+            async with app.run_test(size=(100, 30)) as pilot:
+                home = await self.until_page_of(app, pilot, Home)
+                await self.rest(pilot)
+                pages = Runs, New, Computer, lambda: Run(runs.read(folder)), lambda: Details(runs.read(folder)), lambda: Settings('stress', 'micro'), lambda: Log('Log', folder/'runner.json')
+                for make in (None, *(pages if kind == 'shared' else pages[3:5])):
+                    page = make() if make else home
+                    if make:
+                        app.open_page(page)
+                    await self.until_page_of(app, pilot, type(page))
+                    await self.rest(pilot)
+                    others = [(chance.randint(1, most), chance.randint(1, most // 3)) for most in (160, 30) * (DAMAGES // 8)]
+                    for size in ((6, 20), *others, (1, 1), (100, 30)):
+                        await pilot.resize_terminal(*size)
+                        await self.rest(pilot)
+                        if isinstance(page, Run):
+                            page.action_turn(1)
+                            page.action_resource()
+                            await pilot.pause()
+                        with self.subTest(page=type(page).__name__, size=size, kind=kind):
+                            self.assertIsNone(app._exception)
+                            self.assertIsNone(page.failed)
+                            if isinstance(page, Run):
+                                self.assertIsNone(page.problem)
+                    if isinstance(page, Run):
+                        self.assertTrue(page.query_one('#w-body').display and page.query_one(Lattice).display)
+                self.assertIsNone(app._exception)
+
+    async def test_what_cannot_be_drawn_is_no_damage_and_is_tried_again(self):
+        """An error in a method of the page, and one while a part of it is painted."""
+        folder = self.made('shared')[0]
+        self.app = app = Workbench(folder.parent)
+        async with app.run_test(size=(100, 30)) as pilot:
+            await self.until_page_of(app, pilot, Home)
+            app.open_run(folder)
+            page = await self.until_page_of(app, pilot, Run)
+            await self.rest(pilot)
+            for owner, name in ((Run, 'draw_side'), (Lattice, 'paint'), (Words, 'render')):
+                for size, key in (((90, 28), None), ((100, 30), 'z'), ((60, 18), 'right'), ((90, 30), 'comma')):
+                    with self.subTest(name=name, size=size, key=key):
+                        with patch.object(owner, name, side_effect=ZeroDivisionError('division by zero')):
+                            await pilot.resize_terminal(*size)
+                            await self.until(pilot, lambda: page.failed)
+                            await pilot.pause()
+                            self.assertIs(app.screen, page)
+                            if name != 'render':
+                                self.assertIn('This page could not be drawn', test_lattora_app.words(page, '#w-title'))
+                                self.assertNotIn('changed', test_lattora_app.words(page))
+                                self.assertFalse(page.query_one('#w-body').display)
+                        await (pilot.press(key) if key else pilot.resize_terminal(100, 31))
+                        await self.until(pilot, lambda: not page.failed)
+                        await pilot.pause()
+                        self.assertTrue(page.query_one('#w-body').display)
+                        self.assertIsNone(page.problem)
+                        self.assertIn('Fit uses 1 of 4 hosts', test_lattora_app.words(page, '#w-title'))
+                        self.assertNotIn('could not', test_lattora_app.words(page))
+
+    async def test_any_value_while_a_run_works(self):
+        """The bar and the curve get only what can be drawn. What was there before stays."""
+        folder = self.root/'results'/'stress-1'
+        part = folder/'production/artifacts/stress-1'
+        (part/'raw').mkdir(parents=True)
+        (folder/'runner.json').write_text(json.dumps({'profile': 'stress', 'status': 'production', 'exit_code': None, 'output_directory': str(folder), 'started_at': '2026-01-01T00:00:00+00:00',
+                                                      'host': platform.node(), 'effective_config': {'hosts': 10, 'vms': 50}}))
+        locks = [(folder/name).open('ab') for name in ('runner.lock', 'run.lock')]
+        for lock in locks:
+            self.addCleanup(lock.close)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        good = {'expected_cases': 4, 'successful_cases': 2, 'expected_evaluations': 200, 'completed_evaluations': 60,
+                'current_case': {'phase': 'x', 'scenario': 's', 'replication': 0, 'algorithm': 'HO', 'evaluation': 3, 'computing_evaluation': 5, 'population': 5, 'iterations': 6}}
+        table, chance = part/'raw/evaluations.csv', random.Random(f'working {SEED}')
+        table.write_text('scenario,replication,algorithm,evaluation,best_power_w\ns,0,HO,1,900\ns,0,HO,2,800\n')
+        self.app = app = Workbench(folder.parent)
+        async with app.run_test(size=(100, 30)) as pilot:
+            await self.until_page_of(app, pilot, Home)
+            (part/'progress.json').write_text(json.dumps(good))
+            app.open_run(folder)
+            page = await self.until_page_of(app, pilot, Run)
+            await self.until(pilot, lambda: page.query_one(Progress).share is not None)
+            bar, curve = page.query_one(Progress), page.query_one('#w-curve')
+            self.assertTrue(page.live and curve.display)
+            for number in range(2 * DAMAGES):
+                (part/'progress.json').write_text(json.dumps(good))
+                said, bad = '', chance.choice(NUMBERS)
+                if number % 2:
+                    text, said = spoiled(part/'progress.json', chance)
+                    (part/'progress.json').write_text(text)
+                else:
+                    with table.open('a') as file:
+                        file.write(f's,0,HO,{chance.choice((bad, number + 3))},{bad}\n')
+                await pilot.resize_terminal(*((100, 30), (60, 18), (140, 40))[number % 3])
+                page.follow()
+                await pilot.pause()
+                with self.subTest(said or f'{bad} in the table'):
+                    self.assertIsNone(app._exception)
+                    self.assertIsNone(page.failed)
+                    self.assertTrue(0 <= bar.share <= 1, bar.share)
+                    self.assertTrue(all(0 <= value <= 900 for _, value in curve.values), curve.values)
 
     async def test_a_record_that_is_too_deep_or_no_record_at_all(self):
         folder, record = self.made('scenario')

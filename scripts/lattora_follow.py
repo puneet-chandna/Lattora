@@ -7,13 +7,26 @@ from lattora_cases import CASE, Case
 from lattora_names import DAMAGED
 from placement_file import host_names, vm_names
 
-TAIL = 1 << 20
+TAIL, MOST = 1 << 20, 1 << 53
 COUNTS = ('evaluation', 'computing_evaluation', 'population', 'iterations', 'time_ms', 'horizon_ms', 'replication')
 
 
 def whole(data, names):
-    """The numbers of a record under these names. Anything else under them does not count."""
-    return {name: data[name] for name in names if isinstance(data.get(name), (int, float)) and not isinstance(data[name], bool)}
+    """The counts of a record under these names. With one that cannot be a count the whole record is wrong, and the last good one stays."""
+    found = {name: data[name] for name in names if data.get(name) is not None}
+    if not all(type(value) is int and 0 <= value < MOST for value in found.values()):
+        raise ValueError('a count is wrong')
+    for done, of in (('successful_cases', 'expected_cases'), ('completed_cases', 'expected_cases'), ('completed_evaluations', 'expected_evaluations'), ('time_ms', 'horizon_ms')):
+        if found.get(done, 0) > found.get(of, MOST):
+            raise ValueError('more is done than there is to do')
+    return found
+
+
+def power(text):
+    """Watts from a table."""
+    if not 0 <= (value := float(text)) < MOST:         # Also not a number at all.
+        raise ValueError('a power is wrong')
+    return value
 
 
 def told(path):
@@ -89,8 +102,8 @@ class Following:
             self.current = key
             if value:
                 found = self.series.setdefault(key, [])
-                if not found or float(value) < found[-1][1]:
-                    found.append((int(row['evaluation']), float(value)))
+                if not found or power(value) < found[-1][1]:
+                    found.append((int(row['evaluation']), power(value)))
                 self.at[key] = int(row['evaluation'])
         # A search first computes its tries, and then it repeats and publishes them: its count is the greater of both. For the whole run only those count here that are not published yet.
         active = self.now.get('current_case') or {}
@@ -103,7 +116,7 @@ class Following:
             self.cases.setdefault(key, []).extend(int(row['host_id']) for row in rows)
         for row in self.tables['cases'].rows():
             if row.get('status') == 'RUN_OK':
-                self.power[row['scenario'], int(row['replication']), row['algorithm']] = float(row.get('predicted_power_w') or row.get('objective_w'))
+                self.power[row['scenario'], int(row['replication']), row['algorithm']] = power(row.get('predicted_power_w') or row.get('objective_w'))
 
     def case(self, key):
         """A finished case that can be drawn, or None."""

@@ -10,19 +10,18 @@ from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Static
 
 from lattora_cases import Scene, empty_hosts, waiting
 from lattora_follow import Following
 from lattora_jobs import clean
 from algorithm_table import GIVEN
 from lattora_names import called, DAMAGED, spoken, titled
-from lattora_page import contained, Log, Page
+from lattora_page import contained, Log, NOT_DRAWN, Page
 from lattora_picture import apart, towers
 import lattora_placement
 from lattora_run_text import BEYOND, assumed, bar, checked, comparison, elsewhere, headline, lengths, method, plan, trouble, trouble_text, working
 import lattora_runs as runs
-from lattora_widgets import Curve, Keys, Lattice, Progress
+from lattora_widgets import Curve, Keys, Lattice, Progress, Words
 
 
 def gone(folder):
@@ -32,7 +31,8 @@ def gone(folder):
 class Side(Vertical):
     """The words beside the picture. They are written for a height, so another one needs others."""
     def on_resize(self):
-        self.screen.settle()
+        if not self.screen.failed:
+            self.screen.settle()
 
 
 class Run(Page):
@@ -51,15 +51,15 @@ class Run(Page):
 
     def compose(self) -> ComposeResult:
         yield from self.top()
-        yield Static('', id='w-title')
-        yield Static('', id='w-text')
+        yield Words('', id='w-title')
+        yield Words('', id='w-text')
         with Horizontal(id='w-body'):
             yield Lattice(id='w-lattice')
             with Side(id='w-side'):
-                yield Static('', id='w-side-title')
+                yield Words('', id='w-side-title')
                 yield Curve(id='w-curve')
-                yield Static('', id='w-side-text')
-        yield Static('', id='w-caption')
+                yield Words('', id='w-side-text')
+        yield Words('', id='w-caption')
         yield Progress(id='w-progress')
         yield Keys([])
 
@@ -134,7 +134,7 @@ class Run(Page):
 
     def draw_live(self, now):
         """A record that is damaged, or that is written at this moment, changes nothing."""
-        with suppress(*DAMAGED):
+        with suppress(Exception):
             self.draw_work(now)
 
     def draw_work(self, now):
@@ -203,16 +203,19 @@ class Run(Page):
             self.app.notify(f'{self.place}: {found.title}. {found.said} {elsewhere(found.help)}', severity='error', timeout=20)
 
     def broken(self, error):
-        """The record of this run cannot be shown. The page says so, and keeps the keys that need nothing of it."""
-        self.problem, self.key, self.came = runs.damaged(self.data, error), None, (0, 0)
-        if self.scene:
-            self.scene.fail(error)
-        c, found = self.app.colours, trouble(self.problem)
-        for name in ('#w-body', '#w-caption', '#w-progress'):
-            self.query_one(name).display = False
-        self.query_one('#w-title').update(Text(found.title, f'bold {c["error"]}'))
-        self.query_one('#w-text').update(Text.assemble((found.said, c['muted']), ('\n\nWhat helps\n', c['muted']), (found.help, c['text'])))
-        self.query_one(Keys).set(('l', 'log', 'log'), ('e', 'details', 'evidence'), ('n', 'new run', 'app.new'), ('esc', 'back', 'back'))
+        """The page says so, and keeps the keys that need no picture. This says nothing about the files: whoever reads them does that. While a run works, only its picture goes."""
+        c, complete = self.app.colours, bool(self.data) and self.data['state'] == 'complete'
+        self.query_one('#w-body').display = False
+        if self.live:
+            return
+        self.query_one('#w-caption').display = self.query_one('#w-progress').display = False
+        self.query_one('#w-title').update(Text(NOT_DRAWN, f'bold {c["error"]}'))
+        self.query_one('#w-text').update(Text.assemble((f'Something in it cannot be shown in this window ({clean(error)[:120] or type(error).__name__}).', c['muted']), ('\n\nWhat helps\n', c['muted']),
+                                                       ('Any key and any other size of the window try it again.' + (' v checks the files of the run.' if complete else ''), c['text'])))
+        self.query_one(Keys).set(*[('v', 'check again', 'validate')] if complete else (), ('l', 'log', 'log'), ('e', 'details', 'evidence'), ('n', 'new run', 'app.new'), ('esc', 'back', 'back'))
+
+    def uncover(self):
+        self.query_one('#w-body').display = self.query_one('#w-caption').display = True
 
     @contained
     def draw_trouble(self, c):
@@ -229,7 +232,7 @@ class Run(Page):
         self.query_one('#w-side').display = False
         self.show_empty(data)
         self.query_one('#w-title').update(Text(found.title, f'bold {c["text" if found.calm else "error"]}'))
-        self.query_one('#w-text').update(trouble_text(found, c, min(92, self.size.width - 6)) + Text.assemble(('\n\nWhat helps\n', c['muted']), (found.help, c['text'])))
+        self.query_one('#w-text').update(trouble_text(found, c, max(1, min(92, self.size.width - 6))) + Text.assemble(('\n\nWhat helps\n', c['muted']), (found.help, c['text'])))
         self.query_one('#w-caption').display = False
         self.query_one(Keys).set(*[('a', 'run again', 'again')] if data or self.arguments else (), *[('l', 'log', 'log'), ('e', 'details', 'evidence')] if data and not lost else (),
                                  ('n', 'new run', 'app.new'), ('f5', 'this computer', 'app.computer'), ('esc', 'back', 'back'))
@@ -314,7 +317,7 @@ class Run(Page):
         return Text('\n').join([facts, *(Text(text, c['text' if warning else 'muted']) for text, warning in said)])
 
     def room(self):
-        return self.size.width          # Without the edges of the page.
+        return max(1, self.size.width)          # Without the edges of the page.
 
     def caption(self, *texts):
         """The first text that fits in the window: a sentence never ends in the middle."""
@@ -351,7 +354,7 @@ class Run(Page):
 
     def on_lattice_looked(self, event):
         """The mouse is on another host, or the picture has another size."""
-        if self.scene and self.key and not self.problem:
+        if self.scene and self.key and not self.problem and not self.failed:
             self.legend()
 
     def draw_side(self, c):
@@ -435,12 +438,14 @@ class Run(Page):
     def ready(self):
         return self.scene and self.key is not None
 
+    @contained
     def action_turn(self, by):
         if self.ready():
             keys = self.around()
             self.key = keys[(keys.index(self.key) + by) % len(keys)]
             self.draw()
 
+    @contained
     def action_workload(self, by):
         if self.ready() and len(self.workloads()) > 1:
             many = self.workloads()
@@ -452,11 +457,13 @@ class Run(Page):
                 self.key = same if same in self.scene.cases else next(key for key in self.scene.cases if key[:2] == there)
             self.draw()
 
+    @contained
     def action_resource(self):
         if self.ready() and self.scene.cases:
             self.resource += 1
             self.draw()
 
+    @contained
     def action_host(self, by):
         if self.ready() and self.scene.cases and self.query_one(Lattice).display:
             count, lattice = len(self.scene.cases[self.key].hosts), self.query_one(Lattice)

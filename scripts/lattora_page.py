@@ -1,4 +1,5 @@
 """What every screen of the app has, and the screens that only show text."""
+from contextlib import suppress
 from functools import wraps
 import time
 
@@ -7,21 +8,31 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Static
 
 from lattora_jobs import tail
 from lattora_names import lasted
-from lattora_widgets import Keys
+from lattora_widgets import Keys, Words
+
+
+NOT_DRAWN = 'This page could not be drawn'
 
 
 def contained(draw):
-    """A method that draws a run. What nobody has thought of in a damaged record ends the drawing of this run, never the app."""
+    """A method that draws a run, or a key that does. What nobody has thought of ends this drawing, never the app."""
     @wraps(draw)
     def safely(self, *values, **more):
+        if self.drawing:        # The method that has called this one says it, once.
+            return draw(self, *values, **more)
+        self.drawing, again = True, self.failed
+        self.mend()
         try:
+            if again:           # A key tries it again, and all of the page then: this method may draw only a part.
+                self.redraw()
             return draw(self, *values, **more)
         except Exception as error:
-            self.broken(error)
+            self.give_up(error)
+        finally:
+            self.drawing = False
     return safely
 
 
@@ -30,11 +41,12 @@ class Page(Screen):
     BINDINGS = [Binding('escape,backspace', 'back', show=False), Binding('n', 'app.new', show=False), Binding('t', 'app.next_theme', show=False),
                 Binding('question_mark', 'app.help', show=False), Binding('q', 'app.leave', show=False), Binding('r', 'app.runs', show=False)]
     place = ''
+    drawing, failed = False, None       # `failed`: the error that the page could not be drawn with.
 
     def top(self):
         with Horizontal(classes='top'):
-            yield Static('', classes='where')
-            yield Static('', classes='state')
+            yield Words('', classes='where')
+            yield Words('', classes='state')
 
     def on_mount(self):
         self.refresh_top()
@@ -47,10 +59,10 @@ class Page(Screen):
     def refresh_top(self):
         c = self.app.colours
         if where := self.query('.where'):
-            where.first(Static).update(Text.assemble(('▙ ', c['high']), ('Lattora', f'bold {c["text"]}'), (f'   {self.place}' if self.place else '', c['muted']), no_wrap=True, overflow='ellipsis'))
+            where.first(Words).update(Text.assemble(('▙ ', c['high']), ('Lattora', f'bold {c["text"]}'), (f'   {self.place}' if self.place else '', c['muted']), no_wrap=True, overflow='ellipsis'))
         if state := self.query('.state'):
             text, tone = self.app.state_line()
-            state.first(Static).update(Text(text, c[tone]))
+            state.first(Words).update(Text(text, c[tone]))
 
     @property
     def complete(self):
@@ -64,6 +76,32 @@ class Page(Screen):
     def redraw(self):
         """The colours or the size have changed."""
 
+    def give_up(self, error):
+        """Something cannot be drawn. The page says so once, and tries again after the next key or change of size."""
+        if self.complete and not self.failed:
+            self.failed = error
+            with suppress(Exception):
+                self.broken(error)
+
+    def broken(self, error):
+        """What the page shows then."""
+
+    def mend(self):
+        if self.failed:
+            self.failed = None
+            self.uncover()
+
+    def uncover(self):
+        """The parts that `broken` has hidden are there again."""
+
+    def try_again(self):
+        self.mend()
+        self.redraw()
+
+    def on_key(self):
+        if self.failed:
+            self.try_again()
+
     def on_click(self, event):
         if event.widget and 'where' in event.widget.classes:
             self.app.go_home()
@@ -74,7 +112,7 @@ class Page(Screen):
     def on_resize(self, event):
         self.set_class(event.size.width < 100, 'slim')
         self.set_class(event.size.height < 28, 'low')
-        self.call_after_refresh(lambda: self.complete and self.redraw())        # The new widths are known then.
+        self.call_after_refresh(lambda: self.complete and self.try_again())        # The new widths are known then.
 
 
 class Reading(Page):
@@ -89,7 +127,7 @@ class Reading(Page):
     def compose(self) -> ComposeResult:
         yield from self.top()
         with VerticalScroll(id='w-paper', can_focus=False):
-            yield Static(self.text, id='w-words', markup=False)
+            yield Words(self.text, id='w-words', markup=False)
         yield Keys([('↑↓', 'scroll', 'move(1)'), ('esc', 'back', 'back')])
 
     @property
@@ -138,10 +176,10 @@ class Job(Log):
 
     def compose(self):
         yield from self.top()
-        yield Static('', id='w-title')
-        yield Static('', id='w-text')
+        yield Words('', id='w-title')
+        yield Words('', id='w-text')
         with VerticalScroll(id='w-paper', can_focus=False):
-            yield Static('', id='w-words', markup=False)
+            yield Words('', id='w-words', markup=False)
         yield Keys([('ctrl+c', 'stop it', 'app.cancel'), ('esc', 'back, it goes on', 'back')])
 
     def look(self):
