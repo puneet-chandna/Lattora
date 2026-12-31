@@ -83,7 +83,7 @@ def titled(data):
         if data['profile'] == 'stress' and name not in TITLES and isinstance(size, dict) and isinstance(size.get('vms'), int) and isinstance(size.get('hosts'), int):
             return f'{size["vms"]:,} VMs on {size["hosts"]:,} hosts'
         ready = data['profile'] in FROZEN or data['profile'] == 'stress' or ('--preset', name) in zip(arguments, arguments[1:]) and not data.get('changes')
-        return TITLES[name] if ready and name in TITLES else runs.shared.sanitize(name)
+        return ('Tuning: ' if data['profile'] == 'tuning' else '') + (TITLES[name] if ready and name in TITLES else runs.shared.sanitize(name))
     except DAMAGED:
         return 'A damaged record'
 

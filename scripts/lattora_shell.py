@@ -24,6 +24,7 @@ from lattora_screen import Terminal
 from lattora_run_text import OVER, assumed, bar, BEYOND, checked, comparison, headline, lengths, load_bar, method, overloaded, trouble, trouble_text, working
 import lattora_runs as runs
 import lattora_terminal as terminal
+import tuning_text
 import research_runner as shared
 
 THEMES = {'dark': 'cloudsim', 'light': 'cloudsim-paper'}
@@ -69,8 +70,8 @@ class Shell(shared.Dashboard):
         options = self.options
         resolved = getattr(getattr(options, f'{options.profile}_options', None), 'resolved', None) or {}
         real = runs.stress_name(options.preset, options.vms, options.hosts) if options.profile == 'stress' else not options.changes and options.preset or resolved.get('name') or options.profile
-        ready = options.profile not in cloudsim.CONFIGURED or real == options.preset
-        title = TITLES.get(real, real) if ready else shared.sanitize(real)
+        ready = options.profile not in cloudsim.RUNNERS or real == options.preset
+        title = ('Tuning: ' if options.profile == 'tuning' else '') + (TITLES.get(real, real) if ready else shared.sanitize(real))
         return Text.assemble(('▙ ', self.c['high']), ('Lattora', 'bold'), f'   {title}', (f'   {real}' if real != title else '', self.c['muted']), no_wrap=True, overflow='ellipsis')
 
     # While it works
@@ -226,6 +227,14 @@ class Shell(shared.Dashboard):
             said = trouble_text(found, c, self.width)
             self.say(Text(found.title, f'bold {c["text"] if found.calm else c["error"]}'), said, '', Text.assemble(('What helps  ', c['muted']), 'Give the same command again. It starts from the beginning.' if found.calm else scene.problem.fix), '',
                      Text.assemble(('Why, with the log   ', c['muted']), f'lattora explain {short}'), Text.assemble(('Files               ', c['muted']), at_home(data['output_directory'])))
+            return
+        if scene.words:
+            (_, first), *more = tuning_text.blocks(scene.words)
+            self.say(Text(first[0], 'bold'), Text(first[1], c['muted']), *(Text(text, '' if warning else c['muted']) for text, warning in assumed(scene.cpu)))
+            for heading, texts in more:
+                self.say('', Text(heading, c['muted']), *(Text('  ' + text, c['high']) if text == scene.words['command'] else text for text in texts))
+            self.say('', Text.assemble(('✓ ', c['high']), checked(scene)[0] + '. ', (' '.join(checked(scene)[1:]), c['muted'])), '',
+                     Text.assemble(('All numbers   ', c['muted']), f'lattora report {short}'), Text.assemble(('Files         ', c['muted']), at_home(data['output_directory'])))
             return
         key = (0, scene.day.names[-1]) if scene.day else scene.best() if scene.cases else None
         title, facts = headline(scene, key, bool(scene.day))        # A shell has no details to look at, but room for all of a text.

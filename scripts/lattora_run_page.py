@@ -21,6 +21,7 @@ from lattora_picture import apart, missing_sign, towers
 import lattora_placement
 from lattora_run_text import BEYOND, OVER, assumed, bar, checked, comparison, elsewhere, headline, hosts_text, lengths, load_bar, method, overloaded, plan, trouble, trouble_text, working
 import lattora_runs as runs
+import tuning_text
 from lattora_settings import CHANGES, FIELDS
 from lattora_widgets import Curve, Keys, Lattice, Progress, Words
 
@@ -77,7 +78,7 @@ class Run(Page):
             if self.data:           # It was started elsewhere, or before the app was opened.
                 data = self.data
                 self.following = Following(data['output_directory'], data['profile'])
-                if not self.plan and (data.get('resolved_config') or data['profile'] not in ('scenario', 'dynamic')):
+                if not self.plan and (data.get('resolved_config') or data['profile'] not in ('scenario', 'dynamic', 'tuning')):
                     with suppress(*DAMAGED):
                         self.plan = plan(Namespace(**{**(data.get('effective_config') or {}), 'profile': data['profile']}), data.get('resolved_config'))
             self.show_empty(self.data)
@@ -245,7 +246,7 @@ class Run(Page):
         if self.scene and self.came is None:
             now = now or Following(data['output_directory'], data['profile'])
             now.look()
-            self.came = now.done, now.total
+            self.came = now.counts()[:2]
         found = trouble(self.problem, data, self.came)
         if self.problem.code.startswith('CONFIG') and '--config' in self.arguments:
             found.said += f' ({runs.shared.sanitize(self.arguments[self.arguments.index("--config") + 1])})'
@@ -312,6 +313,9 @@ class Run(Page):
             self.problem = scene.problem
             self.draw_trouble(c)
             return
+        if scene.words:
+            self.draw_words(c)
+            return
         title, facts = headline(scene, self.key, self.has_class('slim'))
         title, facts, many, room = Text(title, f'bold {c["text"]}'), Text(facts, c['muted']), self.workloads() if self.key else (), self.room()
         if len(many) > 1:
@@ -340,9 +344,30 @@ class Run(Page):
                                  ('a', 'again', 'again'), ('?', 'keys', 'app.help'), ('esc', 'back', 'back'))
 
     @contained
+    def draw_words(self, c):
+        """The answer of a tuning run. It has no single placement that could be shown."""
+        (_, (title, why)), *more = tuning_text.blocks(self.scene.words)
+        self.query_one('#w-side').display = self.query_one(Lattice).display = self.query_one('#w-caption').display = False
+        over = self.query_one('#w-over')
+        over.display = True
+        self.query_one('#w-title').update(Text(title, f'bold {c["text"]}'))
+        self.query_one('#w-text').update(Text(why, c['muted']))
+        parts = [Text.assemble((text, 'bold' if warning else c['muted'])) for text, warning in assumed(self.scene.cpu)]
+        for heading, texts in more:
+            parts += [Text(heading, f'bold {c["text"]}'), *(Text(text, c['high'] if text == self.scene.words['command'] else c['text']) for text in texts), Text('')]
+        self.query_one('#w-over-text').update(Text('\n').join(parts))
+        self.words_keys()
+        self.call_after_refresh(self.words_keys)        # Only then it is known if all of it fits.
+
+    @contained
+    def words_keys(self):
+        self.query_one(Keys).set(*[('↑↓', 'scroll', 'workload(1)')] if self.query_one('#w-over').max_scroll_y else (), ('e', 'details', 'evidence'), ('v', 'check again', 'validate'),
+                                 ('o', 'report', 'report'), ('a', 'again', 'again'), ('?', 'keys', 'app.help'), ('esc', 'back', 'back'))
+
+    @contained
     def settle(self):
         """The words beside the picture have another height, for example because the text above has other lines now: they are written again."""
-        if self.complete and self.scene and not self.scene.problem and not self.has_class('slim') and self.query_one('#w-side').size.height != self.high:
+        if self.complete and self.scene and not self.scene.problem and not self.scene.words and not self.has_class('slim') and self.query_one('#w-side').size.height != self.high:
             self.draw_side(self.app.colours)
 
     def with_assumed(self, facts, room):
@@ -498,7 +523,7 @@ class Run(Page):
 
     @contained
     def action_workload(self, by):
-        if self.problem:
+        if self.problem or self.scene and self.scene.words:
             self.query_one('#w-over').scroll_relative(y=by, animate=False)
         elif self.ready() and len(self.workloads()) > 1:
             many = self.workloads()
@@ -564,5 +589,5 @@ class Run(Page):
             self.app.say(f'Written: {target}')
 
     def action_report(self):
-        if self.ready() and self.scene.profile in ('scenario', 'dynamic'):
+        if self.ready() and self.scene.profile in ('scenario', 'dynamic') or self.scene and self.scene.words:
             self.app.make_report(self.scene.folder)

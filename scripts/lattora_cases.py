@@ -191,14 +191,17 @@ class Scene:
         self.data, self.folder = data, Path(data['output_directory'])
         self.profile, self.name = data['profile'], titled(data)
         self.cases, self.result, self.problem, self.energy, self.improved = {}, None, None, {}, {}
+        self.words = None       # The answer of a tuning run. It has many placements and no single one to show.
         self.day, self.found, self.cpu, self.crowded = None, {}, None, False       # `crowded`: the placement of the user overloads a host.
         try:
-            self.cpu = scenario.cpu_of(data.get('resolved_config') or {}) if self.profile == 'scenario' else None
+            self.cpu = scenario.cpu_of(data.get('resolved_config') or {}) if self.profile in ('scenario', 'tuning') else None
             self.problem = None if runs.works(data) else runs.problem(data)
             if data['state'] == 'complete':
                 self.result = runs.result(data)
                 if self.profile == 'dynamic':
                     self.day = Day(data)
+                elif self.profile == 'tuning':
+                    self.words = self.result['answer']
                 else:
                     self.read_cases()
                     if self.cases:          # What the pages show first.
@@ -212,7 +215,7 @@ class Scene:
 
     def fail(self, error):
         """Something in the files of this run is not as Lattora wrote it. Then nothing of it is a result, and no other run suffers from it."""
-        self.problem, self.cases, self.day, self.cpu = runs.damaged(self.data, error), {}, None, None
+        self.problem, self.cases, self.day, self.cpu, self.words = runs.damaged(self.data, error), {}, None, None, None
 
     def read_cases(self):
         run, config = Path(self.data['run_directory']), self.data.get('resolved_config')
