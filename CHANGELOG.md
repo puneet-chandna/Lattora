@@ -3,6 +3,17 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.14.1 (2026-12-31)
+
+**Fixed: the pictures look right in more terminals**
+
+- On a light background the installation, the update, the app and `lattora run` now use their light colours. They ask the terminal once how light it is. Most terminals answer, also Terminal on a Mac, but before Lattora only knew it from a few. `LATTORA_THEME` still decides if you set it, and then nobody is asked.
+- All colours in Windows Terminal, in the Terminal of macOS 26, and over `ssh` from Ghostty, kitty, Alacritty, WezTerm, foot and iTerm2. These had 256 or only 16 before. Terminals that call themselves only `xterm`, such as PuTTY and containers, get 256 instead of 16.
+- In GNU screen the pictures had wrong colours everywhere. It cannot show all colours and does not say so.
+- The old console window of Windows gets only signs that its font has. Before, there were empty boxes in the picture.
+- A terminal that draws blocks two cells wide gets simple lines instead of a broken picture.
+- In Git Bash on Windows, where Lattora cannot run, the installer says in two steps what to do.
+
 ## 2.14.0 (2026-12-31)
 
 **New: which of your hosts are overloaded today, and by how much**
