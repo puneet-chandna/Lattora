@@ -12,7 +12,8 @@ GitHub repository are retained.
 From a clean, reviewed checkout on a supported native machine, using
 **Python 3.14.8** for packaging (including its standard Zstandard reader).
 Source development still supports Python 3.11+. Create source setup with
-Python 3.14.8 so the commands below use that interpreter:
+Python 3.14.8 so the commands below use that interpreter. If this is the portable Python from `packaging/runtimes.json`, skip `--setup`, because a test of the packager cannot link its
+copy in `.cloudsim/venv`: install the packages into that Python with `python3 -m pip install --require-hashes --only-binary=:all: -r packaging/requirements-ui.lock`, and use `python3` below.
 
 ```sh
 ./lattora.sh --setup
