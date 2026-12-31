@@ -443,9 +443,9 @@ class NewTest(test_lattora_json.Call):
         own = ['config', 'new', 'scenario', '--output', 'a.json', '--host', HOST_OPTION]        # Two hosts with 4 cores and 8 GiB.
         usual = 'Use more or larger hosts, or fewer or smaller VMs.'
         few = ' only the CPU cores are too few.'
-        for vm, changes, advice in (('count=9', (), ' Or, if the VMs use at most 0.8 of their CPU, set overcommit.cpu to at least 1.25 and workload.utilization to the part that they use:' + few),
-                                    ('count=9', ('workload.utilization=0.4',), ' Or set overcommit.cpu to at least 1.25:' + few),
-                                    ('count=9', ('overcommit.cpu=1.1', 'workload.utilization=0.8'), ' Or set overcommit.cpu to at least 1.25:' + few),
+        for vm, changes, advice in (('count=9', (), ' Or, if the VMs use at most 0.8 of their CPU, set overcommit.cpu to 1.25 or more and workload.utilization to the part that they use:' + few),
+                                    ('count=9', ('workload.utilization=0.4',), ' Or set overcommit.cpu to 1.25 or more:' + few),
+                                    ('count=9', ('overcommit.cpu=1.1', 'workload.utilization=0.8'), ' Or set overcommit.cpu to 1.25 or more:' + few),
                                     ('count=10', ('workload.utilization=0.96',), ''), ('count=17', ('workload.utilization=0.4',), ''), ('count=9', ('vms.0.ram_mib=2048',), ''),
                                     ('count=3', ('vms.0.pes=3', 'vms.0.ram_mib=4097', 'workload.utilization=0.4'), '')):
             with self.subTest(vm=vm, changes=changes):

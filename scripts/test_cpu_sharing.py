@@ -159,7 +159,7 @@ class CpuSharing(unittest.TestCase):
             resolved = runner.resolve_config(document)
             if runner.feasibilities(resolved)[0]['kind'] == 'INFEASIBLE_PROVED':
                 advice = runner.infeasible_fix('', resolved)
-                ratio, use = (re.search(pattern, advice) for pattern in (r'overcommit\.cpu to at least ([\d.]+)', r'at most ([\d.]+) of'))
+                ratio, use = (re.search(pattern, advice) for pattern in (r'overcommit\.cpu to ([\d.]+) or more', r'at most ([\d.]+) of'))
                 self.assertEqual(bool(advice), bool(ratio))
                 if ratio:
                     followed['plan'] += 1

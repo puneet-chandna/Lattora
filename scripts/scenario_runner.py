@@ -1024,8 +1024,8 @@ def infeasible_fix(fix, resolved):
                 + f' overcommit.cpu of at least {text(ratio)} is needed, but it is not known if that is enough.')
     use = given if given < 100 else cpu_sharing.largest(1, 100, lambda use: placed(ratio, use))
     if use == given:
-        return fix + f' Or set overcommit.cpu to at least {text(ratio)}: only the CPU cores are too few.'
-    return fix + f' Or, if the VMs use at most {text(use)} of their CPU, set overcommit.cpu to at least {text(ratio)} and workload.utilization to the part that they use: only the CPU cores are too few.'
+        return fix + f' Or set overcommit.cpu to {text(ratio)} or more: only the CPU cores are too few.'
+    return fix + f' Or, if the VMs use at most {text(use)} of their CPU, set overcommit.cpu to {text(ratio)} or more and workload.utilization to the part that they use: only the CPU cores are too few.'
 
 
 def planned_work(resolved):
