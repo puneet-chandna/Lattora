@@ -713,9 +713,16 @@ a better mean in the test, the answer says so. If no other population looked bet
 **Every test needs new workloads.** If a tuning run in the same results folder has tested on the same workloads before, for example with other `--populations`, the answer and the report
 say that the test is not new. Use another `--set master_seed=NUMBER` for a new test.
 
-**Earlier runs that cannot be checked.** Lattora believes only runs that `lattora results show` accepts. If an earlier run was changed, moved or lost, still works, comes from another version, or was
-deleted although another run names it, nobody knows what it has tested. Then the answer names it, says that it is not known if the test is new, and is no longer called very sure. `--dry-run` looks for
-one second, a run for ten. What there was no time for counts as not checked too, so with about a hundred such runs `--dry-run` can name more of them than the run itself.
+**Runs that cannot be checked.** Lattora believes only runs that `lattora results show` accepts. An earlier run cannot be checked if it was changed or moved, if it comes from another version, if it was
+lost during its test, or if it was deleted but an earlier run of the same experiment names it. Nobody knows what such a run has tested. So the answer names it, says that it is not known if the test is new,
+and is no longer called very sure. A damaged run is named by every later run in this folder, also with another seed. If it has ended and you know what it was, move its folder out of the results folder.
+
+**Two runs at the same time.** A run looks for others twice: at its start and directly before its test. A run that still works on the same workloads with another plan or engine is named as not checked, because
+it has tested on them or will do so soon. If two such runs work at the same time, the one that starts later always names the other. The first one names the later one only if that has started
+before the test of the first one. A run of the same experiment is not named while it works.
+
+`--dry-run` looks for one second, and a run for ten seconds each time. A run for which there was no time counts as not checked. So with about a hundred earlier runs on the same workloads, `--dry-run` can name
+more of them than the run itself.
 
 **The same experiment twice**, with the same plan and the same engine, is no second test: it makes the same choice and the same test. The numbers stay as good as they were, but two such runs prove no more
 than one. So the answer names the earlier run and says that this one adds no new evidence. Every warning that can still be checked stays. If the engine has changed since then, for example because you have
@@ -728,7 +735,7 @@ Each part, such as `tuning/N10T40` for population 10 and 40 iterations, is an or
 **What it cannot say**
 
 * That nothing better exists. It has tried a few populations with one number of tries. More tries often help more than another population.
-* That the test was new. Lattora looks only in the results folder of the run, for ten seconds at most, and writes what it finds as `tested_before`, `same_experiment_as` and `not_checked` into `runner.json`.
+* That the test was new. Lattora looks only in the results folder of the run, and only until the test starts, and writes what it finds as `tested_before`, `same_experiment_as` and `not_checked` into `runner.json`.
   The checker demands that these entries are there, but cannot prove them: somebody can have moved other runs away, or tested somewhere else.
 * That the times are right. Everything else in `runner.json` that a command shows is compared with the other files of the run. The times stand only there. A hash of the whole
   record (`record_sha256`) shows if a value was changed later, but whoever makes a new hash can change them.
