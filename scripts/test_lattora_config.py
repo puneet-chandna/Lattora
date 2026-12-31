@@ -471,6 +471,7 @@ class NewTest(test_lattora_json.Call):
         self.assertIn('Warning: ' + text, self.call(*allowed)[1])
         self.assertEqual({'file': 'now.csv', 'cpu_overload': 1.5}, json.loads((self.folder/'a.json').read_text())['placement'])
         self.assertIn(text, self.plan('--profile', 'scenario', '--config', 'a.json')['warnings'])
+        self.assertIn(text, scenario.preview(scenario.parse_args(['--config', 'a.json', '--dry-run']))['warnings'])
         # All hosts together have too little CPU, so no algorithm could do better, but the user still learns how bad it is.
         (self.folder/'now.csv').write_text('vm_id,host_id\n0,0\n1,0\n2,1\n')
         crowded = [word.replace('count=2,pes=3', 'count=3,pes=4') for word in allowed]
