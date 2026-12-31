@@ -65,11 +65,12 @@ function plate(s, now,   x, y, warm) {
   else if (lost) { warm = (now-lost-.05*s)/.3; if (warm < 0) warm = 0; if (warm > 1) warm = 1; fill("plate" "side", x, y, letter(warm < .97 ? "warm" : "floor", warm < .97 ? .66*.62*(1-warm) : .19)); fill("plate" "front", x, y, letter(warm < .97 ? "warm" : "floor", warm < .97 ? .66*(1-warm) : .3)) }
   else { warm = .66+.06*sin(now*2.1-I[s]*.7-J[s]*.9); fill("plate" "side", x, y, letter("warm", warm*.62)); fill("plate" "front", x, y, letter("warm", warm)) }
 }
-function code(r, g, b, back,   i, d, best, found, s, key, near) {
+function code(r, g, b, back,   i, d, best, found, s, key, near, red) {
   key = r "," g "," b "," back; if (key in codes) return codes[key]
   if (depth == 24) s = 38+back ";2;" r ";" g ";" b
   else {
-    best = 1e9; for (i = 1; i <= basics; i++) { split(basic[i], near, ","); d = (r-near[2])^2+(g-near[3])^2+(b-near[4])^2; if (d < best) { best = d; found = near[1] } }
+    red = r-g > 2*(g > b ? g-b : 0)         # Red says that something is wrong, so only a red gets it.
+    best = 1e9; for (i = 1; i <= basics; i++) { split(basic[i], near, ","); if (!red && near[1] ~ /^(131|167|31)$/) continue; d = (r-near[2])^2+(g-near[3])^2+(b-near[4])^2; if (d < best) { best = d; found = near[1] } }
     s = depth == 8 ? 38+back ";5;" found : found+back
   }
   return codes[key] = s
@@ -161,7 +162,7 @@ BEGIN {
   else { ramp("floor", 16, "0,13,23,27 .5,19,43,52 1,43,82,92"); ramp("block", 46, "0,22,62,61 .36,47,143,131 .72,114,209,189 1,233,250,245"); ramp("warm", 20, "0,13,23,27 .85,242,193,121 1,255,226,176") }
   if (light) ramp("red", 9, "0,246,243,236 1,196,62,58"); else ramp("red", 9, "0,13,23,27 1,217,83,79")
   none = substr(letters, 1, 1)
-  if (depth == 8) few = light ? "254,232,232,224 252,212,216,207 250,188,199,193 23,18,78,72 30,36,112,102 36,55,145,131 79,86,186,166 158,165,222,208 223,230,200,155 179,210,150,70 167,196,62,58" : "234,19,36,43 236,26,46,60 236,30,60,72 237,44,76,92 23,24,66,64 23,34,95,90 30,46,134,123 36,64,168,151 79,114,209,189 158,165,228,214 195,225,248,242 137,135,112,78 179,214,172,110 222,246,205,140 131,150,65,62 167,217,83,79"
+  if (depth == 8) few = light ? "254,232,232,224 252,212,216,207 250,188,199,193 23,18,78,72 30,36,112,102 36,55,145,131 79,86,186,166 158,165,222,208 223,230,200,155 179,210,150,70 180,202,166,124 137,184,133,75 130,169,102,27 167,196,62,58" : "234,19,36,43 236,26,46,60 236,30,60,72 237,44,76,92 23,24,66,64 23,34,95,90 30,46,134,123 36,64,168,151 79,114,209,189 158,165,228,214 195,225,248,242 137,135,112,78 179,214,172,110 222,246,205,140 131,150,65,62 167,217,83,79"
   else few = light ? "37,206,211,204 30,20,80,73 36,32,112,102 96,75,175,155 97,190,236,224 33,220,172,100 31,196,62,58" : "30,8,14,16 90,70,84,88 36,30,130,125 96,125,220,200 97,240,248,246 33,190,140,70 93,250,215,140 31,205,70,66"
   basics = split(few, basic, " ")
   signs = split("▀ ▌ ▘ ▝ ▖ ▗ ▚ ▂ ▆", sign, " "); split("▄ ▐ ▟ ▙ ▜ ▛ ▞", other, " ")

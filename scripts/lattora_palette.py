@@ -48,9 +48,22 @@ def light_sign(light, behind, dark, unicode):
 # With few colours: the code and the tone of the ramps that it stands for. Chosen by hand, because the nearest numbers fall into greys and browns.
 # The 16 colours are different in every terminal; on a light ground black, cyan and light cyan are the three sides of a block.
 NEAR = {(8,'dark'): '234,19,36,43 236,26,46,60 236,30,60,72 237,44,76,92 23,24,66,64 23,34,95,90 30,46,134,123 36,64,168,151 79,114,209,189 158,165,228,214 195,225,248,242 137,135,112,78 179,214,172,110 222,246,205,140 131,150,65,62 167,217,83,79',
-        (8,'light'): '254,232,232,224 252,212,216,207 250,188,199,193 23,18,78,72 30,36,112,102 36,55,145,131 79,86,186,166 158,165,222,208 223,230,200,155 179,210,150,70 167,196,62,58',
+        (8,'light'): '254,232,232,224 252,212,216,207 250,188,199,193 23,18,78,72 30,36,112,102 36,55,145,131 79,86,186,166 158,165,222,208 223,230,200,155 179,210,150,70 180,202,166,124 137,184,133,75 130,169,102,27 167,196,62,58',
         (4,'dark'): '30,8,14,16 90,70,84,88 36,30,130,125 96,125,220,200 97,240,248,246 33,190,140,70 93,250,215,140 31,205,70,66',
         (4,'light'): '37,206,211,204 30,20,80,73 36,32,112,102 96,75,175,155 97,190,236,224 33,220,172,100 31,196,62,58'}
+REDS = 131, 167, 31
+
+
+def nearest(colour, kind):
+    """The code for a colour with 256 or 16 colours. Red says that something is wrong, so only a red gets it: never the orange of power."""
+    red, green, blue = colour
+    is_red = red - green > 2 * max(0, green - blue)
+    return min((item for item in near(kind) if is_red or item[0] not in REDS), key=lambda item: sum((one - other) ** 2 for one, other in zip(colour, item[1:])))[0]
+
+
+@lru_cache(None)
+def near(kind):
+    return [tuple(map(int, item.split(','))) for item in NEAR[kind].split()]
 
 
 # The letters and the mark, in units that are as wide as they are high. A character is one unit wide and two high.
@@ -102,7 +115,7 @@ def mix(one, two, share):
 
 
 # The app also has text and a painted ground, which the pictures above do not have. The numbers are those of the 256 colours; the first 16 are the 16 colours.
-ALSO = {(8, 'dark'): dict(ground=233, text=255, muted=247, dim=241, error=210), (8, 'light'): dict(ground=255, text=236, muted=242, dim=245, error=124, faint=180),
+ALSO = {(8, 'dark'): dict(ground=233, text=255, muted=247, dim=241, error=210), (8, 'light'): dict(ground=255, text=236, muted=242, dim=245, warm=130, faint=180, error=124),
         (4, 'dark'): dict(ground=0, raised=8, text=15, muted=7, dim=8, faint=3, error=9), (4, 'light'): dict(ground=15, raised=7, text=0, muted=8, dim=8, warm=3, faint=11, error=1)}
 VMS = {(8, 'dark'): (30, 36, 79), (8, 'light'): (79, 36, 30), (4, 'dark'): (6, 14), (4, 'light'): (14, 6)}       # From the smallest to the largest.
 
@@ -117,8 +130,7 @@ def number(colour, depth, theme):
     step = next((step for step in range(17) if mix(c['low'], c['high'], step / 16) == colour), None)
     if step is not None:
         return VMS[kind][min(len(VMS[kind]) - 1, step * len(VMS[kind]) // 16)]
-    given = [int(colour[at:at + 2], 16) for at in (1, 3, 5)]
-    code = min((tuple(map(int, item.split(','))) for item in NEAR[kind].split()), key=lambda item: sum((one - other) ** 2 for one, other in zip(given, item[1:])))[0]
+    code = nearest([int(colour[at:at + 2], 16) for at in (1, 3, 5)], kind)
     return code if depth == 8 else code - 30 if code < 38 else code - 82
 
 

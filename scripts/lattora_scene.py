@@ -9,7 +9,7 @@ a block is some slices of it, and a cell is a key of 16 letters whose best sign 
 """
 import math
 
-from lattora_palette import DARK, LETTERFORMS, LIGHT, MARK, NEAR, light_sign, lightness, ramp
+from lattora_palette import DARK, LETTERFORMS, LIGHT, MARK, light_sign, lightness, nearest, ramp
 
 WIDEST = 132            # Columns that a picture uses at most; it stands in the middle of a wider window.
 ROOM = (56,14)          # Columns and lines that a picture needs.
@@ -35,7 +35,7 @@ class Palette:
     """The letters of all colours, and how a terminal writes a cell."""
     def __init__(self, depth=24, theme='dark', unicode=True):
         self.name = NAME[theme]; theme = theme or 'dark'
-        self.depth, self.theme, self.unicode = depth, theme, unicode; self.fine = int(depth > 4 and unicode); self.near = [tuple(map(int,item.split(','))) for item in NEAR[8 if depth == 8 else 4,theme].split()]
+        self.depth, self.theme, self.unicode = depth, theme, unicode; self.fine = int(depth > 4 and unicode)
         self.colours = {}; self.first = {}; place = 0
         for name, stops in (LIGHT if theme == 'light' else DARK).items():
             self.first[name] = place
@@ -52,7 +52,7 @@ class Palette:
             red, green, blue = colour
             if self.depth == 24: text = f'{38+back};2;{red};{green};{blue}'
             else:
-                found = min(self.near,key=lambda item: sum((a-b)**2 for a, b in zip(colour,item[1:])))[0]; text = f'{38+back};5;{found}' if self.depth == 8 else str(found+back)
+                found = nearest(colour,(8 if self.depth == 8 else 4,self.theme)); text = f'{38+back};5;{found}' if self.depth == 8 else str(found+back)
             self.codes[key] = text
         return self.codes[key]
 

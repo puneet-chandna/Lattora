@@ -1,6 +1,7 @@
 """The picture of a placement, what a working run has written, and what the app says about a run."""
 from contextlib import redirect_stdout
 import io
+from itertools import product
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,8 +14,9 @@ import lattora_commands as commands
 from lattora_follow import Following, Table
 from lattora_json import CODES, Failure
 from lattora_names import GROUPS, TITLES, presets_table, results_table, titled
-from lattora_palette import COLOURS, LETTERFORMS, MARK, MARK_ROWS, NAME_ROWS, VMS, mix, number, plain, theme_for
+from lattora_palette import COLOURS, DARK, LETTERFORMS, LIGHT, MARK, MARK_ROWS, NAME_ROWS, VMS, mix, number, plain, ramp, theme_for
 import lattora_picture as picture
+import lattora_scene as scene
 from lattora_run_text import bar, lengths, method, shortage, trouble, trouble_text, working
 import stress_runner as stress
 
@@ -115,6 +117,32 @@ class TerminalTests(unittest.TestCase):
                 self.assertTrue(all(0 <= found < (16 if depth == 4 else 256) for found in seen.values()))
                 blends = {number(mix(c['low'], c['high'], step / 16), depth, theme) for step in range(17)}
                 self.assertEqual(blends, set(VMS[depth, 'light' if theme.endswith('paper') else 'dark']))
+
+    def test_power_is_never_red_with_few_colours(self):
+        levels = (0, 95, 135, 175, 215, 255)
+
+        def red(code):
+            if code < 16 or code > 231:
+                return code in (1, 9)
+            r, g, b = (levels[(code - 16) // part % 6] for part in (36, 6, 1))
+            return r - g > 2 * max(0, g - b)
+        for theme, c in COLOURS.items():
+            for depth in (4, 8):
+                for start in ('off', 'ground', 'panel'):
+                    mixed = [number(mix(c[start], c['warm'], step / 16), depth, theme) for step in range(17)]
+                    self.assertFalse([code for code in mixed if red(code)], (theme, depth, start, mixed))
+                self.assertTrue(red(number(c['error'], depth, theme)) or number(c['error'], depth, theme) == 210)
+        for theme, ramps in (('dark', DARK), ('light', LIGHT)):       # The installation, the update and `lattora run`.
+            for depth in (4, 8):
+                tones = scene.Palette(depth, theme)
+
+                def code(colour):
+                    found = int(tones.code(colour).split(';')[-1])
+                    return found if depth == 8 else found - 30 if found < 38 else found - 82
+                for name, place, other, share in product(('floor', 'block', 'warm'), range(20), range(20), range(4)):
+                    one, two = ramp(ramps['warm'], place / 19), ramp(ramps[name], other / 19)
+                    self.assertFalse(red(code(tuple(round((x * share + y * (4 - share)) / 4) for x, y in zip(one, two)))), (theme, depth, name, place, other, share))
+                self.assertTrue(red(code(ramps['red'][-1][1])))
 
     def test_a_picture_without_half_cells_has_whole_ones_or_only_its_light(self):
         for signs, wanted in (('colours', ' '), ('shades', ' ░▒▓█'), ('letters', ' .:-=+*#@')):
