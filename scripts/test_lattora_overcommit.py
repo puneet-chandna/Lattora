@@ -129,6 +129,18 @@ class PageTests(Base):
                             self.assertTrue(whole if size == (150, 50) and ratio != 4.5 else short if size[0] < 100 or ratio == 4.5 else short or whole, seen)
                             self.assertNotIn('more: see the details', seen)
 
+    async def test_words_that_lose_their_room_are_written_again(self):
+        folder = self.made({(0, 'FirstFit'): [0, 1], (0, 'BestFit'): [0, 1]}, **shared(4.5, 1))
+        async with await self.opened(folder, (100, 28)) as pilot:
+            await self.until_page_of(self.app, pilot, Home)
+            self.app.open_run(folder)
+            page = await self.until_page_of(self.app, pilot, Run)
+            await self.until(pilot, lambda: page.scene and 'Checked by' in drawn(self.app))
+            await pilot.pause()
+            text = page.query_one('#w-text')
+            text.update(text.content + '\nmore' * 3)          # At any later time, as on a computer that is slow to lay the page out.
+            await self.until(pilot, lambda: 'more more more' in drawn(self.app) and 'Checked by' in drawn(self.app))
+
     async def test_the_caption_tells_what_the_line_is_only_where_there_is_one(self):
         for more, there in ((shared(1.5, .4), True), ({}, False)):
             folder = self.made({(0, 'FirstFit'): [0, 1]}, **more)

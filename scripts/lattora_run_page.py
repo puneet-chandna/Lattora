@@ -29,6 +29,12 @@ def gone(folder):
     return runs.Failure('RUN_NOT_FOUND', f'The folder {folder} is gone')
 
 
+class Side(Vertical):
+    """The words beside the picture. They are written for a height, so another one needs others."""
+    def on_resize(self):
+        self.screen.settle()
+
+
 class Run(Page):
     """One run: while it works, and then its result, on the same picture."""
     BINDINGS = [Binding('left', 'turn(-1)', show=False), Binding('right', 'turn(1)', show=False), Binding('up', 'workload(-1)', show=False), Binding('down', 'workload(1)', show=False),
@@ -49,7 +55,7 @@ class Run(Page):
         yield Static('', id='w-text')
         with Horizontal(id='w-body'):
             yield Lattice(id='w-lattice')
-            with Vertical(id='w-side'):
+            with Side(id='w-side'):
                 yield Static('', id='w-side-title')
                 yield Curve(id='w-curve')
                 yield Static('', id='w-side-text')
@@ -267,7 +273,6 @@ class Run(Page):
                 self.shown = self.key[:2]
             self.call_after_refresh(lambda: self.complete and self.scene is scene and self.legend())        # The room for the picture is known then.
         self.draw_side(c)
-        self.call_after_refresh(self.settle)
         more = [('m', 'measure', 'resource'), ('e', 'details', 'evidence')][0 if scene.cases and lattice.display and next(iter(scene.cases.values())).inputs else 1:]
         self.query_one(Keys).set(*[('←→', 'planner' if scene.day else 'algorithm', 'turn(1)')] if len(self.around()) > 1 else (), *[('↑↓', 'day' if scene.day else 'workload', 'workload(1)')] if len(self.workloads()) > 1 else (),
                                  *more[::-1 if self.has_class('slim') else 1], ('v', 'check again', 'validate'),
@@ -275,7 +280,7 @@ class Run(Page):
                                  ('a', 'again', 'again'), ('?', 'keys', 'app.help'), ('esc', 'back', 'back'))
 
     def settle(self):
-        """The text above has its lines only now. If they took room from the words beside the picture, these are written again."""
+        """The words beside the picture have another height, for example because the text above has other lines now: they are written again."""
         if self.complete and self.scene and not self.scene.problem and not self.has_class('slim') and self.query_one('#w-side').size.height != self.high:
             self.draw_side(self.app.colours)
 
