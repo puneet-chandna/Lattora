@@ -13,6 +13,7 @@ from algorithm_table import GIVEN
 import cpu_sharing
 import dynamic_runner
 import placement_file
+import tuning_record
 import tuning_runner
 import tuning_text
 
@@ -105,8 +106,8 @@ def _dynamic(result,metadata,root,run,manifest):
 
 def _tuning(result,metadata,root):
     """The plan, the choice and the test of a tuning run, with the answer in words. The checker has made all of it again from the parts."""
-    recorded=metadata.get('files')
-    _require(isinstance(recorded,dict),'Missing hashes of the tuning files')
+    tuning_record.check(root)
+    recorded=metadata['files']
     found=[]
     for name in tuning_runner.FILES:
         data=_read(root,root/name,8*1024**2)
@@ -116,8 +117,6 @@ def _tuning(result,metadata,root):
     _require(all(part.get('tuning_version')==tuning_runner.VERSION for part in found),'Unsupported result schema')
     work=metadata['planned_work'];parts=metadata['parts']
     _require(len(parts)==work['expected_runs'] and all(part['validation']=='PASS' for part in parts),'A part of the tuning run is missing or not checked')
-    before=metadata.get('tested_before')
-    _require(isinstance(before,list) and all(isinstance(name,str) for name in before),'Unsupported result schema')
     answer=tuning_text.answer(plan,selection,tested,metadata)
     _require(all(isinstance(row['algorithm'],str) for row in answer['settings']),'Unsupported result schema')
     result['tuning']={'plan':plan,'selection':selection,'result':tested,'answer':answer}

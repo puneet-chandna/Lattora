@@ -415,6 +415,9 @@ def claims(data, pairs=(), overall=(), unplaced=False, resolved=None, crowded=Fa
                       'A number of the choice (candidates) as a result: the choice was made with these numbers, so they look too good']
         if data.get('tested_before'):
             say.append('With the recommendation: another tuning run has tested on the same workloads before, so the test is not new')
+        if data.get('same_experiment_as'):
+            say.append(f'This is the same experiment as {data["same_experiment_as"][0]}, and it gave the same answer')
+            forbidden.append('Two runs agree, so it is surer: a repeated experiment is no second proof')
     else:
         forbidden.append('One algorithm is better in general, or a difference is significant')
     if replay != 'full':
@@ -457,8 +460,9 @@ def result(data, shown=SHOWN):
         return {**found, 'claims': claims(data)}
     if data.get('damaged'):
         raise damaged(data)
-    if not Path(data.get('run_directory') or run['directory']).resolve().is_relative_to(Path(run['directory']).resolve()):
-        raise Failure('RUN_MOVED', f'This run was made in {Path(data["run_directory"])} and then moved or copied.', run=run['id'])
+    made = data.get('run_directory') or (((data.get('parts') or [{}])[0]).get('run_directory') if data['profile'] == 'tuning' else None) or run['directory']
+    if not Path(made).resolve().is_relative_to(Path(run['directory']).resolve()):
+        raise Failure('RUN_MOVED', f'This run was made in {Path(made)} and then moved or copied.', run=run['id'])
     summary = build_result_summary(data)
     if summary['error'] or not summary['algorithms']:
         raise Failure('VALIDATION_FAILED', summary['error'] or 'The run has no checked result.', run=run['id'])

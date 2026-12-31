@@ -16,7 +16,8 @@ import stress_runner as stress
 import scenario_runner as scenario
 import dynamic_runner as dynamic
 import dynamic_validator
-import tuning_runner as tuning
+import tuning_record
+import tuning_runner
 import tuning_validator
 from lattora_context import CodedError, error_code
 from stress_validator import load, require
@@ -137,7 +138,8 @@ def _tuning_parts(root,metadata,digest):
     records=metadata.get('parts')
     require(isinstance(records,list) and records and all(isinstance(record,dict) and record.get('validation')=='PASS' for record in records), 'Incomplete tuning campaign')
     require(shared.sha256(_inside(root,'tuning-request.json'))==metadata.get('config_sha256'), 'The configuration of the user has changed')
-    require(metadata.get('files')=={name:shared.sha256(_inside(root,name)) for name in tuning.FILES}, 'The plan, the choice or the result has changed')
+    try: tuning_record.check(root)
+    except (KeyError,TypeError,AttributeError,IndexError) as error: raise ValueError(f'runner.json is damaged: {type(error).__name__}: {error}') from error
     targets=[]
     for record in records:
         parent=_inside(root,_inside(root,record.get('directory'))/'artifacts')
@@ -245,7 +247,7 @@ def validate_existing(directory: Path, control: shared.ProcessControl, log_root:
             require(code==0, f'Independent validation failed with exit {code}; see {log}')
             if jar: require(shared.sha256(jar)==digest, 'Retained JAR changed during validation')
             if kind=='scenario': limitations=scenario.replay_status(log); parts.append({'replay':limitations})
-            if kind=='tuning': limitations=tuning.replay_status(parts)+'; '+scenario.replay_status(log,(tuning_validator.VALID_PREFIX,))
+            if kind=='tuning': limitations=tuning_runner.replay_status(parts)+'; '+scenario.replay_status(log,(tuning_validator.VALID_PREFIX,))
             if kind=='dynamic': limitations=scenario.replay_status(log,(dynamic_validator.VALID_PREFIX,))
         # Recheck completeness and binding after validators, without rewriting input.
         require(_inspect(directory)==(targets,jar,digest), 'Evidence changed during validation')

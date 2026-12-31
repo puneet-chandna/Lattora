@@ -6,8 +6,9 @@ exist, that all used the kept engine, that the choice follows from the recorded 
 chosen, and that every comparison, count and the recommendation follow from the second set. Each part is an ordinary scenario run and is
 checked by scenario_validator, which also repeats its searches. The workloads are those that the engine wrote.
 
-What the files cannot show: that nobody has tried other seeds before, and that `tested_before` in runner.json is complete. It is only
-looked at that it is there, because the other tuning runs can be moved or deleted.
+What the files cannot show: that nobody has tried other seeds before, and that `tested_before` and `same_experiment_as` in runner.json are
+complete. It is only looked at that they are there, because the other tuning runs can be moved or deleted. The rest of runner.json is
+compared with the files by tuning_record, when the run has ended.
 """
 import argparse
 import csv
@@ -49,6 +50,9 @@ USE_RULES = [
 STATISTICS = {'seed': 18, 'family_alpha': 0.05, 'bootstrap': 'BCa of the mean paired difference in percent', 'resamples': 10000, 'resamples_above_1000_workloads': 2000,
               'min_workloads': 10, 'min_effect_percent': 1.0, 'max_work_difference_percent': 0.1, 'tie_relative_tolerance': 2e-12, 'tie_absolute_tolerance': 1e-10,
               'quantile': 'type 7 (linear interpolation)', 'interval_correction': 'Bonferroni', 'sign_test_correction': 'Holm'}
+
+
+EARLIER = {'tested_before': 'which tuning runs have tested on the same workloads before', 'same_experiment_as': 'which earlier runs are the same experiment'}
 
 
 def agree(recorded, expected, place):
@@ -369,6 +373,13 @@ def check_result(plan, plan_hash, selection, selection_hash, result, scores, def
                            'instead_of': dict(zip(('algorithm', 'population'), over)) if over else None}}, 'result.json')
 
 
+def check_names(record, name):
+    """An entry about earlier runs is there, and has the right kind. Nobody can check what it says."""
+    found = record.get(name)
+    require(isinstance(found, list) and all(isinstance(run, str) and run for run in found) and len(set(found)) == len(found),
+            f'runner.json does not say {EARLIER[name]} ({name})')
+
+
 def validate(directory, replay=False, parts=True):
     """Raise ValueError unless everything follows from the runs; return one line about what was repeated. `parts=False`: somebody else checks each part with scenario_validator."""
     try:
@@ -380,9 +391,9 @@ def validate(directory, replay=False, parts=True):
 def _validate(directory, replay, parts):
     plan, selection, result = (load(directory/f'{name}.json') for name in ('plan', 'selection', 'result'))
     plan_hash, selection_hash, jar = digest(directory/'plan.json'), digest(directory/'selection.json'), digest(directory/f'{CHOICE}.jar')
-    before = load(directory/'runner.json').get('tested_before')
-    require(isinstance(before, list) and all(isinstance(name, str) and name for name in before) and len(set(before)) == len(before),
-            'runner.json does not say which tuning runs have tested on the same workloads before (tested_before)')
+    record = load(directory/'runner.json')
+    for name in EARLIER:
+        check_names(record, name)
     default = check_plan(directory, plan)
     first = check_runs(directory, plan, CHOICE, plan['sets'][CHOICE]['runs'], jar)
     check_choice(plan, plan_hash, selection, first, default)

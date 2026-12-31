@@ -547,14 +547,15 @@ def check_environment(control, heap_mib: int) -> tuple[Path, int]:
     return java,require_memory(heap_mib)
 
 
-def finish(control, metadata, code, outer=None, console=None, on_complete=None):
-    """Restore presentation/signals and publish a detached copy of the retained outcome."""
+def finish(control, metadata, code, outer=None, console=None, on_complete=None, seal=None):
+    """Restore presentation/signals and publish a detached copy of the retained outcome. `seal` adds a last entry about all others."""
     try: control.restore()
     except PresentationError as error:
         code = code or 1
         metadata.update(status='failed',error=sanitize(error))
     metadata.update(exit_code=code,finished_at=stamp(),
                     ui_warning=control.warning or getattr(control.dashboard,'warning',None))
+    if seal: seal(metadata)
     try:
         if outer: save_metadata(outer,metadata)
         try:

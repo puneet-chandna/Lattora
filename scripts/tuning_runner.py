@@ -510,6 +510,7 @@ def draw_all(plan, control, metadata, outer, deadline):
 
 def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocation=None) -> int:
     """`options`: what parse_args made of the arguments, if the caller has checked them already."""
+    import tuning_record        # It needs this module.
     arguments = list(argv if argv is not None else sys.argv[1:])
     args = options or parse_args(arguments)
     plan, resolved, work = args.plan, args.resolved, args.planned_work
@@ -641,7 +642,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
                 control.render(metadata['status'], {'detail': metadata['error'] + f'; retained: {outer}'}, force=True)
             except shared.PresentationError:
                 pass
-        code = shared.finish(control, metadata, code, outer, console, on_complete)
+        code = shared.finish(control, metadata, code, outer, console, on_complete, tuning_record.seal)
         if outer and not supplied_dashboard:
             try:
                 if code == 0:
