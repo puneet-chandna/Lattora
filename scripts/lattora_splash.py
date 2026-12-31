@@ -53,7 +53,8 @@ def show(theme, out=None):
 
 def ended(number, frame):
     """A signal between the start of the program and the moment when the app listens itself. Before there is an app, the program ends at once by that
-    signal, whatever it is loading; after that the app ends in its own order, because it may have changed the terminal already."""
+    signal, whatever it is loading; after that the app ends in its own order, because it may have changed the terminal already. Without a window there
+    is no order to keep."""
     global asked
     asked = number
     if owner is None:
@@ -61,15 +62,16 @@ def ended(number, frame):
             with suppress(OSError):
                 os.write(sys.__stderr__.fileno(), LEAVE.encode())
         lattora_ask.tidy(sys.__stderr__)
+    if owner is None or number == signal.SIGHUP:
         signal.signal(number, signal.SIG_DFL)
         signal.raise_signal(number)
 
 
 @contextmanager
 def guarded():
-    """While this is open, SIGTERM and Ctrl+C leave the terminal as it was."""
+    """While this is open, SIGTERM, SIGHUP and Ctrl+C leave the terminal as it was. SIGHUP can be switched off, as with `nohup`."""
     global owner, asked
-    asked, before = 0, {number: signal.signal(number, ended) for number in (signal.SIGTERM, signal.SIGINT)}
+    asked, before = 0, {number: signal.signal(number, ended) for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP) if number != signal.SIGHUP or signal.getsignal(number) == signal.SIG_DFL}
     try:
         yield
     finally:
@@ -127,6 +129,10 @@ def attached(driver):
                 self._app.call_later(self._app.leave, signal.SIGHUP)
             return self.over
 
+        def start_application_mode(self):
+            super().start_application_mode()
+            self.attrs_before = lattora_ask.handed_over(self.attrs_before)
+
         def stop_application_mode(self):
             super().stop_application_mode()
             lattora_ask.tidy(self._file)        # Also before Ctrl+Z.
@@ -146,7 +152,10 @@ def attached(driver):
             while not self.exit_event.is_set() and (lattora_ask.missing or time.monotonic() - last < PAUSE):
                 data = os.read(self.fileno, 4096) if select.select([self.fileno], [], [], .05)[0] else b''
                 last = time.monotonic() if data else last
+                waited = len(lattora_ask.missing)
                 text = decode(lattora_ask.keys(data, time.monotonic() - last > PAUSE))
+                if len(lattora_ask.missing) < waited and lattora_ask.learn():
+                    self._app.call_later(self._app.heard)
                 for event in (*(parser.feed(text) if text else ()), *parser.tick()):
                     self.process_message(event)
     return Attached

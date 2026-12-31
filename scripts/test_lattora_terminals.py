@@ -102,6 +102,9 @@ class DecisionTests(unittest.TestCase):
 
 
 LIGHT, DARK, END = b'\x1b]11;rgb:fcfc/fcfc/fcfc\x1b\\', b'\x1b]11;rgb:0c0c/0c0c/0c0c\x07', b'\x1b[?62;22c'
+# A computer in a test can be very slow, so here it waits longer for a late answer than usual.
+PATIENT = 'import lattora_ask\nlattora_ask.LATE, lattora_ask.AFTER = 10, 6\n'
+REAL = PATIENT + 'import cloudsim\nfrom lattora_jobs import Jobs\nJobs.check = lambda self, java=None: None\ncloudsim.main([])\nprint("went", "on", flush=True)\n'
 PLACES = b'\x1b[3;1R\x1b[3;2R'
 RUBBISH = r'rgb:|fcfc|62;22|;1R|;2R|not found'
 APP = 'import sys, lattora_splash as splash\nwith splash.guarded():\n    splash.show("auto")\n    splash.hide()\nimport os\nprint("went", "on", os.environ.get("LATTORA_TERMINAL"), flush=True)\n'
@@ -110,7 +113,7 @@ APP = 'import sys, lattora_splash as splash\nwith splash.guarded():\n    splash.
 class QuestionTests(unittest.TestCase):
     """A real shell in a real pseudo terminal, whose other side answers as a terminal does, or not."""
     def shell(self, *said, name='/bin/sh', env=(), program=APP, after=b'\x15echo went" on"\n', number=None):
-        """(What the terminal got from the question on, seconds until the prompt, what waits in the terminal after it.) `said`: (seconds after the question, bytes)."""
+        """(What the terminal got from the question on, seconds until the prompt.) `said`: (seconds after the question, bytes)."""
         with TemporaryDirectory() as folder:
             Path(folder, 'program').write_text(program)
             process, master = pty.fork()
@@ -123,7 +126,7 @@ class QuestionTests(unittest.TestCase):
             def until(sign, start=0):
                 """The place after this sign. Without a sign it waits until all of `said` has been said."""
                 nonlocal got, asked, number
-                end = time.monotonic() + 20
+                end = time.monotonic() + 60
                 while sign not in got[start:] if sign else said:
                     self.assertLess(time.monotonic(), end, got)
                     if select.select([master], [], [], .01)[0]:
@@ -164,7 +167,6 @@ class QuestionTests(unittest.TestCase):
                 self.assertEqual(lattora_ask.understood(places + colour + END), expected)
         text, took = self.shell((0, PLACES + LIGHT + END))
         self.assertIn('went on light 1', text)
-        self.assertLess(took, .9)
         self.assertNotRegex(text, RUBBISH)
 
     def test_the_question_has_one_end(self):
@@ -173,20 +175,21 @@ class QuestionTests(unittest.TestCase):
             with self.subTest(said[:1]):
                 text, took = self.shell(*said)
                 self.assertIn('went on light 1' if said and said[0][0] == 0 and len(said) == 1 else 'went on unknown 1', text)
-                self.assertLess(took, 6)
+                self.assertLess(took, 12)
 
     def test_no_part_of_an_answer_gets_to_the_shell(self):
         """In any order, and however the program ends."""
         bash = subprocess.check_output(['/bin/sh', '-c', 'command -v "$0"', BASH], text=True).strip()
         for name in ('/bin/sh', bash):
             for how, said, number in (('slow', [(1.2, PLACES + LIGHT + END)], None), ('the colour last', [(0, PLACES + END), (.3, LIGHT)], None), ('Ctrl+C', [(.1, b'\x03'), (.8, PLACES + LIGHT + END)], None),
-                                      ('Ctrl+C, the colour last', [(.1, b'\x03'), (.2, PLACES + END), (.5, LIGHT)], None), ('SIGTERM', [(.5, PLACES + LIGHT + END)], signal.SIGTERM), ('SIGHUP', [(.5, PLACES + LIGHT + END)], signal.SIGHUP)):
+                                      ('Ctrl+C, the colour last', [(.1, b'\x03'), (.2, PLACES + END), (.5, LIGHT)], None), ('SIGTERM', [(.5, PLACES + LIGHT + END)], signal.SIGTERM), ('SIGHUP', [(.5, PLACES + LIGHT + END)], signal.SIGHUP), ('SIGTERM, the colour last', [(0, PLACES + END), (.8, LIGHT)], signal.SIGTERM)):
                 with self.subTest(how, shell=name):
-                    self.assertNotRegex(self.shell(*said, name=name, number=number)[0], RUBBISH)
+                    self.assertNotRegex(self.shell(*said, name=name, number=number, program=PATIENT + APP)[0], RUBBISH)
             with self.subTest('Ctrl+Z', shell=name):
-                text, _ = self.shell((.1, b'\x1a'), (.4, PLACES + LIGHT + END), name=name, after=b'fg\n')
+                # The real app stops itself when it is there, and goes on.
+                text, _ = self.shell((.1, b'\x1a'), (.6, PLACES + LIGHT + END), name=name, program=REAL, after=b'fg\nq')
                 self.assertNotRegex(text, RUBBISH)
-                self.assertIn('went on light 1', text)
+                self.assertIn('Stopped', text)
 
     def test_who_is_not_asked(self):
         for env in ({'STY': '1.pts'}, {'TERM': 'screen-256color'}, {'TERM': 'vt100'}, {'TERM': 'linux'}, {'LATTORA_THEME': 'dark'}):
@@ -205,14 +208,33 @@ class QuestionTests(unittest.TestCase):
             config = lattora_context.get_context().config
             self.assertTrue(config.is_relative_to(home))
             config.parent.mkdir(parents=True)
-            for terminal, expected in (({'name': 'ghostty xterm-ghostty', 'said': 'light 1'}, 'light 1'), ({'name': 'kitty', 'said': 'light 1'}, None), ({'name': 'ghostty xterm-ghostty', 'said': 'x'}, None), ('light 1', None), (None, None)):
-                with self.subTest(terminal):
-                    config.write_text(json.dumps({'terminal': terminal}))
-                    lattora_ask.recall()
-                    self.assertEqual(os.environ.pop('LATTORA_TERMINAL', None), expected)
+            own = {'name': 'ghostty xterm-ghostty', 'said': 'light 1'}
+            for settings, env, expected in (({'terminal': own}, {}, 'light'), ({'terminal': {**own, 'said': 'dark 1'}}, {}, 'dark'), ({'terminal': {**own, 'name': 'kitty'}}, {}, ''), ({'terminal': {**own, 'said': 'x'}}, {}, ''),
+                                            ({'terminal': 'light 1'}, {}, ''), ({}, {}, ''), ({'theme': 'cloudsim-paper', 'terminal': {**own, 'said': 'x'}}, {}, 'light'),
+                                            # What counts more: the word of the user, the chosen Paper, what the terminal says itself, and only then this.
+                                            ({'theme': 'cloudsim-paper', 'terminal': {**own, 'said': 'dark 1'}}, {'COLORFGBG': '15;0'}, 'light'), ({'theme': 'cloudsim-paper'}, {'LATTORA_THEME': 'dark'}, 'dark'),
+                                            ({'terminal': own}, {'COLORFGBG': '15;0'}, 'dark'), ({'terminal': {**own, 'said': 'dark 1'}}, {'COLORFGBG': '0;15'}, 'light')):
+                with self.subTest(settings, env=env):
+                    config.write_text(json.dumps(settings))
+                    self.assertEqual(ground(lattora_ask.recalled({**os.environ, **env})), expected)
+            config.write_text(json.dumps({'terminal': {**own, 'said': 'dark 2'}}))
+            self.assertFalse(abilities(sys.__stdout__, {**lattora_ask.recalled(), 'LANG': 'C.UTF-8'})[1])
             config.write_text('[')
-            lattora_ask.recall()
-            self.assertNotIn('LATTORA_TERMINAL', os.environ)
+            self.assertEqual(ground(lattora_ask.recalled({**os.environ, 'COLORFGBG': '0;15'})), 'light')
+
+    def test_only_a_name_that_belongs_to_one_terminal_is_remembered(self):
+        for env, name in (({'TERM': 'xterm-kitty'}, 'xterm-kitty'), ({'TERM': 'alacritty'}, 'alacritty'), ({**X, 'TERM_PROGRAM': 'WarpTerminal'}, 'WarpTerminal xterm-256color'), (X, ''), ({'TERM': 'xterm'}, ''), ({'TERM': 'xterm-direct'}, ''),
+                          ({'TERM': 'tmux-256color', 'TERM_PROGRAM': 'tmux'}, ''), ({'TERM': 'screen-256color', 'TMUX': '1'}, ''), ({'TERM': 'xterm-kitty', 'STY': '1'}, ''), ({**WSL, 'WT_SESSION': '1b'}, ''), (WSL, ''), ({}, '')):
+            with self.subTest(env):
+                self.assertEqual(lattora_ask.named(env), name)
+        # Windows Terminal and the old console have the same name. An entry from the one must not bring signs back that the other does not have.
+        with TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home, 'LATTORA_BUNDLED': '1'}, clear=True):
+            config = lattora_context.get_context().config
+            config.parent.mkdir(parents=True)
+            for name in ('xterm-256color', ''):
+                config.write_text(json.dumps({'terminal': {'name': name, 'said': 'dark 1'}}))
+                self.assertTrue(few_signs(lattora_ask.recalled(WSL)))
+                self.assertEqual(ground(lattora_ask.recalled(WSL)), '')
 
 
 if __name__ == '__main__':

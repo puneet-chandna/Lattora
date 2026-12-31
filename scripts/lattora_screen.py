@@ -85,9 +85,9 @@ def show(kind, active, *, retry, new=None):
     and `new` is the version that will be active, if that is known already."""
     stream = sys.stdout
     if not stream or not stream.isatty() or os.environ.get('TERM','dumb') == 'dumb' or not fits(stream): return Plain()
-    if kind != 'install': lattora_ask.recall()          # The picture of an installation has begun without it.
     import lattora_motion           # It needs this module.
-    return lattora_motion.for_terminal(kind, active, retry, new, stream, os.environ)
+    # The picture of an installation has begun without the settings of the app.
+    return lattora_motion.for_terminal(kind, active, retry, new, stream, os.environ if kind == 'install' else lattora_ask.recalled())
 
 
 def mix(one, two, share): return tuple(round(a+(b-a)*share) for a, b in zip(one[0],two[0])), one[1]

@@ -9,7 +9,7 @@ Frozen Research results are the same as in 2.1.0.
 
 Tested on Linux in Warp, Ghostty, GNOME Terminal, kitty, Alacritty, WezTerm and xterm, and in tmux and GNU screen. Lattora now also knows the terminals of Windows and macOS, but this version was not tried there yet, so for them this list says "should".
 
-- On a light background the app now starts in its light colours, in most terminals. It asks the terminal once how light it is. `lattora run` and `lattora update` then use the same colours in this terminal. The installer never asks, and its colours can be read on both. `LATTORA_THEME` still decides if you set it, and then nobody is asked.
+- On a light background the app now starts in its light colours, in most terminals. It asks the terminal once how light it is. The first picture never waits longer than 0.3 seconds for the answer; if it comes later, the colours change then. `lattora run` and `lattora update` use the same colours afterwards if the terminal says its own name, as Warp and Ghostty do. The theme Paper and `COLORFGBG` count more. The installer never asks, and its colours can be read on both. `LATTORA_THEME` still decides if you set it, and then nobody is asked.
 - Terminals that call themselves only `xterm` get 256 colours instead of 16. Windows Terminal, the Terminal of macOS 26, and `ssh` from a terminal with all colours should now show all of them.
 - In GNU screen the pictures had wrong colours everywhere. It cannot show all colours and does not say so.
 - The old console window of Windows should show no more empty boxes: it gets only signs that its font has.

@@ -143,14 +143,27 @@ class Workbench(Jobs, App):
             self.register_theme(Theme(name=name, primary=c['high'], secondary=c['muted'], accent=c['high'], foreground=c['text'], background=c['ground'],
                                       surface=c['raised'], panel=c['panel'], success=c['high'], warning=c['warm'], error=c['error'],
                                       dark=name != 'cloudsim-paper', variables={'text-muted': c['muted']}))
+        self.suit()
+        self.motion = os.environ.get('LATTORA_MOTION', '').lower() not in ('off', '0', 'no') and self.animation_level != 'none'
+
+    def suit(self):
+        """The colours and the signs that fit the terminal, as far as it has said something about itself."""
         self.theme = theme_for(self.preferences.get('theme'), os.environ)
         depth, self.unicode = abilities(sys.__stderr__, os.environ)
         if self.no_color:
             depth = 24          # Textual has made greys then.
         else:
             self.console._color_system = COLOR_SYSTEMS[SYSTEMS[depth]]
-        self._filters.append(Terminal(self, depth, plain if not self.unicode else halves if few_signs(os.environ) else None))
-        self.motion = os.environ.get('LATTORA_MOTION', '').lower() not in ('off', '0', 'no') and self.animation_level != 'none'
+        self.palettes = {}
+        self._filters = [*(one for one in self._filters if not isinstance(one, Terminal)), Terminal(self, depth, plain if not self.unicode else halves if few_signs(os.environ) else None)]
+
+    def heard(self, late=True):
+        """The terminal has answered, perhaps when the app was there already. `lattora run` and `lattora update` do not ask, so they find it in the settings."""
+        if late:
+            self.suit()
+            self.recolour()
+        if name := lattora_ask.heard and lattora_ask.named(os.environ):
+            self.remember(terminal={'name': name, 'said': lattora_ask.heard})
 
     def get_driver_class(self):
         driver = super().get_driver_class()
@@ -163,8 +176,7 @@ class Workbench(Jobs, App):
     def on_mount(self):
         self.watch_signals()
         self.app_resume_signal.subscribe(self, lambda _: self.screen.refresh(layout=True))       # After Ctrl+Z and `fg` the terminal is empty.
-        if lattora_ask.heard:           # `lattora run` and `lattora update` do not ask.
-            self.remember(terminal={'name': lattora_ask.named(os.environ), 'said': lattora_ask.heard})
+        self.heard(late=False)
         self.check()
         if self.unreadable:
             self.notify(f'The settings cannot be read, so they are not used and stay as they are. {clean(self.unreadable)}', severity='warning')
@@ -287,6 +299,9 @@ class Workbench(Jobs, App):
         names = list(COLOURS)
         self.theme = names[(names.index(self.theme) + 1) % len(names)]
         self.remember(theme=self.theme)
+        self.recolour()
+
+    def recolour(self):
         for page in self.pages():
             page.refresh_top()
             page.redraw()

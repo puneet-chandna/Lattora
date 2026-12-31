@@ -62,88 +62,119 @@ if len(sys.argv) > 3:
 sys.exit(cloudsim.main([]))
 '''
 
-# The real app. It writes down every key that it gets, and that it is there.
+# The real app. It writes down every key that it gets, and each time that it has chosen its colours. A computer in a test can be very slow, so the times
+# between the parts of an answer do not count here.
 KEYS = '''
 import sys
 sys.path.insert(0, sys.argv[1])
-import cloudsim, lattora_workbench as workbench
+import cloudsim, lattora_ask, lattora_splash, lattora_workbench as workbench
 from lattora_jobs import Jobs
 from textual import events
+lattora_ask.LIMIT, lattora_splash.PAUSE = float(sys.argv[3]), 2
 Jobs.check = lambda self, java=None: None
-told, first, usual = open(sys.argv[2], 'a', buffering=1), workbench.Home.opened, workbench.Workbench.on_event
+told, first, usual, again = open(sys.argv[2], 'a', buffering=1), workbench.Home.opened, workbench.Workbench.on_event, workbench.Workbench.heard
 workbench.Home.opened = lambda self: (first(self), print('ready', self.app.theme, file=told))
-heard = []
+def heard(self, late=True):
+    again(self, late)
+    if late:
+        print('now', self.theme, file=told)
+workbench.Workbench.heard = heard
+known = []
 async def on_event(self, event):
-    if isinstance(event, events.Key) and not any(event is one for one in heard):         # It comes back from the screen.
-        heard.append(event)
+    if isinstance(event, events.Key) and not any(event is one for one in known):         # It comes back from the screen.
+        known.append(event)
         print(event.key, file=told)
     await usual(self, event)
 workbench.Workbench.on_event = on_event
 sys.exit(cloudsim.main([]))
 '''
+LIGHT, DARK = 'cloudsim-paper', 'cloudsim'
 
 
 class KeyTests(unittest.TestCase):
     ANSWER = b'\x1b[3;1R', b'\x1b[3;2R', b'\x1b]11;rgb:ffff/ffff/ffff\x1b\\', b'\x1b[?62;22c'
 
-    def told(self, *said, size=(30, 100), env=(), ahead=b''):
-        """What the app hears when this comes at these seconds after the question."""
+    def told(self, *said, expected, size=(30, 100), env=(), ahead=b'', limit=30):
+        """What the app hears. `said` comes after the question: bytes, or a sign that the terminal must get or the app must write down before the rest.
+        At the end comes one more key, so that everything before it has arrived."""
         with TemporaryDirectory() as home:
             process, master = pty.fork()
             if not process:
                 time.sleep(.1)
-                os.execve(sys.executable, [sys.executable, '-B', '-c', KEYS, str(Path(__file__).parent), home + '/told'],
+                os.execve(sys.executable, [sys.executable, '-B', '-c', KEYS, str(Path(__file__).parent), home + '/told', str(limit)],
                           {'PATH': os.environ['PATH'], 'HOME': home, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', **dict(env)})
             fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', *size, 0, 0))
             os.write(master, ahead)
-            got, asked, said, told, end = b'', None, sorted(said), Path(home, 'told'), time.monotonic() + 40
-            try:
-                while not (asked and not said and time.monotonic() > last and 'ready' in told.read_text()):
-                    self.assertLess(time.monotonic(), end, got[-300:])
+            got, told, end = b'', Path(home, 'told'), time.monotonic() + 100
+
+            def until(there):
+                nonlocal got
+                while not there():
+                    self.assertLess(time.monotonic(), end, (heard(), got[-300:]))
                     if select.select([master], [], [], .01)[0]:
                         got += os.read(master, 65536)
-                    if not asked and b'\x1b[c' in got:
-                        asked = time.monotonic()
-                    while asked and said and time.monotonic() - asked >= said[0][0]:
-                        os.write(master, said.pop(0)[1])
-                        last = time.monotonic() + 1.2
-                    if 'ready' not in (told.read_text() if told.exists() else ''):
-                        last = time.monotonic() + 1.2
-                return told.read_text().split('\n')[:-1]
+
+            def heard():
+                return told.read_text().split('\n')[:-1] if told.exists() else []
+            try:
+                until(lambda: b'\x1b[c' in got)
+                for part in said:
+                    if isinstance(part, bytes):
+                        os.write(master, part)
+                    else:
+                        until(lambda: part.encode() in got if part[0] == '\x1b' else any(line.startswith(part) for line in heard()))
+                until(lambda: any(line.startswith('ready') for line in heard()) and len(heard()) >= len(expected))
+                os.write(master, b'z')
+                until(lambda: 'z' in heard())
+                lines = ['ready' if 'ready' in expected and line.startswith('ready') else line for line in heard()[:-1]]
+                self.assertCountEqual(lines, expected)
+                pressed = [[line for line in some if line in ('n', 'down', 'escape')] for some in (lines, expected)]
+                self.assertEqual(*pressed)          # A key and new colours can overtake each other, but no key another one.
+                return got
             finally:
                 os.kill(process, signal.SIGKILL)
                 os.close(master)
                 os.waitpid(process, 0)
 
-    def test_the_keys_of_the_question_reach_the_app_and_its_answer_never(self):
+    def test_an_answer_in_time_decides_the_first_picture(self):
         whole = b''.join(self.ANSWER)
-        pieces = lambda at: [(at + .01 * number, whole[number:number + 1]) for number in range(len(whole))]
-        for name, theme, said in (
-                ('soon', 'light', [(.05, b'n'), (.1, whole)]), ('slow', 'light', [(.2, b'n'), (.8, whole)]), ('in pieces', 'light', [(.1, b'n'), (.2, self.ANSWER[0]), (.3, b'\x1b[B'), *pieces(.4)]),
-                ('never', 'dark', [(.2, b'n')]), ('the colour last', 'dark', [(.1, b'n'), (.2, self.ANSWER[3]), (.3, self.ANSWER[2])]), ('too late', 'dark', [(.2, b'n'), (4.5, whole)]), ('too late, in pieces, with a key', 'dark', [(3.8, b'n'), *pieces(4.6), (6, b'\x1b')])):
+        for name, said, after in (('at once', [whole], []), ('after a key', [b'n', whole], ['n']), ('in pieces', [b'n', self.ANSWER[0], b'\x1b[B', *(whole[at:at + 1] for at in range(6, len(whole)))], ['n', 'down'])):
             with self.subTest(name):
-                heard = self.told(*said)
-                self.assertEqual([line for line in heard if line.startswith('ready')][:1], [{'light': 'ready cloudsim-paper', 'dark': 'ready cloudsim'}[theme]])
-                self.assertEqual([line for line in heard if not line.startswith('ready')], ['n'] + ['down'] * (name == 'in pieces') + ['escape'] * ('with a key' in name))
+                got = self.told(*said, expected=[f'ready {LIGHT}', *after])
+                self.assertNotIn(b'48;5;233', got)          # Never dark.
+
+    def test_without_an_answer_the_first_picture_does_not_wait(self):
+        """And whatever comes later is no key."""
+        whole, picture = b''.join(self.ANSWER), '\x1b[?1049h'
+        for name, said, after in (('never', [b'n'], ['n']), ('late', [b'n', picture, whole], ['n', f'now {LIGHT}']), ('while the app is loaded', [picture, whole], [f'now {LIGHT}']),
+                                  ('when it is there', ['ready', whole], [f'now {LIGHT}']), ('in pieces, with keys', ['ready', b'n', 'n', *(whole[at:at + 1] for at in range(len(whole))), 'now', b'\x1b', 'escape'], ['n', f'now {LIGHT}', 'escape']),
+                                  ('the colour last', [self.ANSWER[3], picture, 'ready', b'n', self.ANSWER[2]], ['n', f'now {LIGHT}'])):
+            with self.subTest(name):
+                got = self.told(*said, expected=['ready' if picture in said else f'ready {DARK}', *after], limit=.05)
+                self.assertNotRegex(got.partition(b'\x1b[?1049h')[2], rb'\^\[|rgb:')           # The terminal does not show the answer while the app is loaded.
 
     def test_the_app_remembers_what_it_has_heard(self):
-        """For `lattora run` and `lattora update`, which do not ask. Other settings stay, and without a colour nothing is written."""
-        for answer, before, after in ((b''.join(self.ANSWER), {'heap_mib': 2048}, {'heap_mib': 2048, 'terminal': {'name': 'xterm-256color', 'said': 'light 1'}}), (self.ANSWER[3], None, None)):
-            with self.subTest(before=before), TemporaryDirectory() as folder:
+        """For `lattora run` and `lattora update`, which do not ask. Other settings stay. Nothing is written without a colour, or if others have the same name."""
+        ghostty, whole = {'TERM': 'xterm-ghostty', 'TERM_PROGRAM': 'ghostty'}, b''.join(self.ANSWER)
+        entry = {'terminal': {'name': 'ghostty xterm-ghostty', 'said': 'light 1'}}
+        for env, said, limit, before, after in ((ghostty, [whole], 30, {'heap_mib': 2048}, {'heap_mib': 2048, **entry}), (ghostty, ['ready', whole], .05, None, entry), (ghostty, [self.ANSWER[3]], 30, None, None),
+                                                ({}, [whole], 30, None, None), ({'WT_SESSION': '1b', 'WSL_DISTRO_NAME': 'Ubuntu'}, [whole], 30, None, None)):
+            with self.subTest(env=env, before=before), TemporaryDirectory() as folder:
                 config = Path(folder, 'lattora/settings.json')
                 if before:
                     config.parent.mkdir()
                     config.write_text(json.dumps(before))
-                self.told((0, answer), env={'LATTORA_BUNDLED': '1', 'XDG_CONFIG_HOME': folder})
+                self.told(*said, limit=limit, env={'LATTORA_BUNDLED': '1', 'XDG_CONFIG_HOME': folder, **env},
+                          expected=[f'ready {DARK}', f'now {LIGHT}'] if limit < 1 else [f'ready {LIGHT if whole in said else DARK}'])
                 self.assertEqual(json.loads(config.read_text()) if config.exists() else None, after)
 
     def test_keys_from_before_the_question_do_not_stop_it(self):
-        self.assertEqual(self.told((.1, b''.join(self.ANSWER)), ahead=b'n'), ['ready cloudsim-paper', 'n'])
+        self.told(b''.join(self.ANSWER), ahead=b'n', expected=[f'ready {LIGHT}', 'n'])
 
     def test_a_small_window_knows_its_ground_too(self):
         for size in ((20, 48), (13, 100)):
             with self.subTest(size):
-                self.assertEqual(self.told((0, b''.join(self.ANSWER)), size=size), ['ready cloudsim-paper'])
+                self.told(b''.join(self.ANSWER), size=size, expected=[f'ready {LIGHT}'])
 
 
 class SignalTests(unittest.TestCase):
@@ -182,7 +213,7 @@ class SignalTests(unittest.TestCase):
 
     def test_the_terminal_is_as_it_was(self):
         for step in ('libraries', 'app', 'works'):
-            for number in (signal.SIGTERM, signal.SIGINT):
+            for number in (signal.SIGTERM, signal.SIGINT, *([signal.SIGHUP] if step == 'libraries' else [])):
                 with self.subTest(step=step, number=number):
                     code, got, same = self.left(step, number)
                     self.assertEqual(code, 128 + number)
