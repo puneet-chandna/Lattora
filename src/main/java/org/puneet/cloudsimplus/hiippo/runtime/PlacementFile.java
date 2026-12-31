@@ -19,7 +19,7 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
     /** How other tools call the names, also with a space. With {@code vm} and {@code host}, only upper and lower case is wrong. */
     private static final Set<String> OTHER_NAMES=Set.of("name","label","vm_name","host_name","hostname","vm","host");
     /** What the VMs of a host share. {@code mips_per_pe} is a limit for each VM alone. */
-    private static final List<String> SHARED=List.of("CPU cores (pes)","MiB of memory (ram_mib)","Mb/s of network (bw_mbps)","MiB of disk (storage_mib)");
+    private static final List<String> SHARED=List.of("CPU cores (pes)","MIPS of CPU","MiB of memory (ram_mib)","Mb/s of network (bw_mbps)","MiB of disk (storage_mib)");
 
     /** Reads {@code checked}, or without it {@code name}: the path in the configuration, relative to {@code folder}. */
     static PlacementFile load(Path checked,Path folder,String name,GenerationSpec spec,ScenarioSpec.Inputs inputs) throws IOException {
@@ -161,22 +161,36 @@ record PlacementFile(byte[] bytes,String sha256,PlacementPlan plan) {
             var size=inputs.vms().get(vm); long speed=inputs.hosts().get(hosts[vm]).mipsPerPe();
             if(size.mipsPerPe()>speed) throw new IllegalArgumentException("placement puts "+shown(vm,names)+" on host "+titles.get(hosts[vm])+" ("+classes.get(hosts[vm])
                 +"), but the VM needs mips_per_pe "+size.mipsPerPe()+" and the host has "+speed);
+            int cores=inputs.hosts().get(hosts[vm]).pes();
+            if(size.pes()>cores) throw new IllegalArgumentException("placement puts "+shown(vm,names)+" on host "+titles.get(hosts[vm])+" ("+classes.get(hosts[vm])
+                +"), but the VM has "+size.pes()+" CPU cores (pes) and the host has "+cores+". A VM cannot have more cores than its host");
             if(used[hosts[vm]]==null) used[hosts[vm]]=new long[SHARED.size()];
-            long[] sizes={size.pes(),size.ramMiB(),size.bwMbps(),size.storageMiB()};
+            long[] sizes={size.pes(),inputs.neededMips(size),size.ramMiB(),size.bwMbps(),size.storageMiB()};
             for(int field=0;field<sizes.length;field++) used[hosts[vm]][field]+=sizes[field];
         }
-        String first=null; int full=0;
+        String first=null; int full=0, kind=0; long ratio=0; var cpu=inputs.cpu();
         for(int host=0;host<used.length;host++) {
             if(used[host]==null) continue;
-            var size=inputs.hosts().get(host); long[] sizes={size.pes(),size.ramMiB(),size.bwMbps(),size.storageMiB()};
+            var size=inputs.hosts().get(host); long[] sizes={inputs.allowedPes(size),size.totalMips(),size.ramMiB(),size.bwMbps(),size.storageMiB()};
+            ratio=Math.max(ratio,Math.ceilDiv(100*used[host][0],size.pes()));
             for(int field=0;field<sizes.length;field++) if(used[host][field]>sizes[field]) {
                 full++;
-                if(first==null) first="placement does not fit: the VMs on host "+titles.get(host)+" ("+classes.get(host)+") need "+used[host][field]+" "+SHARED.get(field)
-                    +", but the host has "+sizes[field];
+                if(first==null) {
+                    kind=field; first="placement does not fit: the VMs on host "+titles.get(host)+" ("+classes.get(host)+") need "+used[host][field]+" "+SHARED.get(field)
+                        +(field==1?" at utilization "+CpuSharing.text(cpu==null?100:cpu.utilizationPercent()):"")+", but the host has "
+                        +(field==0 && cpu!=null && cpu.overcommitPercent()>100?size.pes()+" and may promise "+sizes[0]+" at overcommit.cpu "+CpuSharing.text(cpu.overcommitPercent()):sizes[field]);
+                }
                 break;
             }
         }
-        if(first!=null) throw new IllegalArgumentException(first+". Hosts that are too full: "+full+". Lattora does not simulate overcommitted hosts");
+        if(first!=null) throw new IllegalArgumentException(first+". Hosts that are too full: "+full+". "+(kind==0?moreCores(ratio,cpu)
+            :kind==1?"The VMs use more CPU than the host has, and Lattora does not simulate that":"Only CPU cores can be overcommitted"));
+    }
+    /** What to do if hosts have given out too many cores. {@code percent} is the ratio of the fullest host. */
+    private static String moreCores(long percent,CpuSharing cpu) {
+        if(percent>100*ScenarioConfig.MAX_OVERCOMMIT) return "One host has given out "+CpuSharing.text(percent)+" times its cores, and at most "+ScenarioConfig.MAX_OVERCOMMIT+" is possible";
+        String least="et overcommit.cpu to at least "+CpuSharing.text(percent);
+        return cpu!=null && cpu.utilizationPercent()<100?"S"+least:"If the VMs do not use all of their CPU, s"+least+" and workload.utilization to the part that they use";
     }
 
     /** The names that {@code lattora placement} shows: web-1 and web-2 for a label web with count 2, vm-ID without a label. */

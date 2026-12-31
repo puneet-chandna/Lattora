@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 
 from algorithm_table import GIVEN
+import cpu_sharing
 import placement_file
 import placement_reference
 import scenario_runner
@@ -52,10 +53,17 @@ EVIDENCE_LIMIT = ('Scalar traces check order, budgets and eligible-best consiste
                   'independently replay discarded candidates or guarantee detection of coherent non-best scalar tampering.')
 ALLOCATION_TIMING = ('End-to-end search including synchronous buffered scalar trace writing; '
                      'not pure CPU or directly comparable to frozen allocation timing.')
+# These two texts are written again here, so that a run cannot claim other limits than the checker knows.
 MODEL_LIMITS = ('Only constant full utilization (1.0), one cloudlet per VM, VmSchedulerSpaceShared, '
                 'CloudletSchedulerSpaceShared, no migrations, no overcommit, a single simultaneous release and a linear '
                 "idle-to-max power curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage "
                 'limits are static reservation admission checks; they are not simulated network or storage contention.')
+SHARED_MODEL_LIMITS = ('Every VM uses the same constant part of its CPU (workload.utilization) all the time. A host may promise up to '
+                       'overcommit.cpu times its cores to VMs (VmSchedulerTimeShared), but they never need more CPU than it has. Short peaks, waiting '
+                       'for a core and the cost of switching between VMs are not simulated, so real VMs may be slower. Only one cloudlet per VM, '
+                       'CloudletSchedulerSpaceShared, no migrations, a single simultaneous release and a linear idle-to-max power curve over the '
+                       "host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation admission checks; "
+                       'they are not simulated network or storage contention.')
 
 
 def placement_metrics(spec, placements, objective, unused_idle=False):
@@ -64,7 +72,7 @@ def placement_metrics(spec, placements, objective, unused_idle=False):
     With unused_idle, a host without a VM draws its idle power until the horizon instead of nothing.
     """
     inputs = spec['inputs']
-    hosts, vms, references = inputs['hosts'], inputs['vms'], spec['reference_seconds']
+    hosts, vms, references, cpu = inputs['hosts'], inputs['vms'], spec['reference_seconds'], inputs.get('cpu')
     require(len(placements) == len(vms), 'Wrong final placement count')
     used = [[0] * 5 for _ in hosts]
     work = [0.0] * len(hosts)
@@ -72,8 +80,9 @@ def placement_metrics(spec, placements, objective, unused_idle=False):
         require(0 <= host_id < len(hosts), 'Unknown final host')
         host = hosts[host_id]
         require(vm['mipsPerPe'] <= host['mipsPerPe'], 'Final per-PE MIPS infeasible')
-        demand = [vm['pes'], vm['pes'] * vm['mipsPerPe'], vm['ramMiB'], vm['bwMbps'], vm['storageMiB']]
-        capacity = [host['pes'], host['pes'] * host['mipsPerPe'], host['ramMiB'], host['bwMbps'], host['storageMiB']]
+        require(vm['pes'] <= host['pes'], 'Final VM has more cores than its host')
+        # `reserved` below is the CPU that the VMs use: with overcommit less than the speed that they were promised.
+        demand, capacity = cpu_sharing.demand(vm, cpu), cpu_sharing.capacity(host, cpu)
         for dimension in range(5):
             used[host_id][dimension] += demand[dimension]
             require(used[host_id][dimension] <= capacity[dimension], 'Final placement infeasible')
@@ -216,7 +225,7 @@ def _validate(directory):
     require(m['expected_cases'] == replications * len(algorithms), 'Wrong expected case count')
     require(m['feasibility'] == scenario_runner.feasibilities(resolved), 'Recorded feasibility differs from the derived classification')
     require(m['evidence_limit'] == EVIDENCE_LIMIT and m['allocation_timing'] == ALLOCATION_TIMING
-            and m['model_limits'] == MODEL_LIMITS, 'Missing evidence/timing/model limits')
+            and m['model_limits'] == (SHARED_MODEL_LIMITS if scenario_runner.cpu_of(resolved) else MODEL_LIMITS), 'Missing evidence/timing/model limits')
     progress = load(directory / 'progress.json')
     progress_expected = {key: m[key] for key in ['experiment_kind', 'scenario_schema_version', 'run_id', 'state', 'error']
                          + list(counters)}

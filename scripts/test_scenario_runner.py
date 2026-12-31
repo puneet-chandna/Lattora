@@ -218,12 +218,12 @@ class ConfigurationRules(unittest.TestCase):
             ('minutes missing', lambda c: c['workload'].pop('length_seconds'),
              'workload.length_seconds must be a non-empty non-decreasing integer list or a min/max integer range '
              'from 1 to 1440'),
-            ('utilization not full', lambda c: c['workload'].update(utilization=0.5),
-             'workload.utilization must be 1.0: constant full utilization is the only simulated model'),
+            ('utilization above 1', lambda c: c['workload'].update(utilization=1.5),
+             'workload.utilization must be a number from 0.01 to 1 with at most 2 decimals: the part of its CPU that every VM uses all the time'),
             ('utilization string', lambda c: c['workload'].update(utilization='1.0'),
-             'workload.utilization must be 1.0: constant full utilization is the only simulated model'),
+             'workload.utilization must be a number from 0.01 to 1 with at most 2 decimals: the part of its CPU that every VM uses all the time'),
             ('utilization missing', lambda c: c['workload'].pop('utilization'),
-             'workload.utilization must be 1.0: constant full utilization is the only simulated model'),
+             'workload.utilization must be a number from 0.01 to 1 with at most 2 decimals: the part of its CPU that every VM uses all the time'),
             ('release not zero', lambda c: c['workload'].update(release_seconds=1.0),
              'workload.release_seconds must be 0.0: a single simultaneous release is the only simulated model'),
             ('release missing', lambda c: c['workload'].pop('release_seconds'),
@@ -494,8 +494,8 @@ class ResolutionAndGeneration(unittest.TestCase):
             ({'workload': {'length_seconds': [60], 'utilization': 1.0, 'release_seconds': 0.0}},
              'workload.length_seconds is unused: every listed VM declares its own length_seconds'),
             ({'workload': None}, 'workload must be an object with utilization and release_seconds'),
-            ({'workload': {'utilization': 0.5, 'release_seconds': 0.0}},
-             'workload.utilization must be 1.0: constant full utilization is the only simulated model')]:
+            ({'workload': {'utilization': 1.5, 'release_seconds': 0.0}},
+             'workload.utilization must be a number from 0.01 to 1 with at most 2 decimals: the part of its CPU that every VM uses all the time')]:
             with self.subTest(message=message), self.assertRaises(runner.ConfigError) as caught:
                 runner.resolve_config(dict(self.listed(), **change))
             self.assertEqual(str(caught.exception), message)

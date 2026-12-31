@@ -24,6 +24,7 @@ import tempfile
 import time
 
 import algorithm_table
+import cpu_sharing
 from lattora_context import CodedError, error_code
 import placement_file
 import research_runner as shared
@@ -60,6 +61,13 @@ MODEL_LIMITS = ('Only constant full utilization (1.0), one cloudlet per VM, VmSc
                 'CloudletSchedulerSpaceShared, no migrations, no overcommit, a single simultaneous release and a linear '
                 "idle-to-max power curve over the host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage "
                 'limits are static reservation admission checks; they are not simulated network or storage contention.')
+# The same for a run with overcommit or with less than full CPU use.
+SHARED_MODEL_LIMITS = ('Every VM uses the same constant part of its CPU (workload.utilization) all the time. A host may promise up to '
+                       'overcommit.cpu times its cores to VMs (VmSchedulerTimeShared), but they never need more CPU than it has. Short peaks, waiting '
+                       'for a core and the cost of switching between VMs are not simulated, so real VMs may be slower. Only one cloudlet per VM, '
+                       'CloudletSchedulerSpaceShared, no migrations, a single simultaneous release and a linear idle-to-max power curve over the '
+                       "host's own total MIPS are simulated. PE, MIPS, RAM, bandwidth and storage limits are static reservation admission checks; "
+                       'they are not simulated network or storage contention.')
 EVIDENCE_LIMIT = ('Scalar traces check order, budgets and eligible-best consistency; they cannot '
                   'independently replay discarded candidates or guarantee detection of coherent non-best scalar tampering.')
 ALLOCATION_TIMING = ('End-to-end search including synchronous buffered scalar trace writing; '
@@ -70,7 +78,7 @@ NAME_PATTERN = re.compile(CONFIG_NAME)
 NUMBER_PATTERN = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?')
 # Engine field order; every JSON path and rejection message follows it.
 TOP_KEYS = ('config_version', 'name', 'master_seed', 'replications', 'algorithms', 'placement', 'objective', 'unused_hosts', 'optimizer', 'hosts',
-            'vms', 'workload')
+            'overcommit', 'vms', 'workload')
 HOST_KEYS = ('count', 'pes', 'mips_per_pe', 'ram_mib', 'bw_mbps', 'storage_mib', 'idle_w', 'max_w')
 OPTIMIZER_KEYS = ('population', 'iterations')
 OBJECTIVE_KEYS = ('kind', 'weights')
@@ -660,17 +668,52 @@ def _listed_workload(value):
     return _constants(declared)
 
 
+def _overcommit(value):
+    """The ratio in percent. The limit keeps out what nobody runs; the real need must always fit into the host."""
+    if value is None:
+        return 100
+    if not isinstance(value, dict):
+        raise ConfigError('overcommit must be an object with cpu')
+    percent = cpu_sharing.percent(_unknown(value, ('cpu',), 'overcommit').get('cpu'), 100, 100 * cpu_sharing.MAX_OVERCOMMIT)
+    if percent is None:
+        raise ConfigError(f'overcommit.cpu must be a number from 1 to {cpu_sharing.MAX_OVERCOMMIT} with at most 2 decimals')
+    return percent
+
+
+def _exact_use(vms, percent):
+    """The simulated speed of a core is the part that its VM uses, so that part must be a multiple of 8 too."""
+    speeds = [(f'vms[{index}]', entry['mips_per_pe']) for index, entry in enumerate(vms)] if isinstance(vms, list) else [('vms', speed) for speed in vms['mips_per_pe']]
+    whole = 100 * EXACT_EVENT_DIVISOR
+    step = whole // math.gcd(whole, *(speed for _, speed in speeds))      # Every use that is a multiple of this fits all VMs.
+    for path, speed in speeds:
+        if speed * percent % whole:
+            lower, text = percent // step * step, cpu_sharing.text
+            raise ConfigError(f'{path}.mips_per_pe value {speed} at utilization {text(percent)} is {text(speed * percent)}, which must be a multiple of '
+                              f'{EXACT_EVENT_DIVISOR}. Use a utilization of {text(lower) + " or " if lower else ""}{text(lower + step)}, or give all VMs a '
+                              f'mips_per_pe that is a multiple of {whole}')
+
+
 def _constants(declared):
-    if not _equals(declared.get('utilization'), 1):
-        raise ConfigError('workload.utilization must be 1.0: constant full utilization is the only simulated model')
+    percent = cpu_sharing.percent(declared.get('utilization'), 1, 100)
+    if percent is None:
+        raise ConfigError('workload.utilization must be a number from 0.01 to 1 with at most 2 decimals: the part of its CPU that every VM uses all the time')
     if not _equals(declared.get('release_seconds'), 0):
         raise ConfigError('workload.release_seconds must be 0.0: a single simultaneous release is the only simulated model')
-    return {'utilization': 1.0, 'release_seconds': 0.0}
+    return {'utilization': percent / 100, 'release_seconds': 0.0}
 
 
 def is_listed(resolved):
     """True when the VMs are an explicit list instead of sampled value lists."""
     return isinstance(resolved['vms'], list)
+
+
+def cpu_of(resolved):
+    """How the VMs share the CPU, in whole percent, or None without overcommit and with full CPU use."""
+    return cpu_sharing.of(round(100 * resolved.get('overcommit', {'cpu': 1})['cpu']), round(100 * resolved.get('workload', {}).get('utilization', 1)))
+
+
+def model_limits(resolved):
+    return SHARED_MODEL_LIMITS if cpu_of(resolved) else MODEL_LIMITS
 
 
 def unused_idle(resolved):
@@ -736,6 +779,7 @@ def _resolve(document):
     # The simulator holds one object per PE; four million fit in a 512 MiB heap.
     if sum(host_class['count'] * host_class['pes'] for host_class in host_classes) > LIMITS['MAX_HOST_PES']:
         raise ConfigError(f"total host PE count must not exceed {LIMITS['MAX_HOST_PES']}")
+    overcommit = _overcommit(document.get('overcommit'))
     if isinstance(document.get('vms'), list) and document['vms']:
         vms = _listed_vms(document['vms'], host_classes)
         workload = _listed_workload(document.get('workload'))
@@ -744,6 +788,7 @@ def _resolve(document):
         vms = _demands(document.get('vms'), host_classes)
         workload = _workload(document.get('workload'))
         largest_mi = max(vms['pes']) * max(vms['mips_per_pe']) * max(workload['length_seconds'])
+    _exact_use(vms, round(100 * workload['utilization']))
     if vm_count({'vms': vms}) * host_count > INT_MAX:
         raise ConfigError(f'vms.count multiplied by total host count must not exceed {INT_MAX}')
     if replications * len(algorithms) > INT_MAX:
@@ -769,6 +814,8 @@ def _resolve(document):
     if optimizer is not None:
         resolved['optimizer'] = optimizer
     resolved['hosts'] = host_classes
+    if overcommit > 100:
+        resolved['overcommit'] = {'cpu': overcommit / 100}
     resolved['vms'] = vms
     resolved['workload'] = workload
     return resolved
@@ -829,14 +876,14 @@ def generated_spec(resolved, replication):
                           'ramMiB': host_class['ram_mib'], 'bwMbps': host_class['bw_mbps'],
                           'storageMiB': host_class['storage_mib'], 'idleW': host_class['idle_w'],
                           'maxW': host_class['max_w']})
-    vms, cloudlets, references = [], [], []
+    vms, cloudlets, references, cpu = [], [], [], cpu_of(resolved)
     for index, (pes, mips, ram, bw, storage, duration) in enumerate(_vm_values(resolved, scenario_seed, workload_seed)):
         vms.append({'id': index, 'pes': pes, 'mipsPerPe': mips, 'ramMiB': ram, 'bwMbps': bw, 'storageMiB': storage})
-        cloudlets.append({'id': index, 'vmId': index, 'pes': pes, 'lengthMi': mips * duration})
+        cloudlets.append({'id': index, 'vmId': index, 'pes': pes, 'lengthMi': cpu_sharing.needed_speed(mips, cpu) * duration})
         references.append(float(duration))
     inputs = {'seeds': {'master': master, 'phase': PHASE, 'scenario': name, 'replication': replication,
                         'scenarioSeed': scenario_seed, 'workloadSeed': workload_seed},
-              'hosts': hosts, 'vms': vms, 'cloudlets': cloudlets}
+              'hosts': hosts, 'vms': vms, 'cloudlets': cloudlets, **({'cpu': cpu} if cpu else {})}
     lines = ['kind,id,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib,idle_w,max_w,vm_id,length_mi']
     for host in hosts:
         lines.append(','.join(map(str, ['host', host['id'], host['pes'], host['mipsPerPe'], host['ramMiB'],
@@ -850,6 +897,9 @@ def generated_spec(resolved, replication):
     keys = {'cloudlet_scheduler': 'CloudletSchedulerSpaceShared', 'host_scheduler': 'VmSchedulerSpaceShared',
             'min_event_interval_s': '0.125', 'power_policy': 'all_on_until_horizon' if unused_idle(resolved) else 'used_on_until_horizon', 'power_curve': 'linear',
             'release_s': '0.0', 'utilization_model': 'constant_full', 'censor_s': str(10 * max(references))}
+    if cpu:
+        keys.update(host_scheduler='VmSchedulerTimeShared', utilization_model='constant', utilization=str(cpu['utilizationPercent'] / 100),
+                    overcommit_cpu=str(cpu['overcommitPercent'] / 100))
     keys.update({f'reference.{index}': str(value) for index, value in enumerate(references)})
     canonical = '\n'.join(lines + ['key,value'] + [f'{key},{keys[key]}' for key in sorted(keys)]) + '\n'
     return {'inputs': inputs, 'reference_seconds': references, 'censor_s': 10 * max(references),
@@ -862,34 +912,34 @@ def _saturating(total, value):
 
 def _witness_failure(inputs):
     """First rejected dimension of the round-robin witness, or None when it constructs."""
-    hosts, vms = inputs['hosts'], inputs['vms']
+    hosts, vms, cpu = inputs['hosts'], inputs['vms'], inputs.get('cpu')
     for host in hosts:
-        totals = [0, 0, 0, 0, 0]
+        totals, widest = [0, 0, 0, 0, 0], 0
         for vm in vms:
             if vm['id'] % len(hosts) != host['id']:
                 continue
             if vm['mipsPerPe'] > host['mipsPerPe']:
                 return {'host': host['id'], 'dimension': 'per_pe_mips', 'demand': vm['mipsPerPe'],
                         'capacity': host['mipsPerPe']}
-            demand = [vm['pes'], vm['pes'] * vm['mipsPerPe'], vm['ramMiB'], vm['bwMbps'], vm['storageMiB']]
-            totals = [total + value for total, value in zip(totals, demand)]
-        capacity = [host['pes'], host['pes'] * host['mipsPerPe'], host['ramMiB'], host['bwMbps'], host['storageMiB']]
+            totals, widest = [total + value for total, value in zip(totals, cpu_sharing.demand(vm, cpu))], max(widest, vm['pes'])
+        capacity = cpu_sharing.capacity(host, cpu)
         for index, dimension in enumerate(DIMENSIONS):
             if totals[index] > capacity[index]:
                 return {'host': host['id'], 'dimension': dimension, 'demand': totals[index],
                         'capacity': capacity[index]}
+        if widest > host['pes']:        # Only with overcommit.
+            return {'host': host['id'], 'dimension': 'vm_pes', 'demand': widest, 'capacity': host['pes']}
     return None
 
 
-def _first_fit(vms, hosts):
+def _first_fit(vms, hosts, cpu):
     """Host id per VM id from the given orders, or None when a VM fits nowhere."""
-    free = [[host['pes'], host['pes'] * host['mipsPerPe'], host['ramMiB'], host['bwMbps'], host['storageMiB']]
-            for host in hosts]
+    free = [list(cpu_sharing.capacity(host, cpu)) for host in hosts]
     placement = [None] * len(vms)
     for vm in vms:
-        demand = _vm_demand(vm)
+        demand = cpu_sharing.demand(vm, cpu)
         for host, left in zip(hosts, free):
-            if vm['mipsPerPe'] <= host['mipsPerPe'] and all(need <= room for need, room in zip(demand, left)):
+            if cpu_sharing.suits(vm, host) and all(need <= room for need, room in zip(demand, left)):
                 left[:] = [room - need for need, room in zip(demand, left)]
                 placement[vm['id']] = host['id']
                 break
@@ -898,22 +948,18 @@ def _first_fit(vms, hosts):
     return placement
 
 
-def _vm_demand(vm):
-    return vm['pes'], vm['pes'] * vm['mipsPerPe'], vm['ramMiB'], vm['bwMbps'], vm['storageMiB']
-
-
 def witness(inputs):
     """(rule, host id per VM id) of the first rule that places every VM, or None. None proves nothing."""
-    hosts, vms = inputs['hosts'], inputs['vms']
+    hosts, vms, cpu = inputs['hosts'], inputs['vms'], inputs.get('cpu')
     if _witness_failure(inputs) is None:
         return WITNESS_RULES[0], [vm['id'] % len(hosts) for vm in vms]
-    placement = _first_fit(vms, hosts)
+    placement = _first_fit(vms, hosts, cpu)
     if placement is not None:
         return WITNESS_RULES[1], placement
     # Largest VM first in one dimension, slowest hosts first: fast hosts stay free for the VMs that need them.
     slowest = sorted(hosts, key=lambda host: host['mipsPerPe'])
     for index, rule in enumerate(WITNESS_RULES[2:]):
-        placement = _first_fit(sorted(vms, key=lambda vm: -_vm_demand(vm)[index]), slowest)
+        placement = _first_fit(sorted(vms, key=lambda vm: -cpu_sharing.demand(vm, cpu)[index]), slowest, cpu)
         if placement is not None:
             return rule, placement
     return None
@@ -921,20 +967,19 @@ def witness(inputs):
 
 def feasibility(inputs, replication):
     """Necessary-condition proof, constructive witness, or an explicit gap between them."""
-    demand = [0, 0, 0, 0, 0]
+    demand, cpu = [0, 0, 0, 0, 0], inputs.get('cpu')
     for vm in inputs['vms']:
-        demand = [_saturating(total, value) for total, value in
-                  zip(demand, [vm['pes'], vm['pes'] * vm['mipsPerPe'], vm['ramMiB'], vm['bwMbps'], vm['storageMiB']])]
+        demand = [_saturating(total, value) for total, value in zip(demand, cpu_sharing.demand(vm, cpu))]
     capacity = [0, 0, 0, 0, 0]
     for host in inputs['hosts']:
-        capacity = [_saturating(total, value) for total, value in
-                    zip(capacity, [host['pes'], host['pes'] * host['mipsPerPe'], host['ramMiB'], host['bwMbps'],
-                                   host['storageMiB']])]
+        capacity = [_saturating(total, value) for total, value in zip(capacity, cpu_sharing.capacity(host, cpu))]
+    # Where a CPU limit comes from that is not the plain size of the hosts.
+    shared = (f' at overcommit.cpu {cpu_sharing.text(cpu["overcommitPercent"])}', f' at utilization {cpu_sharing.text(cpu["utilizationPercent"])}') if cpu else ()
     for index, dimension in enumerate(DIMENSIONS):
         if demand[index] > capacity[index]:
             return {'replication': replication, 'kind': 'INFEASIBLE_PROVED',
                     'reason': f'replication {replication} total {dimension} demand {demand[index]} '
-                              f'exceeds total host {dimension} capacity {capacity[index]}', 'witness': None}
+                              f'exceeds total host {dimension} capacity {capacity[index]}' + "".join(shared[index:index + 1]), 'witness': None}
     largest = max(host['mipsPerPe'] for host in inputs['hosts'])
     for vm in inputs['vms']:
         if vm['mipsPerPe'] > largest:
@@ -981,6 +1026,7 @@ def effective(resolved, config_sha256):
     plan = planned_work(resolved)
     optimizer = resolved.get('optimizer')
     objective = resolved['objective']
+    cpu = cpu_of(resolved)
     seconds = [entry['length_seconds'] for entry in resolved['vms']] if is_listed(resolved) \
         else resolved['workload']['length_seconds']
     result = {'profile': PHASE, 'experiment.kind': 'static_scenario',
@@ -998,8 +1044,10 @@ def effective(resolved, config_sha256):
               'vm.count': str(vm_count(resolved)),
               'host.count': str(sum(host_class['count'] for host_class in resolved['hosts'])),
               'host.classes': str(len(resolved['hosts'])), 'expected.cases': str(plan['expected_cases']),
-              'expected.evaluations': str(plan['expected_evaluations']), 'utilization.model': 'constant_full',
-              'utilization.value': '1.0', 'workload.length.seconds': f'{min(seconds)},{max(seconds)}'}
+              'expected.evaluations': str(plan['expected_evaluations']), 'utilization.model': 'constant' if cpu else 'constant_full',
+              'utilization.value': str(resolved['workload']['utilization']), 'workload.length.seconds': f'{min(seconds)},{max(seconds)}'}
+    if cpu:
+        result['overcommit.cpu'] = str(cpu['overcommitPercent'] / 100)
     if optimizer is not None:
         result['evaluation.budget'] = str(plan['evaluation_budget'])
         result['optimizer.population'] = str(optimizer['population'])
@@ -1169,10 +1217,18 @@ def show_feasibility(entries, output=None):
         print(f'Replication {entry["replication"]}: {entry["kind"]} ({entry["reason"] or entry["witness"]})', file=output)
 
 
+def cpu_warnings(resolved):
+    return cpu_sharing.warnings(cpu_of(resolved))
+
+
+def cpu_lines(resolved):
+    """What the numbers assume about the CPU, with the warnings. Empty without overcommit and with full CPU use."""
+    cpu = cpu_of(resolved)
+    return [cpu_sharing.sentence(cpu), *('Warning: ' + text for text in cpu_sharing.warnings(cpu))] if cpu else []
+
+
 def warnings(args):
-    if args.time_limit is None:
-        return ['No --time-limit: production and its validation may run unbounded.']
-    return []
+    return [*(['No --time-limit: production and its validation may run unbounded.'] if args.time_limit is None else []), *cpu_warnings(args.resolved)]
 
 
 def preview(args):
@@ -1302,7 +1358,7 @@ def your_placement(run, resolved):
     if 'placement' not in resolved:
         return []
     with (run/'raw/cases.csv').open(encoding='utf-8', newline='') as file:
-        return [placement_file.compared(run, csv.DictReader(file), resolved['objective']['kind'], resolved['unused_hosts'])['text']]
+        return [placement_file.compared(run, csv.DictReader(file), resolved['objective']['kind'], resolved['unused_hosts'], cpu_of(resolved))['text']]
 
 
 def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocation=None) -> int:
@@ -1384,7 +1440,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
                                          'extra_lines': [f'Time limit: {args.time_limit if args.time_limit is not None else "none"} seconds; heap {args.heap_mib} MiB',
                                                          'Deadline: production + validation; excludes build/tests',
                                                          f'Production workers: {metadata["execution"]["workers"]}; shared heap {args.heap_mib} MiB.',
-                                                         *[f'Replication {entry["replication"]}: {entry["kind"]}' for entry in metadata['feasibility']]]},
+                                                         *[f'Replication {entry["replication"]}: {entry["kind"]}' for entry in metadata['feasibility']], *cpu_lines(resolved)]},
                        force=True)
         metadata.update(artifact_sha256=digest, artifact_source=str(artifact_source), deadline_started_at=shared.stamp())
         deadline = time.monotonic() + args.time_limit if args.time_limit is not None else None
@@ -1439,7 +1495,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         unplaced = f'{artifact["no_placement_cases"]} found no placement; ' if artifact['no_placement_cases'] else ''
         control.render('complete', {'done': args.expected_cases,
                                     'detail': f'VALIDATED: {args.expected_cases} configured static scenario cases; '
-                                              f'{unplaced}retained: {outer}', 'extra_lines': [*your_placement(run, resolved), record['replay']]}, force=True)
+                                              f'{unplaced}retained: {outer}', 'extra_lines': [*your_placement(run, resolved), *cpu_lines(resolved)[:1], record['replay']]}, force=True)
         code = 0
     except shared.Interrupted as error:
         code = 128 + error.signum

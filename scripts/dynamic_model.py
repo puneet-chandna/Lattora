@@ -181,6 +181,8 @@ def _optimizer(value, resolved):
 
 def resolve(document):
     """The document with defaults filled in and re-planners in canonical order, or a ConfigError naming the field."""
+    if isinstance(document, dict) and 'overcommit' in document:
+        raise ConfigError('overcommit is only possible in a scenario: in a dynamic experiment every VM uses all of its CPU')
     given = _fields(document, TOP_KEYS, '')
     resolved = {'config_version': _number(given, 'config_version', (1, 1))}
     name = given.get('name')

@@ -5,7 +5,7 @@ import org.puneet.cloudsimplus.hiippo.placement.*;
 import org.puneet.cloudsimplus.hiippo.scenario.*;
 import java.util.*;
 
-/** Exact event intervals for the frozen full-utilization, one-cloudlet-per-VM model. */
+/** Exact event intervals for the constant-use, one-cloudlet-per-VM model. */
 public final class NativeMetrics {
     private NativeMetrics() {}
     /** Absolute native times; null start/terminal means not observed by the censor. */
@@ -33,7 +33,7 @@ public final class NativeMetrics {
                 if(starts[id]!=null || !Double.isFinite(release[0]) || c.getDcArrivalTime()!=release[0])
                     throw new IllegalStateException("Invalid common workload release");
                 var vm=objects.vms().get(id);
-                if(vm.getHost().getVmScheduler().getTotalAllocatedMipsForVm(vm)!=spec.inputs().vms().get(id).totalMips())
+                if(vm.getHost().getVmScheduler().getTotalAllocatedMipsForVm(vm)!=spec.inputs().neededMips(spec.inputs().vms().get(id)))
                     throw new IllegalStateException("Native reserved CPU differs from specification");
                 starts[id]=c.getStartTime();
             });
@@ -94,7 +94,7 @@ public final class NativeMetrics {
             int host=plan.hostIds().get(i); used[host]=true; var c=observed.get(i);
             if(c.start()==null || c.start()-release>=horizon) continue;
             double start=c.start()-release,end=c.terminal()==null?horizon:Math.min(horizon,c.terminal()-release);
-            long mips=spec.inputs().vms().get(i).totalMips();
+            long mips=spec.inputs().neededMips(spec.inputs().vms().get(i));
             events.computeIfAbsent(start,k->new long[hostCount])[host]+=mips;
             events.computeIfAbsent(end,k->new long[hostCount])[host]-=mips;
         }

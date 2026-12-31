@@ -47,7 +47,9 @@ public record DynamicConfig(String name,long masterSeed,int replications,long ho
     }
 
     private static DynamicConfig resolve(byte[] bytes,Path folder) throws IOException {
-        var document=unknown(parse(bytes),TOP,"");
+        var given=parse(bytes);
+        if(given.containsKey("overcommit")) throw new IllegalArgumentException("overcommit is only possible in a scenario: in a dynamic experiment every VM uses all of its CPU");
+        var document=unknown(given,TOP,"");
         document.values().removeIf(Objects::isNull);
         var resolved=new LinkedHashMap<String,Object>();
         resolved.put("config_version",whole(document,"","config_version",1,1));

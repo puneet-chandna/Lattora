@@ -19,7 +19,7 @@ public final class PlacementObjective {
     public static Score score(ScenarioSpec.Inputs inputs,PlacementPlan plan,Objective objective) {
         plan.validate(inputs);
         long[] reserved=new long[inputs.hosts().size()];
-        for(var vm:inputs.vms()) reserved[plan.hostIds().get(vm.id())]+=vm.totalMips();
+        for(var vm:inputs.vms()) reserved[plan.hostIds().get(vm.id())]+=inputs.neededMips(vm);
         double total=0,peak=0;
         for(var host:inputs.hosts()) if(reserved[host.id()]>0 || objective.unusedHostsIdle()) {
             double fraction=reserved[host.id()]/(double)host.totalMips();

@@ -60,7 +60,7 @@ public final class ScenarioOutput implements CampaignEvidence {
             m.put("files",output.hashes); m.put("error",null);
             m.put("evidence_limit",ScenarioConfig.EVIDENCE_LIMIT);
             m.put("allocation_timing",ScenarioConfig.ALLOCATION_TIMING);
-            m.put("model_limits",ScenarioConfig.MODEL_LIMITS);
+            m.put("model_limits",config.modelLimits());
             StringBuilder effective=new StringBuilder(); config.effective().forEach((k,v)->effective.append(k).append('=').append(v).append('\n'));
             Files.writeString(output.directory.resolve("effective.properties"),effective,StandardOpenOption.CREATE_NEW);
             output.hash("effective.properties");

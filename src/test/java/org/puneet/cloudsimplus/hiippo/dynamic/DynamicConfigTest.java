@@ -48,6 +48,7 @@ class DynamicConfigTest {
     @Test void readsLikeAScenarioDocument() throws Exception {
         assertEquals(2,load(GENERATE).replications());
         rejects("duplicate field: name",GENERATE.replace("\"name\":\"valid\"","\"name\":\"valid\",\"name\":\"valid\""));
+        rejects("overcommit is only possible in a scenario: in a dynamic experiment every VM uses all of its CPU",d->d.add("overcommit",new Gson().toJsonTree(Map.of("cpu",2))));
         rejects("unknown field: bogus",d->d.addProperty("bogus",1));
         rejects("unknown field: hosts[0].bogus",d->host(d).addProperty("bogus",1));
         rejects("unknown field: generate.bogus",d->d.getAsJsonObject("generate").addProperty("bogus",1));

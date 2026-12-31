@@ -12,15 +12,16 @@ import re
 import stat
 
 from algorithm_table import GIVEN
+import cpu_sharing
 
 MAX_BYTES = 32 << 20
 SIZES = {'pes': 'pes', 'mips_per_pe': 'mipsPerPe', 'ram_mib': 'ramMiB', 'bw_mbps': 'bwMbps', 'storage_mib': 'storageMiB'}
 COLUMNS = ('vm_id', 'vm', 'host_id', 'host', 'host_class', *SIZES)
 # How other tools call the names, also with a space. With `vm` and `host`, only upper and lower case is wrong.
 OTHER_NAMES = ('name', 'label', 'vm_name', 'host_name', 'hostname', 'vm', 'host')
-# What the VMs of a host share. mips_per_pe is a limit for each VM alone.
-SHARED = {'pes': 'CPU cores (pes)', 'ram_mib': 'MiB of memory (ram_mib)', 'bw_mbps': 'Mb/s of network (bw_mbps)',
-          'storage_mib': 'MiB of disk (storage_mib)'}
+# What the VMs of a host share, in the order of cpu_sharing.demand. mips_per_pe is a limit for each VM alone.
+SHARED = ('CPU cores (pes)', 'MIPS of CPU', 'MiB of memory (ram_mib)', 'Mb/s of network (bw_mbps)', 'MiB of disk (storage_mib)')
+CORES, MIPS = 0, 1
 
 
 def read(path, links=True):
@@ -101,26 +102,41 @@ def parse(data, resolved, inputs):
     missing = [vm for vm, host in enumerate(place) if host is None]
     if missing:
         raise ValueError('placement has no host for ' + ('1 VM: ' if len(missing) == 1 else f'{len(missing)} VMs; the first is ') + shown(missing[0]))
-    _fits(place, vms, hosts, classes, shown, titles)
+    _fits(place, vms, hosts, classes, shown, titles, inputs.get('cpu'))
     return place
 
 
-def _fits(place, vms, hosts, classes, shown, titles):
+def _fits(place, vms, hosts, classes, shown, titles, cpu):
     """The checker checks the same again for every placement of a run, but it does not name what is missing."""
     used = {}
     for vm, host in enumerate(place):
         if vms[vm]['mipsPerPe'] > hosts[host]['mipsPerPe']:
             raise ValueError(f'placement puts {shown(vm)} on host {titles[host]} ({classes[host]}), but the VM needs mips_per_pe '
                              f'{vms[vm]["mipsPerPe"]} and the host has {hosts[host]["mipsPerPe"]}')
-        load = used.setdefault(host, dict.fromkeys(SHARED, 0))
-        for column in SHARED:
-            load[column] += vms[vm][SIZES[column]]
-    full = [(host, column) for host in sorted(used)
-            for column in [next((name for name in SHARED if used[host][name] > hosts[host][SIZES[name]]), None)] if column]
+        if vms[vm]['pes'] > hosts[host]['pes']:
+            raise ValueError(f'placement puts {shown(vm)} on host {titles[host]} ({classes[host]}), but the VM has {vms[vm]["pes"]} CPU cores (pes) '
+                             f'and the host has {hosts[host]["pes"]}. A VM cannot have more cores than its host')
+        used[host] = [taken + need for taken, need in zip(used.get(host, [0] * len(SHARED)), cpu_sharing.demand(vms[vm], cpu))]
+    full = []
+    for host in sorted(used):
+        room = cpu_sharing.capacity(hosts[host], cpu)
+        full += [(host, kind, room[kind]) for kind in range(len(SHARED)) if used[host][kind] > room[kind]][:1]
     if full:
-        host, column = full[0]
-        raise ValueError(f'placement does not fit: the VMs on host {titles[host]} ({classes[host]}) need {used[host][column]} {SHARED[column]}, but the host '
-                         f'has {hosts[host][SIZES[column]]}. Hosts that are too full: {len(full)}. Lattora does not simulate overcommitted hosts')
+        (host, kind, room), number = full[0], cpu_sharing.text
+        use = f' at utilization {number(cpu["utilizationPercent"] if cpu else 100)}' if kind == MIPS else ''
+        has = f'{hosts[host]["pes"]} and may promise {room} at overcommit.cpu {number(cpu["overcommitPercent"])}' if kind == CORES and cpu and cpu['overcommitPercent'] > 100 else room
+        advice = ('The VMs use more CPU than the host has, and Lattora does not simulate that' if kind == MIPS else 'Only CPU cores can be overcommitted' if kind != CORES
+                  else _more_cores(max(-(-100 * load[CORES] // hosts[place]['pes']) for place, load in used.items()), cpu))
+        raise ValueError(f'placement does not fit: the VMs on host {titles[host]} ({classes[host]}) need {used[host][kind]} {SHARED[kind]}{use}, but the host '
+                         f'has {has}. Hosts that are too full: {len(full)}. {advice}')
+
+
+def _more_cores(percent, cpu):
+    """What to do if hosts have given out too many cores. `percent` is the ratio of the fullest host."""
+    if percent > 100 * cpu_sharing.MAX_OVERCOMMIT:
+        return f'One host has given out {cpu_sharing.text(percent)} times its cores, and at most {cpu_sharing.MAX_OVERCOMMIT} is possible'
+    least = f'et overcommit.cpu to at least {cpu_sharing.text(percent)}'
+    return 'S' + least if cpu and cpu['utilizationPercent'] < 100 else f'If the VMs do not use all of their CPU, s{least} and workload.utilization to the part that they use'
 
 
 def _header(line, named):
@@ -233,7 +249,7 @@ def _error(row, message):
 
 # What a result says about it
 
-def compared(run, cases, objective, unused_hosts):
+def compared(run, cases, objective, unused_hosts, cpu=None):
     """The user's placement next to the best one of the run, by the objective that the run used. `cases` are the rows of its raw/cases.csv.
     `better` is None if no placement is better. Its numbers belong to `algorithm`. The `equally_good` ones have the same objective value,
     but can use other hosts and watts. Every replication has the same VMs, so all cases count."""
@@ -249,10 +265,10 @@ def compared(run, cases, objective, unused_hosts):
     equal = [row for row in rows if isclose(row['objective_value'], best['objective_value'], rel_tol=2e-12)]
     better = None if own in equal else {**equal[0], 'equally_good': [name for name in dict.fromkeys(row['algorithm'] for row in equal) if name != equal[0]['algorithm']]}
     del own['algorithm']
-    return {**own, 'better': better, 'proven': False, 'text': verdict(own, better, objective, unused_hosts, alone=all(case['algorithm'] == GIVEN for case in cases))}
+    return {**own, 'better': better, 'proven': False, 'text': verdict(own, better, objective, unused_hosts, cpu, alone=all(case['algorithm'] == GIVEN for case in cases))}
 
 
-def verdict(own, better, objective, unused_hosts, proven=False, alone=False):
+def verdict(own, better, objective, unused_hosts, cpu=None, proven=False, alone=False):
     """One paragraph for the person who asked, with what decides the numbers and what the answer leaves out.
     `proven`: `better`, or their own placement if that is None, is the best possible one."""
     def size(row, note=''):
@@ -272,5 +288,5 @@ def verdict(own, better, objective, unused_hosts, proven=False, alone=False):
             *others, last = better['equally_good']
             text += f'{", ".join(others)} and {last} found equally good ones. ' if others else f'{last} found an equally good one. '
         text += 'This is proven.' if proven else 'It is not proven that this is the best possible one.'
-    return text + (f' The watts are calculated with every VM at full CPU load and empty hosts {"left on" if unused_hosts == "idle" else "switched off"}. '
+    return text + (f' The watts are calculated with every VM {cpu_sharing.load(cpu)} and empty hosts {"left on" if unused_hosts == "idle" else "switched off"}. '
                    'Moving the VMs and keeping a host free for a failure are not part of this answer.')

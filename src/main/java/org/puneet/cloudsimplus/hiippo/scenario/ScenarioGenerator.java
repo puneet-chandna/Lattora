@@ -49,7 +49,7 @@ public final class ScenarioGenerator {
                 hostClass.storageMiB(),hostClass.idleW(),hostClass.maxW()));
         for(var vm:spec.listed()) for(int n=0;n<vm.count();n++) {
             int i=vms.size(); vms.add(new VmSpec(i,vm.pes(),vm.mipsPerPe(),vm.ramMiB(),vm.bwMbps(),vm.storageMiB()));
-            cloudlets.add(new CloudletSpec(i,i,vm.pes(),Math.multiplyExact(vm.mipsPerPe(),vm.lengthSeconds())));
+            cloudlets.add(new CloudletSpec(i,i,vm.pes(),work(vm.mipsPerPe(),vm.lengthSeconds(),spec.cpu())));
         }
         var demands=spec.vms();
         if(demands!=null) for(int i=0;i<demands.count();i++) {
@@ -60,9 +60,13 @@ public final class ScenarioGenerator {
             long storage=demands.storageMiB().get(scenario.nextInt(demands.storageMiB().size()));
             int seconds=spec.workload().lengthSeconds().get(workload.nextInt(spec.workload().lengthSeconds().size()));
             vms.add(new VmSpec(i,pes,mips,ram,bw,storage));
-            cloudlets.add(new CloudletSpec(i,i,pes,Math.multiplyExact(mips,seconds)));
+            cloudlets.add(new CloudletSpec(i,i,pes,work(mips,seconds,spec.cpu())));
         }
-        return new Inputs(seeds,hosts,vms,cloudlets);
+        return new Inputs(seeds,hosts,vms,cloudlets,spec.cpu());
+    }
+    /** What one core of a VM computes in this time. It uses only its part of the promised speed. */
+    private static long work(long mipsPerPe,int seconds,CpuSharing cpu) {
+        return Math.multiplyExact(cpu==null?mipsPerPe:mipsPerPe*cpu.utilizationPercent()/100,(long)seconds);
     }
     public static ScenarioSpec generateConfigured(long master,String phase,String name,int replication,GenerationSpec spec) {
         var inputs=configuredInputs(master,phase,name,replication,spec);
@@ -70,11 +74,11 @@ public final class ScenarioGenerator {
         var witness=Witness.find(inputs);
         if(witness!=null) Witness.validateNative(inputs,witness.hostIds());
         var references=ScenarioObjects.measureReferences(inputs,referenceHosts(inputs));
-        for(int i=0;i<references.size();i++) if(references.get(i)!=(double)inputs.cloudlets().get(i).lengthMi()/inputs.vms().get(i).mipsPerPe())
+        for(int i=0;i<references.size();i++) if(references.get(i)!=(double)inputs.cloudlets().get(i).lengthMi()/inputs.neededMipsPerPe(inputs.vms().get(i)))
             throw new IllegalArgumentException("Measured isolated reference "+references.get(i)+" differs from the declared workload length for VM "+i);
         return new ScenarioSpec(inputs,references);
     }
-    /** Dedicated reference host sized to its own VM; an isolated full-utilization service time is capacity-independent. */
+    /** Dedicated reference host sized to its own VM; the time that a VM needs alone does not depend on the capacity. */
     private static List<HostSpec> referenceHosts(Inputs inputs) {
         var hosts=new ArrayList<HostSpec>();
         for(var vm:inputs.vms())
