@@ -9,8 +9,8 @@ Frozen Research results are the same as in 2.1.0.
 
 - If the disk becomes full while an experiment runs, the run now ends with `DISK_LOW` and says so. Before, its last status could not be written, so the run was lost (`RUN_LOST`), as if somebody had killed it.
   While it works, each run keeps a little room in its folder for that, 256 KiB or more. It gives that room back at the end, unless it is killed: then you get it back by deleting the folder of the run. Thanks to [liu-yanhwr](https://github.com/liu-yanhwr) for the fix ([#73](https://github.com/puneet-chandna/Lattora/pull/73)).
-- If the disk becomes full during the check, the run says that too. Its result is not checked then. Before, it said `VALIDATION_FAILED`, as if the result was wrong.
 - This also helps the next tuning run on the same workloads: it can now read the record of a run that the full disk has stopped, and says if that one has already tested on them.
+- If the disk becomes full during the check, the run says that too. Its result is not checked then. Before, it said `VALIDATION_FAILED`, as if the result was wrong.
 
 **Fixed: tuning runs**
 

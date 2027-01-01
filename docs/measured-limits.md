@@ -88,7 +88,8 @@ stopped for 0.10 s of 17 s and for 0.05 s of 1.6 s to clean its memory. The long
 
 ## What happens at a limit
 
-Each case was tried with the installed app and a stress run. None of these runs counts as a success, `validate` refuses all of them,
+Each case was tried with the installed app and a stress run, with version 2.15.1 on Linux. For a full disk we filled a small one, once while the engine
+worked and once during the check. We killed Java on a disk with enough room and on one that was nearly full. None of these runs counts as a success, `validate` refuses all of them,
 and their files and logs stay for a look at the cause.
 
 | What happened | Exit code | What Lattora says |
