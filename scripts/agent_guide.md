@@ -10,7 +10,7 @@ Add `--json` to a command to get one JSON object on stdout; progress goes to std
 2. `lattora run --profile PROFILE --preset NAME --dry-run --json`: checks the input and shows the size. `estimate`: seconds of equal earlier runs, if any. `--set hosts.0.count=8` changes one value; repeat it for more. `--config FILE` takes your own file, `-` is stdin. `stress` has neither: use `--vms 300`.
 3. The same without `--dry-run`: runs, checks and returns the result.
 4. `lattora placement RUN --json` (scenario): which VM goes on which host in the best case of the run, and how full each host is. Another case: `--algorithm`, `--replication`. All VMs: `--output FILE.csv`.
-5. `lattora compare RUN --json` (scenario: distance to the proven optimum; dynamic: against no moves) or `lattora report RUN --json` (both: HTML report, tables and charts).
+5. `lattora compare RUN --json` (scenario: distance to the proven optimum; dynamic: against no moves; tuning: every setting) or `lattora report RUN --json` (all three: HTML report, tables and charts).
 
 RUN is a folder name, its last part, `latest` or a path. Prefer `run.directory`: others may start runs too.
 

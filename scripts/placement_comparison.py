@@ -266,8 +266,8 @@ def positive(value):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog='lattora compare', allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
-                                     description=__doc__ + '\nFor a dynamic run it shows every planner against the case without moves, and writes no files.')
-    parser.add_argument('directory', type=lattora_context.given_run, help='finished scenario or dynamic run: folder name, its last part, "latest" or a path')
+                                     description=__doc__ + '\nFor a dynamic run it shows every planner against the case without moves, and for a tuning run the\nsettings and the answer. Both write no files.')
+    parser.add_argument('directory', type=lattora_context.given_run, help='finished scenario, dynamic or tuning run: folder name, its last part, "latest" or a path')
     parser.add_argument('--output-dir', type=Path, help='scenario: parent for the new comparison directory')
     parser.add_argument('--state-limit', type=positive, default=placement_reference.DEFAULT_STATE_LIMIT,
                         help='scenario: placement states explored per workload before its optimum is reported as unknown (default: %(default)s)')
@@ -279,7 +279,7 @@ def compare(args, default_output=None):
     """Check the run, compare it and write the files. Return (their folder, the comparison)."""
     targets = run_validation.validation_targets(args.directory)
     if [kind for _, kind in targets] != ['scenario']:
-        raise CodedError('NOT_SUPPORTED', 'Comparison needs a finished scenario or dynamic run.')
+        raise CodedError('NOT_SUPPORTED', 'Comparison needs a finished scenario, dynamic or tuning run.')
     run = targets[0][0].resolve()
     parent = (args.output_dir or default_output or scenario_runner.ROOT/'results').resolve()
     require(not parent.is_relative_to(args.directory.resolve()), 'Comparison output must be outside the selected experiment')

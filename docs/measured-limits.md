@@ -98,6 +98,9 @@ and their files and logs stay for a look at the cause.
 | Java needed more than its heap | 3 | `ENGINE_FAILED`, use a larger `--heap-mib` |
 | A result file could not be written | 1 | `ENGINE_FAILED`, with the error of the system |
 
+These are the exit codes of `lattora run`. `lattora wait` returns 1 if Java needed more than its heap, because its own 3
+means that the run still works. A tuning run ends with 1, too.
+
 ## Not measured
 
 More VMs than in these tables, 31 days with more than 12 hosts, and macOS or ARM at these
