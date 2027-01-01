@@ -13,6 +13,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Input, Static
 
 import lattora_palette as palette
+from lattora_palette import mix
 import lattora_picture as picture
 
 
@@ -71,6 +72,15 @@ class Drawn(Contained, Widget):
         return self.rows[y].adjust_cell_length(width, ground) if y < len(self.rows) else Strip.blank(width, ground)
 
 
+def cut(line, width):
+    """The first cells of a line."""
+    found = []
+    for text, *more in line:
+        found.append((text[:max(0, width)], *more))
+        width -= len(text)
+    return found
+
+
 class Lattice(Drawn):
     """The hosts and their VMs. A new placement moves there from the last one."""
     class Looked(Message):
@@ -92,6 +102,11 @@ class Lattice(Drawn):
 
     def show_day(self, rows, horizon, still=False):
         self.day, self.placement, self.swept = (rows, horizon), None, time.monotonic() if self.app.motion and not still else 0
+        self.start()
+
+    def show_servers(self, servers, still=False):
+        """`servers`: what lattora_picture.servers draws, without the size."""
+        self.show_day(servers, None, still)
         self.start()
 
     def start(self):
@@ -118,6 +133,13 @@ class Lattice(Drawn):
 
     def paint_day(self, width, height, now):
         (rows, horizon), c = self.day, self.c
+        if horizon is None:
+            share = min(1, (now - self.swept) / .6)
+            edge = 6 + round((width - 6) * (1 - (1 - share) ** 3))
+            found, self.first = picture.servers(c, width, height, *rows)
+            found = ([[(text, c[tone], ground, False) for text, tone, ground in line] for line in picture.filled(found, c['ground'], mix(c['ground'], c['warm'], .25))] if c.get('signs', 'halves') == 'halves' else
+                     [[(text, c['warm' if tone == 'saving' else tone], c['ground'], False) for text, tone in line] for line in found])
+            return [cut(line, edge) if share < 1 and y else line for y, line in enumerate(found)]
         canvas = picture.Canvas(width - 4, height - 1, c)
         picture.day(canvas, c, rows, horizon)
         share, (pitch, shared) = min(1, (now - self.swept) / .6), picture.day_lines(len(rows), canvas.height, canvas.signs)

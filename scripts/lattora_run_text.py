@@ -11,9 +11,10 @@ from lattora_cases import waiting
 from lattora_json import CODES
 from algorithm_table import GIVEN, SEARCHES
 from lattora_names import both_ends, called, METHODS, PLANNERS, RULES, lasted, spoken
-from lattora_picture import missing_sign
+from lattora_picture import busy, missing_sign
 import lattora_runs as runs
 from placement_file import ROUNDED, ROUNDS
+import recorded_cloud
 import scenario_runner as scenario
 from tuning_runner import EVALUATION, TUNED, TUNING
 
@@ -27,6 +28,11 @@ def assumed(cpu, short=False):
     if not cpu:
         return []
     return [((cpu_sharing.brief if short else cpu_sharing.sentence)(cpu), False), *((text, True) for text in (cpu_sharing.brief_warnings if short else cpu_sharing.warnings)(cpu))]
+
+
+def assumed_in(scene, short=False):
+    """The same for a finished run."""
+    return [((recorded_cloud.brief if short else recorded_cloud.use)(scene.cloud), True)] if scene.cloud else assumed(scene.cpu, short)
 
 
 def plan(options, resolved):
@@ -113,6 +119,9 @@ def working(now, elapsed):
 def comparison(scene, key):
     """(the heading, a row for each algorithm, [(algorithm, why it has no row or not all of them)], what else must be said with the numbers). The least energy is first.
     A row is (name, energy in kJ, that as a text, how it compares, what else is worth knowing). Only sets and days that all of them finished count."""
+    if scene.cloud:
+        return (recorded_cloud.energy_title(scene.cloud), [(name, kwh, f'{kwh:,.0f} kWh', '' if percent is None else change(-percent), note) for name, kwh, percent, note in recorded_cloud.steps(scene.cloud)],
+                [], [])
     unit = 'day' if scene.day else 'workload'
     workload = None if scene.day else key[0] if key else scene.result['algorithms'][0]['workload']
     fair = scene.fair(workload)
@@ -144,6 +153,11 @@ def comparison(scene, key):
         over = max(len(case.worst) for case in scene.cases.values())
         lost.insert(0, (GIVEN, f'{"overloads " + spoken(over, "host") if over else "is not simulated"}, so it has no energy'))
     return title, rows, lost, warned
+
+
+def chosen(scene, key):
+    """The name of the row that belongs to the picture."""
+    return key and (recorded_cloud.label(scene.cloud, key[-1]) if scene.cloud else key[-1])
 
 
 def overloaded(case):
@@ -313,6 +327,8 @@ def headline(scene, key=None, short=False):
     if scene.day:
         replication, planner = key or (0, scene.day.names[-1])
         lit, day = scene.day.lit((replication, planner)), f'on day {replication + 1}' if scene.day.replications > 1 else 'on average'
+        if scene.cloud:
+            return recorded_cloud.title(scene.cloud), '\n'.join(recorded_cloud.answer(scene.cloud)[:None if key else 2])           # A list of runs has room for the start of it only.
         fair, busy = scene.fair(None), f'{lit:.1f} of {len(scene.day.hosts)} hosts'
         saving, pair = fair.percent(planner), fair.pairs.get(planner)
         if planner == 'None' or saving is None:
@@ -376,3 +392,16 @@ def bar(length, width, c, chosen, thin=False):
     """A bar from zero. A thin one leaves air above it and has half cells, a thick one has eighths."""
     text = '▄' * (length // 2) + '▖' * (length % 2) if thin else '█' * (length // 8) + ' ▏▎▍▌▋▊▉'[length % 8].strip()
     return Text(text + ' ' * (width - len(text)), c['warm'] if chosen else c['faint'])
+
+
+def servers(scene, key):
+    """What the picture of a run with the VMs of `recorded-cloud` needs: the time, the day without moves and that of the chosen planner, its name, and the fewest and the most servers of all planners."""
+    day = scene.day
+    if not scene.reach:
+        found = [value for name in day.names for value in busy(day.rows[0, name], day.horizon, 240)]
+        scene.reach = min(found), max(found)
+    return day.horizon, [day.rows[0, name] for name in dict.fromkeys(('None', key[-1])) if name in day.names], f' ({key[-1]})', scene.reach
+
+
+def scale(first):
+    return f'The scale starts at {first:,} servers, not at 0.' if first else ''
