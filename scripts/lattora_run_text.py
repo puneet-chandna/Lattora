@@ -403,5 +403,6 @@ def servers(scene, key):
     return day.horizon, [day.rows[0, name] for name in dict.fromkeys(('None', key[-1])) if name in day.names], f' ({key[-1]})', scene.reach
 
 
-def scale(first):
-    return f'The scale starts at {first:,} servers, not at 0.' if first else ''
+def scale(first, width):
+    """What stands directly below the days if the scale does not start at 0: the longest of these lines that has room, or none."""
+    return [line for line in (f'The scale starts at {first:,} servers, not at 0.', f'The scale starts at {first:,}.') if first and len(line) <= width][:1]

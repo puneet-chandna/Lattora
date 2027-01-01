@@ -121,12 +121,8 @@ def facts(run, resolved, overall, most):
             'fullness_percent_by_day': full}
 
 
-def part(percent):
-    return f'{percent:.1f} %' if percent >= .05 else 'nothing'
-
-
 EXPECT = 'Real servers are kept less full, so expect to need more.'
-SAMPLE = 'This is one sample of VMs, so it shows no general difference.'
+SAMPLE = 'This is one sample, so other VMs can give other numbers.'
 
 
 def title(found):
@@ -136,17 +132,18 @@ def title(found):
     return f'These VMs need at least {servers["needed_at_least"]:,} servers'
 
 
+def against(percent, other):
+    return f'saved nothing against {other}' if abs(percent) < .05 else f'used {abs(percent):.1f} % {"less" if percent > 0 else "more"} energy than {other}'
+
+
 def saved(found):
-    """What saved power, each time against what, and both together."""
-    off, moved = found['switching_off'], [row for row in found['moving'] if row['saving_percent'] is not None]
-    said = [f'Switching off empty servers saved {part(off["saving_percent"])} against all servers on ({CALCULATED}).'] if off['saving_percent'] is not None else []
-    for row in moved:
-        percent, how = row['saving_percent'], f'Moving VMs {row["moves"]:,} times ({row["algorithm"]}) '
-        said.append(how + (f'needed {-percent:.1f} % more than no moves.' if percent <= -.05 else f'saved {part(percent)} against no moves.'))
-    if said and len(moved) == 1 and moved[0]['together_percent'] is not None:
-        total = moved[0]['together_percent']
-        said.append(f'Together: {abs(total):.1f} % {"less" if total >= 0 else "more"}.')
-    return ' '.join(said)
+    """What switching off and moving changed: in one sentence if both saved something. The energy table has the parts of it."""
+    off, moving = found['switching_off']['saving_percent'], found['moving']
+    moves = lambda row: f'{row["algorithm"]}, {row["moves"]:,} {"move" if row["moves"] == 1 else "moves"}'
+    if off is not None and off >= .05 and len(moving) == 1 and (moving[0]['saving_percent'] or 0) >= .05:
+        return f'Switching off empty servers and moving VMs ({moves(moving[0])}) {against(moving[0]["together_percent"], "leaving all servers on")}.'
+    return ' '.join(([] if off is None else [f'Switching off empty servers {against(off, "leaving all servers on")}.']) + [
+        f'No number for moving VMs ({moves(row)}): not the same VMs finished.' if row['saving_percent'] is None else f'Moving VMs ({moves(row)}) {against(row["saving_percent"], "no moves")}.' for row in moving])
 
 
 def fullness_text(found):

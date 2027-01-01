@@ -17,9 +17,9 @@ from lattora_jobs import clean, Order
 from algorithm_table import GIVEN
 from lattora_names import both_ends, called, DAMAGED, spoken, titled
 from lattora_page import contained, Log, NOT_DRAWN, Page
-from lattora_picture import apart, missing_sign, servers as servers_picture, towers
+from lattora_picture import apart, missing_sign, towers
 import lattora_placement
-from lattora_run_text import BEYOND, OVER, assumed_in, bar, checked, chosen, comparison, elsewhere, headline, hosts_text, lengths, load_bar, method, overloaded, plan, scale, servers, trouble, trouble_text, working
+from lattora_run_text import BEYOND, OVER, assumed_in, bar, checked, chosen, comparison, elsewhere, headline, hosts_text, lengths, load_bar, method, overloaded, plan, servers, trouble, trouble_text, working
 import lattora_runs as runs
 import recorded_cloud
 import tuning_text
@@ -318,6 +318,8 @@ class Run(Page):
             self.draw_words(c)
             return
         title, facts = headline(scene, self.key, self.has_class('slim'))
+        if self.without_words():
+            facts = facts.replace(recorded_cloud.fullness_text(scene.cloud) + '\n', '')
         title, facts, many, room = Text(title, f'bold {c["text"]}'), Text(facts, c['muted']), self.workloads() if self.key else (), self.room()
         if len(many) > 1:
             which = f'   {"day" if scene.day else "workload"} {many.index(self.key[0] if scene.day else self.key[:2]) + 1} of {len(many)}'
@@ -378,6 +380,10 @@ class Run(Page):
         said = assumed_in(self.scene, self.has_class('slim') or 12 * high > self.size.height)
         return Text('\n').join([facts, *(Text(text, c['text' if warning else 'muted']) for text, warning in said)])
 
+    def without_words(self):
+        """The smallest windows leave out some words for the energy table of `recorded-cloud`: without it nobody sees that one number is calculated."""
+        return bool(self.scene.cloud) and self.has_class('low') and self.room() < 60
+
     def room(self):
         return max(1, self.size.width)          # Without the edges of the page.
 
@@ -393,7 +399,7 @@ class Run(Page):
         c, lattice, caption = self.app.colours, self.query_one(Lattice), self.query_one('#w-caption')
         light, each = self.app.theme.endswith('paper'), lattice.shared() if lattice.size.width else 1
         if self.scene.cloud:
-            self.caption(scale(servers_picture(c, max(20, lattice.size.width), max(8, lattice.size.height), *servers(self.scene, self.key))[1]))
+            caption.display = False         # This picture has its words in it.
             return
         if self.scene.day:
             first = 'Each line is a host, lit while VMs are on it' if each == 1 else f'Each line is {each} hosts, lit while VMs are on one'
@@ -461,17 +467,17 @@ class Run(Page):
         first, *others = checked(scene, self.key)
         proof = [Text.assemble(('✓ ', c['high']), (first, c['text'])), *(Text('  ' + line, c['muted']) for line in others)]
 
-        head = f'   {recorded_cloud.ALL_ON}: {recorded_cloud.CALCULATED}' if scene.cloud and tight and width > 60 and rows[0][0] == recorded_cloud.ALL_ON else ''
+        head = '' if not (scene.cloud and tight and rows[0][0] == recorded_cloud.ALL_ON) else f'   {recorded_cloud.ALL_ON}: {recorded_cloud.CALCULATED}' if width > 60 else f'\n {recorded_cloud.ALL_ON}: calculated'
 
         def said(key, short):
-            return textwrap.wrap(method(scene, key, short), width - 1) if key and not (slim and key[-1] == GIVEN) else []
+            return textwrap.wrap(method(scene, key, short), width - 1) if key and not (slim and key[-1] == GIVEN or self.without_words()) else []
 
         def lines(short, proofs, air):
             space = [Text('')] if air else []
             words = [Text(line, c['text']) for line in said(self.key, short)]
             if slim:            # The picture keeps its size from one algorithm to the next.
                 words += [Text('')] * (max(len(said(key, short)) for key in self.around()) - len(words)) if self.key else []
-            return [Text(title + head, c['muted']), *space, *(line for lines_ in bars for line in lines_), *without, *warning, *(space if tight else []), *words, *space, *proof[:proofs]]
+            return [*(Text(line, c['muted']) for line in (title + head).split('\n')), *space, *(line for lines_ in bars for line in lines_), *without, *warning, *(space if tight else []), *words, *space, *proof[:proofs]]
 
         if slim:
             body, low = self.query_one('#w-body'), self.has_class('low')
@@ -495,7 +501,8 @@ class Run(Page):
                 if len(text) <= high:
                     break
             side.styles.margin, side.styles.max_height = 0, None
-        self.query_one(Lattice).display = self.query_one('#w-caption').display = there
+        self.query_one(Lattice).display = there
+        self.query_one('#w-caption').display = there and not scene.cloud
         if high > 0 and len(text) > high and len(without) > 2:
             text = [line for line in text if line not in without[1:]]
             text[text.index(without[0])] = Text(f' {len(lost)} did not {"end the same way" if scene.day else "place all of it"}: see the details', c['muted'])

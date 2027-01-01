@@ -227,8 +227,8 @@ class Shell(shared.Dashboard):
         found = (picture.filled(found, None, self.fit(mix(ground, self.true['warm'], .25))) if ground and self.signs == 'halves' else [[(*part, None) for part in line] for line in found])
         for line in found:
             yield Text.assemble('  ', *((text, Style(color=tones[tone], bgcolor=below)) for text, tone, below in line), no_wrap=True, overflow='crop')
-        if first:
-            yield Text('  ' + scale(first), self.c['muted'])
+        for line in scale(first, self.width - 2):
+            yield Text('  ' + line, self.c['muted'])
 
     def cloud(self, found):
         """Another CPU use, and where the data comes from."""

@@ -127,13 +127,19 @@ def found(**changes):
 
 class WordsTest(unittest.TestCase):
     def test_every_saving_says_against_what(self):
-        self.assertEqual(recorded_cloud.saved(found()), 'Switching off empty servers saved 5.5 % against all servers on (calculated from this run). Moving VMs 1,611 times (Drain) saved 2.2 % against no moves. Together: 7.5 % less.')
-        one = found()['moving'][0]
-        text = recorded_cloud.saved(found(moving=[{**one, 'saving_percent': .01}, {**one, 'algorithm': 'HO', 'saving_percent': -.3}, {**one, 'algorithm': 'GA', 'saving_percent': None}]))
-        self.assertIn('(Drain) saved nothing against no moves. Moving VMs 1,611 times (HO) needed 0.3 % more than no moves.', text)
-        self.assertNotIn('GA', text)
-        self.assertNotIn('Together', text)           # Of two planners nobody uses both.
-        self.assertIn('Together: 1.0 % more.', recorded_cloud.saved(found(moving=[{**one, 'saving_percent': -7, 'together_percent': -1}])))
+        self.assertEqual(recorded_cloud.saved(found()), 'Switching off empty servers and moving VMs (Drain, 1,611 moves) used 7.5 % less energy than leaving all servers on.')
+        off, one = 'Switching off empty servers used 5.5 % less energy than leaving all servers on.', found()['moving'][0]
+        nothing = lambda saving: {'switching_off': {'saving_percent': saving, 'all_servers_on_kwh': saving and 1, 'no_number_because': None if saving else 'x'}}
+        for changes, expected in (({'moving': [{**one, 'algorithm': 'HO', 'moves': 1, 'saving_percent': 0}]}, f'{off} Moving VMs (HO, 1 move) saved nothing against no moves.'),
+                                  ({'moving': [{**one, 'saving_percent': -7, 'together_percent': -1}]}, f'{off} Moving VMs (Drain, 1,611 moves) used 7.0 % more energy than no moves.'),
+                                  ({'moving': [{**one, 'saving_percent': None, 'together_percent': None}]}, f'{off} No number for moving VMs (Drain, 1,611 moves): not the same VMs finished.'),
+                                  ({'moving': []}, off),
+                                  ({'moving': [one, {**one, 'algorithm': 'HO', 'moves': 0, 'saving_percent': .01}]}, f'{off} Moving VMs (Drain, 1,611 moves) used 2.2 % less energy than no moves. Moving VMs (HO, 0 moves) saved nothing against no moves.'),
+                                  (nothing(None), 'Moving VMs (Drain, 1,611 moves) used 2.2 % less energy than no moves.'),
+                                  (nothing(.01), 'Switching off empty servers saved nothing against leaving all servers on. Moving VMs (Drain, 1,611 moves) used 2.2 % less energy than no moves.'),
+                                  (nothing(-.3), 'Switching off empty servers used 0.3 % more energy than leaving all servers on. Moving VMs (Drain, 1,611 moves) used 2.2 % less energy than no moves.')):
+            with self.subTest(expected=expected):
+                self.assertEqual(expected, recorded_cloud.saved(found(**changes)))
 
     def test_the_steps_stand_in_the_order_in_which_they_change_something(self):
         self.assertEqual([(name, note) for name, _, _, note in recorded_cloud.steps(found())],
@@ -283,15 +289,17 @@ class PlacesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(flat(words(page, '#w-title')), recorded_cloud.title(facts))
                 said, side = flat(words(page)), flat(words(page, '#w-side-text'))
                 for sentence in recorded_cloud.answer(facts):
-                    self.assertIn(flat(sentence), said)
+                    if size != (40, 20) or sentence != recorded_cloud.fullness_text(facts):         # There the energy needs the room.
+                        self.assertIn(flat(sentence), said)
                 self.assertIn('10 %', said)
-                for part in 'Energy in 14 days', 'All stay on', 'VMs moved (Drain)':
+                for part in 'Energy in 14 days', 'All stay on', 'VMs moved (Drain)', 'calculated':
                     self.assertIn(part, side)
                 self.assertEqual(lattice.display, size[1] >= 30)
                 if lattice.display:
                     drawn = [''.join(part[0] for part in row) for row in lattice.paint(lattice.size.width, lattice.size.height)]
                     self.assertIn('without moves', drawn[0])
                     self.assertIn('saved', drawn[0])
+                    self.assertFalse(page.query_one('#w-caption').display)
                     self.assertLessEqual(len(drawn), lattice.size.height)
                     self.assertLessEqual(max(map(len, drawn)), lattice.size.width)
                     await pilot.press('right')              # Without moves there is one line, on the same scale.
@@ -299,6 +307,14 @@ class PlacesTest(unittest.IsolatedAsyncioTestCase):
                     other = [''.join(part[0] for part in row) for row in lattice.paint(lattice.size.width, lattice.size.height)]
                     self.assertNotIn('saved', other[0])
                     self.assertEqual([row[:6] for row in drawn[1:]], [row[:6] for row in other[1:]])
+                    busy, page.scene.reach = picture.busy, (140, 160)
+                    with patch.object(picture, 'busy', lambda *given: [140 + value for value in busy(*given)]):       # What the scale leaves out is said directly below the days.
+                        page.draw()
+                        lattice.swept = 0         # It is drawn from left to right.
+                        drawn = [''.join(part[0] for part in row) for row in lattice.paint(lattice.size.width, lattice.size.height)]
+                    self.assertRegex(drawn[-3], '─{20}$')
+                    self.assertEqual('The scale starts at 140 servers, not at 0.', drawn[-1])
+                    self.assertLessEqual(len(drawn), lattice.size.height)
 
     def test_other_vms_have_no_such_answer(self):
         with patch.object(recorded_cloud, 'TRACE_SHA256', '0' * 64):

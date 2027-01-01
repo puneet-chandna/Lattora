@@ -15,6 +15,7 @@ from textual.widgets import Button, Input, Static
 import lattora_palette as palette
 from lattora_palette import mix
 import lattora_picture as picture
+from lattora_run_text import scale
 
 
 class Contained:
@@ -136,9 +137,10 @@ class Lattice(Drawn):
         if horizon is None:
             share = min(1, (now - self.swept) / .6)
             edge = 6 + round((width - 6) * (1 - (1 - share) ** 3))
-            found, self.first = picture.servers(c, width, height, *rows)
+            found, first = picture.servers(c, width, height - 1, *rows)
             found = ([[(text, c[tone], ground, False) for text, tone, ground in line] for line in picture.filled(found, c['ground'], mix(c['ground'], c['warm'], .25))] if c.get('signs', 'halves') == 'halves' else
                      [[(text, c['warm' if tone == 'saving' else tone], c['ground'], False) for text, tone in line] for line in found])
+            found += [[(text, c['muted'], c['ground'], False)] for text in scale(first, width)]
             return [cut(line, edge) if share < 1 and y else line for y, line in enumerate(found)]
         canvas = picture.Canvas(width - 4, height - 1, c)
         picture.day(canvas, c, rows, horizon)
