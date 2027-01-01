@@ -882,6 +882,8 @@ os.kill(os.getpid(), number)
 class PipeTest(test_lattora_json.Call):
     """The pipe to a runner is closed on each way, at once and not when Python cleans up. What the runner read from it is in a file."""
     def setUp(self):
+        for number in lattora_json.SIGNALS:         # An answer that is shown switches them off, and the tests after this one need them.
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
         self.folder = Path(self.folder_for_files())
         program = self.folder/'program.py'
         self.enterContext(patch.object(commands, 'PROGRAM', program))
