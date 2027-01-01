@@ -27,6 +27,8 @@ from contextlib import ExitStack
 
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024**2
+RESERVE = 'runner.reserve'     # Room kept in the folder of a run for its last status, see `finish`.
+RESERVE_BYTES = 256*1024       # The least room to keep; a run whose record is larger keeps more, see `record_room`.
 CANCEL = 'cancel-requested'
 INPUT = 'input'       # The folder in a run with the user's trace and the configuration that names it.
 FROZEN_PROFILES = {'smoke':4, 'explore':40, 'research':450}
@@ -288,6 +290,7 @@ class ProcessControl:
         self.handlers = {}
         self.warning = self.news = None
         self.lock = self.alive = self.request = None
+        self.reserved = None        # The folder where this runner keeps room for its last status, see `own`.
 
     def own(self,outer,metadata):
         """Work in this folder and hold its locks until the end. The system frees `runner.lock` when the runner has ended, and `run.lock`
@@ -304,6 +307,12 @@ class ProcessControl:
         except OSError:  # Not every file system has locks. Without the files the run counts as made by an older version.
             self.release()
             for name in ('run.lock','runner.lock'): (outer/name).unlink(missing_ok=True)
+        self.reserved = outer
+        reserve(outer,metadata)
+
+    def unreserve(self):
+        """Free the room of the run, if it is still there. Only a folder that this runner has reserved is touched."""
+        release_reserve(self.reserved) if self.reserved else None
 
     def release(self):
         for lock in filter(None,(self.lock,self.alive)):  # In this order, so that a normal end never looks like a dead runner.
@@ -435,17 +444,23 @@ def stamp(): return datetime.now(timezone.utc).isoformat()
 
 def failed(metadata,error):
     """Record why a run failed, with the code of the error if it has one."""
+    if getattr(error,'errno',None) in lattora_context.DISK_FULL:
+        metadata.update(status='failed',error='The disk was full: '+sanitize(error),error_code='DISK_LOW')
+        return
     metadata.update(status='failed',error=sanitize(error))
-    code = 'DISK_LOW' if getattr(error,'errno',None) in lattora_context.DISK_FULL else getattr(error,'error_code',None)
+    code = getattr(error,'error_code',None)
     if code: metadata['error_code'] = code
 
 
-def child_failure(parent, code, block, name='production'):
+def child_failure(parent, code, block, name='production', log=None):
     """The error the engine recorded; without a run directory, the last line it printed."""
-    reason, message = 'RUN_ERROR', 'unknown failure'
+    reason, message, last = 'RUN_ERROR', 'unknown failure', ''
+    try:        # The last line is the one that the engine ended on, so a warning further up cannot hide the reason.
+        last = next((line for line in reversed((log or block/'java.log').read_text(encoding='utf-8', errors='replace').split('\n')) if line.strip()), '')
+        message = last[:1000]
+    except OSError:
+        pass
     try:
-        lines = (block/'java.log').read_text(encoding='utf-8', errors='replace').split('\n')
-        message = next((line for line in reversed(lines) if line.strip()), message)[:1000]
         paths = [path for path in parent.iterdir() if path.is_dir()]
         if len(paths) == 1:
             error = json.loads((paths[0]/'run.json').read_text()).get('error') or {}
@@ -453,8 +468,28 @@ def child_failure(parent, code, block, name='production'):
             message = error.get('message') or message
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    return CodedError('INFEASIBLE' if reason == 'SCENARIO_INFEASIBLE' else 'ENGINE_FAILED',
-                      f'{name} child failed with exit {code}: {reason}: {message}; retained: {block}')
+    said = f'{name} child failed with exit {code}: {reason}: {message}'
+    # Only what the engine recorded and what it ended on: not the retained path, which can be named after anything.
+    if reason != 'SCENARIO_INFEASIBLE' and any(lattora_context.DISK_FULL_TEXT.search(part) for part in (message, last)):
+        return CodedError('DISK_LOW', f'The disk was full: {said}; retained: {block}')
+    return CodedError('INFEASIBLE' if reason == 'SCENARIO_INFEASIBLE' else 'ENGINE_FAILED', f'{said}; retained: {block}')
+
+
+def record_room(metadata):
+    """How much room the last status of a run can need: twice its record, so the fields that come while it runs fit too."""
+    return max(RESERVE_BYTES, 2*len(json.dumps(metadata,indent=2)))
+
+
+def reserve(outer,metadata):
+    """Keep room in the folder of a run, whose `finish` frees directly before the last status is saved. `own` keeps the least room,
+    and the caller keeps it again once the record holds the configuration of the run, which can be much larger than the rest."""
+    (outer/RESERVE).write_bytes(os.urandom(record_room(metadata)))
+
+
+def release_reserve(outer):
+    """Free the room that `reserve` kept. A file that cannot be deleted must never stop the saving of the last status."""
+    try: (outer/RESERVE).unlink(missing_ok=True)
+    except OSError: pass
 
 
 def disk_mib(evaluations,cases,vms):
@@ -468,8 +503,13 @@ def save_metadata(outer,metadata):
         import tuning_record        # It needs this module.
         tuning_record.seal(metadata)
     temporary = outer/'runner.json.tmp'
-    temporary.write_text(json.dumps(metadata,indent=2)+'\n')
-    temporary.replace(outer/'runner.json')
+    try:
+        temporary.write_text(json.dumps(metadata,indent=2)+'\n')
+        temporary.replace(outer/'runner.json')
+    except BaseException:
+        try: temporary.unlink(missing_ok=True)
+        except OSError: pass
+        raise
 
 
 def sha256(path):
@@ -565,7 +605,9 @@ def finish(control, metadata, code, outer=None, console=None, on_complete=None):
     metadata.update(exit_code=code,finished_at=stamp(),
                     ui_warning=control.warning or getattr(control.dashboard,'warning',None))
     try:
-        if outer: save_metadata(outer,metadata)
+        if outer:
+            release_reserve(outer)      # The room of the reserve is for the last status, also on a disk that is already full.
+            save_metadata(outer,metadata)
         try:
             if not code: control.announce()
             if on_complete: on_complete(deepcopy(metadata))
@@ -574,6 +616,7 @@ def finish(control, metadata, code, outer=None, console=None, on_complete=None):
             metadata.update(status='failed',exit_code=code,error=f'Completion presentation failed: {sanitize(error)}')
             if outer: save_metadata(outer,metadata)
     finally:
+        control.unreserve()     # A run that ends without a folder must not keep room in the one that it made.
         control.release()
         if console:
             console.close()
@@ -621,6 +664,7 @@ def main(argv=None, *, profile='research', frozen=None, dashboard=None, on_compl
             args.config = outer/'request.properties'
             args.config.write_bytes(request)
             metadata['request_file'] = str(args.config)
+        reserve(outer,metadata)     # The configuration is in the record now, so the last status can need more room than at the start.
         java,available = check_environment(control,args.heap_mib)
         if args.check:
             control.render('preflight',{'detail':f'PASS: JDK 21; {available//MIB} MiB usable memory. No build/research/validation executed.'},force=True)
@@ -721,7 +765,11 @@ def run_profile(args,profile,total,java,metadata,control):
     require_memory(args.heap_mib); control.check()
     code = control.run(command,outer/f'{profile}.log',profile,cwd=outer,
                        progress_reader=lambda:read_progress(outer/profile,profile=profile))
-    if code: raise CodedError('ENGINE_FAILED',f'{profile.capitalize()} child failed with exit {code}; see {outer/f"{profile}.log"}')
+    if code:
+        log = outer/f'{profile}.log'
+        failure = child_failure(outer/profile,code,outer,profile,log)
+        if failure.error_code == 'DISK_LOW': raise failure     # The engine noticed the full disk first.
+        raise CodedError('ENGINE_FAILED',f'{profile.capitalize()} child failed with exit {code}; see {log}')
     run = completed_run(outer/profile,digest,profile=profile,settings=metadata['settings'])
     if sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed after launch')
     artifact = json.loads((run/'run.json').read_text())

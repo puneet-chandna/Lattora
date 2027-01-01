@@ -20,6 +20,9 @@ REPOSITORY = 'puneet-chandna/Lattora'
 VERSION_PATTERN = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
 READ_ONLY = (errno.EROFS, errno.EACCES, errno.EPERM)
 DISK_FULL = (errno.ENOSPC, errno.EDQUOT)
+# Only the two messages that the system writes for a full disk. A folder can have any name, and a log can warn about anything, so nobody
+# may decide from a phrase that somebody else wrote. Both processes of a run print them in the words of the system, not in their own.
+DISK_FULL_TEXT = re.compile(r'No space left on device|Dis[ck] quota exceeded', re.IGNORECASE)
 READING = threading.local()       # `said`: the text of the command whose options this thread reads now. The app reads options in several threads at once.
 
 
