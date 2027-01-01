@@ -115,7 +115,7 @@ class Run(Page):
 
     def redraw(self):
         if self.live:
-            self.follow()
+            self.follow(again=True)
         elif self.scene:
             self.draw(moved=False)
         elif self.problem:
@@ -127,7 +127,7 @@ class Run(Page):
         self.query_one('#w-side-title').update('')
         self.query_one('#w-side-text').update(Text('\n').join(Text(line, c['text' if line and line[0] != ' ' else 'muted']) for line in self.plan))
 
-    def follow(self):
+    def follow(self, again=False):
         if not self.live:
             return
         now = self.following
@@ -140,14 +140,15 @@ class Run(Page):
             if not runs.works(data):
                 self.finish(data)
                 return
-        self.draw_live(now)
+        self.draw_live(now, again)
 
-    def draw_live(self, now):
+    def draw_live(self, now, again=False):
         """A record that is damaged, or that is written at this moment, changes nothing."""
         with suppress(Exception):
-            self.draw_work(now)
+            self.draw_work(now, again)
 
-    def draw_work(self, now):
+    def draw_work(self, now, again):
+        """`again`: also what usually stays until there is something new, because the colours are others now."""
         c = self.app.colours
         elapsed = runs.seconds({**self.data, 'state': 'running'}) if self.data else time.monotonic() - self.started
         title, facts, share, step = working(now, elapsed)
@@ -156,6 +157,10 @@ class Run(Page):
         progress = self.query_one(Progress)
         progress.share = share
         progress.refresh()
+        if again:
+            self.draw_search(now, c) if now else self.show_plan(c)
+            if self.drawn:
+                self.say_newest(c)
         if step != 'search':
             if step == 'check':
                 self.query_one('#w-caption').update(Text('An independent program reads the recorded files and computes the result again.', c['muted']))
@@ -171,8 +176,13 @@ class Run(Page):
             except DAMAGED:
                 return
             self.query_one(Lattice).show(placed, 'move' if self.drawn and self.drawn[:2] == newest[:2] else 'fall')
+            self.newest = case, now.power[newest]
             self.drawn, self.shown, self.calm = newest, newest[:2], time.monotonic() + 2.2       # Time to see one placement before the next.
-            self.query_one('#w-caption').update(Text.assemble((called(case.algorithm), f'bold {c["text"]}'), (f' uses {case.used:,} of {len(case.hosts):,} hosts', c['text']), (f'   {now.power[newest]:,.0f} W', c['warm']) if now.power[newest] is not None else (f'   {spoken(len(case.worst), "host")} overloaded', c['error']) if case.worst else ''))
+            self.say_newest(c)
+
+    def say_newest(self, c):
+        case, watts = self.newest
+        self.query_one('#w-caption').update(Text.assemble((called(case.algorithm), f'bold {c["text"]}'), (f' uses {case.used:,} of {len(case.hosts):,} hosts', c['text']), (f'   {watts:,.0f} W', c['warm']) if watts is not None else (f'   {spoken(len(case.worst), "host")} overloaded', c['error']) if case.worst else ''))
 
     def draw_search(self, now, c):
         """The best power of the newest search, and what each algorithm has found for the same VMs."""

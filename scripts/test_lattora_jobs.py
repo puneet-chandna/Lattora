@@ -110,15 +110,18 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         await self.gone(child)
 
     async def test_a_signal_ends_the_app_with_its_code(self):
-        for number in (signal.SIGTERM, signal.SIGINT):
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             app = Alone()
-            async with app.run_test():
-                app.watch_signals()
-                signal.raise_signal(number)
-                async with asyncio.timeout(20):
-                    while app.return_code is None:
-                        await asyncio.sleep(.01)
+            # Its thread stays until the program ends, and here that would be in all other tests.
+            with patch('lattora_splash.hung_up') as hung_up:
+                async with app.run_test():
+                    app.watch_signals()
+                    signal.raise_signal(number)
+                    async with asyncio.timeout(20):
+                        while app.return_code is None:
+                            await asyncio.sleep(.01)
             self.assertEqual(app.return_code, 128 + number)
+            self.assertEqual([one.args for one in hung_up.call_args_list], [(app,)] if number == signal.SIGHUP else [])
 
     async def test_a_dead_leader_does_not_hide_what_it_has_started(self):
         leader = (f'import subprocess, sys, time; child = subprocess.Popen([sys.executable, "-c", {SLEEPS!r}]);'

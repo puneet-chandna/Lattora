@@ -3,6 +3,7 @@ import fcntl
 import os
 import pty
 import re
+import select
 import shutil
 import signal
 import struct
@@ -89,9 +90,9 @@ class SceneTests(unittest.TestCase):
             for number in range(0,hall.blocks,4):
                 layer = [hall.flat.far(*place) for place in hall.places[number:number+4]]; self.assertEqual(min(layer),layer[0]); self.assertEqual(max(layer),layer[3])
 
-    def installer(self, columns, lines, depth, light, feed):
+    def installer(self, columns, lines, depth, light, feed, halves=0):
         with tempfile.TemporaryDirectory() as folder:
-            given = {'columns':columns,'lines':lines,'size':134_733_102,'version':'2.10.0','depth':depth,'light':light,'back':'/dev/null','clock':folder+'/clock'}
+            given = {'columns':columns,'lines':lines,'size':134_733_102,'version':'2.10.0','depth':depth,'light':light,'halves':halves,'back':'/dev/null','clock':folder+'/clock'}
             written = subprocess.run([AWK,*(part for name, value in given.items() for part in ('-v',f'{name}={value}')),'-f',str(builder.ROOT/'packaging/scene.awk')],
                                      input=('\n'.join(feed)+'\n').encode(),capture_output=True,env={'LC_ALL':'C','PATH':os.environ['PATH']})
             self.assertEqual(b'',written.stderr); return written.stdout.decode(), (Path(folder)/'clock').read_text().split()
@@ -99,11 +100,12 @@ class SceneTests(unittest.TestCase):
     def test_the_program_goes_on_with_exactly_the_picture_of_the_installer(self):
         feed = [f'0 {1000+turn/30:.3f} {min(134_733_102,turn*1_500_000)} Downloading 0 0x0' for turn in range(120)]+['0 1004.100 134733102 end 0 0x0']
         for columns, lines in ((57,14),(79,19),(119,29)):
-            for depth in (24,8,4):
+            for depth, halves in ((24,0),(8,0),(4,0),(24,1)):
                 for light in (0,1):
-                    with self.subTest(columns=columns,lines=lines,depth=depth,light=light):
-                        written, (rows,clock) = self.installer(columns,lines,depth,light,feed)
-                        hall = self.hall(columns,lines,depth=depth,theme='light' if light else 'dark'); hall.paint(float(clock)); self.assertEqual(lines+3,int(rows))
+                    with self.subTest(columns=columns,lines=lines,depth=depth,light=light,halves=halves):
+                        written, (rows,clock) = self.installer(columns,lines,depth,light,feed,halves)
+                        if halves: self.assertLessEqual(set(re.findall('[\u2580-\u259f]',written)),set('▀▄▌▐█'))
+                        hall = self.hall(columns,lines,depth=depth,theme='light' if light else 'dark',few=bool(halves)); hall.paint(float(clock)); self.assertEqual(lines+3,int(rows))
                         got = cells(written,columns,lines+6); want = [[(sign,fore if sign != ' ' else '',back) for sign, fore, back in line] for line in hall.canvas.cells()]
                         self.assertEqual(want,got[1:lines+1])
 
@@ -194,8 +196,8 @@ class InstallerTests(unittest.TestCase):
         for name in ('home','tools','tmp'): (self.folder/name).mkdir()
         self.closed = []
         self.env = {'HOME':str(self.folder/'home'),'PATH':f'{self.folder}/tools:/usr/bin:/bin:/usr/sbin:/sbin','TMPDIR':str(self.folder/'tmp'),'TERM':'xterm-256color',
-                    'COLORTERM':'truecolor','LANG':'en_US.UTF-8','TEST':str(self.folder),'TEST_AWK':AWK}
-        self.tool('awk','case "$*" in *columns=*) echo $$ > "$TEST/awk" ;; esac\nexec "$TEST_AWK" "$@"')
+                    'COLORTERM':'truecolor','LANG':'en_US.UTF-8','LATTORA_TERMINAL':'unknown 1','TEST':str(self.folder),'TEST_AWK':AWK}
+        self.tool('awk','case "$*" in *columns=*) echo $$ > "$TEST/awk"; echo "$*" > "$TEST/how" ;; esac\nexec "$TEST_AWK" "$@"')
         self.tool('curl','while [ $# -gt 0 ]; do [ "$1" != -o ] || file="$2"; shift; done\n'
                   'head -c 200000 "$TEST/archive" > "$file" || exit 23\n: > "$TEST/waits"; until [ -f "$TEST/go" ]; do sleep .02; done\n'
                   '[ ! -f "$TEST/cut" ] || { echo "curl: (18) end of response" >&2; exit 18; }\ntail -c +200001 "$TEST/archive" >> "$file"')
@@ -214,7 +216,7 @@ class InstallerTests(unittest.TestCase):
         """(process, what the terminal got so far, the terminal). It is the terminal of the process, so the keys work too."""
         for name in ('waits','go','installed'): (self.folder/name).unlink(missing_ok=True)
         script = self.folder/'install.sh'; script.write_text(builder.installer_script('2.10.0',{lattora_context.target_platform():self.asset}))
-        master, slave = pty.openpty(); fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',lines,columns,0,0)); got = []
+        master, slave = pty.openpty(); fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',lines,columns,0,0)); self.usual = termios.tcgetattr(slave); got = []
         def ready():
             os.setsid(); fcntl.ioctl(1,termios.TIOCSCTTY,0)
             for number in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP): signal.signal(number,signal.SIG_DFL)
@@ -238,7 +240,8 @@ class InstallerTests(unittest.TestCase):
             if process not in self.closed: os.close(slave)
             reader.join(5)
             if process not in self.closed: os.close(master)
-        self.master = master; self.addCleanup(close); self.slave = slave; self.until(lambda: (self.folder/'waits').exists() or process.poll() is not None)
+        self.master = master; self.addCleanup(close); self.slave = slave
+        self.until(lambda: (self.folder/'waits').exists() or process.poll() is not None)
         return process, got
 
     def until(self, ready):
@@ -278,7 +281,7 @@ class InstallerTests(unittest.TestCase):
         self.tool('awk','case "$*" in *columns=*) echo "syntax error" >&2; exit 2 ;; esac\nexec "$TEST_AWK" "$@"')
         process, got = self.start(); self.go(); rows = self.assertEnd(process,got)
         self.assertEqual([plain,'Checking and unpacking the download','','  Lattora  2.10.0'],rows[:4]); self.assertLines(rows)
-        self.tool('awk','case "$*" in *columns=*) echo $$ > "$TEST/awk" ;; esac\nexec "$TEST_AWK" "$@"')
+        self.tool('awk','case "$*" in *columns=*) echo $$ > "$TEST/awk"; echo "$*" > "$TEST/how" ;; esac\nexec "$TEST_AWK" "$@"')
         process, got = self.start(); self.painted(got); os.kill(int((self.folder/'awk').read_text()),signal.SIGKILL); time.sleep(.1); self.go()
         rows = self.assertEnd(process,got); place = rows.index('Checking and unpacking the download'); self.assertEqual(['','  Lattora  2.10.0'],rows[place+1:place+3]); self.assertLines(rows); self.assertNotIn('Killed',self.text(got))
 
@@ -373,6 +376,14 @@ class InstallerTests(unittest.TestCase):
         for language, charmap, painted in (('nn_NO.utf8','ANSI_X3.4-1968',True),('en_IN','UTF-8',True),('de_DE','ISO-8859-1',False)):
             with self.subTest(language=language):
                 self.tool('locale','echo '+charmap); process, got = self.start(env={'LANG':language}); self.go(); self.assertEnd(process,got); self.assertEqual(painted,'▄' in self.text(got))
+
+    def test_the_installer_asks_the_terminal_nothing(self):
+        """What somebody types meanwhile belongs to the shell."""
+        process, got = self.start(env={'LATTORA_TERMINAL':''}); os.write(self.master,b'ls\n'); self.go(); self.assertEnd(process,got); text = self.text(got)
+        self.assertIn('▄',text); self.assertNotRegex(text,'\x1b\\[6n|\x1b\\[c|\x1b\\]11')
+        if sys.platform == 'darwin': return         # There the terminal is gone together with its first program.
+        self.assertEqual(self.usual,termios.tcgetattr(self.slave))
+        self.assertTrue(select.select([self.slave],[],[],5)[0]); self.assertEqual(b'ls\n',os.read(self.slave,9))
 
     def test_where_no_picture_fits_there_are_lines(self):
         for env, columns, lines in (({'NO_COLOR':'1'},80,24),({'LATTORA_MOTION':'off'},80,24),({'LC_ALL':'C'},80,24),({'TERM':'linux'},80,24),({},56,24),({},80,16)):

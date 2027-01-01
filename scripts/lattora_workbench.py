@@ -12,6 +12,7 @@ from unicodedata import category
 
 from rich.cells import cell_len
 from rich.color import Color
+from rich.console import COLOR_SYSTEMS
 from rich.segment import Segment
 from rich.style import Style
 from textual import work
@@ -22,6 +23,7 @@ from textual.filter import LineFilter
 from textual.theme import Theme
 
 import cloudsim
+import lattora_ask
 import lattora_commands as commands
 import lattora_context as context
 from lattora_cases import waiting
@@ -33,7 +35,7 @@ from lattora_json import Failure, failure, parsed
 from lattora_names import TITLES, titled
 from lattora_page import Job, Page, Reading
 from lattora_pages import Home, New, Runs
-from lattora_palette import COLOURS, abilities, mix, number, plain, theme_for
+from lattora_palette import COLOURS, SYSTEMS, abilities, few_signs, halves, mix, number, plain, theme_for
 import lattora_picture as picture
 from lattora_run_page import Run
 from lattora_run_text import plan, trouble
@@ -63,9 +65,9 @@ def harmless(text):
 
 class Terminal(LineFilter):
     """The last look at every line: a terminal with few colours or without UTF-8 gets what it can show, and none gets a control character from a name or a path."""
-    def __init__(self, app, depth, unicode):
+    def __init__(self, app, depth, signs=None):
         super().__init__()
-        self.app, self.depth, self.unicode, self.styles = app, depth, unicode, {}
+        self.app, self.depth, self.signs, self.styles = app, depth, signs, {}       # `signs` puts others in the place of those that the terminal does not have.
 
     def style(self, style):
         theme = self.app.theme
@@ -76,9 +78,9 @@ class Terminal(LineFilter):
 
     def apply(self, segments, background):
         segments = [Segment(text if control or text.isprintable() else harmless(text), style, control) for text, style, control in segments]
-        if self.unicode and self.depth == 24:
+        if not self.signs and self.depth == 24:
             return segments
-        return [Segment(text if self.unicode else plain(text), self.style(style) if style and self.depth < 24 else style, control) for text, style, control in segments]
+        return [Segment(self.signs(text) if self.signs else text, self.style(style) if style and self.depth < 24 else style, control) for text, style, control in segments]
 
 
 class Workbench(Jobs, App):
@@ -141,11 +143,27 @@ class Workbench(Jobs, App):
             self.register_theme(Theme(name=name, primary=c['high'], secondary=c['muted'], accent=c['high'], foreground=c['text'], background=c['ground'],
                                       surface=c['raised'], panel=c['panel'], success=c['high'], warning=c['warm'], error=c['error'],
                                       dark=name != 'cloudsim-paper', variables={'text-muted': c['muted']}))
+        self.suit()
+        self.motion = os.environ.get('LATTORA_MOTION', '').lower() not in ('off', '0', 'no') and self.animation_level != 'none'
+
+    def suit(self):
+        """The colours and the signs that fit the terminal, as far as it has said something about itself."""
         self.theme = theme_for(self.preferences.get('theme'), os.environ)
         depth, self.unicode = abilities(sys.__stderr__, os.environ)
-        depth = 24 if self.no_color else depth          # Textual has made greys then.
-        self._filters.append(Terminal(self, depth, self.unicode))
-        self.motion = os.environ.get('LATTORA_MOTION', '').lower() not in ('off', '0', 'no') and self.animation_level != 'none'
+        if self.no_color:
+            depth = 24          # Textual has made greys then.
+        else:
+            self.console._color_system = COLOR_SYSTEMS[SYSTEMS[depth]]
+        self.palettes = {}
+        self._filters = [*(one for one in self._filters if not isinstance(one, Terminal)), Terminal(self, depth, plain if not self.unicode else halves if few_signs(os.environ) else None)]
+
+    def heard(self, late=True):
+        """The terminal has answered, perhaps when the app was there already. `lattora run` and `lattora update` do not ask, so they find it in the settings."""
+        if late:
+            self.suit()
+            self.recolour()
+        if name := lattora_ask.heard and lattora_ask.named(os.environ):
+            self.remember(terminal={'name': name, 'said': lattora_ask.heard})
 
     def get_driver_class(self):
         driver = super().get_driver_class()
@@ -158,6 +176,7 @@ class Workbench(Jobs, App):
     def on_mount(self):
         self.watch_signals()
         self.app_resume_signal.subscribe(self, lambda _: self.screen.refresh(layout=True))       # After Ctrl+Z and `fg` the terminal is empty.
+        self.heard(late=False)
         self.check()
         if self.unreadable:
             self.notify(f'The settings cannot be read, so they are not used and stay as they are. {clean(self.unreadable)}', severity='warning')
@@ -172,7 +191,7 @@ class Workbench(Jobs, App):
     def remember(self, folder=None, **values):
         """Settings that the next start of the app has, too. Another open app can have changed the file, so only what is new here is changed in it.
         `folder`: one more folder with runs. None is ever forgotten, because a drive can come back."""
-        path = self.context.config
+        path = Path(os.path.realpath(self.context.config))          # A link to it stays a link, and all apps that share the file wait for the same folder.
         if not self.context.bundled or self.unreadable:
             self.preferences.update(values)
             return
@@ -185,10 +204,13 @@ class Workbench(Jobs, App):
                     values['folders'] = list(dict.fromkeys((*(known if isinstance(known, list) else ()), str(folder))))
                 self.preferences = {**found, **values}
                 if self.preferences != found:
+                    if path.exists() and not (path.stat().st_mode & 0o222 and os.access(path, os.W_OK)):         # It could be replaced, but somebody does not want that.
+                        raise ValueError(f'{path} is read-only.')
                     install._atomic_json(path, self.preferences)
         except (OSError, ValueError) as error:
             self.preferences.update(values)
-            self.notify('The settings could not be saved: ' + clean(error), severity='warning')
+            if 'terminal' not in values:        # Nobody has set that.
+                self.notify('The settings could not be saved: ' + clean(error), severity='warning')
 
     def hand_over(self, function, *values, **more):
         """From a thread: call this in the app, if it is still open. It can close at any moment, and then `call_from_thread` fails."""
@@ -279,6 +301,9 @@ class Workbench(Jobs, App):
         names = list(COLOURS)
         self.theme = names[(names.index(self.theme) + 1) % len(names)]
         self.remember(theme=self.theme)
+        self.recolour()
+
+    def recolour(self):
         for page in self.pages():
             page.refresh_top()
             page.redraw()

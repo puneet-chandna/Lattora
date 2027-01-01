@@ -20,7 +20,8 @@ case "$(uname -s)/$(uname -m)" in
   Linux/x86_64|Linux/amd64) target=linux-x86_64 ;;
   Linux/aarch64|Linux/arm64) target=linux-arm64 ;;
   Darwin/arm64|Darwin/aarch64) target=macos-arm64 ;;
-  MINGW*|MSYS*|CYGWIN*) echo 'On Windows, Lattora runs in WSL. Run "wsl --install" once in PowerShell as administrator, restart, open Ubuntu, and use this command there.' >&2; exit 1 ;;
+  MINGW*|MSYS*|CYGWIN*) printf '%s\n' '' '  On Windows, Lattora runs in WSL, not in this window.' '' '  1. If you do not have WSL yet: open PowerShell as administrator, run' \
+      '       wsl --install' '     and restart the computer.' '  2. Open Ubuntu from the start menu and use the same command there.' '' >&2; exit 1 ;;
   *) echo 'Unsupported platform. Use Linux x86-64/ARM64 or Apple Silicon macOS.' >&2; exit 1 ;;
 esac
 # Empty positional parameters are safe with nounset on macOS Bash 3.2.
@@ -48,9 +49,30 @@ megabytes=$(((size + 500000) / 1000000))
 painter=''; loader=''
 picture() {
   LC_ALL=C exec awk $interactive -v columns="$((columns - 1))" -v lines="$((lines - 5 < 34 ? lines - 5 : 34))" -v size="$size" -v version="$version" \
-    -v depth="$depth" -v light="$light" -v back="$1" -v clock="$2" '
+    -v depth="$depth" -v light="$light" -v halves="$few" -v back="$1" -v clock="$2" '
 @SCENE@
 '
+}
+# What the terminal can do. lattora_palette.py decides the same way, and the tests compare them.
+colours() {
+  depth=4; case "$TERM" in *256*|tmux*|screen*|xterm) depth=8 ;; esac
+  if [[ -n "${STY:-}" ]]; then depth=8; return; fi         # GNU screen loses 24 bits, and hands on what the terminal around it says about itself.
+  case "${TERM#xterm-}" in ghostty|ghostty-*|kitty|kitty-*|alacritty|alacritty-*|wezterm|wezterm-*|foot|foot-*|rio|rio-*|contour|contour-*|mintty|mintty-*|ms-terminal|ms-terminal-*) depth=24 ;; esac
+  case "$TERM" in *-direct) depth=24 ;; esac
+  if [[ "${TERM_PROGRAM:-}" == Apple_Terminal && "$TERM" == xterm* && "$depth" != 24 ]]; then     # It has 24 bits since macOS 26, which is Darwin 25.
+    depth=8; case "$(uname -s) $(uname -r)" in Darwin\ 2[5-9].*|Darwin\ [3-9][0-9].*) depth=24 ;; esac; return
+  fi
+  case "${COLORTERM:-}" in truecolor|24bit) depth=24 ;; esac
+  case "$TERM" in tmux*|screen*) return ;; esac
+  case "${TERM_PROGRAM:-}" in iTerm.app|WezTerm|ghostty|WarpTerminal|vscode|mintty) depth=24 ;; esac
+  if [[ "${LC_TERMINAL:-}" == iTerm2 || -n "${WT_SESSION:-}" || -n "${WSL_DISTRO_NAME:-}" && "$TERM" == xterm-256color ]]; then depth=24; fi
+}
+# It asks the terminal nothing: a key that somebody types during a question could not be given back to the shell. Without a word about the ground the colours can be read on both.
+appearance() {
+  colours; light=0; few=0
+  case "${LATTORA_THEME:-}/${COLORFGBG:-}" in light/*) light=1 ;; dark/*) ;; *\;7|*\;15) light=1 ;; esac
+  # The old console of Windows has only the halves of a cell in its font. A new Windows Terminal can look the same from here.
+  if [[ -n "${WSL_DISTRO_NAME:-}" && "$TERM" == xterm-256color && -z "${WT_SESSION:-}${TERM_PROGRAM:-}${COLORTERM:-}" ]]; then few=1; fi
 }
 can_paint() {
   [[ -t 1 && "$meter" == --progress-bar && -z "${NO_COLOR:-}" ]] || return 1
@@ -61,9 +83,7 @@ can_paint() {
   window="$(stty size <&3)" || return 1
   lines="${window% *}"; columns="${window#* }"
   [[ "$lines" -ge 17 && "$columns" -ge 57 ]] || return 1
-  depth=4; case "$TERM" in *256*) depth=8 ;; esac
-  case "${COLORTERM:-}" in truecolor|24bit) depth=24 ;; esac
-  light=0; case "${LATTORA_THEME:-${COLORFGBG:-}}" in light|*\;7|*\;15) light=1 ;; esac
+  appearance
   interactive=''; if awk -W version < /dev/null 2>&1 | grep -q '^mawk'; then interactive='-W interactive'; fi
   mkfifo "$scratch/back" && : > "$scratch/phase" && : > "$scratch/bundle.tar.gz" || return 1
   # Not every awk can do it, so one picture that nobody sees comes first.

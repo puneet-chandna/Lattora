@@ -57,7 +57,7 @@ class ScreenTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
         self.addCleanup(signal.signal,signal.SIGINT,signal.signal(signal.SIGINT,signal.default_int_handler))    # A shell turns Ctrl+C off for its background jobs.
         self.folder = Path(folder.name).resolve(); self.home = self.folder/'home'; self.home.mkdir()
-        self.env = {'HOME':str(self.home),'PATH':os.environ['PATH'],'TERM':'xterm-256color','COLORTERM':'truecolor','LANG':'en_US.UTF-8','SHELL':'/bin/bash'}
+        self.env = {'HOME':str(self.home),'PATH':os.environ['PATH'],'TERM':'xterm-256color','COLORTERM':'truecolor','LANG':'en_US.UTF-8','LATTORA_TERMINAL':'unknown 1','SHELL':'/bin/bash'}
         self.base = self.home/'.local/share/lattora'
         self.notes = [('2.10.0','**New: a better `screen`**\n\n- Text.\n'),('2.9.0','**New: which VM is where**\n'),('2.8.0','**New: old**')]
         install.install_staged(self.bundle('2.8.0'),env=self.env,health=lambda root: None,modify_path=False)
@@ -135,7 +135,7 @@ class ScreenTests(unittest.TestCase):
 
     def test_other_terminals_get_the_same_text(self):
         expected = self.words(self.terminal('update','--check')[2])
-        for env in ({'NO_COLOR':'1'},{'COLORTERM':''},{'COLORTERM':'','TERM':'xterm'}):
+        for env in ({'NO_COLOR':'1'},{'COLORTERM':''},{'COLORTERM':'','TERM':'rxvt'}):
             with self.subTest(env=env):
                 _, written, rows = self.terminal('update','--check',env=env)
                 self.assertEqual(expected,self.words(rows)); self.assertNotIn('38;2;',written)

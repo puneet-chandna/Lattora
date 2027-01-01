@@ -98,7 +98,7 @@ class Home(Page):
                 self.cycle.resume()
 
     def empty(self, said):
-        self.scene = False
+        self.scene, self.said = False, said
         self.show_waiting(said)
 
     def show_waiting(self, said):
@@ -108,6 +108,8 @@ class Home(Page):
     def redraw(self):
         if self.scene:
             self.show_case()
+        elif self.scene is False:
+            self.query_one('#w-caption').update(Text(self.said, self.app.colours['muted']))
 
     def next_case(self):
         """The same VMs as another algorithm of this run placed them. After one round the picture rests."""

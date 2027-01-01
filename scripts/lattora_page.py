@@ -42,6 +42,7 @@ class Page(Screen):
                 Binding('question_mark', 'app.help', show=False), Binding('q', 'app.leave', show=False), Binding('r', 'app.runs', show=False)]
     place = ''
     drawing, failed = False, None       # `failed`: the error that the page could not be drawn with.
+    ready_for_keys = False
 
     def top(self):
         with Horizontal(classes='top'):
@@ -52,6 +53,7 @@ class Page(Screen):
         self.refresh_top()
         if self.complete:       # Not if somebody has left before it was there.
             self.opened()
+            self.ready_for_keys = True
 
     def opened(self):
         """The page is there for the first time."""
@@ -73,6 +75,10 @@ class Page(Screen):
     def complete(self):
         """Is every part there? The parts of a page come after it and go before it."""
         return self.is_open and bool(self.query(Keys))
+
+    def check_action(self, action, parameters):
+        """A key that comes before the parts of the page can only leave it."""
+        return self.ready_for_keys or action == 'back'
 
     def hand_over(self, function, *values):
         """From a thread: call this with what it has found, if the page is still there."""

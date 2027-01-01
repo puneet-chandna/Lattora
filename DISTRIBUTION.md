@@ -19,7 +19,7 @@ Python 3.14.8 so the commands below use that interpreter:
 ./lattora.sh --test --plain
 .cloudsim/venv/bin/python -B scripts/build_lattora.py --target linux-x86_64
 .cloudsim/venv/bin/python -B scripts/accept_lattora.py \
-  --archive target/distribution/lattora-2.14.0-linux-x86_64.tar.gz \
+  --archive target/distribution/lattora-2.14.1-linux-x86_64.tar.gz \
   --report target/distribution/acceptance-linux-x86_64.json
 ```
 
@@ -84,15 +84,15 @@ Once the stable release is published, choose a pinned version or leave shell
 configuration untouched by passing options after `bash -s --`:
 
 ```sh
-curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --version 2.14.0
+curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --version 2.14.1
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --no-modify-path
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash -s -- --no-agent-skill
 ```
 
 In a terminal the bootstrap shows the download as a moving picture; for plain steps
 and a progress bar, end the command with `| LATTORA_MOTION=off bash`. Small windows and
-`NO_COLOR` get the plain steps too. Without a terminal curl reports as usual. On a light
-background that the terminal does not tell, `LATTORA_THEME=light` chooses light colours.
+`NO_COLOR` get the plain steps too. Without a terminal curl reports as usual. The colours can
+be read on a light and on a dark background; `LATTORA_THEME=light` or `dark` chooses the best ones.
 The picture only watches: if it cannot go on, the installation does. The screen of an
 update belongs to the version that is installed before it, so a new look appears one
 update later.

@@ -12,7 +12,7 @@
 
 <h3 align="center">Which server should each virtual machine run on?</h3>
 <p align="center">
-  2.14.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon · Windows with WSL
+  2.14.1 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon · Windows with WSL
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
@@ -41,9 +41,9 @@ servers and moves no real VM.
 curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh | bash
 ```
 
-This works on Linux (x86-64 and ARM64, but not Alpine), on Macs with Apple Silicon, and [on Windows with WSL](#on-windows). See the
-[requirements](DISTRIBUTION.md#requirements). You need no Python, Java or Git. The download is 100 to 134 MB. The installer
-checks it and puts the app in your home folder.
+This works on Linux (x86-64 and ARM64, but not Alpine) and on Macs with Apple Silicon. **On Windows, do not paste it into PowerShell or the
+Command Prompt:** [first open Ubuntu](#on-windows). See the [requirements](DISTRIBUTION.md#requirements). You need no Python, Java or Git.
+The download is 100 to 134 MB. The installer checks it and puts the app in your home folder.
 
 You can [read the script](https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh) first.
 
@@ -62,9 +62,11 @@ open PowerShell as administrator, run this once, and restart the computer:
 wsl --install
 ```
 
-Then open **Ubuntu** from the start menu. The first time, it asks you to choose a user name and a password; you do not see the password while
-you type it. Use the `curl` command from above in this window, not in PowerShell, and everything else in this guide too. To open a report,
-run `explorer.exe .` in the folder that contains it, and double-click `report.html`.
+Then open **Ubuntu** from the start menu. The first time, it asks you to choose a user name and a password; you do not see the password
+while you type it. Use the `curl` command from above in this window, and everything else in this guide too. It does not
+work in PowerShell or the Command Prompt. On Windows 10, the free Windows Terminal from the Microsoft Store should show
+the pictures better than the old window. To open a report, run `explorer.exe .` in the folder that contains it, and double-click
+`report.html`.
 
 <p align="center">
   <picture>

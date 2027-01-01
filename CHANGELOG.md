@@ -3,6 +3,23 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.14.1 (2027-01-01)
+
+**Fixed: the pictures look right in more terminals**
+
+Tested on Linux in Warp, Ghostty, GNOME Terminal, kitty, Alacritty, WezTerm and xterm, and in tmux and GNU screen. Lattora now also knows the terminals of Windows and macOS, but this version was not tried there yet, so for them this list says "should".
+
+- On a light background the app now starts in its light colours, in most terminals. It asks the terminal once how light it is. The first picture never waits longer than 0.3 seconds for the answer; if it comes later, the colours change then. `lattora run` and `lattora update` use the same colours afterwards if the terminal says its own name, as Warp and Ghostty do. The theme Paper and `COLORFGBG` count more. The installer never asks, and its colours can be read on both. `LATTORA_THEME` still decides if you set it, and then nobody is asked.
+- Keys that you type while the app starts or opens a page no longer end it with an error, and no strange byte from a terminal does.
+- If only the app gets the hang-up signal and its window stays open, it now puts the terminal back in order.
+- Settings that you made read-only stay as they are. The app keeps the access rights of the file, and a link to it stays a link.
+- Terminals that call themselves only `xterm` get 256 colours instead of 16. Windows Terminal, the Terminal of macOS 26, and `ssh` from a terminal with all colours should now show all of them.
+- In GNU screen the pictures had wrong colours everywhere. It cannot show all colours and does not say so.
+- The old console window of Windows should show no more empty boxes: it gets only signs that its font has.
+- In a terminal that draws blocks two cells wide the app shows a simple picture instead of a broken one.
+- In Git Bash on Windows, where Lattora cannot run, the installer should say in two steps what to do.
+- `lattora update` also works when GitHub's hourly limit is used up, as can happen in an office where many people share one internet address. It then finds the newest version through the normal download address, without the list of what is new.
+
 ## 2.14.0 (2026-12-31)
 
 **New: which of your hosts are overloaded today, and by how much**

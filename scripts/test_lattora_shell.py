@@ -13,9 +13,10 @@ import sys
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cloudsim
+import lattora_ask
 from lattora_palette import ground
 import lattora_shell
 import test_dynamic_runner
@@ -37,7 +38,7 @@ class ShellTests(unittest.TestCase):
         self.folder = fixture.run_with('complete', '--config', str(fixture.write()))[2]
         self.options = Namespace(profile='dynamic', preset=None, changes=[], heap_mib=1024, dynamic_options=Namespace(resolved={'name': 'my-day'}))
 
-    def shown(self, columns=100, code=0, theme='', out=None, during=lambda dashboard: None, **env):
+    def shown(self, columns=100, code=0, settings=(), out=None, during=lambda dashboard: None, **env):
         """(what the terminal gets, the exit code) of a run that ends with the record in the folder. `during` is called while it works."""
         out = out or Terminal()
 
@@ -55,7 +56,7 @@ class ShellTests(unittest.TestCase):
             on_complete({'output_directory': str(self.folder)})
             return code
         with patch.dict(os.environ, {'TERM': 'xterm-256color', 'COLORTERM': 'truecolor', 'LANG': 'C.UTF-8', 'LC_ALL': '', 'COLORFGBG': '', **env}), \
-             patch('shutil.get_terminal_size', return_value=os.terminal_size((columns, 30))), patch.object(sys, 'stdout', out), patch.object(cloudsim, 'execute', execute), patch.object(cloudsim, 'theme', return_value=theme):
+             patch('shutil.get_terminal_size', return_value=os.terminal_size((columns, 30))), patch.object(sys, 'stdout', out), patch.object(cloudsim, 'execute', execute), patch.object(lattora_ask, 'lattora_context', Mock(load_json=lambda path: dict(settings))):
             os.environ.pop('NO_COLOR', None) if 'NO_COLOR' not in env else None
             ended = lattora_shell.run(self.options)
         return out.getvalue(), ended
@@ -202,11 +203,15 @@ class ShellTests(unittest.TestCase):
             self.assertNotIn(f'48;2;{painted}', text)
             self.assertNotIn('48;2;0;0;0', text)
 
-    def test_the_theme_paper_says_that_the_terminal_is_light(self):
-        paper = '38;2;38;122;111'
-        self.assertIn(paper, self.shown(theme='cloudsim-paper')[0])
-        self.assertNotIn(paper, self.shown(theme='cloudsim-paper', LATTORA_THEME='dark')[0])
-        self.assertNotIn(paper, self.shown()[0])
+    def test_what_counts_more_for_the_colours(self):
+        """LATTORA_THEME, the chosen Paper, what the terminal says itself, and at the end what the app has heard in it. A terminal without its own name has not said that."""
+        light, dark, paper, own = '38;2;38;122;111', '38;2;114;209;189', {'theme': 'cloudsim-paper'}, {'TERM_PROGRAM': 'ghostty'}
+        heard, other = {'terminal': {'name': 'ghostty xterm-256color', 'said': 'dark 1'}}, {'terminal': {'name': 'xterm-256color', 'said': 'dark 1'}}
+        for settings, env, expected in ((paper, {}, light), (paper, {'LATTORA_THEME': 'dark'}, dark), ({**paper, **heard}, {**own, 'COLORFGBG': '15;0'}, light), (heard, {**own, 'COLORFGBG': '0;15'}, light), (heard, own, dark),
+                                        ({**paper, **other}, {}, light), (other, {'COLORFGBG': '0;15'}, light), (other, {}, None), (heard, {}, None), ({}, {}, None)):
+            with self.subTest(settings, env=env):
+                text = self.shown(settings=settings, **{'TERM_PROGRAM': '', **env})[0]
+                self.assertEqual([colour for colour in (light, dark) if colour in text], [expected] if expected else [])
 
     def test_no_colour_and_no_utf_8(self):
         text = self.shown(NO_COLOR='1')[0]

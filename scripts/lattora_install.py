@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -22,6 +23,7 @@ from lattora_context import READ_ONLY, REPOSITORY, ExecutionContext, NetworkErro
 from lattora_screen import Steps
 
 RELEASE_URL = 'https://github.com/'+REPOSITORY+'/releases/download/'
+LATEST_URL = 'https://github.com/'+REPOSITORY+'/releases/latest/download/release.json'
 API_URL = 'https://api.github.com/repos/'+REPOSITORY+'/releases'
 
 
@@ -47,6 +49,8 @@ def shim(base):
 def _atomic_json(path, data):
     temporary = path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
     try:
+        temporary.touch()
+        if path.exists(): temporary.chmod(stat.S_IMODE(path.stat().st_mode))          # First, because the file can be private.
         temporary.write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
         os.replace(temporary, path)
     finally: temporary.unlink(missing_ok=True)
@@ -290,10 +294,21 @@ def fetch_json(url):
     except ValueError as error: raise ValueError('Cannot fetch release metadata: '+str(error)) from error
 
 
+def _releases(version, fetch):
+    """The releases as GitHub lists them. Its list allows only some requests per hour for everybody behind one address, such as an office;
+    its downloads have no such limit. They name the same newest release, only without what is new in it."""
+    try: return [fetch(API_URL+'/tags/v'+version)] if version else fetch(API_URL+'?per_page=100')
+    except NetworkError as error:
+        if getattr(error.__cause__,'code',None) not in (403,429): raise
+    if not version:
+        newest = fetch(LATEST_URL); version = newest.get('version') if isinstance(newest,dict) else None
+    return [{'tag_name':f'v{version}','assets':[{'name':'release.json'}]}]
+
+
 def discover_release(version=None, *, fetch=None):
     fetch = fetch or fetch_json
     if version: version_tuple(version.removeprefix('v')); version = version.removeprefix('v')
-    releases = [fetch(API_URL+'/tags/v'+version)] if version else fetch(API_URL+'?per_page=100')
+    releases = _releases(version,fetch)
     if not isinstance(releases, list): raise ValueError('Invalid release listing')
     candidates = []; notes = {}
     for release in releases:

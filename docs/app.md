@@ -110,6 +110,6 @@ program, or use `--plain`, it writes simple lines. Programs should use [`--json`
 | | |
 | --- | --- |
 | Too much movement | `LATTORA_MOTION=off` shows every picture at once |
-| Wrong colours on a light terminal | Choose the theme Paper with `t` in the app; `lattora run` follows it. Or set `LATTORA_THEME=light` |
+| Wrong colours on a light terminal | The app asks the terminal if it is light, but not every terminal answers, and in GNU screen it does not ask. `lattora run` never asks, and knows the answer only in a terminal that says its own name. Choose the theme Paper with `t` in the app; `lattora run` follows it. Or set `LATTORA_THEME=light` |
 | No colours wanted | `NO_COLOR=1` |
-| Boxes or question marks in the picture | The terminal does not use UTF-8. Set `LANG` to a UTF-8 locale, or use `LANG=C` for a picture without special signs |
+| Boxes or question marks in the picture | The terminal does not use UTF-8, or its font has no such signs. Set `LANG` to a UTF-8 locale, or use `LANG=C` for a picture without special signs |
