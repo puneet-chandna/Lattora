@@ -1,6 +1,7 @@
 """Tuning runs: the plan, the choice, the test, their independent checker and the words of the answer. The engine is replaced; the scores come from a function."""
 from contextlib import redirect_stderr, redirect_stdout
 import csv
+import errno
 import hashlib
 import io
 import json
@@ -12,10 +13,13 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import cloudsim_results
+import lattora_jobs
+import lattora_runs as runs
 import run_validation
 import research_runner as shared
 import scenario_runner as scenario
@@ -26,6 +30,7 @@ import tuning_text
 import tuning_validator as validator
 
 ENGINE = b'the engine'
+MANY = '2,4,6,8,12,14,16,18,22,28,30,40,42,44,70,72,74,76'
 
 
 def java_heap(mib):
@@ -36,6 +41,40 @@ def java_heap(mib):
 
 def request(**changes):
     return {**scenario.preset_config('heterogeneous-hosts'), 'name': 'mine', 'replications': 10, 'algorithms': ['HO', 'GA'], 'optimizer': {'population': 10, 'iterations': 10}, **changes}
+
+
+ROOMY = 1 << 40
+
+
+class Disk:
+    """A small disk for everything that Path writes at once into a folder. What does not fit is cut off, as on a real one."""
+    def __init__(self, folder, size=ROOMY):
+        self.folder, self.size = folder, size
+
+    def used(self):
+        return sum(path.stat().st_size for path in self.folder.rglob('*') if path.is_file())
+
+    def __enter__(self):
+        write = Path.write_bytes
+
+        def write_bytes(path, data):
+            if not path.is_relative_to(self.folder):
+                return write(path, data)
+            write(path, b'')            # The old content is gone first.
+            used = self.used()
+            write(path, data[:max(0, self.size - used)])
+            if used + len(data) > self.size:
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            return len(data)
+        self.patches = [patch.multiple(Path, write_bytes=write_bytes, write_text=lambda path, text, *_, **__: write_bytes(path, text.encode())),
+                        patch.object(shutil, 'disk_usage', lambda path: SimpleNamespace(free=self.size - self.used()))]
+        for change in self.patches:
+            change.start()
+        return self
+
+    def __exit__(self, *_):
+        for change in self.patches:
+            change.stop()
 
 
 def level(**levels):
@@ -80,15 +119,18 @@ def write_run(parent, document, score, jar, command):
     return run
 
 
-def make(output, document=None, score=level(), options=(), before=lambda stage, command: None, engine=ENGINE):
-    """(exit code, folder, runner.json) of one run. `before` is called instead of every program and can break something or return an exit code."""
+def make(output, document=None, score=level(), options=(), before=lambda stage, command: None, engine=ENGINE, on_complete=None, module=runner):
+    """(exit code, folder, runner.json) of one run. `before` is called instead of every program and can break something or return an exit code, also with what the program said."""
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder)/'mine.json'
-        path.write_text(json.dumps(document or request()))
+        path.write_bytes(scenario.request_bytes(document or request()))
 
         def run(self, command, log, stage, **others):
             self.last_measurement = {'wall_seconds': 1.0, 'sampled_peak_rss_bytes': 1024}
             if code := before(stage, command):
+                code, said = code if isinstance(code, tuple) else (code, None)
+                if said is not None:
+                    Path(log).write_text(said)
                 return code
             if 'tuning_validator.py' in ' '.join(map(str, command)):
                 Path(log).write_text(validator.VALID_PREFIX + validator.validate(Path(command[3]), parts=False) + '\n')
@@ -97,7 +139,7 @@ def make(output, document=None, score=level(), options=(), before=lambda stage, 
             else:
                 block = Path(others['cwd'])
                 Path(log).write_text('')
-                write_run(block/'artifacts', json.loads((block/'scenario-request.json').read_text()), score, hashlib.sha256(engine).hexdigest(), command)
+                write_run(block/'artifacts', json.loads(Path(command[command.index('--config') + 1]).read_text()), score, hashlib.sha256(engine).hexdigest(), command)
             return 0
 
         def artifact(args, metadata, control, outer, profile, root):
@@ -108,7 +150,7 @@ def make(output, document=None, score=level(), options=(), before=lambda stage, 
              patch.object(shared, 'capture_provenance', side_effect=lambda control, metadata, outer, root: metadata.update(source_dirty=False, source_revision='a' * 40)), \
              patch.object(shared, 'prepare_artifact', side_effect=artifact), redirect_stdout(io.StringIO()) as printed:
             there = set(Path(output).iterdir()) if Path(output).is_dir() else set()
-            code = runner.main(['--config', str(path), '--plain', '--output-dir', str(output), *options])
+            code = module.main(['--config', str(path), '--plain', '--output-dir', str(output), *options], on_complete=on_complete)
         found = min(set(Path(output).iterdir()) - there, key=lambda folder: json.loads((folder/'runner.json').read_text())['started_at'])        # `before` can have made others.
         return code, found, json.loads((found/'runner.json').read_text()), printed.getvalue()
 
@@ -280,6 +322,39 @@ class RunTest(unittest.TestCase):
         self.assertNotIn('To use it', printed)
         self.assertFalse({'files', 'production'} & set(data))
 
+    def test_a_record_that_changes_after_the_end_gets_a_new_hash(self):
+        """Whoever changes the record of an ended run: a later command must not think that somebody else has changed it."""
+        def broken(metadata): raise ValueError('nobody listens')
+        code, folder, data, _ = make(self.base/'x', score=level(HO4=.8, FirstFit=2.), on_complete=broken)
+        self.assertEqual((code, data['status'], data['exit_code'], data['error']), (1, 'failed', 1, 'Completion presentation failed: nobody listens'))
+        tuning_record.unchanged(folder, data)
+        _, other, _, _ = make(self.base/'x', request(master_seed=2))
+        told = lattora_jobs.failed(folder=other, code=9, error='The program that did this contradicts its own record.')
+        data = json.loads((other/'runner.json').read_text())
+        self.assertEqual((data, data['status'], data['exit_code']), (told, 'failed', 9))
+        tuning_record.unchanged(other, data)
+        for document, earlier in ((request(), folder), (request(master_seed=2), other)):         # Their tests were made, and that is sure.
+            data = make(self.base/'x', document, options=('--populations', '4'))[2]
+            self.assertEqual((data['tested_before'], data['not_checked']), ([earlier.name], []))
+
+    def test_a_full_disk_keeps_the_last_status(self):
+        """The record of a run with many populations or hosts with names is large, and it grows with every part. The room for the last one grows with it."""
+        document = request()
+        named = {**document, 'hosts': [{**document['hosts'][0], 'count': 300, 'names': [f'rack-{number:03d}.example.com' for number in range(300)]}]}
+        for name, config, populations in (('small', document, '4'), ('large', named, MANY)):
+            with self.subTest(name), Disk(self.base/name) as disk:
+                def full(stage, command):       # The test has begun, and from now on nothing fits any more.
+                    if stage == 'evaluation-validation':
+                        disk.size = disk.used()
+                code, folder, data, _ = make(self.base/name, config, options=('--populations', populations), before=full)
+                self.assertEqual((code, data['status'], data['exit_code'], data['error_code'], data['validation']), (1, 'failed', 1, 'DISK_LOW', 'NOT_RUN'))
+                self.assertEqual((folder/'runner.json').stat().st_size > shared.RESERVE_BYTES, name == 'large')
+                self.assertFalse((folder/shared.RESERVE).exists())
+                self.assertEqual(runs.problem(runs.read(folder)).code, 'DISK_LOW')
+                disk.size = ROOMY               # There is space again, and the next run knows that somebody can have seen this test.
+                code, _, data, _ = make(self.base/name, config, options=('--populations', '6'))
+                self.assertEqual((code, data['tested_before'], data['not_checked']), (0, [folder.name], []))
+
     def test_a_run_that_does_not_reach_its_end_has_no_result(self):
         def stop(where, how):
             def before(stage, command):
@@ -292,7 +367,8 @@ class RunTest(unittest.TestCase):
         def full(command): raise OSError(28, 'No space left on device')
         for name, before, expected in (('stopped', stop('evaluation', interrupted), (130, 'interrupted')), ('late', stop('tuning', late), (124, 'timeout')),
                                        ('disk', stop('evaluation', full), (1, 'failed')), ('check', stop('tuning-validation', lambda command: 1), (1, 'failed')),
-                                       ('last check', stop('evaluation-validation', lambda command: 1), (1, 'failed'))):
+                                       ('last check', stop('evaluation-validation', lambda command: 1), (1, 'failed')),
+                                       ('heap', stop('tuning', lambda command: 3), (3, 'failed')), ('heap in the test', stop('evaluation', lambda command: 3), (3, 'failed'))):
             with self.subTest(name):
                 code, folder, data, printed = make(self.base/name, before=before)
                 self.assertEqual((code, data['status'], data['validation'], data['exit_code']), (*expected, 'NOT_RUN', code))
@@ -301,6 +377,20 @@ class RunTest(unittest.TestCase):
                 self.assertFalse((folder/runner.RESULT).exists() and name != 'last check')
                 with self.assertRaises(ValueError):
                     run_validation._inspect(folder)
+
+    def test_a_disk_that_fills_during_a_check_does_not_call_the_result_wrong(self):
+        """Also for a scenario run, whose checker is that of the parts."""
+        for stage in ('tuning-validation', 'evaluation-validation', 'production-validation'):
+            for said, exit_code, expected in (('', 120, 'DISK_LOW'), ('INVALID: another score', 1, 'VALIDATION_FAILED')):
+                def before(now, command):
+                    if now != stage:
+                        return None
+                    return exit_code, said
+                with self.subTest(stage=stage, expected=expected):
+                    code, folder, data, printed = make(self.base/f'{stage} {expected}', before=before, module=scenario if stage.startswith('production') else runner)
+                    self.assertEqual((1, 1, 'failed', expected, 'NOT_RUN'), (code, data['exit_code'], data['status'], data['error_code'], data['validation']), data['error'])
+                    self.assertNotIn('To use it', printed)
+                    self.assertEqual(expected, runs.problem(runs.read(folder)).code)
 
     def test_the_test_starts_after_the_choice_is_written(self):
         seen = []

@@ -12,7 +12,7 @@
 
 <h3 align="center">Which server should each virtual machine run on?</h3>
 <p align="center">
-  2.15.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon · Windows with WSL
+  2.15.1 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon · Windows with WSL
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
@@ -43,7 +43,7 @@ curl -fsSL https://github.com/puneet-chandna/Lattora/releases/latest/download/in
 
 This works on Linux (x86-64 and ARM64, but not Alpine) and on Macs with Apple Silicon. **On Windows, do not paste it into PowerShell or the
 Command Prompt:** [first open Ubuntu](#on-windows). See the [requirements](DISTRIBUTION.md#requirements). You need no Python, Java or Git.
-The download is 100 to 134 MB. The installer checks it and puts the app in your home folder.
+The download is 100 to 150 MB, depending on your system. The installer checks it and puts the app in your home folder.
 
 You can [read the script](https://github.com/puneet-chandna/Lattora/releases/latest/download/install.sh) first.
 
@@ -269,7 +269,7 @@ so they are rough. [All measurements and their limits](docs/measured-limits.md) 
 | `lattora validate RUN` | Check saved results again with the separate program; it repeats searches up to a limit, and `--replay` removes the limit |
 | `lattora placement RUN` | Show which VM goes on which host in a finished scenario run ([guide](SCENARIOS.md#which-vm-goes-on-which-host)) |
 | `lattora config new` | Make a configuration from options; `lattora config schema scenario` (or `dynamic`) lists every key |
-| `lattora compare RUN` | Compare a scenario run with simple rules and proven optimums, or a dynamic run with one that moves nothing |
+| `lattora compare RUN` | Compare a scenario run with simple rules and proven optimums, a dynamic run with one that moves nothing, or the settings of a tuning run |
 | `lattora report RUN` | Turn a finished scenario, tuning or dynamic run into tables, charts and a readable report ([guide](EXPERIMENTS.md#turn-a-run-into-a-report)) |
 | `lattora start --profile PROFILE` | Run in the background, also after the terminal has closed ([guide](EXPERIMENTS.md#long-runs-in-the-background)) |
 | `lattora wait RUN` | Wait for the result of a run |

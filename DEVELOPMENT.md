@@ -38,7 +38,7 @@ the tests and a validation end with it.
 `scripts/lattora_palette.py` has the colours, the letters and the mark for everything that draws:
 the app, `lattora run`, and the pictures of the installation and the update.
 
-Automation uses `--profile smoke|explore|research|stress`, `--check`, `--build`,
+Automation uses `--profile smoke|explore|research|stress|scenario|dynamic|tuning`, `--check`, `--build`,
 `--test` or `--validate DIRECTORY`. Add `--plain` for plain progress. Help,
 dry-run and existing-output validation do not need Java or the terminal UI.
 Nothing is set up without asking; direct experiment actions never download a JDK automatically.
@@ -95,15 +95,14 @@ Linux tests and simulated macOS probes alone do not establish it.
 Experiments reuse a tested build when source, Git revision, JDK, Python/UI
 dependencies and the retained JAR hash still match its verification receipt.
 The first run or a changed input runs Maven `clean verify` and the Python suite.
-`--force-build` and Tools → Run tests explicitly repeat full verification;
+`--force-build`, `--test`, and "Build it and run all its tests" in the app (`F5`) repeat full verification;
 `--skip-build` is a separate diagnostic option. Every experiment still runs its
 independent result validator. See the experiment guide for
 [result interpretation](EXPERIMENTS.md#retained-outputs),
 [worker limits](EXPERIMENTS.md#workers-and-memory) and
 [Stress calibration](EXPERIMENTS.md#static-stress).
 
-From the supplied v2 source checkout (not a fresh clone of the public default
-branch), run:
+To do the same by hand, run this in the checkout:
 
 ```sh
 java -version
@@ -128,7 +127,8 @@ JAR alongside its validated results and compare its SHA-256 to `artifact_sha256`
 
 ## Direct engine Smoke on Windows
 
-Windows has a raw-JAR Smoke workflow only; standalone Lattora packages are deferred.
+Lattora runs on Windows [in WSL](README.md#on-windows). Without WSL, only Smoke with the raw JAR works;
+there is no package for Windows itself.
 This does not establish the Linux/macOS research/test contract. In PowerShell, build the package without the Linux oracle suite and check every
 native exit code (Python is invoked as `python`):
 
@@ -145,7 +145,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Native macOS/Windows execution and remote CI are separate checks; local Linux
 validation does not establish them. The source validation workflow runs Linux
 PR checks, Apple Silicon checks and manual Linux/Windows raw-JAR Smoke, with
-twenty-minute job timeouts. The separate [archive workflow](DISTRIBUTION.md#acceptance-and-release)
+job timeouts of 20 to 45 minutes. The separate [archive workflow](DISTRIBUTION.md#acceptance-and-release)
 uses native Linux x86-64, Linux ARM64 and Apple Silicon jobs with forty-five-minute
 timeouts to build and accept the standalone app, including all 450 Research
 cases on each target. Long Stress campaigns remain local. Release preparation

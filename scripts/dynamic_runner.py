@@ -478,7 +478,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
                            block/'validation.log', 'production-validation', cwd=ROOT, timeout=None, deadline=deadline,
                            progress_reader=lambda: {**reader(), 'detail': 'Repeating every case with the independent checker'})
         if code:
-            raise CodedError('VALIDATION_FAILED', f'Independent production validation failed with exit {code}; see {block/"validation.log"}')
+            raise shared.check_failure(f'Independent production validation failed with exit {code}', code, block/'validation.log')
         completed_run(parent, digest, *recorded)
         if shared.sha256(retained) != digest:
             raise CodedError('VALIDATION_FAILED', 'Retained JAR changed during validation')

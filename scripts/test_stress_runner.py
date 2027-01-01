@@ -198,7 +198,8 @@ root=pathlib.Path(os.environ['FIXTURE_ROOT'])
 with (root/'validations.log').open('a') as out: out.write(sys.argv[1]+'\\n')
 time.sleep(float(os.environ.get('VALIDATOR_DELAY','0')))
 if '/production/' in sys.argv[1]: time.sleep(float(os.environ.get('VALIDATOR_PRODUCTION_DELAY','0')))
-sys.exit(9 if os.environ.get('MODE')=='validator_fail' else 0)
+if os.environ.get('MODE')=='validator_wrong': sys.exit('INVALID: Hash mismatch')
+sys.exit({'validator_fail':9,'validator_silent':120}.get(os.environ.get('MODE'),0))
 ''')
         return root,env
 
@@ -248,6 +249,14 @@ sys.exit(9 if os.environ.get('MODE')=='validator_fail' else 0)
         data=json.loads((next((self.base/'failure').iterdir())/'runner.json').read_text())
         self.assertEqual(data['status'],'failed'); self.assertNotIn('VALIDATED',result.stdout)
         self.assertEqual(data['error_code'],'VALIDATION_FAILED')
+
+    def test_a_disk_that_fills_during_the_check_does_not_call_the_result_wrong(self):
+        root,env=self.fixture()
+        for mode,expected in (('validator_silent','DISK_LOW'),('validator_wrong','VALIDATION_FAILED')):
+            with self.subTest(mode):
+                result=subprocess.run([str(root/'run-stress.sh'),'--skip-build','--plain','--vms','1','--hosts','1','--output-dir',str(self.base/mode)],env={**env,'MODE':mode},capture_output=True,text=True,timeout=15)
+                data=json.loads((next((self.base/mode).iterdir())/'runner.json').read_text())
+                self.assertEqual((1,1,'failed',expected,'NOT_RUN'),(result.returncode,data['exit_code'],data['status'],data['error_code'],data['validation']),data['error'])
 
     @unittest.skipUnless(Path(SPEC.origin).exists(), 'runner implementation pending')
     def test_total_deadline_includes_validation_and_never_reports_validated(self):

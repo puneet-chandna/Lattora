@@ -394,7 +394,7 @@ def main(argv=None, *, dashboard=None, on_complete=None, invocation=None) -> int
             metadata['status']=name+'-validation'; shared.save_metadata(outer,metadata)
             shared.require_memory(512); control.check(deadline)
             code=control.run([sys.executable,'-B',str(ROOT/'scripts/stress_validator.py'),str(run)],block/'validation.log',name+'-validation',cwd=ROOT,timeout=None,deadline=deadline,progress_reader=reader)
-            if code: raise CodedError('VALIDATION_FAILED',f'Independent {name} validation failed with exit {code}; see {block/"validation.log"}')
+            if code: raise shared.check_failure(f'Independent {name} validation failed with exit {code}',code,block/'validation.log')
             control.check(deadline); completed_run(parent,digest,config,phase)
             if shared.sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed during validation')
             record['validation']='PASS'; record['validation_wall_seconds']=control.last_measurement['wall_seconds']

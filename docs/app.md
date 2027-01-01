@@ -10,8 +10,8 @@ This page says what is on each screen. The keys that work are always in the last
 Everywhere in the app the servers look the same:
 
 - A tall block is a **host**. Inside it are the **VMs**, as tall as the part of the host that they need.
-- The floor of a host is its **power**: the lighter, the more. A dark host is switched off.
-- If there are too many hosts for that, each one is a small tile: the brighter, the fuller. If even that is too much for the window, a tile or a
+- The floor of a host is its **power**: the stronger its warm colour, the more. A host without that colour is switched off.
+- If there are too many hosts for that, each one is a small tile: the brighter, the fuller (in a light theme: the darker). If even that is too much for the window, a tile or a
   line of a day stands for some hosts together, and the text below says for how many.
 - Red is only for errors.
 - With [CPU overcommit](../SCENARIOS.md#cpu-overcommit-hosts-that-promised-more-cores-than-they-have), a host is as tall as the cores that it may

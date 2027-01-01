@@ -356,7 +356,7 @@ class TextTests(unittest.TestCase):
     def test_the_help_names_only_what_works_where_it_is_read(self):
         data = {'profile': 'scenario', 'status': 'production', 'state': 'lost', 'output_directory': '/', 'child_pid': None}
         lost = runs.problem(data)
-        with patch.object(runs.shutil, 'disk_usage', return_value=SimpleNamespace(free=0)):
+        with patch('shutil.disk_usage', return_value=SimpleNamespace(free=0)):
             full = runs.problem(data)
         died = runs.problem({**data, 'abandoned': True})
         for problem, part in ((lost, 'Press a'), (full, 'Free some space, then press a'), (died, 'Wait until that process has ended. Press a')):

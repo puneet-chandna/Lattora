@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One entry point for frozen Lattora experiments and static stress."""
+"""Run one experiment. A second program checks its result."""
 import argparse
 import lattora_context
 import lattora_terminal
@@ -133,11 +133,11 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
     actions.add_argument('--profile', choices=(*shared.FROZEN_PROFILES, 'stress', 'scenario', 'dynamic', 'tuning'))
     for action in ('check', 'build', 'test', 'setup'): actions.add_argument('--'+action, action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled and action in ('build','test','setup') else None)
     actions.add_argument('--validate', type=stress.output_path, metavar='DIRECTORY')
-    parser.add_argument('--replay', action='store_true', help='with --validate: repeat every search of a scenario or dynamic run, whatever its size')
+    parser.add_argument('--replay', action='store_true', help='with --validate: repeat every search of a scenario, dynamic or tuning run, whatever its size')
     parser.add_argument('--plain', action='store_true', help='plain progress; automatic for nonterminal output')
     parser.add_argument('--dry-run', action='store_true', help='preview a profile without children or output creation')
     parser.add_argument('--json', action='store_true', help='with "lattora run": one JSON object on stdout, progress on stderr (beta: fields may still change)')
-    parser.add_argument('--yes', action='store_true', help='with --json: start a big run (research, 10,000 or more VMs, or much disk) that the user agreed to')
+    parser.add_argument('--yes', action='store_true', help='with --json: start a big run (research, 10,000 or more VMs, much disk, or long tuning) that the user agreed to')
     parser.add_argument('--heap-mib', type=shared.heap_value, default=1024)
     parser.add_argument('--output-dir', type=stress.output_path, help='parent for unique retained outputs')
     parser.add_argument('--config', type=_config_path, help='scenario, dynamic and tuning: JSON configuration, or - for stdin; frozen profiles: properties file with master.seed and log.level')

@@ -17,7 +17,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import shutil
 import signal
 import time
 
@@ -632,7 +631,7 @@ def reason(data):
                        fix=None if state in WORKING else 'Look on the computer that made it, or start the experiment again with the command of "lattora results show RUN".',
                        run=name)
     if state == 'lost':
-        full = shutil.disk_usage(folder).free < shared.MIB
+        full = shared.disk_is_full(folder)
         return Failure('RUN_LOST', f'The runner ended during "{data.get("status")}" and could not record why. '
                        + ('The disk is full now, so that is probably the reason.' if full else 'It was killed, or the disk was full.'), run=name,
                        fix='Free some space first. ' + CODES['RUN_LOST'].fix if full else None)
@@ -647,6 +646,8 @@ def reason(data):
     code, more = data.get('error_code'), {}
     if code not in CODES:       # An older version records no code, and a newer one may have others.
         code = code_of(text)
+    elif code == 'ENGINE_FAILED' and code_of(text) == 'DISK_LOW':
+        code = 'DISK_LOW'       # The engine noticed the full disk before the runner recorded it.
     if code == 'INFEASIBLE':
         proof = next((entry for entry in data.get('feasibility') or [] if entry['kind'] == 'INFEASIBLE_PROVED'), None)
         resolved = data['profile'] == 'scenario' and data.get('resolved_config')

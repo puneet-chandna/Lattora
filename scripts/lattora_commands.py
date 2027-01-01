@@ -743,7 +743,7 @@ def doctor(arguments):
 
 READERS = ('start', 'wait', 'logs', 'cancel', 'results', 'status', 'explain', 'presets', 'config', 'inventory', 'placement', 'agent')      # These have one implementation for text and JSON.
 COMMANDS = (    # (command, what it does, does it have --json)
-    ('lattora', 'Open the terminal workbench', False),
+    ('lattora', 'Open the terminal app', False),
     ('lattora run --profile PROFILE', 'smoke | explore | research | stress | scenario | dynamic | tuning', True),
     ('lattora start --profile PROFILE', 'The same, but in the background: it goes on after the terminal closes', True),
     ('lattora wait RUN', 'Wait for the result of a run, 100 seconds or --timeout SECONDS', True),

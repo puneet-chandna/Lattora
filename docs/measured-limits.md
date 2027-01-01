@@ -88,7 +88,8 @@ stopped for 0.10 s of 17 s and for 0.05 s of 1.6 s to clean its memory. The long
 
 ## What happens at a limit
 
-Each case was tried with the installed app and a stress run. None of these runs counts as a success, `validate` refuses all of them,
+Each case was tried with the installed app and a stress run, with version 2.15.1 on Linux. For a full disk we filled a small one, once while the engine
+worked and once during the check. We killed Java on a disk with enough room and on one that was nearly full. None of these runs counts as a success, `validate` refuses all of them,
 and their files and logs stay for a look at the cause.
 
 | What happened | Exit code | What Lattora says |
@@ -96,7 +97,12 @@ and their files and logs stay for a look at the cause.
 | The `--time-limit` was reached | 124 | `TIME_LIMIT` |
 | `lattora cancel` | 130 | `CANCELLED` |
 | Java needed more than its heap | 3 | `ENGINE_FAILED`, use a larger `--heap-mib` |
-| A result file could not be written | 1 | `ENGINE_FAILED`, with the error of the system |
+| The disk became full, while the engine or the check worked | 1 | `DISK_LOW` |
+| Something killed Java, for example the system because memory ran out | 137 | `ENGINE_FAILED` |
+| A result file could not be written for another reason | 1 | `ENGINE_FAILED`, with the error of the system |
+
+These are the exit codes of `lattora run`. `lattora wait` returns 1 if Java needed more than its heap, because its own 3
+means that the run still works.
 
 ## Not measured
 

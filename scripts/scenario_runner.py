@@ -1573,7 +1573,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
                            block/'validation.log', 'production-validation', cwd=ROOT, timeout=None, deadline=deadline,
                            progress_reader=reader)
         if code:
-            raise CodedError('VALIDATION_FAILED', f'Independent production validation failed with exit {code}; see {block/"validation.log"}')
+            raise shared.check_failure(f'Independent production validation failed with exit {code}', code, block/'validation.log')
         control.check(deadline)
         completed_run(parent, digest, resolved, config_sha256, args.placement_sha256)
         if shared.sha256(retained) != digest:

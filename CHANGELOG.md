@@ -3,6 +3,25 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.15.1 (2027-01-01)
+
+**Fixed: a full disk no longer hides why a run ended**
+
+- If the disk becomes full while an experiment runs, the run now ends with `DISK_LOW` and says so. Before, its last status could not be written, so the run was lost (`RUN_LOST`), as if somebody had killed it.
+  While it works, each run keeps a little room in its folder for that, 256 KiB or more. It gives that room back at the end, unless it is killed: then you get it back by deleting the folder of the run. Thanks to [liu-yanhwr](https://github.com/liu-yanhwr) for the fix ([#73](https://github.com/puneet-chandna/Lattora/pull/73)).
+- This also helps the next tuning run on the same workloads: it can now read the record of a run that the full disk has stopped, and says if that one has already tested on them.
+- If the disk becomes full during the check, the run says that too. Its result is not checked then. Before, it said `VALIDATION_FAILED`, as if the result was wrong.
+
+**Fixed: tuning runs**
+
+- If something went wrong after the end of a tuning run, for example in the app, its record was changed but not the hash in it. Later commands then called the run changed. Now both are saved together.
+- If the engine fails, `lattora run --profile tuning` ends with the exit code of the engine, as all other runs do. For example, 3 means that Java needed more memory than its heap.
+
+**Guides and help texts**
+
+- They now say what 2.15 does: the app starts dynamic runs too, `compare`, `report` and `--replay` know tuning runs, and a long tuning run needs `--yes`.
+- The colours of the hosts in the app are described for dark and light themes, and the exit codes at a limit are complete.
+
 ## 2.15.0 (2027-01-01)
 
 **New: find the best method and setting for VMs like yours**

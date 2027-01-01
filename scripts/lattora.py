@@ -63,10 +63,10 @@ def show_help(command):
         'rollback':'Activate the previously installed version. Results and settings are kept.'}[command])
     if command == 'validate':
         parser.add_argument('directory',help='finished experiment: '+commands.NAMES+'; or a run directory in it')
-        parser.add_argument('--replay',action='store_true',help='repeat every search of a scenario or dynamic run, whatever its size')
+        parser.add_argument('--replay',action='store_true',help='repeat every search of a scenario, dynamic or tuning run, whatever its size')
     if command == 'start':
         parser.add_argument('--profile',required=True,choices=PROFILES.split())
-        parser.add_argument('--yes',action='store_true',help='start a big run (research, 10,000 or more VMs, or much disk) that the user agreed to')
+        parser.add_argument('--yes',action='store_true',help='start a big run (research, 10,000 or more VMs, much disk, or long tuning) that the user agreed to')
     if command == 'doctor': parser.add_argument('--heap-mib',help='Java heap that must fit in the free memory (default: 1024, minimum: 512)')
     if command != 'rollback': parser.add_argument('--output-dir',help='parent for the new folder with the logs')
     if command != 'rollback': parser.add_argument('--json',action='store_true',help=commands.JSON_HELP)

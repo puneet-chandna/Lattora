@@ -288,8 +288,8 @@ The run directory has `summary.txt` with the table, `runner.json`, the logs, and
 round and move under `production/artifacts/`. The independent checker repeats every case after each run;
 `lattora validate DIRECTORY` does it again later. A run counts only if its status is `complete` and its validation is
 `PASS`. Cancelled, timed out and failed runs keep their files and return a non-zero exit code. Dynamic cases run one
-after another, so `--workers` is refused; `--time-limit` and `--heap-mib` work as usual. The results list of the terminal
-app shows dynamic runs, but you start them from the command line.
+after another, so `--workers` is refused; `--time-limit` and `--heap-mib` work as usual. The terminal
+app can also start the ready examples and your own file, and it shows the results.
 
 ## Turn a run into a report
 
@@ -422,8 +422,9 @@ lattora cancel RUN
   and returns 3 if the run has not ended by then. It works for every run of this version on the
   same computer, also for one that the app has started. A run that has already ended is not changed.
 - If the runner itself was killed, its Java process can go on alone. `wait` and `cancel` then
-  say `RUN_LOST` and name the process. Lattora never ends that process by itself. A full disk also
-  gives `RUN_LOST`, if the end of the run could not be written.
+  say `RUN_LOST` and name the process. Lattora never ends that process by itself.
+- If the disk becomes full, the run ends with `DISK_LOW`. To write that down, each run keeps a little room in its folder
+  while it works: 256 KiB, and more if it has many named hosts or parts. If even that is not enough, the run is `RUN_LOST`.
 
 A sandbox can end all processes of a command when the command ends. Use `lattora run` there.
 
@@ -448,9 +449,9 @@ lattora results show latest --json
 ```
 
 - An error has a fixed `error.code`, such as `MEMORY_LOW`, and a `fix`. `lattora explain CODE` says what it means.
-- With `--json`, a big run (Research, 10,000 or more VMs, or much disk) stops with
+- With `--json`, a big run (Research, 10,000 or more VMs, much disk, or long tuning) stops with
   `CONFIRMATION_NEEDED` until `--yes` is added. The agent must ask you first.
-  Commands without `--json` start at once, as before.
+  `lattora run` without `--json` starts at once, as before.
 - The plan of `run --dry-run --json` has `estimate`: the seconds of finished runs of the same experiment on this computer.
   Without such a run it is `null`.
 - `lattora compare RUN` also compares the planners of a dynamic run with the case without moves.

@@ -231,6 +231,7 @@ def failed(folder, code, error):
     found = {**(found if isinstance(found, dict) else {}), 'status': 'failed', 'exit_code': code or 1, 'validation': 'NOT_RUN', 'error': error, 'finished_at': shared.stamp()}
     if folder:
         found['output_directory'] = str(folder)
+        shared.release_reserve(Path(folder))        # The worker kept this room for its last status, and could not use it.
         try:
             shared.save_metadata(Path(folder), found)
         except OSError as problem:
