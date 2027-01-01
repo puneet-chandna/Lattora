@@ -261,6 +261,9 @@ def answer(arguments, options, as_json):
         if isinstance(error,context.ReadOnlyFolder):
             better = error.command(arguments)
             print('Use: '+better if better else error.advice(),file=sys.stderr)
+        elif isinstance(error,OSError) and error.errno in context.DISK_FULL:
+            unchecked = ', so the result is not checked' if arguments and arguments[0]=='validate' else ''
+            print(f'DISK_LOW: the disk is full{unchecked}. Free some space, or use --output-dir on another disk.',file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         if as_json: raise
