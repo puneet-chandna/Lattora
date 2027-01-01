@@ -151,10 +151,10 @@ lattora run --profile dynamic --preset day-hosts-off
 | `day-planners` | Does a search find better moves than the simple rule? | Not clearly: over the same three days `RuleStartHO` saves 2.84 % and `Drain` 2.78 %, which is about equal. In total the others save less: `RandomSearch` 2.48 %, `GA` 1.85 % and `HO` 1.56 % |
 | `day-hosts-idle` | And if empty hosts stay on? | No difference: with equal hosts there is nothing to save, so `Drain` plans no move |
 | `slow-moves` | Can moving cost more than it saves? | Yes: with short VMs and a slow link, `Drain` uses 3.2 to 6.1 % more energy |
-| `recorded-cloud` | How many servers do real VMs from a cloud need in two weeks, and what saves power? | At least 164 servers. Switching off empty ones saves 5.5 %, and `Drain` another 2.2 %, with 611 moves. See [below](#real-vms-from-a-cloud) |
+| `recorded-cloud` | How many servers do real VMs from a cloud use in two weeks, and what saves power? | Up to 164 servers at the same time. Switching off empty ones saves 5.5 % against leaving all 180 on, mostly because 16 are never used. `Drain` saves another 2.2 %, with 611 moves. See [below](#real-vms-from-a-cloud) |
 
 The three day presets have the same 12 servers and the same 160 VMs per replication. Each preset takes a few seconds
-(`day-planners` about half a minute), plus the build in a source checkout. Add `--dry-run` to see the cases, VMs, hosts and planning rounds without running.
+(`day-planners` and `recorded-cloud` up to half a minute), plus the build in a source checkout. Add `--dry-run` to see the cases, VMs, hosts and planning rounds without running.
 
 ### Real VMs from a cloud
 
@@ -164,8 +164,10 @@ lattora run --profile dynamic --preset recorded-cloud
 
 This example replays 8,853 VMs that really ran in a zone of Azure, for 14 days, on 180 servers that are all alike. It takes about half a minute.
 The VMs come from a trace that Microsoft has published, and the power of a server from one measured server. But **the data does not say how much CPU these VMs used, so 10 % is assumed.**
+The power is from a SPECpower_ssj®2008 result with 11,790 overall ssj_ops/watt, [see there](docs/recorded-cloud.md#where-the-power-comes-from).
 
 - For another CPU use, give the power that the server needs then, from [this table](docs/recorded-cloud.md#where-the-power-comes-from). For 30 %: `--set hosts.0.max_w=170`.
+- How much switching off saves depends on how many servers you start with: [1.5 % with 164, 39 % with 400](docs/recorded-cloud.md#most-of-the-saving-is-servers-that-nobody-needed). For another number: `--set hosts.0.count=200`.
 - To change more, make your own file: `lattora config new dynamic --preset recorded-cloud --output cloud.json`. The list of VMs is put next to it.
 - The sizes are parts of a server, so a VM with 25 of the 1,000 "cores" reserves 2.5 % of a server.
 
@@ -301,7 +303,7 @@ round, run `lattora validate DIRECTORY --replay`. For `day-planners` this takes 
 
 A result holds for its traces, hosts and settings only. It does not show that one re-planner is better in general.
 
-The run directory has `summary.txt` with the table, `runner.json`, the logs, and all rows for every VM, host, planning
+The run directory has `summary.txt` with the result as text, `runner.json`, the logs, and all rows for every VM, host, planning
 round and move under `production/artifacts/`. The independent checker repeats every case after each run;
 `lattora validate DIRECTORY` does it again later. A run counts only if its status is `complete` and its validation is
 `PASS`. Cancelled, timed out and failed runs keep their files and return a non-zero exit code. Dynamic cases run one

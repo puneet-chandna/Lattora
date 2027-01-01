@@ -28,7 +28,8 @@ Two files in `scripts` are not under the MIT license of Lattora:
 - `measured-server.json` has the power of one server from the
   [SPECpower_ssj®2008 result of a Dell Inc. PowerEdge R740](https://www.spec.org/power_ssj2008/results/res2017q3/power_ssj2008-20170829-00780.html)
   (11,790 overall ssj_ops/watt, published on 13 September 2017, read on 1 January 2027), copied by permission of the
-  Standard Performance Evaluation Corporation (SPEC). Copyright © 2007-2017 SPEC. SPEC® and the benchmark name SPECpower_ssj®
+  Standard Performance Evaluation Corporation (SPEC), under the conditions of its [copyright notice](https://www.spec.org/spec/copyright.html) and its
+  [rules for fair use](https://www.spec.org/products/fairuse/). Copyright © 2007-2017 Standard Performance Evaluation Corporation. SPEC® and the benchmark name SPECpower_ssj®
   are registered trademarks of SPEC. For more information see www.spec.org/power_ssj2008/. What Lattora calculates from these numbers is no SPEC result.
 
 ## Source and build materials
