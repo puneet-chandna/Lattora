@@ -95,7 +95,7 @@ class DecisionTests(unittest.TestCase):
     def test_the_old_console_gets_only_signs_that_its_font_has(self):
         """Code page 437 has all halves and shades. The rest here is in every font for the console, too."""
         for path in (ROOT/'scripts').glob('lattora_*.py'):
-            for sign in set(halves(path.read_text())) - set('…•–—‹›×√→←↑↓·°'):
+            for sign in set(halves(path.read_text())) - set('…•–—‹›×√→←↑↓·°®'):
                 if not sign.isascii():
                     sign.encode('cp437')
         self.assertEqual(halves('▙ Lattora ▁▆ ✓ ━╾─ ⠋'), '█ Lattora ▄█ √ ══─ •')

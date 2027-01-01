@@ -177,7 +177,9 @@ class InstallTests(unittest.TestCase):
         manifest = lambda version: {'schema':1,'product':'lattora','version':version,'assets':{platform:{'name':f'lattora-{version}-{platform}.tar.gz','sha256':'a'*64,'size':100}}}
         def fetch(url, code=403):
             asked.append(url)
-            if url.startswith(install.API_URL): raise lattora_context.NetworkError('Cannot fetch') from urllib.error.HTTPError(url,code,'rate limit exceeded',{},None)
+            if url.startswith(install.API_URL):
+                error = urllib.error.HTTPError(url,code,'rate limit exceeded',{},io.BytesIO()); error.close()
+                raise lattora_context.NetworkError('Cannot fetch') from error
             return manifest('2.1.1' if url == install.LATEST_URL else url.split('/')[-2].removeprefix('v'))
         for code in (403,429):
             for wanted, found in ((None,'2.1.1'),('2.1.0','2.1.0'),('v2.1.0','2.1.0')):

@@ -21,6 +21,7 @@ from lattora_run_text import trouble
 from lattora_widgets import Keys
 import lattora_words as words
 import placement_file
+import recorded_cloud
 
 MOST_HOSTS = 200        # So many overloaded hosts are listed. The rest is in a file.
 
@@ -148,6 +149,8 @@ class Details(Reading):
                 parts.append(Text('Not every algorithm placed every set of VMs. These averages are over different VMs, so do not compare them.', c['text']))
         if crowd:
             parts += [heading('Overloaded hosts of your placement, the worst first' if crowd.hosts else 'Hosts of your placement at their limit, only through the rounding'), hosts_table(crowd, c)]
+        if recorded_cloud.known([data]) and not summary['error']:
+            parts += [heading('Where the data comes from'), *(Text(clean(text), c['text']) for text in recorded_cloud.sources())]
         if summary['checks'] and not summary['error']:
             parts.append(heading('What was checked'))
             for title, text, passed in map(words.check, summary['checks']):

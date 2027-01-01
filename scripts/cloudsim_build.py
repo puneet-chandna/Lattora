@@ -107,7 +107,7 @@ def _inputs(root, control, metadata, python):
         paths.update(entry for entry in entries if entry.is_file() or entry.is_symlink())
     scripts = list((root/'scripts').glob('*.py'))
     complete = complete and bool(scripts)
-    paths.update([*scripts, *(root/'scripts').glob('*.md')])
+    paths.update([*scripts, *(path for kind in ('md', 'csv', 'json') for path in (root/'scripts').glob('*.'+kind))])
     requirements = sorted({*root.glob('requirements*.txt'), *(root/'scripts').glob('requirements*.txt')})
     paths.update(requirements)
     files = []

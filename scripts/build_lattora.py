@@ -13,11 +13,10 @@ import sys
 import tarfile
 import tempfile
 import time
-import urllib.request
 import zipfile
 
 from cloudsim_build import VERIFICATION, _git_revision, _inputs
-from lattora_context import ROOT, ExecutionContext, jar_provenance, load_json, sha256, version_tuple
+from lattora_context import ROOT, ExecutionContext, jar_provenance, load_json, sha256, version_tuple, web
 
 LAUNCHER = '''#!/bin/sh
 set -eu
@@ -88,7 +87,7 @@ def cached_runtime(cache, target, kind, record):
 def download(archive, record):
     temporary = archive.with_suffix('.download')
     try:
-        with urllib.request.urlopen(record['url'],timeout=60) as response, temporary.open('wb') as output:
+        with web(record['url'],60) as response, temporary.open('wb') as output:
             received = 0
             while chunk := response.read(1024**2):
                 received += len(chunk)
@@ -178,8 +177,8 @@ def assemble(target, receipt_path, output, cache, *, allow_dirty=False, wheelhou
         if wheelhouse: command += ['--no-index','--find-links',str(Path(wheelhouse).resolve())]
         subprocess.run(command,check=True)
         verified_files = {record['path']:record['sha256'] for record in receipt['inputs']['files']}
-        for source in [*(root/'scripts').glob('*.py'),*(root/'scripts').glob('*.md')]:
-            if not source.name.startswith('test_') and source.name not in ('build_lattora.py','accept_lattora.py','probe_frozen_metric_gaps.py'):
+        for source in sorted(path for kind in ('py','md','csv','json') for path in (root/'scripts').glob('*.'+kind)):
+            if not source.name.startswith('test_') and source.name not in ('build_lattora.py','accept_lattora.py','probe_frozen_metric_gaps.py','recorded_cloud_sample.py','recorded_cloud_checks.py'):
                 destination = bundle/'scripts'/source.name
                 shutil.copyfile(source,destination)
                 if sha256(destination) != verified_files.get(source.relative_to(root).as_posix()):

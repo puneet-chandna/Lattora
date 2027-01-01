@@ -1,3 +1,4 @@
+import errno
 import io
 import json
 import os
@@ -76,6 +77,13 @@ class InstalledTests(unittest.TestCase):
                         self.assertEqual((code,errors),(0,'')); self.assertIn('usage: ',output)
         self.assertIn('--replay',self.call('validate','--help')[1])
         self.hashed.assert_not_called()
+
+    def test_a_full_disk_is_named_and_validate_says_that_nothing_was_checked(self):
+        for command,unchecked in (('validate',True),('run',False)):
+            with self.subTest(command=command), patch('lattora.cloudsim.main',side_effect=OSError(errno.ENOSPC,'No space left on device')):
+                code,_,errors=self.call(command,*(['x'] if unchecked else ['--profile','smoke','--plain']))
+                self.assertEqual((code,'DISK_LOW: the disk is full' in errors,'the result is not checked' in errors),(1,True,unchecked),errors)
+        with patch('lattora.cloudsim.main',side_effect=OSError(errno.EIO,'broken')): self.assertNotIn('DISK_LOW',self.call('validate','x')[2])
 
     def test_report_and_validate_know_the_names_of_runs(self):
         library=lattora_context.get_context().results; other=self.work/'other'

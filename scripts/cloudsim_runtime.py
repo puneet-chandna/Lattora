@@ -285,8 +285,9 @@ def install_jdk(root=ROOT, report=print):
     report('Downloading Eclipse Temurin JDK 21 for '+platform.system()+' '+platform.machine()+'.')
     with tempfile.TemporaryDirectory(prefix='jdk-download-', dir=target.parent) as temporary:
         archive = Path(temporary)/'jdk.tar.gz'
+        from lattora_context import web
         request = urllib.request.Request(url, headers={'User-Agent': 'Lattora-Launcher'})
-        with urllib.request.urlopen(request, timeout=30) as response, archive.open('wb') as output:
+        with web(request, 30) as response, archive.open('wb') as output:
             received = 0; last = -1
             total = int(response.headers.get('Content-Length', 0))
             while chunk := response.read(1024*1024):

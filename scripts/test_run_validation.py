@@ -190,6 +190,17 @@ class ExistingValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'outside'):
             self.validation.validate_existing(fixture.directory,control,fixture.directory/'logs')
 
+    def test_a_check_that_cannot_write_a_word_has_judged_nothing(self):
+        self.campaign()
+        for number, (code, words, expected) in enumerate(((1, '', 'DISK_LOW'), (120, '', 'DISK_LOW'), (1, 'INVALID: x', 'VALIDATION_FAILED'), (137, '', 'VALIDATION_FAILED'))):
+            class Control:
+                def run(inner, command, log, *args, **kwargs):
+                    log.write_text(words)
+                    return code
+            with self.assertRaises(ValueError) as caught: self.validation.validate_existing(self.root, Control(), self.base/f'logs-{number}')
+            self.assertEqual((caught.exception.error_code, 'not checked' in str(caught.exception)), (expected, expected == 'DISK_LOW'))
+            self.assertIn(f'exit {code}', str(caught.exception))
+
     def test_jar_changed_during_validator_cannot_pass(self):
         self.campaign()
         logs=self.base/'logs'; logs.mkdir()

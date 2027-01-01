@@ -177,7 +177,7 @@ class DynamicRunnerTest(unittest.TestCase):
             with self.subTest(preset=name):
                 args = runner.parse_args(['--preset', name])
                 self.assertEqual(args.resolved, model.resolve(json.loads(args.request)))
-                self.assertEqual(args.planned_work['expected_cases'], 18 if name == 'day-planners' else 6)
+                self.assertEqual(args.planned_work['expected_cases'], {'day-planners': 18, 'recorded-cloud': 2}.get(name, 6))
                 self.assertGreater(args.planned_work['planning_rounds']['Drain'], 50)
                 self.assertEqual(args.planned_work['planning_rounds']['None'], 0)
                 # 4 searches of 30 + 3 * 30 * 40 evaluations in 95 rounds of 3 replications.

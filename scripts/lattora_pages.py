@@ -20,7 +20,7 @@ from lattora_page import contained, Page
 import cpu_sharing
 import lattora_picture as picture
 import lattora_runs as runs
-from lattora_run_text import assumed, headline, trouble, trouble_text
+from lattora_run_text import assumed_in, headline, servers, trouble, trouble_text
 from lattora_widgets import Choices, Keys, Lattice, Mark, Words
 
 
@@ -330,7 +330,7 @@ class Runs(Pick):
         title, facts = headline(scene, None, room <= 40)
         self.query_one('#w-title').update(Text(title, f'bold {c["error"] if scene.problem and scene.problem.code not in ("CANCELLED", "RUN_NOT_COMPLETE") else c["text"]}'))
         cpu, narrow = None if scene.problem else scene.cpu, room <= 40
-        said = [Text(text, c['text' if warning else 'muted']) for text, warning in assumed(cpu, True)] if not narrow else [Text(cpu_sharing.label(cpu), c['text'])] if cpu else []
+        said = [Text(text, c['text' if warning else 'muted']) for text, warning in assumed_in(scene, True)] if not narrow or scene.cloud else [Text(cpu_sharing.label(cpu), c['text'])] if cpu else []
         self.query_one('#w-text').update(trouble_text(trouble(scene.problem, scene.data), c, room) if scene.problem and not narrow else
                                          Text('\n').join([*(said if narrow else []), Text(facts, c['muted']), *(said if not narrow else [])]))         # In a narrow window the end is cut.
         lattice.display = bool(scene.cases or scene.day)
@@ -338,5 +338,5 @@ class Runs(Pick):
             case = scene.cases[scene.best()]
             lattice.show(case.placement(case.resources()[0]), 'still')
         elif scene.day:
-            lattice.show_day(scene.day.rows[0, scene.day.names[-1]], scene.day.horizon, still=True)
+            lattice.show_servers(servers(scene, (0, scene.day.names[-1])), still=True) if scene.cloud else lattice.show_day(scene.day.rows[0, scene.day.names[-1]], scene.day.horizon, still=True)
         self.query_one('#w-facts').update(Text(f'{scene.folder.name}\n{lasted(runs.seconds(scene.data))}', c['dim']))

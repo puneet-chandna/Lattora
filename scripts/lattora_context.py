@@ -47,6 +47,16 @@ class NetworkError(ValueError):
     """GitHub could not be reached or did not send everything."""
 
 
+def web(request, timeout):
+    """Open an address. If the server answers with an error, its connection is closed at once: only the number and the text are of use."""
+    import urllib.error     # Only few commands need the network.
+    import urllib.request
+    try: return urllib.request.urlopen(request, timeout=timeout)
+    except urllib.error.HTTPError as error:
+        if error.fp: error.close()
+        raise
+
+
 @contextmanager
 def error_code(code):
     """Give this code to every error of a block or function that has none. A full disk is always just that."""

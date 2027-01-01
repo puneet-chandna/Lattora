@@ -17,12 +17,12 @@ TITLES = {
     'order-sensitive': 'When the order of the VMs decides', 'known-answer-feasible': 'Two VMs that fit', 'known-answer-tight': 'Two VMs that fill every host',
     'known-answer-tradeoff': 'Power against the fullest host', 'known-answer-infeasible': 'VMs that cannot fit', 'known-answer-inventory': 'A list of single VMs',
     'day-hosts-off': 'A day: does moving VMs save energy?', 'day-planners': 'A day with every planner', 'day-hosts-idle': 'A day when empty hosts stay on',
-    'slow-moves': 'Heavy VMs on a slow network', 'micro': '50 VMs on 10 hosts', 'tiny': '100 VMs on 20 hosts', 'small': '500 VMs on 100 hosts',
+    'slow-moves': 'Heavy VMs on a slow network', 'recorded-cloud': 'Two weeks with real VMs from a cloud', 'micro': '50 VMs on 10 hosts', 'tiny': '100 VMs on 20 hosts', 'small': '500 VMs on 100 hosts',
     'medium': '2,000 VMs on 400 hosts', 'large': '10,000 VMs on 2,000 hosts', 'xlarge': '20,000 VMs on 4,000 hosts, untested',
     'smoke': 'Smoke: does everything work?', 'explore': 'Explore: 40 cases of the frozen protocol', 'research': 'Research: all 450 cases, with statistics'}
 GROUPS = (('Pack VMs onto hosts', 'scenario', ('heterogeneous-hosts', 'resource-pressure', 'provable-optimum', 'order-sensitive', 'known-answer-feasible',
                                                'known-answer-tight', 'known-answer-tradeoff', 'known-answer-inventory', 'known-answer-infeasible')),
-          ('Run through a day', 'dynamic', ('day-hosts-off', 'day-planners', 'day-hosts-idle', 'slow-moves')),
+          ('Run through a day', 'dynamic', ('recorded-cloud', 'day-hosts-off', 'day-planners', 'day-hosts-idle', 'slow-moves')),
           ('Grow the data center', 'stress', ('micro', 'tiny', 'small', 'medium', 'large', 'xlarge')),
           ('Frozen protocol', '', ('smoke', 'explore', 'research')))
 FROZEN = {'smoke': 'One small workload with four algorithms. It shows that the engine and the checks work.',

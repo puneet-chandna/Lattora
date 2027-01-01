@@ -4,6 +4,7 @@ It has the words and the pictures of the app. A pipe, a file, --plain and --json
 """
 from contextlib import suppress
 import os
+import re
 import shutil
 import signal
 import sys
@@ -11,6 +12,7 @@ import time
 from unicodedata import category
 
 from rich.console import Console
+from rich.style import Style
 from rich.text import Text
 
 import cloudsim
@@ -21,9 +23,10 @@ from lattora_names import at_home, called, TITLES
 from lattora_palette import COLOURS, EITHER, SYSTEMS, abilities, few_signs, ground, halves, mix, number, plain
 import lattora_picture as picture
 from lattora_screen import Terminal
-from lattora_run_text import OVER, assumed, bar, BEYOND, checked, comparison, headline, lengths, load_bar, method, overloaded, trouble, trouble_text, working
+from lattora_run_text import OVER, assumed_in, bar, BEYOND, checked, chosen, comparison, headline, lengths, load_bar, method, overloaded, scale, servers, trouble, trouble_text, working
 import lattora_runs as runs
 import lattora_terminal as terminal
+import recorded_cloud
 import tuning_text
 import research_runner as shared
 
@@ -32,6 +35,18 @@ WIDEST, STEP, MOST = 100, .12, 8      # `MOST`: so many overloaded hosts stand b
 # The same picture with its two colours exchanged, so that the ground of the terminal is never painted.
 BLOCKS = '█▀▄▌▐▘▝▖▗▛▜▙▟▚▞ '
 OTHER = str.maketrans(BLOCKS, ' ▄▀▐▌▟▙▜▛▗▖▝▘▞▚█')
+
+
+def in_lines(command, width):
+    """A command in as few lines as have room. Each but the last ends with a backslash, so that a copy of them is still one command."""
+    lines = ['']
+    for part in re.split(' (?=--|run )', command):
+        if lines[-1].strip() and len(lines[-1]) + len(part) + 3 > width:
+            lines[-1] += ' \\'
+            lines.append('  ' + part)
+        else:
+            lines[-1] += (' ' if lines[-1] else '') + part
+    return lines
 
 
 class Shell(shared.Dashboard):
@@ -218,6 +233,22 @@ class Shell(shared.Dashboard):
                 marks = marks.ljust(min(round((self.width - 4) * part / 4), self.width - 4 - len(text))) + text
             yield Text('  ' + marks, self.c['muted'])
 
+    def days(self, scene, key):
+        """How many servers are in use over the days."""
+        found, first = picture.servers(self.c, self.width - 2, 16 if self.width >= 100 else 14, *servers(scene, key))
+        ground, tones = self.true['ground'], {**self.c, 'saving': self.c['faint']}
+        found = (picture.filled(found, None, self.fit(mix(ground, self.true['warm'], .25))) if ground and self.signs == 'halves' else [[(*part, None) for part in line] for line in found])
+        for line in found:
+            yield Text.assemble('  ', *((text, Style(color=tones[tone], bgcolor=below)) for text, tone, below in line), no_wrap=True, overflow='crop')
+        for line in scale(first, self.width - 2):
+            yield Text('  ' + line, self.c['muted'])
+
+    def cloud(self, found):
+        """Another CPU use, and where the data comes from."""
+        if found:
+            (why, other), c = recorded_cloud.another(found), self.c
+            yield from ('', Text(why, c['muted']), *(Text('  ' + line, c['high']) for line in in_lines(other, self.width - 2)), '', Text(recorded_cloud.credit(), c['muted']))
+
     def result(self, data):
         scene, c = Scene(data), self.c
         name = os.path.basename(data['output_directory'])
@@ -230,7 +261,7 @@ class Shell(shared.Dashboard):
             return
         if scene.words:
             (_, first), *more = tuning_text.blocks(scene.words)
-            self.say(Text(first[0], 'bold'), Text(first[1], c['muted']), *(Text(text, '' if warning else c['muted']) for text, warning in assumed(scene.cpu)))
+            self.say(Text(first[0], 'bold'), Text(first[1], c['muted']), *(Text(text, '' if warning else c['muted']) for text, warning in assumed_in(scene)))
             for heading, texts in more:
                 self.say('', Text(heading, c['muted']), *(Text('  ' + text, c['high']) if text == scene.words['command'] else text for text in texts))
             self.say('', Text.assemble(('✓ ', c['high']), checked(scene)[0] + '. ', (' '.join(checked(scene)[1:]), c['muted'])), '',
@@ -239,9 +270,9 @@ class Shell(shared.Dashboard):
         key = (0, scene.day.names[-1]) if scene.day else scene.best() if scene.cases else None
         title, facts = headline(scene, key, bool(scene.day))        # A shell has no details to look at, but room for all of a text.
         if key:
-            self.say(*self.picture(scene, key), '')
+            self.say(*(self.days if scene.cloud else self.picture)(scene, key), '')
         heading, rows, lost, warned = comparison(scene, key)
-        self.say(Text(title, 'bold'), Text(facts, c['muted']), *(Text(text, '' if warning else c['muted']) for text, warning in assumed(scene.cpu)), '')
+        self.say(Text(title, 'bold'), Text(facts, c['muted']), *(Text(text, '' if warning else c['muted']) for text, warning in assumed_in(scene)), '')
         room = max(10, self.width - 65)
         if key and scene.cases and scene.cases[key].load:
             said, hosts = overloaded(scene.cases[key])
@@ -249,11 +280,15 @@ class Shell(shared.Dashboard):
             for name_, percent in hosts[:MOST]:
                 self.say(Text.assemble(f'{name_[:16]:<17}', load_bar(percent, hosts[0][1], room, c), (f'{percent:>10,} %', f'bold {c["error"]}' if percent > 100 else c['muted']), no_wrap=True, overflow='crop'))
             self.say(*([Text(f'and {len(hosts) - MOST:,} more', c['muted'])] if len(hosts) > MOST else []), '')
+        wide = max(17, *(len(called(row[0])) + 2 for row in rows)) if rows else 17
+        below = bool(scene.cloud) and self.width < wide + 54           # There a note has no room beside its bar, so it gets its own line.
+        room = max(10, room - wide + 17) if not scene.cloud or self.width >= 90 else max(0, self.width - wide - 21) if below else self.width - wide - 48
         self.say(Text(heading, c['muted']))
         for (name_, _, amount, more, note), size in zip(rows, lengths([row[1] for row in rows], room, 2)):
-            chosen = bool(key) and name_ == key[-1]
-            self.say(Text.assemble((f'{called(name_):<17}', 'bold' if chosen else ''), bar(size, room, c, chosen, thin=True), (f'{amount:>12}', c['warm'] if chosen else ''), f'{more:>8}', (f'   {note}' if self.width >= 90 else '', c['muted']), no_wrap=True, overflow='crop'))
-        self.say(*(Text(f'{called(name_):<17}{why}', c['muted']) for name_, why in lost), *warned, '')
+            mine = bool(key) and name_ == chosen(scene, key)
+            self.say(Text.assemble((f'{called(name_):<{wide}}', 'bold' if mine else ''), bar(size, room, c, mine, thin=True), (f'{amount:>12}', c['warm'] if mine else ''), f'{more:>8}', (f'   {note}' if self.width >= 90 or scene.cloud and not below else '', c['muted']), no_wrap=True, overflow='crop'),
+                     *([Text('  ' + note, c['muted'])] if below and note else []))
+        self.say(*(Text(f'{called(name_):<17}{why}', c['muted']) for name_, why in lost), *warned, *self.cloud(scene.cloud), '')
         first, *others = checked(scene, key)
         self.say(*([method(scene, key)] if key else []), Text.assemble(('✓ ', c['high']), first + '. ', (' '.join(others), c['muted'])), '',
                  Text.assemble(('See it move   ', c['muted']), 'lattora'), Text.assemble(('All numbers   ', c['muted']), f'lattora results show {short}'), Text.assemble(('Files         ', c['muted']), at_home(data['output_directory'])))

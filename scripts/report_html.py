@@ -48,6 +48,7 @@ svg{display:block;width:100%;height:auto;font-family:system-ui,-apple-system,"Se
 .meanmark{fill:var(--ink);stroke:var(--card);stroke-width:1.5}
 .dot{stroke:var(--card);stroke-width:1.5}.hit{fill:transparent}
 .curve{fill:none;stroke-width:2;stroke-linejoin:round}.leader{fill:none;stroke-width:1}
+.curve.thin{stroke-width:1.25}.between{fill:var(--s2);fill-opacity:.16}.band{fill:var(--ink2);fill-opacity:.28;stroke:var(--ink2);stroke-width:1}
 ''' + ''.join(f'.s{index}{{fill:var(--s{index})}}.l{index}{{stroke:var(--s{index})}}' for index in SERIES)
          + '\n@media print{body{background:#fff}main{max-width:none;padding:0}figure,tr{break-inside:avoid}}')
 

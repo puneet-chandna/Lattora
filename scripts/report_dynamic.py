@@ -11,6 +11,8 @@ from itertools import groupby
 from pathlib import Path
 
 import dynamic_runner as runner
+from lattora_picture import busy
+import recorded_cloud
 import report_stats as stats
 from report_static import COMPARISON_SHOWN, comparison_columns, fact_table, provenance, rows
 from report_tables import Column, Table
@@ -100,11 +102,32 @@ def collect(run, baseline=None, validation=None):
     pairs = pair_rows(raw, outcomes, by_key)
     tables = [run_table(resolved, manifest, cases, workloads, validation), planner_table(runner.totals(raw), cases), case_table(cases),
               move_table(names, cases), slowdown_table(names, counts)]
+    cloud = recorded_cloud.facts(run, resolved, runner.comparison_facts(raw, outcomes)[0], runner.most_hosts(run, resolved['horizon_ms'])) if 'trace' in resolved else None
+    if cloud:
+        tables += cloud_tables(cloud, recorded_cloud.stays(run, resolved['horizon_ms']), resolved['horizon_ms'])
     if others:
         tables += [pair_table(pairs), comparison_table(others, pairs, by_key, observed), decision_times(run, others, resolved['replan_every_ms'])]
     return {'tables': {table.name: table for table in tables}, 'resolved': resolved, 'manifest': manifest, 'names': names,
-            'others': others, 'baseline': BASELINE, 'default_baseline': BASELINE, 'workloads': workloads,
+            'cloud': cloud, 'others': others, 'baseline': BASELINE, 'default_baseline': BASELINE, 'workloads': workloads,
             'unequal': [pair for pair in pairs if not pair['same_outcome']], 'equal': [pair for pair in pairs if pair['same_outcome']]}
+
+
+def cloud_tables(found, stays, horizon):
+    """The answer of a run with the VMs of `recorded-cloud`: the ways to run the servers, and how full they were."""
+    servers, parts = found['servers'], {recorded_cloud.ALL_ON: found['switching_off']['all_servers_on_parts_kwh'], **{recorded_cloud.label(found, name): kwh for name, kwh in found['energy_parts_kwh'].items()}}
+    yield Table('servers', 'Servers for these VMs', ('fact',), [Column('fact', 'Fact'), Column('value', 'Value')], [
+        {'fact': 'most_in_use', 'value': servers['most_in_use']}, {'fact': 'servers_in_the_run', 'value': servers['given']},
+        {'fact': 'vms_without_a_server', 'value': servers['vms_without_a_server']}, {'fact': 'assumed_cpu_use_percent', 'value': found['cpu_use_percent']}])
+    yield Table('ways', 'Energy of the ways to run the servers', ('way',), [
+        Column('way', 'Way'), Column('energy_kwh', 'Energy (kWh)', 0), Column('saving_percent', 'Saving (%)', 1), Column('against', 'Against'), *(Column(f'{part}_kwh', f'{name} (kWh)', 0) for part, name in zip(ENERGY, ('Idle', 'CPU', 'Boot'))), Column('origin', 'Where the number comes from')],
+        [{'way': way, 'energy_kwh': kwh, 'saving_percent': percent, 'against': '' if percent is None else note.removeprefix('against '), **{f'{part}_kwh': parts[way][part] for part in ENERGY}, 'origin': recorded_cloud.CALCULATED if way == recorded_cloud.ALL_ON else 'simulated'}
+         for way, kwh, percent, note in recorded_cloud.steps(found)])
+    hours = -(-horizon // 3600000)
+    yield Table('servers_in_use', 'Servers in use, as a mean of each hour', ('hour', 'replanner'), [Column('hour', 'Hour'), Column('replanner', 'Re-planner'), Column('servers', 'Servers', 1)],
+                [{'hour': hour, 'replanner': name, 'servers': count} for name in found['energy_kwh'] for hour, count in enumerate(busy(recorded_cloud.in_use(stays.get(name, ())), hours * 3600000, hours))])
+    if found['fullness_percent_by_day']:
+        yield Table('fullness', 'CPU that is reserved on the servers in use, without moves', ('day',), [Column('day', 'Day'), Column('reserved_percent', 'Reserved (%)', 1)],
+                    [{'day': day, 'reserved_percent': percent} for day, percent in enumerate(found['fullness_percent_by_day'], 1)])
 
 
 def case_row(row, delay):

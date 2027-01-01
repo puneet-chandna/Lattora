@@ -333,7 +333,21 @@ class NewTest(test_lattora_json.Call):
         self.assertEqual((160, 2), tuple(self.new('dynamic', '--preset', 'day-hosts-off', '--replace', '--host', HOST_OPTION.replace('pes=4', 'pes=64').replace('mips_per_pe=1000', 'mips_per_pe=2500')
                                                   .replace('8192', '262144').replace('storage_mib=10000', 'storage_mib=8000000') + MOVES)[key] for key in ('vms', 'hosts')))
 
-    def test_a_dynamic_experiment_and_the_path_of_its_trace(self):
+    def test_a_preset_with_a_list_of_vms_brings_the_list(self):
+        (self.folder/'mine').mkdir()
+        made = self.frame('config', 'new', 'dynamic', '--preset', 'recorded-cloud', '--output', 'mine/cloud.json', '--set', 'hosts.0.max_w=170')[1]['data']
+        copy = self.folder/'mine'/dynamic.RECORDED_PATH.name
+        self.assertEqual((8853, 180), (made['vms'], made['hosts']))
+        self.assertEqual(dynamic.RECORDED_PATH.read_bytes(), copy.read_bytes())
+        self.assertEqual(8853, self.plan('--profile', 'dynamic', '--config', 'mine/cloud.json')['data']['work']['vms'])
+        self.refused('FILE_EXISTS', 'config', 'new', 'dynamic', '--preset', 'recorded-cloud', '--output', 'mine/cloud.json')
+        self.assertTrue(copy.exists(), 'the first configuration needs it')
+        copy.write_text(TRACE)
+        self.refused('USAGE', 'config', 'new', 'dynamic', '--preset', 'recorded-cloud', '--output', 'mine/other.json')
+        self.assertEqual(TRACE, copy.read_text(), 'a file of somebody else')
+        self.refused('CONFIG_INVALID', 'config', 'new', 'dynamic', '--preset', 'recorded-cloud', '--output', 'bad.json', '--set', 'horizon_ms=1')
+        self.assertFalse((self.folder/copy.name).exists(), 'no configuration, no list')
+
         for folder in ('data', 'out', 'elsewhere/deep'):
             (self.folder/folder).mkdir(parents=True)
         (self.folder/'link').symlink_to('elsewhere/deep')

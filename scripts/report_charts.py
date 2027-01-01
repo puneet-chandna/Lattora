@@ -1,6 +1,7 @@
 """The charts of both reports, each drawn from the rows of one table (see report_svg)."""
 from collections import namedtuple
 
+import recorded_cloud
 from report_dynamic import ENERGY, MOVE_RESULTS, SLOWDOWN_GROUPS
 import report_svg as svg
 from report_tables import Block
@@ -97,6 +98,32 @@ def energy_split(data):
     rows = [(row['replanner'], [row[f'energy_{part}_kj_mean'] for part in ENERGY]) for row in table.rows]
     return chart(title, svg.stacked_bars(title, 'Energy (kJ)', rows, ('idle', 'CPU', 'boot')), table,
                  'Read it together with the work done: less finished work also needs less energy.')
+
+
+def ways(data):
+    table = data['tables']['ways']
+    title = 'Energy by cause, with all servers on, with the empty ones off, and with moves'
+    return chart(title, svg.stacked_bars(title, 'Energy (kWh)', [(row['way'], [row[f'{part}_kwh'] for part in ENERGY]) for row in table.rows], ('idle', 'CPU', 'boot'), 0), table,
+                 'Moves and switching off save only idle power. The work of the VMs stays the same.')
+
+
+def fullness(data):
+    table = data['tables'].get('fullness')
+    if not table:
+        return None
+    title = 'How full the servers in use were on each day'
+    return chart(title, svg.columns(title, 'Day', 'CPU that is reserved (%)', [(str(row['day']), row['reserved_percent'] or 0) for row in table.rows], ('Microsoft names 85 to 90 % for its own servers', 85, 90)), table,
+                 'Only the run without moves. The scale starts at 0.')
+
+
+def servers_in_use(data):
+    """The servers in use over the days, without and with moves."""
+    table = data['tables']['servers_in_use']
+    names = list(dict.fromkeys(row['replanner'] for row in table.rows))
+    title = f'Servers in use over {data["cloud"]["days"]:g} days'
+    series = [('Without moves' if name == 'None' else f'With moves ({name})', [row['servers'] for row in table.rows if row['replanner'] == name]) for name in names]
+    drawing, first = svg.curves(title, 'Day', 'Servers in use', series, 24)
+    return chart(title, drawing, table, ' '.join(filter(None, (f'The scale starts at {first:,.0f} servers, not at 0.' if first else '', 'The area between the lines is what moving saved.' if len(names) == 2 and recorded_cloud.less(data['cloud'], data['cloud']['moving'][0]['algorithm']) else ''))))
 
 
 def dynamic_differences(data):

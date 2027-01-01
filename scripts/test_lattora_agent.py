@@ -342,6 +342,12 @@ class GuideTest(unittest.TestCase):
         codes = set(re.findall(r'`([A-Z]+(?:_[A-Z]+)+)`', text)) - set(lattora_commands.runs.CAUTIONS)
         self.assertLessEqual(codes, set(lattora_commands.CODES))
 
+    def test_it_says_what_belongs_to_the_numbers_of_the_real_vms(self):
+        for source in agent.GUIDE, agent.SKILL:
+            text = source.read_text(encoding='utf-8')
+            for part in '--preset recorded-cloud', '180 equal servers and 10 % CPU use are assumed', 'one sample', 'is calculated':
+                self.assertIn(part, text)
+
     def test_the_help_lists_every_command(self):
         listed = {name.split()[1] for name, _, _ in lattora_commands.COMMANDS if ' ' in name}
         self.assertEqual(set(lattora.COMMANDS.split()) | {'--version'}, listed)
@@ -365,7 +371,7 @@ class InstalledSkillTest(unittest.TestCase):
         (root/'bin/lattora').chmod(0o755)
         (root/'scripts').mkdir()
         if skill:
-            for source in [*SCRIPTS.glob('*.py'), *SCRIPTS.glob('*.md')]:
+            for source in [path for kind in ('py', 'md', 'csv', 'json') for path in SCRIPTS.glob(f'*.{kind}')]:
                 if not source.name.startswith('test_'):
                     shutil.copyfile(source, root/'scripts'/source.name)
             with (root/'scripts/agent_skill.md').open('a') as text:

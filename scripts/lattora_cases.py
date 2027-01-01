@@ -187,6 +187,8 @@ def compared_days(cases, outcomes, names, of):
 
 class Scene:
     """A finished run with its placements. `cases` is in the order of the run."""
+    cloud, reach = None, ()         # The answer of a run with the VMs of `recorded-cloud`, and the fewest and the most servers in use.
+
     def __init__(self, data):
         self.data, self.folder = data, Path(data['output_directory'])
         self.profile, self.name = data['profile'], titled(data)
@@ -199,7 +201,7 @@ class Scene:
             if data['state'] == 'complete':
                 self.result = runs.result(data)
                 if self.profile == 'dynamic':
-                    self.day = Day(data)
+                    self.day, self.cloud = Day(data), self.result.get('recorded_cloud')
                 elif self.profile == 'tuning':
                     self.words = self.result['answer']
                 else:
@@ -215,7 +217,7 @@ class Scene:
 
     def fail(self, error):
         """Something in the files of this run is not as Lattora wrote it. Then nothing of it is a result, and no other run suffers from it."""
-        self.problem, self.cases, self.day, self.cpu, self.words = runs.damaged(self.data, error), {}, None, None, None
+        self.problem, self.cases, self.day, self.cloud, self.cpu, self.words = runs.damaged(self.data, error), {}, None, None, None, None
 
     def read_cases(self):
         run, config = Path(self.data['run_directory']), self.data.get('resolved_config')

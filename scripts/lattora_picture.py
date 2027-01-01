@@ -398,3 +398,88 @@ def curve(canvas, c, values, total):
         last = values[position][1]
         height = 4 + round(room * (last - low) / (high - low)) if high > low else 4
         canvas.box(x, canvas.height - height, 2, height, mix(c['ground'], c['warm'], .45))
+
+
+def busy(rows, horizon, parts):
+    """The mean number of hosts with a VM on them, for each of so many equal parts of the time. `rows` as for `day`."""
+    found = [0.0] * parts
+    for start, end, *_ in (part for host in rows for part in host):
+        first, last = start * parts / horizon, end * parts / horizon
+        for place in range(int(first), min(parts, ceil(last))):
+            found[place] += max(0, min(last, place + 1) - max(first, place))
+    return found
+
+
+def spaced(low, high, room):
+    """(from one number of a scale to the next, the rows between them, its first number), so that the values from `low` to `high` fill these rows as well as they can. The numbers are equally far apart."""
+    ways = []
+    for step in (size * 10 ** zeros for zeros in range(6) for size in (1, 2, 5)):
+        first = int(low / step) * step
+        each = min(6, int((room - 1) * step / max(high - first, 1e-9)))
+        if each:
+            ways.append((high - first >= step, each > 1, each / step, -step, each, first))
+    *_, step, each, first = max(ways)
+    return -step, each, first
+
+
+def servers(c, width, height, horizon, lines, moved='', reach=(), less=True):
+    """How many servers are in use over the days, as rows of (text, tone). `lines`: the values of `day` without moves and, if there is one, with moves.
+    The two lines differ in their shape and not only in their colour, and what is between them is the saving if moving saved something (`less`). The scale seldom starts at 0, so it has its numbers.
+    `reach`: numbers of servers that must have room too, so that two pictures of one run have one scale."""
+    signs = c.get('signs', 'halves') in ('halves', 'shades')
+    shapes = (('─', '│', '╮', '╰', '╯', '╭'), ('━', '┃', '┓', '┗', '┛', '┏')) if signs else (('-', '|', '.', "'", "'", '.'), ('=', '#', '#', '#', '#', '#'))
+    fill, edge, corner, ground = ('░', '┤', '└', '─') if signs else (':', '+', '+', '-')
+    plot, room = max(1, width - 6), max(2, height - 3)
+    found = [busy(rows, horizon, plot) for rows in lines]
+    low, high = min([*map(min, found), *reach]), max([*map(max, found), *reach])
+    step, each, first = spaced(low, high, room)
+    room = ceil((high - first) * each / step) + 1
+    row = lambda value: room - 1 - round((value - first) * each / step)
+    cells = [[(' ', 'muted')] * plot for _ in range(room)]
+    at = [[row(value) for value in values] for values in found]
+    if len(at) == 2 and less:
+        for x, (above, below) in enumerate(zip(*at)):
+            for y in range(above, below + 1):
+                cells[y][x] = fill, 'saving'
+    for places, (flat, up, over, down, rise, top), tone in zip(at, shapes, ('muted', 'high')):
+        for x, y in enumerate(places):
+            before = places[x - 1] if x else y
+            if y == before:
+                cells[y][x] = flat, tone
+                continue
+            for between in range(min(y, before) + 1, max(y, before)):
+                cells[between][x] = up, tone
+            cells[before][x], cells[y][x] = (over if y > before else rise, tone), (down if y > before else top, tone)
+    marks = {row(value): f'{value:,}' for value in range(first, ceil(high) + 1, step) if row(value) >= 0}
+    for head, gap, long, without, name in (('Servers in use  ', '   ', 3, 'without moves', f'with moves{moved}'), ('Servers in use  ', '   ', 3, 'without moves', 'with moves'), ('Servers  ', '  ', 3, 'without moves', 'with moves'),
+                                            ('', '  ', 3, 'without', 'with moves'), ('', ' ', 1, 'without', 'with moves'), ('', ' ', 1, 'stay', 'move')):         # In the most words that have room.
+        legend = [(head, 'text')] * bool(head) + [(shapes[0][0] * long, 'muted'), (f' {without}', 'muted')]
+        if len(at) == 2:
+            legend += [(gap, 'muted'), (shapes[1][0] * long, 'high'), (f' {name}', 'muted')]
+            if less:
+                legend += [(gap, 'muted'), (fill * long, 'saving'), (' saved', 'muted')]
+        if sum(len(text) for text, _ in legend) <= width:
+            break
+    days, axis = horizon / 86400000, [' '] * (width + 1)
+    every = next((every for every in (1, 2, 7, 14, 30, 90) if plot / (days / every) >= 7), 365)
+    before = width + 2
+    for day in reversed(range(0, int(days) + 1, every)):            # From the right, where the last day stands at the edge: what has no room next to it is left out.
+        text = f'day {day}' if day else '0'
+        place = min(6 + round(plot * day / days), width - len(text))
+        if place + len(text) + 2 <= before:
+            axis[place:place + len(text)], before = text, place
+    picture = [legend]
+    for y, line in enumerate(cells):
+        whole = [(f'{marks.get(y, ""):>4} {edge if y in marks else "│" if signs else "|"}', 'text' if y in marks else 'muted')]
+        for sign, tone in line:
+            if whole[-1][1] == tone and len(whole) > 1:
+                whole[-1] = whole[-1][0] + sign, tone
+            else:
+                whole.append((sign, tone))
+        picture.append(whole)
+    return [*picture, [(f'     {corner}' + ground * plot, 'muted')], [(''.join(axis).rstrip(), 'muted')]], first
+
+
+def filled(rows, ground, colour):
+    """The rows of `servers` with a calm area in this colour for what is saved, and not with its signs: rows of (text, tone, ground)."""
+    return [[(' ' * len(text), 'text', colour) if tone == 'saving' else (text, tone, ground) for text, tone in row] for row in rows]

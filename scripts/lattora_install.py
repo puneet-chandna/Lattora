@@ -19,7 +19,7 @@ import urllib.request
 import uuid
 
 import lattora_agent
-from lattora_context import READ_ONLY, REPOSITORY, ExecutionContext, NetworkError, get_context, load_json, sha256, target_platform, verify_distribution, version_tuple, writable
+from lattora_context import READ_ONLY, REPOSITORY, ExecutionContext, NetworkError, get_context, load_json, sha256, target_platform, verify_distribution, version_tuple, web, writable
 from lattora_screen import Steps
 
 RELEASE_URL = 'https://github.com/'+REPOSITORY+'/releases/download/'
@@ -285,7 +285,7 @@ def extract_bundle(archive, destination, progress=lambda done, total: None):
 def fetch_json(url):
     request = urllib.request.Request(url, headers={'Accept':'application/vnd.github+json','User-Agent':'lattora'})
     try:
-        with urllib.request.urlopen(request,timeout=30) as response:
+        with web(request,30) as response:
             data = response.read(4*1024**2+1)
         if len(data) > 4*1024**2: raise ValueError('Release metadata exceeded size limit')
         return json.loads(data)
@@ -339,7 +339,7 @@ def discover_release(version=None, *, fetch=None):
 def _received(url):
     """The pieces of a download. Only its own errors are errors of the network, not those of the file they go to."""
     try:
-        with urllib.request.urlopen(url,timeout=30) as response:
+        with web(url,30) as response:
             while chunk := response.read(64*1024): yield chunk
     except (OSError, http.client.HTTPException) as error: raise NetworkError('Release download failed: '+str(error)) from error
 

@@ -5,7 +5,7 @@ type: software
 authors:
   - family-names: Chandna
     given-names: Puneet
-version: 2.15.1
+version: 2.16.0
 date-released: 2027-01-01
 license: MIT
 repository-code: https://github.com/puneet-chandna/Lattora

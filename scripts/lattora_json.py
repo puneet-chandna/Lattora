@@ -25,7 +25,7 @@ ROOM = 1000
 JSON_HELP = 'one JSON object on stdout, messages on stderr (beta: fields may still change)'
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
-# `shown` is called when `text`, or the JSON, has arrived. `more` is text that comes after it: helpful, but nothing depends on it.
+# `shown` is called with True when `text`, or the JSON, has arrived, and with False if it could not. `more` is text that comes after it: helpful, but nothing depends on it.
 Answer = namedtuple('Answer', 'kind data text warnings next exit shown more', defaults=('', (), (), 0, None, ()))
 Code = namedtuple('Code', 'exit retry meaning fix')
 CODES = {
@@ -275,17 +275,21 @@ def ignore_signals():
 
 
 def show(answer, as_json):
-    if answer.shown:        # From here on no signal can come between the answer and what depends on it.
-        ignore_signals()
-    if as_json:
-        print_json({'kind': answer.kind, 'ok': True, 'data': answer.data, 'warnings': list(answer.warnings), 'next': list(answer.next)})
-    else:
-        say(answer.text.split('\n'), flush=bool(answer.shown))
-    if answer.shown:
-        if terminal.undelivered():
+    told = False
+    try:
+        if answer.shown:        # From here on no signal can come between the answer and what depends on it.
+            ignore_signals()
+        if as_json:
+            print_json({'kind': answer.kind, 'ok': True, 'data': answer.data, 'warnings': list(answer.warnings), 'next': list(answer.next)})
+        else:
+            say(answer.text.split('\n'), flush=bool(answer.shown))
+        if answer.shown and terminal.undelivered():
             print('Lattora: nobody was told where the run is, so it stops again.', file=sys.stderr)
         else:
-            answer.shown()
+            told = True
+    finally:
+        if answer.shown:
+            answer.shown(told)
     if not as_json:
         say([*answer.more, *('Warning: ' + text for text in answer.warnings)])
     return answer.exit

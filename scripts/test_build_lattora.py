@@ -12,6 +12,7 @@ import sys
 import tarfile
 import unittest
 import urllib.error
+import urllib.request
 from unittest.mock import patch
 
 import build_lattora as builder
@@ -96,7 +97,7 @@ class PackagingTests(unittest.TestCase):
                     builder.release_sources(root/'output','2.1.0')
 
     def test_a_busy_download_server_is_asked_again(self):
-        refused = lambda code: urllib.error.HTTPError('https://example.org/a',code,'refused',Message(),None)
+        refused = lambda code: urllib.error.HTTPError('https://example.org/a',code,'refused',Message(),io.BytesIO())
         record = {'url':'https://example.org/a','sha256':hashlib.sha256(b'archive').hexdigest()}
         def answer(data, length):
             response = io.BytesIO(data); response.headers = {'Content-Length':length} if length else {}
@@ -104,11 +105,12 @@ class PackagingTests(unittest.TestCase):
         for answers, asked in (([refused(429),ConnectionResetError(),answer(b'archive',None)],3), ([refused(404)],1), ([refused(503)]*4,4),
                                ([answer(b'arch','7'),answer(b'',"7"),answer(b'archive','7')],3)):
             with self.subTest(asked=asked), tempfile.TemporaryDirectory() as temporary, patch.object(builder.time,'sleep'), \
-                 patch.object(builder.urllib.request,'urlopen',side_effect=answers) as request:
+                 patch.object(urllib.request,'urlopen',side_effect=answers) as request:
                 if asked == 3: self.assertEqual(b'archive',builder.cached_runtime(Path(temporary),'any','python',record).read_bytes())
                 else:
                     with self.assertRaises(urllib.error.HTTPError): builder.cached_runtime(Path(temporary),'any','python',record)
                 self.assertEqual(asked,request.call_count)
+                for error in answers: self.assertTrue(not isinstance(error,urllib.error.HTTPError) or error.fp.closed)
 
     def test_inventory_rejects_external_symlinks(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -168,7 +170,7 @@ class PackagingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             base=Path(temporary); root=builder.ROOT; jar=base/'tested.jar'
             with zipfile.ZipFile(jar,'w') as archive: archive.write(root/'src/main/resources/protocol.properties','protocol.properties')
-            files=[{'path':path.relative_to(root).as_posix(),'sha256':sha256(path)} for path in (root/'scripts').iterdir() if path.suffix in ('.py','.md')]
+            files=[{'path':path.relative_to(root).as_posix(),'sha256':sha256(path)} for path in (root/'scripts').iterdir() if path.suffix in ('.py','.md','.csv','.json')]
             receipt=base/'receipt.json'
             receipt.write_text(json.dumps({'artifact':{'sha256':sha256(jar)},'inputs':{'source_dirty':False,'files':files}}))
             def unpack(archive,destination,kind): destination.mkdir(parents=True)
@@ -181,6 +183,7 @@ class PackagingTests(unittest.TestCase):
             env={**os.environ,'LATTORA_BUNDLED':'1','HOME':str(base),'PYTHONPATH':''}
             for command,expected in ((['lattora.py','run','--profile','dynamic','--preset','slow-moves','--dry-run'],'"planning_rounds"'),
                                      (['lattora.py','agent'],'# Lattora for AI agents'),(['lattora.py','presets','--json'],'"day-hosts-off"'),
+                                     (['lattora.py','run','--profile','dynamic','--preset','recorded-cloud','--dry-run'],'"vms": 8853'),
                                      (['dynamic_validator.py','--help'],'RUN_DIRECTORY')):
                 result=subprocess.run([sys.executable,'-B',str(bundle/'scripts'/command[0]),*command[1:]],cwd=base,env=env,capture_output=True,text=True)
                 self.assertEqual(result.returncode,0,result.stderr)

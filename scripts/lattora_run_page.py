@@ -19,8 +19,9 @@ from lattora_names import both_ends, called, DAMAGED, spoken, titled
 from lattora_page import contained, Log, NOT_DRAWN, Page
 from lattora_picture import apart, missing_sign, towers
 import lattora_placement
-from lattora_run_text import BEYOND, OVER, assumed, bar, checked, comparison, elsewhere, headline, hosts_text, lengths, load_bar, method, overloaded, plan, trouble, trouble_text, working
+from lattora_run_text import BEYOND, OVER, assumed_in, bar, checked, chosen, comparison, elsewhere, headline, hosts_text, lengths, load_bar, method, overloaded, plan, servers, trouble, trouble_text, working
 import lattora_runs as runs
+import recorded_cloud
 import tuning_text
 from lattora_settings import CHANGES, FIELDS
 from lattora_widgets import Curve, Keys, Lattice, Progress, Words
@@ -317,6 +318,9 @@ class Run(Page):
             self.draw_words(c)
             return
         title, facts = headline(scene, self.key, self.has_class('slim'))
+        if self.without_words():
+            less = recorded_cloud.fullness_text(scene.cloud), recorded_cloud.spare(scene.cloud), *[recorded_cloud.SAMPLE] * (self.size.height < 22)         # What is assumed must stay.
+            facts = '\n'.join(line for line in facts.split('\n') if line not in less)
         title, facts, many, room = Text(title, f'bold {c["text"]}'), Text(facts, c['muted']), self.workloads() if self.key else (), self.room()
         if len(many) > 1:
             which = f'   {"day" if scene.day else "workload"} {many.index(self.key[0] if scene.day else self.key[:2]) + 1} of {len(many)}'
@@ -327,7 +331,7 @@ class Run(Page):
         self.above = sum(len(text.wrap(self.app.console, room)) for text in (title, facts))        # The lines that these two will have.
         if scene.day:
             if moved:
-                lattice.show_day(scene.day.rows[self.key], scene.day.horizon)
+                lattice.show_servers(servers(scene, self.key)) if scene.cloud else lattice.show_day(scene.day.rows[self.key], scene.day.horizon)
             self.legend()
         elif scene.cases:
             case = scene.cases[self.key]
@@ -352,7 +356,7 @@ class Run(Page):
         over.display = True
         self.query_one('#w-title').update(Text(title, f'bold {c["text"]}'))
         self.query_one('#w-text').update(Text(why, c['muted']))
-        parts = [Text.assemble((text, 'bold' if warning else c['muted'])) for text, warning in assumed(self.scene.cpu)]
+        parts = [Text.assemble((text, 'bold' if warning else c['muted'])) for text, warning in assumed_in(self.scene)]
         for heading, texts in more:
             parts += [Text(heading, f'bold {c["text"]}'), *(Text(text, c['high'] if text == self.scene.words['command'] else c['text']) for text in texts), Text('')]
         self.query_one('#w-over-text').update(Text('\n').join(parts))
@@ -373,9 +377,13 @@ class Run(Page):
     def with_assumed(self, facts, room):
         """What the numbers assume stands directly below them. In fewer words, where all of them would take the place of the picture; never less than that."""
         c = self.app.colours
-        high = sum(len(Text(text).wrap(self.app.console, room)) for text, _ in assumed(self.scene.cpu))
-        said = assumed(self.scene.cpu, self.has_class('slim') or 12 * high > self.size.height)
+        high = sum(len(Text(text).wrap(self.app.console, room)) for text, _ in assumed_in(self.scene))
+        said = assumed_in(self.scene, self.has_class('slim') or 12 * high > self.size.height)
         return Text('\n').join([facts, *(Text(text, c['text' if warning else 'muted']) for text, warning in said)])
+
+    def without_words(self):
+        """The smallest windows leave out some words for the energy table of `recorded-cloud`: without it nobody sees that one number is calculated."""
+        return bool(self.scene.cloud) and self.has_class('low') and self.room() < 60
 
     def room(self):
         return max(1, self.size.width)          # Without the edges of the page.
@@ -391,6 +399,9 @@ class Run(Page):
     def legend(self):
         c, lattice, caption = self.app.colours, self.query_one(Lattice), self.query_one('#w-caption')
         light, each = self.app.theme.endswith('paper'), lattice.shared() if lattice.size.width else 1
+        if self.scene.cloud:
+            self.caption(*recorded_cloud.captions())         # What the lines are is said in the picture.
+            return
         if self.scene.day:
             first = 'Each line is a host, lit while VMs are on it' if each == 1 else f'Each line is {each} hosts, lit while VMs are on one'
             self.caption(f'{first}: the {"darker" if light else "brighter"}, the more cores.', first + '.')
@@ -433,43 +444,46 @@ class Run(Page):
         width, high = max(20, side.size.width or 36), side.size.height
         self.high = high
         title, rows, lost, warned = comparison(scene, self.key)
-        chosen, there = self.key[-1] if self.key else None, bool(scene.cases or scene.day)
+        picked, there = chosen(scene, self.key), bool(scene.cases or scene.day)
         case = scene.cases.get(self.key) if scene.cases else None
         crowd, rest = case and case.load and overloaded(case), 0
         if crowd:                       # The other algorithms are one key away, and the text above names the best of them.
             title, rows, lost, warned = *crowd, [], []
             rows, rest = (rows[:FEW], len(rows[FEW:])) if slim else (rows, 0)
         tight = crowd or len(rows) > 5 or self.has_class('low') or slim or high and 3 * len(rows) + 7 > high
-        room = width - 26 - (11 if width > 60 else 0) if tight else width - 2          # Next to the picture there is no room for a thin bar and its number.
+        wide, spare = (19, 2) if scene.cloud else (17, 0)               # The steps of a run with real VMs have longer names than the planners.
+        room = width - 9 - wide - (11 if width > 60 else 0) if tight else width - 2          # Next to the picture there is no room for a thin bar and its number.
         bars = [[Text.assemble((f' {both_ends(name, 16):<17}', c['text']), load_bar(percent, rows[0][1], room, c), (f'{percent:>6,} %', f'bold {c["error"]}' if percent > 100 else c['muted']))] for name, percent in rows] if crowd else []
         for (name, _, amount, more, note), size in zip([] if crowd else rows, lengths([row[1] for row in rows], room, 2 if tight else 8)):
-            tone = c['text'] if name == chosen else c['muted']
-            mark = ('▌' if name == chosen else ' ', c['high'])
+            tone = c['text'] if name == picked else c['muted']
+            mark = ('▌' if name == picked else ' ', c['high'])
             if tight:
-                bars.append([Text.assemble(mark, (f'{called(name):<17}', tone), bar(size, room, c, name == chosen, thin=True), ((f'{amount:>11}' if width > 60 else '') + f'{more:>8}', tone))])
+                bars.append([Text.assemble(mark, (f'{called(name):<{wide}}', tone), bar(size, room, c, name == picked, thin=True), ((f'{amount:>11}' if width > 60 else '') + f'{more:>8}', tone))])
             else:
-                bars.append([Text.assemble(mark, (f'{called(name):<{width - 21}}', f'bold {tone}' if name == chosen else tone), (f'{amount:>11}', c['warm'] if name == chosen else tone), (f'{more:>8}', tone)),
-                             Text.assemble(mark, bar(size, room, c, name == chosen)), Text.assemble(mark, (note, c['muted'])), Text('', end='gap')])
+                bars.append([Text.assemble(mark, (f'{called(name):<{width - 21 + spare}}', f'bold {tone}' if name == picked else tone), (f'{amount:>{11 - spare // 2}}', c['warm'] if name == picked else tone), (f'{more:>{8 - spare // 2}}', tone)),
+                             Text.assemble(mark, bar(size, room, c, name == picked)), Text.assemble(mark, (note, c['muted'])), Text('', end='gap')])
         cut = Text(f' {rest:,} more: see the details', c['muted'])
         without = [cut] * bool(rest) + [Text(line, c['muted']) for name, why in lost for line in textwrap.wrap(f'{called(name)}: {why}', width - 1, initial_indent=' ', subsequent_indent='   ')]
         warning = [Text(line, c['text']) for line in textwrap.wrap(' '.join(warned), width - 1)]
         first, *others = checked(scene, self.key)
         proof = [Text.assemble(('✓ ', c['high']), (first, c['text'])), *(Text('  ' + line, c['muted']) for line in others)]
 
+        head = '' if not (scene.cloud and tight and rows[0][0] == recorded_cloud.ALL_ON) else f'   {recorded_cloud.ALL_ON}: {recorded_cloud.CALCULATED}' if width > 60 else f'\n {recorded_cloud.ALL_ON}: calculated'
+
         def said(key, short):
-            return textwrap.wrap(method(scene, key, short), width - 1) if key and not (slim and key[-1] == GIVEN) else []
+            return textwrap.wrap(method(scene, key, short), width - 1) if key and not (slim and key[-1] == GIVEN or self.without_words()) else []
 
         def lines(short, proofs, air):
             space = [Text('')] if air else []
             words = [Text(line, c['text']) for line in said(self.key, short)]
             if slim:            # The picture keeps its size from one algorithm to the next.
                 words += [Text('')] * (max(len(said(key, short)) for key in self.around()) - len(words)) if self.key else []
-            return [Text(title, c['muted']), *space, *(line for lines_ in bars for line in lines_), *without, *warning, *(space if tight else []), *words, *space, *proof[:proofs]]
+            return [*(Text(line, c['muted']) for line in (title + head).split('\n')), *space, *(line for lines_ in bars for line in lines_), *without, *warning, *(space if tight else []), *words, *space, *proof[:proofs]]
 
         if slim:
             body, low = self.query_one('#w-body'), self.has_class('low')
             whole = self.query_one(Keys).region.y - self.query_one('#w-title').region.y - self.above
-            for short, proofs, picture, air in [way for way in ((False, 3, 5, 1), *[(True, 1, 5, 1)] * bool(scene.cpu), (True, 3, 3, 1), (True, 1, 2, 1), (True, 3, 0, 1), (True, 1, 0, 1), (True, 1, 0, 0)) if there or not way[2]]:
+            for short, proofs, picture, air in [way for way in (*[(False, 3, 8, 1), (True, 1, 8, 1)] * bool(scene.cloud), (False, 3, 5, 1), *[(True, 1, 5, 1)] * bool(scene.cpu), (True, 3, 3, 1), (True, 1, 2, 1), (True, 3, 0, 1), (True, 1, 0, 1), (True, 1, 0, 0)) if (there or not way[2]) and not (scene.cloud and 0 < way[2] < 8)]:
                 text, high = lines(short, proofs, False), whole - air - picture - (1 if low else 4) * bool(picture)
                 if len(text) <= high:
                     break
@@ -488,15 +502,18 @@ class Run(Page):
                 if len(text) <= high:
                     break
             side.styles.margin, side.styles.max_height = 0, None
-        self.query_one(Lattice).display = self.query_one('#w-caption').display = there
+        self.query_one(Lattice).display = there
+        self.query_one('#w-caption').display = there
         if high > 0 and len(text) > high and len(without) > 2:
             text = [line for line in text if line not in without[1:]]
             text[text.index(without[0])] = Text(f' {len(lost)} did not {"end the same way" if scene.day else "place all of it"}: see the details', c['muted'])
         if high > 0 and len(text) > high and tight:
             text = [line for line in text if line is not cut]
-            over = [line for (line,), row in zip(bars, rows) if row[0] != chosen][-(len(text) - high) - 1:]
+            over = [line for (line,), row in zip(bars, rows) if row[0] != picked][-(len(text) - high) - 1:]
             text = [line for line in text if not any(line is other for other in over[1:])]
             text = [Text(f' {len(over) + rest:,} more: see the details', c['muted']) if over and line is over[0] else line for line in text]
+        if slim and bars and not any(line is row for line in text[:max(0, high)] for row, *_ in bars):        # A heading without a row says nothing.
+            side.display = False
         self.query_one('#w-side-text').update(Text('\n').join(text))
 
     def around(self):

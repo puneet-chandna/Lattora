@@ -1,5 +1,7 @@
 """start, wait, logs and cancel, with real processes and a stand-in for the engine: a run must outlive its command, and must stop only when asked."""
-from contextlib import suppress
+from argparse import Namespace
+from contextlib import redirect_stdout, suppress
+import io
 import json
 import os
 from pathlib import Path
@@ -17,6 +19,8 @@ from unittest.mock import patch
 
 import lattora_commands as commands
 import lattora_context as context
+import lattora_jobs
+import lattora_json
 import research_runner as shared
 import run_validation
 from test_apart import setUpModule
@@ -873,6 +877,76 @@ os.kill(os.getpid(), number)
             self.assertIn(page.problem.code, ('RUN_NOT_FOUND', 'RUN_LOST'))
             await pilot.press('l', 'escape', 'e', 'v', 'x', 'm')
             self.assertIsNone(app.return_code)
+
+
+class PipeTest(test_lattora_json.Call):
+    """The pipe to a runner is closed on each way, at once and not when Python cleans up. What the runner read from it is in a file."""
+    def setUp(self):
+        for number in lattora_json.SIGNALS:         # An answer that is shown switches them off, and the tests after this one need them.
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        self.folder = Path(self.folder_for_files())
+        program = self.folder/'program.py'
+        self.enterContext(patch.object(commands, 'PROGRAM', program))
+        self.enterContext(patch.object(shared, 'last_run', None))
+        self.enterContext(patch.object(commands, 'inputs', return_value='[0]'))
+        program.write_text("import json, os, sys; from pathlib import Path; here = Path(__file__).parent; print('words'); print(json.dumps(json.loads((here/'says').read_text())), flush=True)\n"
+                           "read = sys.stdin.buffer.read(); (here/'part').write_bytes(read); (here/'part').rename(here/'read')\n")
+        (self.folder/'says').write_text(json.dumps({'directory': str(self.folder)}))
+        self.begun, self.popen = [], subprocess.Popen
+
+        def start(*given, **keywords):
+            self.begun.append(self.popen(*given, **keywords))
+            return self.begun[-1]
+        self.enterContext(patch.object(commands.subprocess, 'Popen', start))
+        self.addCleanup(lambda: [process.wait(20) for process in self.begun])
+
+    def read(self):
+        process, = self.begun
+        self.assertEqual((True, True), (process.stdin.closed, process.stdout.closed))
+        process.wait(20)
+        return (self.folder/'read').read_bytes()
+
+    def test_a_runner_is_told_once_or_hears_only_the_end(self):
+        for told, expected in (True, b'config1'), (False, b'config'):
+            with self.subTest(told=told):
+                self.begun.clear()
+                folder, pipe = commands.launch('[0]', [], b'config')
+                self.assertFalse(pipe.closed)
+                commands.known(folder, pipe, told)
+                self.assertEqual((expected, folder if told else None), (self.read(), shared.last_run))
+                shared.last_run = None
+
+    def test_a_runner_that_has_ended_is_no_error(self):
+        folder, pipe = commands.launch('[0]', [])
+        self.begun[0].kill()
+        self.begun[0].wait(20)
+        commands.known(folder, pipe, True)
+        self.assertTrue(pipe.closed)
+
+    def test_a_start_that_fails_lets_go_of_the_pipe(self):
+        """Before there is a folder, while its record is read, and while the answer is written."""
+        (self.folder/'says').write_text(json.dumps({'code': 'DISK_LOW', 'message': 'full'}))
+        with patch.object(self.popen, 'wait', lambda process, *given: None), self.assertRaises(commands.Failure):       # This runner waits for the end of the pipe.
+            commands.launch('[0]', [])
+        self.assertEqual(b'', self.read())
+        (self.folder/'says').write_text(json.dumps({'directory': str(self.folder)}))
+        arguments = ['start', '--profile', 'smoke', '--output-dir', str(self.folder/'none')]
+        for name, problem in (('read', patch.object(commands.runs, 'read', side_effect=OSError('gone'))), ('answer', patch('lattora_json.print_json', side_effect=ValueError('no answer')))):
+            with self.subTest(name), patch.object(shared, 'require_memory'), patch.object(commands, 'planned', return_value=(None, [])), patch.object(commands, 'allow'), \
+                 patch.object(commands.runs, 'read', return_value={'state': 'running', 'output_directory': str(self.folder)}), patch.object(commands.runs, 'row', return_value={'id': 'x', 'directory': str(self.folder)}), \
+                 problem, redirect_stdout(io.StringIO()):
+                self.begun.clear()
+                with self.assertRaises((OSError, ValueError)):
+                    lattora_json.show(commands.start(arguments[1:], None), True)
+                self.assertEqual(b'', self.read())
+
+    def test_the_app_says_it_at_once_and_does_not_keep_the_ended_process(self):
+        order = lattora_jobs.Order()
+        self.assertEqual(self.folder, lattora_jobs.launch(Namespace(stdin=b'config'), ['--plain'], order))
+        self.assertEqual(b'config1', self.read())
+        self.until(lambda: order.process.returncode == 0)
+
+    until = BackgroundTest.until
 
 
 class RefusedStartTest(test_lattora_json.Call):

@@ -86,7 +86,7 @@ vm_id,arrival_ms,run_ms,pes,mips_per_pe,ram_mib,bw_mbps,storage_mib
 
 The public [Azure packing trace](https://github.com/Azure/AzurePublicDataset/blob/master/AzureTracesForPacking2020.md)
 (CC-BY) has VM start and end times, but its sizes are fractions of a machine. Converting it
-needs hardware assumptions, so it belongs to #14.
+needs hardware assumptions. The example [`recorded-cloud`](recorded-cloud.md) does that with a small part of it.
 
 ## 4. Energy
 

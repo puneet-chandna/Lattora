@@ -4,6 +4,7 @@ Reading commands write nothing, so they work in a read-only sandbox.
 """
 import argparse
 from contextlib import redirect_stdout, suppress
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,7 @@ import lattora_placement
 import lattora_runs as runs
 import placement_comparison
 import placement_file
+import recorded_cloud
 import research_runner as shared
 import run_report
 import scenario_runner as scenario
@@ -52,7 +54,8 @@ PURPOSES = {
     'provable-optimum': 'Every algorithm on 10 small workloads; "compare" shows the distance to the optimum',
     'day-hosts-off': 'One day, 12 hosts, empty hosts switch off: does moving VMs save energy?',
     'day-planners': 'The same day with every planner', 'day-hosts-idle': 'The same day, but empty hosts stay on',
-    'slow-moves': 'Short VMs with much memory and a slow network for moves'}
+    'slow-moves': 'Short VMs with much memory and a slow network for moves',
+    'recorded-cloud': 'Two weeks with real VMs from a cloud: how many servers do they use, and what saves power?'}
 
 
 class Progress:
@@ -296,6 +299,11 @@ def hosts_range(used):
     return '-' if used is None else f'{used["min"]:,}' if used['min'] == used['max'] else f'{used["min"]:,}-{used["max"]:,}'
 
 
+def real_vms(found):
+    """The answer of a run with the VMs of `recorded-cloud`, as lines."""
+    return recorded_cloud.lines(found['recorded_cloud']) if 'recorded_cloud' in found else []
+
+
 def show_text(data, found):
     run = found['run']
     lines = [f'{run["id"]}: {run["state"]}, check: {run["validation"]}', 'Name: ' + (run['name'] or '-'),
@@ -304,7 +312,7 @@ def show_text(data, found):
         if 'error' in found:
             lines += [f'{found["error"]["code"]}: {found["error"]["message"]}', found['error']['fix']]
     elif data['profile'] == 'dynamic':
-        lines += ['', dynamic.table(data['results']).rstrip()]
+        lines += ['', dynamic.table(data['results']).rstrip(), *real_vms(found)]
     elif data['profile'] == 'tuning':
         lines += ['', *tuning_text.lines(found['answer']), '', *found['notes']]
     else:
@@ -428,20 +436,24 @@ def start(arguments, _):
         shared.require_memory(options.heap_mib)
     except context.CodedError as error:
         raise wait_for_others(failure(error), others) from error
-    folder, known = launch(inputs(options), [argument for argument in given if argument != '--yes'], options.stdin or b'')
-    data = runs.read(folder)
-    if data['state'] not in (*runs.WORKING, 'complete', 'unknown'):
-        ended(data, data['output_directory'])
-    row = {key: value for key, value in runs.row(data).items() if key in ('id', 'profile', 'name', 'state', 'directory')}
-    warnings = [f'Other runs that work now: {len(others)}. Each run needs about 3 GiB of memory.'] if others else []
-    if data['state'] == 'unknown':
-        warnings.append('This file system has no locks, so nobody can see if the run still works. Use "lattora run" here.')
-    following = command('wait', row['directory'], '--json')
-    needs = f'\n{tuning_text.plan_line(options.tuning_options.planned_work)}.' if options.profile == 'tuning' else ''
-    warnings += plan['warnings'] if options.profile == 'tuning' else []
-    return Answer('run.started', {'run': row, 'other_runs': len(others), **({'plan': plan['data']} if options.profile == 'tuning' else {})},
-                  f'Started {row["id"]}. It goes on without this terminal.{needs}\nFolder: {row["directory"]}', warnings, [following], shown=known,
-                  more=['Wait for it: ' + following.removesuffix(' --json')])
+    folder, pipe = launch(inputs(options), [argument for argument in given if argument != '--yes'], options.stdin or b'')
+    try:
+        data = runs.read(folder)
+        if data['state'] not in (*runs.WORKING, 'complete', 'unknown'):
+            ended(data, data['output_directory'])
+        row = {key: value for key, value in runs.row(data).items() if key in ('id', 'profile', 'name', 'state', 'directory')}
+        warnings = [f'Other runs that work now: {len(others)}. Each run needs about 3 GiB of memory.'] if others else []
+        if data['state'] == 'unknown':
+            warnings.append('This file system has no locks, so nobody can see if the run still works. Use "lattora run" here.')
+        following = command('wait', row['directory'], '--json')
+        needs = f'\n{tuning_text.plan_line(options.tuning_options.planned_work)}.' if options.profile == 'tuning' else ''
+        warnings += plan['warnings'] if options.profile == 'tuning' else []
+        return Answer('run.started', {'run': row, 'other_runs': len(others), **({'plan': plan['data']} if options.profile == 'tuning' else {})},
+                      f'Started {row["id"]}. It goes on without this terminal.{needs}\nFolder: {row["directory"]}', warnings, [following], shown=partial(known, folder, pipe),
+                      more=['Wait for it: ' + following.removesuffix(' --json')])
+    except BaseException:       # Nobody hears of this run, so it stops.
+        pipe.close()
+        raise
 
 
 def inputs(options):
@@ -452,35 +464,42 @@ def inputs(options):
 
 
 def launch(checked, arguments, stdin=b'', begin=lambda start: start()):
-    """Start a runner in its own session, so that it outlives this command, its terminal and the agent. Return the folder of the run
-    and a function that tells the runner that its run is known. If this command ends without that, the run stops: see `Started`.
-    `stdin` is the configuration that this command has read, because the runner cannot read it again. `begin` calls what starts the process, or refuses."""
+    """Start a runner in its own session, so that it outlives this command, its terminal and the agent. Return the folder of the run and the
+    pipe to its runner: see `known`. `stdin` is the configuration that this command has read, because the runner cannot read it again.
+    `begin` calls what starts the process, or refuses."""
     process = begin(lambda: subprocess.Popen([sys.executable, '-B', str(PROGRAM), '_start', checked, *arguments],
                                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True))
-    with suppress(BrokenPipeError):     # A runner that ends at once says why.
-        while stdin:
-            stdin = stdin[os.write(process.stdin.fileno(), stdin):]
-
-    def known():
-        shared.last_run = folder            # It goes on now, so nothing that is still to be said can make this command fail.
-        with suppress(BrokenPipeError):     # The run may have ended already.
-            os.write(process.stdin.fileno(), b'1')
-    said = []
-    with process.stdout as output:
-        for line in output:
+    try:
+        with suppress(BrokenPipeError):     # A runner that ends at once says why.
+            while stdin:
+                stdin = stdin[os.write(process.stdin.fileno(), stdin):]
+        said = []
+        for line in process.stdout:
             try:
                 found = json.loads(line)
             except ValueError:
                 said.append(line.decode(errors='replace'))
                 continue
             if 'directory' in found:
-                folder = Path(found['directory'])
-                return folder, known
+                return Path(found['directory']), process.stdin
             process.wait()
             raise Failure(**found)
-    if process.wait() == -signal.SIGTERM:       # It came before the runner could write that down.
-        raise Failure('CANCELLED', 'The run was stopped before it had a folder.', exit=128 + signal.SIGTERM)
-    raise Failure('FAILED', f'The runner ended with exit code {process.returncode} before the run had a folder: ' + ' '.join(said[-3:]))
+        if process.wait() == -signal.SIGTERM:       # It came before the runner could write that down.
+            raise Failure('CANCELLED', 'The run was stopped before it had a folder.', exit=128 + signal.SIGTERM)
+        raise Failure('FAILED', f'The runner ended with exit code {process.returncode} before the run had a folder: ' + ' '.join(said[-3:]))
+    except BaseException:
+        process.stdin.close()
+        raise
+    finally:
+        process.stdout.close()
+
+
+def known(folder, pipe, told):
+    """Tell the runner that somebody was told of its run, so that it goes on. If the pipe ends without that, the run stops: see `Started`."""
+    with suppress(BrokenPipeError), pipe:       # The run may have ended already.
+        if told:
+            shared.last_run = folder            # It goes on now, so nothing that is still to be said can make this command fail.
+            os.write(pipe.fileno(), b'1')
 
 
 def background(checked, *arguments):
@@ -615,7 +634,7 @@ def presets(arguments, parse):
     profile = next((profile for profile, name in known if name == options.name and options.profile in (None, profile)), None)
     if profile is None:
         raise unknown_preset(options.name, [name for _, name in known])
-    config = (cloudsim.CONFIGURED[profile].preset_config(options.name) if profile in cloudsim.CONFIGURED
+    config = (dynamic.copied_config(options.name) if profile == 'dynamic' else scenario.preset_config(options.name) if profile == 'scenario'
               else {key: value for key, value in stress.effective(stress.parse_args(['--preset', options.name])).items() if key != 'heap_mib'})
     row = preset_row(profile, options.name)
     text = '\n'.join([f'{options.name} ({profile}): {row["purpose"]}', *(scenario.request_bytes(config).decode().splitlines())])
@@ -630,7 +649,7 @@ def preset_row(profile, name):
     else:
         config = cloudsim.CONFIGURED[profile].preset_config(name)
         resolved = scenario.resolve_config(config) if profile == 'scenario' else dynamic.model.resolve(config)
-        vms = scenario.vm_count(resolved) if profile == 'scenario' else resolved['generate']['vms']
+        vms = scenario.vm_count(resolved) if profile == 'scenario' else dynamic.check_traces(resolved, dynamic.bundled_trace(name, resolved))[0]
         hosts = sum(host['count'] for host in resolved['hosts'])
         cases = resolved['replications'] * len(resolved['algorithms' if profile == 'scenario' else 'replanners'])
     return {'name': name, 'profile': profile, 'vms': vms, 'hosts': hosts, 'cases': cases, 'purpose': PURPOSES[name]}
@@ -700,7 +719,7 @@ def compare_planners(data, arguments):
         raise Failure('USAGE', '--state-limit is only for scenario runs: a dynamic run has no proven optimum.')
     found = runs.result(data, COMPARED)
     return Answer('compare', {'run': data['output_directory'], 'validation': 'PASS', **{key: found[key] for key in (
-        'overall', 'comparisons', 'comparisons_total', 'cautions', 'claims')}, 'directory': None}, dynamic.table(data['results']).rstrip(),
+        'overall', 'comparisons', 'comparisons_total', 'cautions', 'recorded_cloud', 'claims') if key in found}, 'directory': None}, '\n'.join([dynamic.table(data['results']).rstrip(), *real_vms(found)]),
         runs.diagnostic_warnings(data), [command('report', data['output_directory'], '--json')])
 
 

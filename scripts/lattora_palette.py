@@ -174,11 +174,11 @@ def number(colour, depth, theme):
 
 # What a terminal without UTF-8 gets. Every sign is as wide as the one that it stands for.
 PLAIN = {**dict.fromkeys(map(ord, '█▆▇▊▉▛▜▙▟'), '#'), **dict.fromkeys(map(ord, '▄'), '='), **dict.fromkeys(map(ord, '▁▂▃▖▗'), '_'), **dict.fromkeys(map(ord, '▀▔▘▝'), '"'), **dict.fromkeys(map(ord, '▌▐▍▎▏▕▋'), '|'), **dict.fromkeys(map(ord, '▚▞▅░▒▓'), ':'),
-         **dict(zip(map(ord, '━─╸╺│┃✓√·…–‹›←→↑↓×═║╾✗•'), '=--=||++-~-<><>^vx=|=x*'))}
+         **dict(zip(map(ord, '━─╸╺│┃✓√·…–‹›←→↑↓×═║╾✗•'), '=--=||++-~-<><>^vx=|=x*')), **dict(zip(map(ord, '┤└╭╮╰╯┌┐┘┏┓┗┛╔╗╚╝®'), "++..''..'######## "))}
 
 # The same for the old console of Windows: its font has the signs of the DOS code pages.
 HALVES = {**dict.fromkeys(map(ord, '▆▇▊▉▛▜▙▟▋'), '█'), **dict.fromkeys(map(ord, '▁▂▃▅▖▗'), '▄'), **dict.fromkeys(map(ord, '▔▘▝'), '▀'), **dict.fromkeys(map(ord, '▍▎▏'), '▌'), ord('▕'): '▐',
-          **dict.fromkeys(map(ord, '▚▞'), '▒'), **dict(zip(map(ord, '━╸╺╾┃✓✗'), '════║√×')), **dict.fromkeys(range(0x2800, 0x2900), '•')}
+          **dict.fromkeys(map(ord, '▚▞'), '▒'), **dict(zip(map(ord, '━╸╺╾┃✓✗╭╮╰╯┏┓┗┛'), '════║√×┌┐└┘╔╗╚╝')), **dict.fromkeys(range(0x2800, 0x2900), '•')}
 
 
 def plain(text):
