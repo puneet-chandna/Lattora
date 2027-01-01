@@ -96,7 +96,8 @@ and their files and logs stay for a look at the cause.
 | The `--time-limit` was reached | 124 | `TIME_LIMIT` |
 | `lattora cancel` | 130 | `CANCELLED` |
 | Java needed more than its heap | 3 | `ENGINE_FAILED`, use a larger `--heap-mib` |
-| A result file could not be written | 1 | `ENGINE_FAILED`, with the error of the system |
+| The disk became full | 1 | `DISK_LOW` |
+| A result file could not be written for another reason | 1 | `ENGINE_FAILED`, with the error of the system |
 
 These are the exit codes of `lattora run`. `lattora wait` returns 1 if Java needed more than its heap, because its own 3
 means that the run still works.
