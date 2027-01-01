@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -42,10 +43,13 @@ def request(**changes):
     return {**scenario.preset_config('heterogeneous-hosts'), 'name': 'mine', 'replications': 10, 'algorithms': ['HO', 'GA'], 'optimizer': {'population': 10, 'iterations': 10}, **changes}
 
 
+ROOMY = 1 << 40
+
+
 class Disk:
     """A small disk for everything that Path writes at once into a folder. What does not fit is cut off, as on a real one."""
-    def __init__(self, folder, size):
-        self.folder, self.size, self.most = folder, size, 0
+    def __init__(self, folder, size=ROOMY):
+        self.folder, self.size = folder, size
 
     def used(self):
         return sum(path.stat().st_size for path in self.folder.rglob('*') if path.is_file())
@@ -61,14 +65,16 @@ class Disk:
             write(path, data[:max(0, self.size - used)])
             if used + len(data) > self.size:
                 raise OSError(errno.ENOSPC, 'No space left on device')
-            self.most = max(self.most, used + len(data))
             return len(data)
-        self.patches = patch.multiple(Path, write_bytes=write_bytes, write_text=lambda path, text, *_, **__: write_bytes(path, text.encode()))
-        self.patches.start()
+        self.patches = [patch.multiple(Path, write_bytes=write_bytes, write_text=lambda path, text, *_, **__: write_bytes(path, text.encode())),
+                        patch.object(shutil, 'disk_usage', lambda path: SimpleNamespace(free=self.size - self.used()))]
+        for change in self.patches:
+            change.start()
         return self
 
     def __exit__(self, *_):
-        self.patches.stop()
+        for change in self.patches:
+            change.stop()
 
 
 def level(**levels):
@@ -328,25 +334,23 @@ class RunTest(unittest.TestCase):
             data = make(self.base/'x', document, options=('--populations', '4'))[2]
             self.assertEqual((data['tested_before'], data['not_checked']), ([earlier.name], []))
 
-    def test_a_disk_that_is_full_at_the_end_leaves_a_lost_run(self):
-        """The record of a run with many populations is large, and it is saved again after every step. If not even the last one fits, nothing can say why the run ended."""
-        options = '--populations', MANY
-        disk = Disk(self.base, 1 << 40)
-        with disk:
-            _, folder, data, _ = make(self.base/'x', options=options)
-        self.assertEqual(data['status'], 'complete')
-        self.assertGreater(disk.most - disk.used(), 100_000)        # The old record and the new one are there at the same time.
-        shutil.rmtree(folder)
-        full = Disk(self.base, disk.most - 300)
-        with full, self.assertRaisesRegex(OSError, 'No space left on device'):
-            make(self.base/'x', options=options)
-        folder, = (self.base/'x').iterdir()
-        found = runs.read(folder)
-        self.assertEqual((found['state'], found['status'], runs.problem(found).code), ('lost', 'evaluation-validation', 'RUN_LOST'))
-        self.assertTrue((folder/runner.RESULT).is_file())           # Only the record is missing.
-        self.assertNotIn('answer', runs.result(found))
-        _, _, data, _ = make(self.base/'x', options=('--populations', '4'))       # There is space again. Nobody knows if somebody has seen the test of the lost run.
-        self.assertEqual((data['status'], data['not_checked']), ('complete', [folder.name]))
+    def test_a_full_disk_keeps_the_last_status(self):
+        """The record of a run with many populations or hosts with names is large, and it grows with every part. The room for the last one grows with it."""
+        document = request()
+        named = {**document, 'hosts': [{**document['hosts'][0], 'count': 300, 'names': [f'rack-{number:03d}.example.com' for number in range(300)]}]}
+        for name, config, populations in (('small', document, '4'), ('large', named, MANY)):
+            with self.subTest(name), Disk(self.base/name) as disk:
+                def full(stage, command):       # The test has begun, and from now on nothing fits any more.
+                    if stage == 'evaluation-validation':
+                        disk.size = disk.used()
+                code, folder, data, _ = make(self.base/name, config, options=('--populations', populations), before=full)
+                self.assertEqual((code, data['status'], data['exit_code'], data['error_code'], data['validation']), (1, 'failed', 1, 'DISK_LOW', 'NOT_RUN'))
+                self.assertEqual((folder/'runner.json').stat().st_size > shared.RESERVE_BYTES, name == 'large')
+                self.assertFalse((folder/shared.RESERVE).exists())
+                self.assertEqual(runs.problem(runs.read(folder)).code, 'DISK_LOW')
+                disk.size = ROOMY               # There is space again, and the next run knows that somebody can have seen this test.
+                code, _, data, _ = make(self.base/name, config, options=('--populations', '6'))
+                self.assertEqual((code, data['tested_before'], data['not_checked']), (0, [folder.name], []))
 
     def test_a_run_that_does_not_reach_its_end_has_no_result(self):
         def stop(where, how):

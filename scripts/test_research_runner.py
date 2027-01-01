@@ -296,6 +296,34 @@ class RunnerChecks(unittest.TestCase):
         runner.reserve(outer, metadata)
         self.assertGreaterEqual((outer/runner.RESERVE).stat().st_size, 2*record)   # And twice it, for the fields that come while it runs.
 
+    def test_the_reserve_grows_with_the_record_but_never_ends_a_run(self):
+        outer = self.base/'growing'; outer.mkdir()
+        small, large = {'status': 'preflight'}, {'status': 'tuning', 'settings': self.configuration()}
+        room = runner.record_room(large)
+        size = lambda: (outer/runner.RESERVE).stat().st_size
+        runner.reserve(outer, small)
+        with patch.object(runner.shutil, 'disk_usage') as usage:
+            usage.return_value.free = 2*room-1                  # It would fit, but the run needs this space more.
+            runner.save_metadata(outer, large)
+            self.assertEqual(runner.RESERVE_BYTES, size())
+            usage.return_value.free = 2*room
+            opened = Path.open
+            def full(path, *arguments, **keywords):             # Another program was quicker, or a quota is used up.
+                file = opened(path, *arguments, **keywords)
+                if path.name != runner.RESERVE: return file
+                file.write(b'x'*1000); file.close()
+                raise OSError(errno.EDQUOT, 'Disk quota exceeded')
+            with patch.object(Path, 'open', full): runner.save_metadata(outer, large)
+            self.assertEqual(runner.RESERVE_BYTES, size())      # What was there is kept, and nothing more.
+            runner.save_metadata(outer, large)
+            self.assertEqual(room, size())
+            with patch.object(Path, 'open', side_effect=AssertionError('it was large enough')) as again:
+                runner.widen_reserve(outer, {**large, 'settings': self.configuration(3900)})
+            again.assert_not_called()
+            self.assertEqual(0, runner.finish(runner.ProcessControl(RecordingDashboard(), outer), large, 0, outer))
+            runner.save_metadata(outer, {**large, 'more': self.configuration()})
+        self.assertFalse((outer/runner.RESERVE).exists())       # It does not come back after the end.
+
     def full_disk(self):
         """A disk that stays full: nothing fits until the reserve is freed, and then only the room that it held.
         `state['on']` says when it fills, so a run can start on a disk that still has room."""
@@ -379,6 +407,12 @@ class RunnerChecks(unittest.TestCase):
         self.assertEqual('DISK_LOW', runner.child_failure(folder, 1, block, 'research', log).error_code)
         (run/'run.json').write_text(json.dumps({'error': {'code': 'SCENARIO_INFEASIBLE', 'message': 'No space left on device'}}))
         self.assertEqual('INFEASIBLE', runner.child_failure(folder, 1, block, 'research', log).error_code)
+
+    def test_an_engine_that_says_nothing_has_an_unknown_failure(self):
+        parent, block = self.base/'nothing', self.base/'silent'; parent.mkdir(); block.mkdir()
+        for write in (lambda: None, lambda: (block/'java.log').write_text(''), lambda: (block/'java.log').write_text('\n \n')):
+            write()
+            self.assertIn('exit 1: RUN_ERROR: unknown failure; retained', str(runner.child_failure(parent, 1, block)))
 
     def test_an_engine_that_notices_the_full_disk_is_recorded_as_disk_low(self):
         root, env = self.fixture()

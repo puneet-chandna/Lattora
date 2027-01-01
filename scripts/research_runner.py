@@ -28,7 +28,7 @@ from contextlib import ExitStack
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024**2
 RESERVE = 'runner.reserve'     # Room kept in the folder of a run for its last status, see `finish`.
-RESERVE_BYTES = 256*1024       # The least room to keep; a run whose record is larger keeps more, see `record_room`.
+RESERVE_BYTES = 256*1024       # The least room to keep; a run whose record is larger keeps more, see `record_room` and `widen_reserve`.
 CANCEL = 'cancel-requested'
 INPUT = 'input'       # The folder in a run with the user's trace and the configuration that names it.
 FROZEN_PROFILES = {'smoke':4, 'explore':40, 'research':450}
@@ -312,7 +312,7 @@ class ProcessControl:
 
     def unreserve(self):
         """Free the room of the run, if it is still there. Only a folder that this runner has reserved is touched."""
-        release_reserve(self.reserved) if self.reserved else None
+        if self.reserved: release_reserve(self.reserved)
 
     def release(self):
         for lock in filter(None,(self.lock,self.alive)):  # In this order, so that a normal end never looks like a dead runner.
@@ -457,7 +457,7 @@ def child_failure(parent, code, block, name='production', log=None):
     reason, message, last = 'RUN_ERROR', 'unknown failure', ''
     try:        # The last line is the one that the engine ended on, so a warning further up cannot hide the reason.
         last = next((line for line in reversed((log or block/'java.log').read_text(encoding='utf-8', errors='replace').split('\n')) if line.strip()), '')
-        message = last[:1000]
+        message = last[:1000] or message
     except OSError:
         pass
     try:
@@ -481,9 +481,23 @@ def record_room(metadata):
 
 
 def reserve(outer,metadata):
-    """Keep room in the folder of a run, whose `finish` frees directly before the last status is saved. `own` keeps the least room,
-    and the caller keeps it again once the record holds the configuration of the run, which can be much larger than the rest."""
+    """Keep room in the folder of a run, whose `finish` frees directly before the last status is saved."""
     (outer/RESERVE).write_bytes(os.urandom(record_room(metadata)))
+
+
+def widen_reserve(outer,metadata):
+    """Keep more room if the record has grown, for example by the parts of a tuning run. Only for a reserve that is still there: `finish` frees it for ever.
+    More room is never worth a run. So this takes nothing from a disk with little room left, and a reserve that cannot grow stays as large as it was."""
+    path,room = outer/RESERVE,record_room(metadata)
+    try: kept = path.stat().st_size
+    except OSError: return
+    if 4*kept >= 3*room: return      # Still one and a half times the record.
+    try:
+        if shutil.disk_usage(outer).free < 2*room: return
+        with path.open('ab') as file: file.write(os.urandom(room-kept))
+    except OSError:
+        try: os.truncate(path,kept)
+        except OSError: pass
 
 
 def release_reserve(outer):
@@ -510,6 +524,7 @@ def save_metadata(outer,metadata):
         try: temporary.unlink(missing_ok=True)
         except OSError: pass
         raise
+    widen_reserve(outer,metadata)       # Not before: the record of now is worth more than room for the last one.
 
 
 def sha256(path):
@@ -664,7 +679,6 @@ def main(argv=None, *, profile='research', frozen=None, dashboard=None, on_compl
             args.config = outer/'request.properties'
             args.config.write_bytes(request)
             metadata['request_file'] = str(args.config)
-        reserve(outer,metadata)     # The configuration is in the record now, so the last status can need more room than at the start.
         java,available = check_environment(control,args.heap_mib)
         if args.check:
             control.render('preflight',{'detail':f'PASS: JDK 21; {available//MIB} MiB usable memory. No build/research/validation executed.'},force=True)

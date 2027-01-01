@@ -12,6 +12,7 @@ from unittest.mock import patch
 from textual.app import App
 
 from lattora_jobs import Jobs, failed, tail
+import research_runner as shared
 from test_research_runner import process_alive
 
 SLEEPS = 'import time; time.sleep(60)'
@@ -156,6 +157,18 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result['profile'], result['status'], result['exit_code'], result['validation']), ('smoke', 'failed', 137, 'NOT_RUN'))
         self.assertEqual(json.loads((self.root/'runner.json').read_text())['error'], 'It died.')
         self.assertEqual(failed(None, 0, 'It died.')['exit_code'], 1)
+
+    def test_the_record_of_a_dead_worker_gets_the_room_that_the_worker_kept(self):
+        reserve, save = self.root/shared.RESERVE, shared.save_metadata
+        shared.reserve(self.root, {})
+        def full(folder, record):           # A full disk: only the room of the reserve is there.
+            if reserve.exists():
+                raise OSError(28, 'No space left on device')
+            save(folder, record)
+        with patch.object(shared, 'save_metadata', full):
+            failed(str(self.root), 137, 'It died.')
+        self.assertEqual(json.loads((self.root/'runner.json').read_text())['error'], 'It died.')
+        self.assertFalse(reserve.exists())
 
     def test_a_log_is_plain_text_and_only_its_end_is_read(self):
         path = self.root/'console.log'
