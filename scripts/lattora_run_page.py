@@ -319,7 +319,8 @@ class Run(Page):
             return
         title, facts = headline(scene, self.key, self.has_class('slim'))
         if self.without_words():
-            facts = facts.replace(recorded_cloud.fullness_text(scene.cloud) + '\n', '')
+            less = recorded_cloud.fullness_text(scene.cloud), recorded_cloud.spare(scene.cloud), *[recorded_cloud.SAMPLE] * (self.size.height < 22)         # What is assumed must stay.
+            facts = '\n'.join(line for line in facts.split('\n') if line not in less)
         title, facts, many, room = Text(title, f'bold {c["text"]}'), Text(facts, c['muted']), self.workloads() if self.key else (), self.room()
         if len(many) > 1:
             which = f'   {"day" if scene.day else "workload"} {many.index(self.key[0] if scene.day else self.key[:2]) + 1} of {len(many)}'
@@ -399,7 +400,7 @@ class Run(Page):
         c, lattice, caption = self.app.colours, self.query_one(Lattice), self.query_one('#w-caption')
         light, each = self.app.theme.endswith('paper'), lattice.shared() if lattice.size.width else 1
         if self.scene.cloud:
-            caption.display = False         # This picture has its words in it.
+            self.caption(*recorded_cloud.captions())         # What the lines are is said in the picture.
             return
         if self.scene.day:
             first = 'Each line is a host, lit while VMs are on it' if each == 1 else f'Each line is {each} hosts, lit while VMs are on one'
@@ -502,7 +503,7 @@ class Run(Page):
                     break
             side.styles.margin, side.styles.max_height = 0, None
         self.query_one(Lattice).display = there
-        self.query_one('#w-caption').display = there and not scene.cloud
+        self.query_one('#w-caption').display = there
         if high > 0 and len(text) > high and len(without) > 2:
             text = [line for line in text if line not in without[1:]]
             text[text.index(without[0])] = Text(f' {len(lost)} did not {"end the same way" if scene.day else "place all of it"}: see the details', c['muted'])
@@ -511,6 +512,8 @@ class Run(Page):
             over = [line for (line,), row in zip(bars, rows) if row[0] != picked][-(len(text) - high) - 1:]
             text = [line for line in text if not any(line is other for other in over[1:])]
             text = [Text(f' {len(over) + rest:,} more: see the details', c['muted']) if over and line is over[0] else line for line in text]
+        if slim and bars and not any(line is row for line in text[:max(0, high)] for row, *_ in bars):        # A heading without a row says nothing.
+            side.display = False
         self.query_one('#w-side-text').update(Text('\n').join(text))
 
     def around(self):

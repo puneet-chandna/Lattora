@@ -2,6 +2,7 @@
 from argparse import Namespace
 import contextlib
 import csv
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -53,22 +54,28 @@ class BothWaysTest(unittest.TestCase):
         write_run(run, document, trace(*rows))
         return run, next(row for row in recorded_cloud.rows(run/'raw/cases.csv') if row['replanner'] == 'None')
 
-    def both(self, rows):
+    def both(self, rows, boot=180000):
         off, on = few_days('off'), few_days('idle')
+        off['hosts'][0]['boot_ms'] = boot
         (run, case), (_, second) = self.made(off, rows), self.made(on, rows)
         return run, model.resolve(off), case, second
 
     def test_the_calculated_energy_is_the_one_of_a_second_run(self):
-        run, resolved, case, second = self.both(workload())
+        for boot in 180000, 90 * 60000:
+            with self.subTest(boot=boot):
+                self.compared(*self.both(workload(last=0), boot))
+
+    def compared(self, run, resolved, case, second):
         self.assertEqual([case[name] for name in ('finished', 'rejected', 'unfinished')], [second[name] for name in ('finished', 'rejected', 'unfinished')])
         self.assertGreater(int(case['boots']), 10)
-        parts, why = recorded_cloud.always_on(resolved, list(recorded_cloud.rows(run/'raw/hosts.csv')), 0)
+        vms, trace = list(recorded_cloud.rows(run/'raw/vms.csv')), {row['vm_id']: row for row in recorded_cloud.rows(run/'traces/replication-0.csv')}
+        self.assertTrue([row for row in vms if row['status'] == 'UNFINISHED' and row['start_ms'] != row['placed_ms']])          # These did less work than in the second run.
+        parts, why = recorded_cloud.always_on(resolved, list(recorded_cloud.rows(run/'raw/hosts.csv')), vms, trace)
         self.assertIsNone(why)
         really = int(second['energy_mj'])
         self.assertLess(int(case['energy_mj']), .9 * really)
-        self.assertAlmostEqual(sum(parts) / really, 1, delta=.0002)
         for part, name in zip(parts, recorded_cloud.PARTS):
-            self.assertAlmostEqual(part, int(second[f'energy_{name}_mj']), delta=really * .0002)
+            self.assertAlmostEqual(part, int(second[f'energy_{name}_mj']), delta=40)           # Each of the 40 servers rounds to a whole millijoule.
 
     def test_no_number_where_only_the_waiting_kept_a_vm_from_its_end(self):
         """A VM that waits for a boot ends later. At the last moment it is not done, and with all servers on it would be."""
@@ -90,12 +97,19 @@ class NumbersTest(unittest.TestCase):
         self.assertEqual(recorded_cloud.fullness(stays[:2], 48 * HOUR, 1000), [50, 62.5])
         self.assertEqual(recorded_cloud.fullness(stays, 72 * HOUR, 1000), [50, 100 * (24 * 500 + 12 * 250 + 8 * 100 + 300) / (31 * 1000), None])
         self.assertEqual(picture.busy(recorded_cloud.in_use(stays), 48 * HOUR, 4), [1, 1, 1, 1 + 7 / 12])
-        resolved = {'unused_hosts': 'off', 'horizon_ms': 48 * HOUR, 'hosts': [{'count': 1, 'idle_w': 52}]}
+        resolved = {'unused_hosts': 'off', 'horizon_ms': 48 * HOUR, 'hosts': [{'count': 1, 'idle_w': 52, 'max_w': 129, 'pes': 10, 'mips_per_pe': 100}]}
         # On for 46 of 48 hours, and one hour of boot: with idle power all the time it is 2 hours of 52 W more, and no boot.
         hosts = [{'on_ms': str(46 * HOUR), 'energy_idle_mj': str(45 * 52 * HOUR), 'energy_cpu_mj': '7', 'energy_boot_mj': str(129 * HOUR)}]
-        self.assertEqual(recorded_cloud.always_on(resolved, hosts, 0), ((47 * 52 * HOUR, 7, 0), None))
-        for changed, rows, still in (({'unused_hosts': 'idle'}, hosts, 0), ({'hosts': resolved['hosts'] * 2}, hosts, 0), ({}, hosts * 2, 0), ({}, hosts, 1)):
-            energy, why = recorded_cloud.always_on({**resolved, **changed}, rows, still)
+        # The first VM still ran at the end. It waited an hour for the boot, so an hour of its work is missing: 5 of 10 cores, half of 129 - 52 W. The second was done.
+        vms = [{'vm_id': '0', 'status': 'UNFINISHED', 'placed_ms': str(HOUR), 'start_ms': str(2 * HOUR)}, {'vm_id': '1', 'status': 'FINISHED', 'placed_ms': str(HOUR), 'start_ms': str(2 * HOUR)}]
+        trace = {'0': {'arrival_ms': str(HOUR), 'run_ms': str(48 * HOUR), 'pes': '5', 'mips_per_pe': '100'}, '1': {'arrival_ms': str(HOUR), 'run_ms': str(HOUR), 'pes': '5', 'mips_per_pe': '100'}}
+        self.assertEqual(recorded_cloud.always_on(resolved, hosts, vms[1:], trace), ((47 * 52 * HOUR, 7, 0), None))
+        self.assertEqual(recorded_cloud.always_on(resolved, hosts, vms, trace), ((47 * 52 * HOUR, 7 + 77 * HOUR // 2, 0), None))
+        never = [{**vms[0], 'start_ms': ''}]             # It was still waiting at the end.
+        self.assertEqual(recorded_cloud.always_on(resolved, hosts, never, trace), ((47 * 52 * HOUR, 7 + 47 * 77 * HOUR // 2, 0), None))
+        for changed, rows, ends in (({'unused_hosts': 'idle'}, hosts, vms), ({'hosts': resolved['hosts'] * 2}, hosts, vms), ({}, hosts * 2, vms), ({}, hosts, [{**vms[0], 'placed_ms': ''}]), ({}, hosts, [{**vms[1], 'status': 'UNFINISHED'}]),
+                                    ({}, hosts, [{**vms[0], 'status': 'REJECTED', 'placed_ms': '', 'start_ms': ''}])):
+            energy, why = recorded_cloud.always_on({**resolved, **changed}, rows, ends, trace)
             self.assertIsNone(energy)
             self.assertTrue(why)
 
@@ -120,15 +134,15 @@ class NumbersTest(unittest.TestCase):
 def found(**changes):
     """What the preset gave, with other numbers."""
     row = {'algorithm': 'Drain', 'saving_percent': 2.21, 'together_percent': 7.54, 'moves': 1611}
-    return {'servers': {'needed_at_least': 164, 'given': 180, 'vms_without_a_server': 0, 'is_a_lower_limit': True}, 'days': 14, 'cpu_use_percent': 10, 'cpu_use_is_assumed': True,
+    return {'servers': {'most_in_use': 164, 'given': 180, 'vms_without_a_server': 0, 'fewer_may_be_enough': True}, 'days': 14, 'cpu_use_percent': 10, 'cpu_use_is_assumed': True,
             'energy_kwh': {'None': 6598.2, 'Drain': 6452.1}, 'moving': [row], 'fullness_percent_by_day': [98.2] * 7 + [91.4] * 7,
-            'switching_off': {'saving_percent': 5.45, 'all_servers_on_kwh': 6978., 'no_number_because': None}, **changes}
+            'switching_off': {'saving_percent': 5.45, 'all_servers_on_kwh': 6978., 'never_used_servers': 16, 'never_used_servers_percent': 4.006, 'no_number_because': None}, **changes}
 
 
 class WordsTest(unittest.TestCase):
     def test_every_saving_says_against_what(self):
-        self.assertEqual(recorded_cloud.saved(found()), 'Switching off empty servers and moving VMs (Drain, 1,611 moves) used 7.5 % less energy than leaving all servers on.')
-        off, one = 'Switching off empty servers used 5.5 % less energy than leaving all servers on.', found()['moving'][0]
+        self.assertEqual(recorded_cloud.saved(found()), 'Switching off empty servers and moving VMs (Drain, 1,611 moves) used 7.5 % less energy than leaving all 180 servers on (calculated).')
+        off, one = 'Switching off empty servers used 5.5 % less energy than leaving all 180 servers on (calculated).', found()['moving'][0]
         nothing = lambda saving: {'switching_off': {'saving_percent': saving, 'all_servers_on_kwh': saving and 1, 'no_number_because': None if saving else 'x'}}
         for changes, expected in (({'moving': [{**one, 'algorithm': 'HO', 'moves': 1, 'saving_percent': 0}]}, f'{off} Moving VMs (HO, 1 move) saved nothing against no moves.'),
                                   ({'moving': [{**one, 'saving_percent': -7, 'together_percent': -1}]}, f'{off} Moving VMs (Drain, 1,611 moves) used 7.0 % more energy than no moves.'),
@@ -136,8 +150,8 @@ class WordsTest(unittest.TestCase):
                                   ({'moving': []}, off),
                                   ({'moving': [one, {**one, 'algorithm': 'HO', 'moves': 0, 'saving_percent': .01}]}, f'{off} Moving VMs (Drain, 1,611 moves) used 2.2 % less energy than no moves. Moving VMs (HO, 0 moves) saved nothing against no moves.'),
                                   (nothing(None), 'Moving VMs (Drain, 1,611 moves) used 2.2 % less energy than no moves.'),
-                                  (nothing(.01), 'Switching off empty servers saved nothing against leaving all servers on. Moving VMs (Drain, 1,611 moves) used 2.2 % less energy than no moves.'),
-                                  (nothing(-.3), 'Switching off empty servers used 0.3 % more energy than leaving all servers on. Moving VMs (Drain, 1,611 moves) used 2.2 % less energy than no moves.')):
+                                  (nothing(.01), 'Switching off empty servers saved nothing against leaving all 180 servers on (calculated). Moving VMs (Drain, 1,611 moves) used 2.2 % less energy than no moves.'),
+                                  (nothing(-.3), 'Switching off empty servers used 0.3 % more energy than leaving all 180 servers on (calculated). Moving VMs (Drain, 1,611 moves) used 2.2 % less energy than no moves.')):
             with self.subTest(expected=expected):
                 self.assertEqual(expected, recorded_cloud.saved(found(**changes)))
 
@@ -153,17 +167,41 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(recorded_cloud.fullness_text(found(fullness_percent_by_day=None)), '')
 
     def test_too_few_servers_and_an_unknown_cpu_use(self):
-        few = found(servers={'needed_at_least': 100, 'given': 100, 'vms_without_a_server': 1200}, cpu_use_percent=None)
+        few = found(servers={'most_in_use': 100, 'given': 100, 'vms_without_a_server': 1200}, cpu_use_percent=None)
         self.assertEqual(recorded_cloud.title(few), '100 servers are not enough: 1,200 VMs found none')
         self.assertIn('The data does not say how much CPU', recorded_cloud.use(few))
         self.assertIn('max_w=129', recorded_cloud.another(found(cpu_use_percent=30))[1])
 
     def test_the_answer_does_not_promise_anything(self):
         text = ' '.join(line for _, lines in recorded_cloud.blocks(found()) for line in lines)
-        for word in 'realistic', 'checked', 'proves', 'will save':
+        for word in 'realistic', 'checked', 'proves', 'will save', 'at least', 'lower limit':
             self.assertNotIn(word, text)
-        for part in 'at least', 'expect to need more', 'Assumed:', '10 %', 'one sample', 'CC-BY 4.0', 'Protean', 'SPECpower_ssj®2008', 'no SPEC results':
+        for part in 'used up to 164 servers at the same time', '180 servers that are all alike', 'expect to need more', 'Assumed:', '10 %', 'one sample', 'CC-BY 4.0', 'Protean', 'SPECpower_ssj®2008', '11,790 overall ssj_ops/watt', 'read 2027-01-01', 'www.spec.org/power_ssj2008/results/', 'Copyright © 2007-2017 Standard Performance', 'by permission of SPEC', 'no SPEC results':
             self.assertIn(part, text)
+
+
+    def test_how_much_of_the_saving_is_servers_that_nobody_needed(self):
+        """16 of 180 servers were never used. With 400 servers the same run would seem to save 40 %."""
+        self.assertEqual(recorded_cloud.spare(found()), '16 of them were never used, and that alone makes 4.0 of the 7.5 %.')
+        self.assertIn(recorded_cloud.spare(found()), recorded_cloud.answer(found()))
+        off = lambda **changes: {'switching_off': {**found()['switching_off'], **changes}}
+        self.assertEqual(recorded_cloud.spare(found(moving=[], **off(never_used_servers=1, never_used_servers_percent=.25))), '1 of them was never used, and that alone makes 0.2 of the 5.5 %.')
+        self.assertEqual(recorded_cloud.spare(found(moving=[], **off(saving_percent=3.9))), '16 of them were never used, and the saving comes only from that.')
+        for changes in {'never_used_servers': 0}, {'saving_percent': None}, {'saving_percent': -.2}:
+            self.assertEqual(recorded_cloud.spare(found(**off(**changes))), '')
+
+    def test_the_sentences_alone_say_what_is_calculated(self):
+        """An agent may quote only these."""
+        text = recorded_cloud.told(found())['text']
+        self.assertIn('(calculated)', ' '.join(text['answer']))
+        self.assertIn('was not simulated', text['calculated'])
+        self.assertEqual(recorded_cloud.told(found(switching_off={**found()['switching_off'], 'saving_percent': None}))['text']['calculated'], 'Every energy is simulated.')
+
+    def test_the_main_number_of_spec_is_in_every_credit(self):
+        for text in (recorded_cloud.credit(), *recorded_cloud.captions(), ' '.join(recorded_cloud.sources())):
+            self.assertRegex(text, 'SPECpower_ssj®2008.*11,790 overall ssj_ops/watt')
+        for part in 'https://www.spec.org/power_ssj2008/results/res2017q3/', 'read 2027-01-01', 'Copyright © 2007-2017', 'permission of SPEC':
+            self.assertIn(part, recorded_cloud.credit())
 
 
 class CurveTest(unittest.TestCase):
@@ -212,6 +250,23 @@ class CurveTest(unittest.TestCase):
         self.assertLessEqual(first, 7)
         self.assertNotIn('░', ''.join(text))
 
+    def test_no_saving_is_shown_if_moving_saved_nothing(self):
+        for signs in 'halves', 'letters':
+            text, _, rows = self.drawn(signs=signs, less=False)
+            self.assertIn('with moves', text[0])
+            self.assertNotIn('saved', text[0])
+            self.assertNotIn('saving', {tone for row in rows for _, tone in row})
+        self.assertTrue(recorded_cloud.less(found(), 'Drain'))
+        for saving in None, 0, -2:
+            self.assertFalse(recorded_cloud.less(found(moving=[{'algorithm': 'Drain', 'saving_percent': saving}]), 'Drain'))
+
+    def test_the_legend_is_whole_in_a_narrow_window(self):
+        for width in range(26, 120):
+            legend = self.drawn(width, moved=' (Drain)')[0][0]
+            self.assertLessEqual(len(legend), width)
+            self.assertTrue(legend.endswith('saved'))
+        self.assertIn('with moves', self.drawn(34)[0][0])
+
     def test_a_calm_area_keeps_the_width(self):
         _, _, rows = self.drawn()
         calm = picture.filled(rows, None, '#123456')
@@ -226,13 +281,13 @@ class PlacesTest(unittest.IsolatedAsyncioTestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         document = few_days('off', replanners=['None', 'Drain'], replan_every_ms=12 * HOUR, max_moves_per_round=1000, move_price_j_per_gib=0, trace={'file': 'traces/vms.csv'})
-        code, _, self.folder, _ = fixture.run_with('complete', '--config', str(fixture.write(document, workload())))
-        self.assertEqual(code, 0)
-        self.run_directory, = (path.parent for path in self.folder.rglob('run.json'))
-        with (self.run_directory/'raw/cases.csv').open(newline='') as file:
-            ours = patch.object(recorded_cloud, 'TRACE_SHA256', next(csv.DictReader(file))['trace_sha256'])
+        path = fixture.write(document, workload())
+        ours = patch.object(recorded_cloud, 'TRACE_SHA256', hashlib.sha256((path.parent/'traces/vms.csv').read_bytes()).hexdigest())
         ours.start()
         self.addCleanup(ours.stop)
+        code, self.printed, self.folder, _ = fixture.run_with('complete', '--config', str(path))
+        self.assertEqual(code, 0)
+        self.run_directory, = (path.parent for path in self.folder.rglob('run.json'))
 
     def test_the_same_words_in_every_place(self):
         facts = self.result()['recorded_cloud']
@@ -245,13 +300,18 @@ class PlacesTest(unittest.IsolatedAsyncioTestCase):
         shell.folder, shell.options = self.folder, self.options()
         self.addCleanup(shell.doCleanups)
         flat = lambda text: ' '.join(text.split())
-        for columns in 81, 121:
+        for columns in 61, 81, 121:
             text = test_lattora_shell.COLOUR.sub('', shell.shown(columns, COLUMNS=str(columns))[0].rpartition('\x1b[?25h')[2])
             self.assertLessEqual(max(map(len, text.splitlines())), columns)
             for sentence in answer:
                 self.assertIn(flat(sentence), flat(text))
-            for part in 'Servers in use', 'All stay on', recorded_cloud.CALCULATED, 'against all on', 'against no moves', 'VMs moved (Drain)', 'CC-BY 4.0', 'max_w=170':
-                self.assertIn(part, text)
+            for part in 'All stay on', recorded_cloud.CALCULATED, 'against all on', 'against no moves', 'VMs moved (Drain)', 'CC-BY 4.0', 'max_w=170', '11,790 overall ssj_ops/watt':
+                self.assertIn(part, flat(text))
+            command = [line.strip() for line in text.splitlines() if '--profile' in line or '--set' in line]
+            self.assertTrue(all(line.endswith(' \\') for line in command[:-1]), command)           # A copy of these lines is one command.
+        printed = '\n'.join(recorded_cloud.lines(facts))
+        self.assertIn(printed, self.printed)           # With --plain, in a pipe and in a simple terminal.
+        self.assertIn(printed, (self.folder/'summary.txt').read_text(encoding='utf-8'))
         report = self.folder.parent/'report'
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(run_report.main([str(self.run_directory), '--output', str(report)]), 0)
@@ -264,6 +324,8 @@ class PlacesTest(unittest.IsolatedAsyncioTestCase):
         for part in (*recorded_cloud.sources(), '| All stay on |', recorded_cloud.CALCULATED):
             self.assertIn(part, rest)
         drawn = (report/'report.html').read_text(encoding='utf-8')
+        self.assertNotIn('your own trace', text)
+        self.assertIn('--preset recorded-cloud', rest)
         for title in 'Servers in use over 14 days', 'How full the servers in use were on each day':
             self.assertIn(f'aria-label="{title}"', drawn)
         self.assertEqual(len((report/'tables/servers_in_use.csv').read_text().splitlines()), 1 + 2 * 14 * 24)
@@ -278,7 +340,7 @@ class PlacesTest(unittest.IsolatedAsyncioTestCase):
     async def test_the_app_says_the_same(self):
         facts = self.result()['recorded_cloud']
         flat = lambda text: ' '.join(text.split())
-        for size in (120, 40), (100, 30), (80, 40), (80, 24), (40, 20):
+        for size in (120, 40), (100, 30), (80, 40), (80, 24), (40, 20), (45, 14):
             app = Workbench(self.folder.parent)
             async with app.run_test(size=size) as pilot:
                 app.push_screen(Run(runs.read(self.folder)))
@@ -288,10 +350,15 @@ class PlacesTest(unittest.IsolatedAsyncioTestCase):
                 page, lattice = app.screen, app.screen.query_one(Lattice)
                 self.assertEqual(flat(words(page, '#w-title')), recorded_cloud.title(facts))
                 said, side = flat(words(page)), flat(words(page, '#w-side-text'))
+                small = {recorded_cloud.fullness_text(facts), recorded_cloud.spare(facts), recorded_cloud.SAMPLE} if size[0] < 60 else ()         # There the energy needs the room.
                 for sentence in recorded_cloud.answer(facts):
-                    if size != (40, 20) or sentence != recorded_cloud.fullness_text(facts):         # There the energy needs the room.
+                    if sentence not in small:
                         self.assertIn(flat(sentence), said)
                 self.assertIn('10 %', said)
+                self.assertIn('40 servers that are all alike', said)
+                if size == (45, 14):            # No room for a single way: then there is no heading without them.
+                    self.assertFalse(page.query_one('#w-side').display)
+                    continue
                 for part in 'Energy in 14 days', 'All stay on', 'VMs moved (Drain)', 'calculated':
                     self.assertIn(part, side)
                 self.assertEqual(lattice.display, size[1] >= 30)
@@ -299,7 +366,7 @@ class PlacesTest(unittest.IsolatedAsyncioTestCase):
                     drawn = [''.join(part[0] for part in row) for row in lattice.paint(lattice.size.width, lattice.size.height)]
                     self.assertIn('without moves', drawn[0])
                     self.assertIn('saved', drawn[0])
-                    self.assertFalse(page.query_one('#w-caption').display)
+                    self.assertIn('11,790 overall ssj_ops/watt', flat(words(page, '#w-caption')))
                     self.assertLessEqual(len(drawn), lattice.size.height)
                     self.assertLessEqual(max(map(len, drawn)), lattice.size.width)
                     await pilot.press('right')              # Without moves there is one line, on the same scale.
