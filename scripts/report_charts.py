@@ -1,6 +1,7 @@
 """The charts of both reports, each drawn from the rows of one table (see report_svg)."""
 from collections import namedtuple
 
+import recorded_cloud
 from report_dynamic import ENERGY, MOVE_RESULTS, SLOWDOWN_GROUPS
 import report_svg as svg
 from report_tables import Block
@@ -122,7 +123,7 @@ def servers_in_use(data):
     title = f'Servers in use over {data["cloud"]["days"]:g} days'
     series = [('Without moves' if name == 'None' else f'With moves ({name})', [row['servers'] for row in table.rows if row['replanner'] == name]) for name in names]
     drawing, first = svg.curves(title, 'Day', 'Servers in use', series, 24)
-    return chart(title, drawing, table, ' '.join(filter(None, (f'The scale starts at {first:,.0f} servers, not at 0.' if first else '', 'The area between the lines is what moving saved.' if len(names) == 2 and (data['cloud']['moving'][0]['saving_percent'] or 0) > 0 else ''))))
+    return chart(title, drawing, table, ' '.join(filter(None, (f'The scale starts at {first:,.0f} servers, not at 0.' if first else '', 'The area between the lines is what moving saved.' if len(names) == 2 and recorded_cloud.less(data['cloud'], data['cloud']['moving'][0]['algorithm']) else ''))))
 
 
 def dynamic_differences(data):

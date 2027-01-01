@@ -422,9 +422,9 @@ def spaced(low, high, room):
     return -step, each, first
 
 
-def servers(c, width, height, horizon, lines, moved='', reach=()):
+def servers(c, width, height, horizon, lines, moved='', reach=(), less=True):
     """How many servers are in use over the days, as rows of (text, tone). `lines`: the values of `day` without moves and, if there is one, with moves.
-    The two lines differ in their shape and not only in their colour, and what is between them is the saving. The scale seldom starts at 0, so it has its numbers.
+    The two lines differ in their shape and not only in their colour, and what is between them is the saving if moving saved something (`less`). The scale seldom starts at 0, so it has its numbers.
     `reach`: numbers of servers that must have room too, so that two pictures of one run have one scale."""
     signs = c.get('signs', 'halves') in ('halves', 'shades')
     shapes = (('─', '│', '╮', '╰', '╯', '╭'), ('━', '┃', '┓', '┗', '┛', '┏')) if signs else (('-', '|', '.', "'", "'", '.'), ('=', '#', '#', '#', '#', '#'))
@@ -437,7 +437,7 @@ def servers(c, width, height, horizon, lines, moved='', reach=()):
     row = lambda value: room - 1 - round((value - first) * each / step)
     cells = [[(' ', 'muted')] * plot for _ in range(room)]
     at = [[row(value) for value in values] for values in found]
-    if len(at) == 2:
+    if len(at) == 2 and less:
         for x, (above, below) in enumerate(zip(*at)):
             for y in range(above, below + 1):
                 cells[y][x] = fill, 'saving'
@@ -451,10 +451,13 @@ def servers(c, width, height, horizon, lines, moved='', reach=()):
                 cells[between][x] = up, tone
             cells[before][x], cells[y][x] = (over if y > before else rise, tone), (down if y > before else top, tone)
     marks = {row(value): f'{value:,}' for value in range(first, ceil(high) + 1, step) if row(value) >= 0}
-    for head, gap, name in ('Servers in use  ', '   ', moved), ('Servers in use  ', '   ', ''), ('Servers  ', '  ', ''):         # In the most words that have room.
-        legend = [(head, 'text'), (shapes[0][0] * 3, 'muted'), (' without moves', 'muted')]
+    for head, gap, long, without, name in (('Servers in use  ', '   ', 3, 'without moves', f'with moves{moved}'), ('Servers in use  ', '   ', 3, 'without moves', 'with moves'), ('Servers  ', '  ', 3, 'without moves', 'with moves'),
+                                            ('', '  ', 3, 'without', 'with moves'), ('', ' ', 1, 'without', 'with moves'), ('', ' ', 1, 'stay', 'move')):         # In the most words that have room.
+        legend = [(head, 'text')] * bool(head) + [(shapes[0][0] * long, 'muted'), (f' {without}', 'muted')]
         if len(at) == 2:
-            legend += [(gap, 'muted'), (shapes[1][0] * 3, 'high'), (f' with moves{name}', 'muted'), (gap, 'muted'), (fill * 3, 'saving'), (' saved', 'muted')]
+            legend += [(gap, 'muted'), (shapes[1][0] * long, 'high'), (f' {name}', 'muted')]
+            if less:
+                legend += [(gap, 'muted'), (fill * long, 'saving'), (' saved', 'muted')]
         if sum(len(text) for text, _ in legend) <= width:
             break
     days, axis = horizon / 86400000, [' '] * (width + 1)

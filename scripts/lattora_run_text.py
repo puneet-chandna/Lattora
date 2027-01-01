@@ -395,12 +395,13 @@ def bar(length, width, c, chosen, thin=False):
 
 
 def servers(scene, key):
-    """What the picture of a run with the VMs of `recorded-cloud` needs: the time, the day without moves and that of the chosen planner, its name, and the fewest and the most servers of all planners."""
+    """What the picture of a run with the VMs of `recorded-cloud` needs: the time, the day without moves and that of the chosen planner, its name, the fewest and the most servers of all planners,
+    and whether this planner saved something."""
     day = scene.day
     if not scene.reach:
         found = [value for name in day.names for value in busy(day.rows[0, name], day.horizon, 240)]
         scene.reach = min(found), max(found)
-    return day.horizon, [day.rows[0, name] for name in dict.fromkeys(('None', key[-1])) if name in day.names], f' ({key[-1]})', scene.reach
+    return day.horizon, [day.rows[0, name] for name in dict.fromkeys(('None', key[-1])) if name in day.names], f' ({key[-1]})', scene.reach, recorded_cloud.less(scene.cloud, key[-1])
 
 
 def scale(first, width):

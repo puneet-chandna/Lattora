@@ -134,6 +134,8 @@ class Lattice(Drawn):
 
     def paint_day(self, width, height, now):
         (rows, horizon), c = self.day, self.c
+        if horizon is None and height < 8:         # So low, its scale would have one number and its lines no steps.
+            return []
         if horizon is None:
             share = min(1, (now - self.swept) / .6)
             edge = 6 + round((width - 6) * (1 - (1 - share) ** 3))
