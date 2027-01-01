@@ -236,4 +236,4 @@ def brief(found):
 def missing(found):
     """Why there is no number for switching off, or nothing."""
     why = found['switching_off']['no_number_because']
-    return f'No number for all servers on: {why}.' if why else ''
+    return f'No number for switching off empty servers: {why}.' if why else ''

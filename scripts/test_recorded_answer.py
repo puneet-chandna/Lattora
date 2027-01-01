@@ -79,7 +79,7 @@ class BothWaysTest(unittest.TestCase):
             found = recorded_cloud.facts(run, resolved, [], {'None': 1})
         self.assertIsNone(found['switching_off']['saving_percent'])
         self.assertIsNone(found['switching_off']['all_servers_on_kwh'])
-        self.assertIn('No number for all servers on: not the same VMs would have finished', '\n'.join(recorded_cloud.answer(found)))
+        self.assertIn('No number for switching off empty servers: not the same VMs would have finished', '\n'.join(recorded_cloud.answer(found)))
         self.assertNotIn(recorded_cloud.CALCULATED, str(recorded_cloud.blocks(found)))
 
 

@@ -153,6 +153,25 @@ def overcommit_session(command, env, cwd, logs, place):
 LONG=['--profile','stress','--vms','500','--hosts','100','--population','30','--iterations','40','--replications','2']
 
 
+def recorded_session(command, env, cwd, logs, guide):
+    """The example with real VMs, and the same with all servers on: once calculated, once simulated."""
+    found=ask(command,['run','--profile','dynamic','--preset','recorded-cloud','--output-dir','recorded'],env,cwd,logs)['data']['recorded_cloud']
+    off,(moved,)=found['switching_off'],found['moving']
+    line=next(line for line in guide.splitlines() if line.startswith('| `recorded-cloud`'))
+    require(off['calculated_from_this_run'] and not off['simulated'] and found['cpu_use_percent']==10,'The answer does not say what is calculated and assumed')
+    for shown in (f"{found['servers']['needed_at_least']} servers",f"{moved['saving_percent']:.1f} %",f"{moved['moves']} moves"):
+        require(shown in line,'The guide shows another result for recorded-cloud: '+shown)
+    run([command,'config','new','dynamic','--preset','recorded-cloud','--output','all-on.json'],env,cwd,logs/'recorded-config.log')
+    document=load_json(cwd/'all-on.json')
+    document.update(unused_hosts='idle',replanners=['None'])
+    for name in ('replan_every_ms','max_moves_per_round','move_price_j_per_gib'): document.pop(name,None)
+    for name in ('boot_ms','boot_w'): document['hosts'][0].pop(name)
+    (cwd/'all-on.json').write_text(json.dumps(document))
+    second=ask(command,['run','--profile','dynamic','--config','all-on.json','--output-dir','recorded all on'],env,cwd,logs)['data']['recorded_cloud']
+    really=second['energy_kwh']['None']; require(second['switching_off']['saving_percent'] is None,'A saving by switching off, although every server stayed on')
+    require(abs(off['all_servers_on_kwh']/really-1)<.0005,f"Calculated {off['all_servers_on_kwh']} kWh with all servers on, but a second run needs {really}")
+
+
 def tuning_session(command, env, cwd, logs, place):
     """A small tuning run: the plan first, then the answer in words, checked and repeated by the second program, and a report. A changed answer is refused."""
     example=['run','--profile','tuning','--preset','heterogeneous-hosts','--populations','4,18',*place]
@@ -457,6 +476,8 @@ def accept(archive, report):
                 saving=100*(energy['None']-energy[name])/energy['None']
                 require(f'`{name}` ' in shown and f'{saving:.2f} %' in shown.split(f'`{name}` ')[1][:12],f'The guide shows another saving for {name}: {saving:.2f} %')
             evidence['checks'].append('dynamic comparison of all planners, with the savings shown in the guide')
+            recorded_session(command,env,cwd,logs,guide)
+            evidence['checks'].append('two weeks with real VMs: the numbers of the guide, and the calculated energy against a second run with all servers on')
             run([command,'report',outputs[0],'--output','planner report'],env,cwd,logs/'report.log')
             made=load_json(cwd/'planner report'/'manifest.json')
             require(made['kind']=='dynamic' and all(sha256(cwd/'planner report'/name)==value for name,value in made['outputs'].items()),'Wrong report files')
