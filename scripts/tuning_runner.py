@@ -604,7 +604,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
                 control.render(metadata['status'], {'detail': metadata['error'] + f'; retained: {outer}'}, force=True)
             except shared.PresentationError:
                 pass
-        code = shared.finish(control, metadata, code, outer, console, on_complete, tuning_record.seal)
+        code = shared.finish(control, metadata, code, outer, console, on_complete)
         if outer and not supplied_dashboard:
             try:
                 if code == 0:

@@ -32,7 +32,7 @@ def seal_of(metadata):
 
 
 def seal(metadata):
-    """The last entry of a finished run."""
+    """Add the hash to the record of an ended run. `research_runner.save_metadata` does it for everybody who writes one."""
     metadata[SEAL] = seal_of(metadata)
 
 

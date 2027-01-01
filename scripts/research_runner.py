@@ -463,6 +463,10 @@ def disk_mib(evaluations,cases,vms):
 
 
 def save_metadata(outer,metadata):
+    """The only place that writes runner.json. The hash in the record of an ended tuning run is made again each time, so no late change can leave a wrong one."""
+    if metadata.get('profile')=='tuning' and metadata.get('exit_code') is not None:
+        import tuning_record        # It needs this module.
+        tuning_record.seal(metadata)
     temporary = outer/'runner.json.tmp'
     temporary.write_text(json.dumps(metadata,indent=2)+'\n')
     temporary.replace(outer/'runner.json')
@@ -552,15 +556,14 @@ def moved(made):
     return CodedError('RUN_MOVED', f'This run was made in {sanitize(made)} and then moved or copied.')
 
 
-def finish(control, metadata, code, outer=None, console=None, on_complete=None, seal=None):
-    """Restore presentation/signals and publish a detached copy of the retained outcome. `seal` adds a last entry about all others."""
+def finish(control, metadata, code, outer=None, console=None, on_complete=None):
+    """Restore presentation/signals and publish a detached copy of the retained outcome."""
     try: control.restore()
     except PresentationError as error:
         code = code or 1
         metadata.update(status='failed',error=sanitize(error))
     metadata.update(exit_code=code,finished_at=stamp(),
                     ui_warning=control.warning or getattr(control.dashboard,'warning',None))
-    if seal: seal(metadata)
     try:
         if outer: save_metadata(outer,metadata)
         try:
