@@ -16,6 +16,7 @@ import threading
 import time
 import unittest
 
+import lattora_context
 from test_research_runner import process_alive
 
 # The start of the app, with a stop at one of its steps: `libraries` are loaded, or the app is there but does not listen yet, or it works.
@@ -216,11 +217,12 @@ class KeyTests(unittest.TestCase):
         for env, said, limit, before, after in ((ghostty, [whole], 30, {'heap_mib': 2048}, {'heap_mib': 2048, **entry}), (ghostty, ['ready', whole], .05, None, entry), (ghostty, [self.ANSWER[3]], 30, None, None),
                                                 ({}, [whole], 30, None, None), ({'WT_SESSION': '1b', 'WSL_DISTRO_NAME': 'Ubuntu'}, [whole], 30, None, None)):
             with self.subTest(env=env, before=before), TemporaryDirectory() as folder:
-                config = Path(folder, 'lattora/settings.json')
+                home = {'HOME': folder, 'XDG_CONFIG_HOME': folder + '/config'}
+                config = lattora_context.ExecutionContext(bundled=True, env=home).config        # macOS has another folder for it.
                 if before:
-                    config.parent.mkdir()
+                    config.parent.mkdir(parents=True)
                     config.write_text(json.dumps(before))
-                self.told(*said, limit=limit, env={'LATTORA_BUNDLED': '1', 'XDG_CONFIG_HOME': folder, **env},
+                self.told(*said, limit=limit, env={'LATTORA_BUNDLED': '1', **home, **env},
                           expected=[f'ready {DARK}', f'now {LIGHT}'] if limit < 1 else [f'ready {LIGHT if whole in said else DARK}'])
                 self.assertEqual(json.loads(config.read_text()) if config.exists() else None, after)
 
