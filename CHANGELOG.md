@@ -21,7 +21,7 @@ Frozen Research results are the same as in 2.1.0.
 **Fixed**
 
 - If the disk is full during `lattora validate`, the command now says `DISK_LOW` and that the result is not checked. Before, it said `VALIDATION_FAILED`, as if the result was wrong.
-- While the app is open, a run that it has started and that has ended no longer stays in the list of processes, and the pipe to it is closed at once.
+- While the app is open, a run that it has started and that has ended no longer stays in the list of processes, and the pipe to it is closed at once. The connection to a web server that answers with an error is closed at once too.
 
 ## 2.15.1 (2027-01-01)
 
