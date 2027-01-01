@@ -52,7 +52,8 @@ PURPOSES = {
     'provable-optimum': 'Every algorithm on 10 small workloads; "compare" shows the distance to the optimum',
     'day-hosts-off': 'One day, 12 hosts, empty hosts switch off: does moving VMs save energy?',
     'day-planners': 'The same day with every planner', 'day-hosts-idle': 'The same day, but empty hosts stay on',
-    'slow-moves': 'Short VMs with much memory and a slow network for moves'}
+    'slow-moves': 'Short VMs with much memory and a slow network for moves',
+    'recorded-cloud': 'Two weeks with real VMs from a cloud: how many servers do they need, and what saves power?'}
 
 
 class Progress:
@@ -615,7 +616,7 @@ def presets(arguments, parse):
     profile = next((profile for profile, name in known if name == options.name and options.profile in (None, profile)), None)
     if profile is None:
         raise unknown_preset(options.name, [name for _, name in known])
-    config = (cloudsim.CONFIGURED[profile].preset_config(options.name) if profile in cloudsim.CONFIGURED
+    config = (dynamic.copied_config(options.name) if profile == 'dynamic' else scenario.preset_config(options.name) if profile == 'scenario'
               else {key: value for key, value in stress.effective(stress.parse_args(['--preset', options.name])).items() if key != 'heap_mib'})
     row = preset_row(profile, options.name)
     text = '\n'.join([f'{options.name} ({profile}): {row["purpose"]}', *(scenario.request_bytes(config).decode().splitlines())])
@@ -630,7 +631,7 @@ def preset_row(profile, name):
     else:
         config = cloudsim.CONFIGURED[profile].preset_config(name)
         resolved = scenario.resolve_config(config) if profile == 'scenario' else dynamic.model.resolve(config)
-        vms = scenario.vm_count(resolved) if profile == 'scenario' else resolved['generate']['vms']
+        vms = scenario.vm_count(resolved) if profile == 'scenario' else dynamic.check_traces(resolved, dynamic.bundled_trace(name, resolved))[0]
         hosts = sum(host['count'] for host in resolved['hosts'])
         cases = resolved['replications'] * len(resolved['algorithms' if profile == 'scenario' else 'replanners'])
     return {'name': name, 'profile': profile, 'vms': vms, 'hosts': hosts, 'cases': cases, 'purpose': PURPOSES[name]}

@@ -157,11 +157,12 @@ class PipeTests(unittest.TestCase):
 
     def test_presets(self):
         self.assertEqual(self.said('presets', ['--profile', 'dynamic']),
-                         'PRESET          PROFILE  VMS  HOSTS  CASES  WHAT IT IS\n'
-                         'day-hosts-off   dynamic  160  12     6      One day, 12 hosts, empty hosts switch off: does moving VMs save energy?\n'
-                         'day-planners    dynamic  160  12     18     The same day with every planner\n'
-                         'day-hosts-idle  dynamic  160  12     6      The same day, but empty hosts stay on\n'
-                         'slow-moves      dynamic  180  12     6      Short VMs with much memory and a slow network for moves\n')
+                         'PRESET          PROFILE  VMS   HOSTS  CASES  WHAT IT IS\n'
+                         'day-hosts-off   dynamic  160   12     6      One day, 12 hosts, empty hosts switch off: does moving VMs save energy?\n'
+                         'day-planners    dynamic  160   12     18     The same day with every planner\n'
+                         'day-hosts-idle  dynamic  160   12     6      The same day, but empty hosts stay on\n'
+                         'slow-moves      dynamic  180   12     6      Short VMs with much memory and a slow network for moves\n'
+                         'recorded-cloud  dynamic  8853  180    2      Two weeks with real VMs from a cloud: how many servers do they need, and what saves power?\n')
         self.assertIn('A day with every planner', self.said('presets', [], True))
 
     def test_results(self):

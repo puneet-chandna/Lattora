@@ -348,7 +348,8 @@ def same_input(data, option, value):
         except OSError:
             return False
     presets = cloudsim.RUNNERS[data['profile']]
-    if option == '--preset' and value in presets.PRESETS and scenario.request_digest(presets.preset_config(value)) == data.get('config_sha256'):
+    if option == '--preset' and value in presets.PRESETS and scenario.request_digest(presets.preset_config(value)) == data.get('config_sha256') and (
+            'trace' not in presets.PRESETS[value] or shared.sha256(dynamic.RECORDED_PATH) == data.get('trace_sha256')):
         return [option, value], None
     resolved, run = data.get('resolved_config') or {}, data.get('run_directory')
     file, digest = (resolved.get('trace') or {}).get('file'), data.get('trace_sha256')

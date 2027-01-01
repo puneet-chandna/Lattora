@@ -1,0 +1,15 @@
+{
+  "notice": "Copied from a SPEC result by permission of the Standard Performance Evaluation Corporation (SPEC). Copyright (C) 2007-2017 Standard Performance Evaluation Corporation. SPEC(R) and the benchmark name SPECpower_ssj(R) are registered trademarks of the Standard Performance Evaluation Corporation. For more information about SPECpower, see www.spec.org/power_ssj2008/. These numbers are not under the MIT license of Lattora. Nothing that Lattora calculates from them is a SPEC result, and SPEC has not endorsed it.",
+  "benchmark": "SPECpower_ssj2008",
+  "server": "Dell Inc. PowerEdge R740",
+  "processors": "2 x Intel Xeon Platinum 8180 2.50 GHz, 56 cores",
+  "memory_gb": 192,
+  "tested_by": "Dell Inc.",
+  "published": "2017-09-13",
+  "retrieved": "2027-01-01",
+  "source": "https://www.spec.org/power_ssj2008/results/res2017q3/power_ssj2008-20170829-00780.html",
+  "overall_ssj_ops_per_watt": 11790,
+  "idle_w": 52.3,
+  "watts_at_load_percent": {"10": 129, "20": 147, "30": 170, "40": 195, "50": 224, "60": 255, "70": 292, "80": 344, "90": 408, "100": 457},
+  "ssj_ops_at_load_percent": {"10": 573385, "20": 1142864, "30": 1721411, "40": 2297407, "50": 2870902, "60": 3436701, "70": 4014137, "80": 4590909, "90": 5158830, "100": 5727798}
+}

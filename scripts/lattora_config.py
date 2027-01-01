@@ -417,7 +417,29 @@ def new(options):
     use_placement(change(document, profile, options.changes, chosen), options, chosen)
     if absent := missing(profile, document):
         raise WrongKey('This is missing: ' + ', '.join(absent), absent[0], None)
+    if profile == 'dynamic' and dynamic.bundled_trace(options.preset, document):
+        return with_vms(document, options, chosen)
     return finish(profile, document, options, chosen)
+
+
+def with_vms(document, options, chosen):
+    """A configuration from a preset with a list of VMs gets its own copy of this list. An update removes the folder of the app."""
+    if options.output == Path('-'):
+        document['trace'] = dynamic.copied_config('recorded-cloud')['trace']
+        return finish('dynamic', document, options, chosen)
+    path, data = options.output.parent/dynamic.RECORDED_PATH.name, dynamic.RECORDED_PATH.read_bytes()
+    made = not os.path.lexists(path)
+    if made:
+        save(data, path, False, ())
+    elif not path.is_file() or path.read_bytes() != data:
+        raise Failure('USAGE', f'{path} is another file, so the list of VMs of the preset cannot be put there.', fix='Write the configuration into another folder.')
+    try:
+        answer = finish('dynamic', document, options, chosen)
+    except BaseException:
+        if made:
+            path.unlink(missing_ok=True)
+        raise
+    return answer._replace(text=answer.text.replace('\nNext: ', f'\nIts VMs are in {path}.\nNext: ', 1))
 
 
 def numbers(indexes):

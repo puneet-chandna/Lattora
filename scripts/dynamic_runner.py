@@ -50,13 +50,36 @@ SLOW_MOVES = {**DAY, 'name': 'slow-moves', 'horizon_ms': 21600000, 'replan_every
                            'run_ms': {'min': 300000, 'max': 1800000}, 'ram_mib': [32768, 65536]}}
 # The same day and VMs again, with every re-planner.
 PLANNERS = {**DAY, 'replanners': ['None', 'Drain', 'HO', 'GA', 'RandomSearch', 'RuleStartHO'], 'optimizer': {'population': 30, 'iterations': 40}}
+# Real VMs of a cloud zone on servers that we assume, see docs/recorded-cloud.md. The list of VMs is a file next to this one.
+RECORDED_PATH = Path(__file__).resolve().with_name('recorded-cloud.csv')
+RECORDED = {'config_version': 1, 'name': 'recorded-cloud', 'master_seed': 123456, 'replications': 1, 'horizon_ms': 14 * 86400000,
+            'unused_hosts': 'off', 'arrival_rule': 'BestFit', 'max_wait_ms': 600000, 'replanners': ['None', 'Drain'],
+            'replan_every_ms': 900000, 'max_moves_per_round': 20, 'move_price_j_per_gib': 1000,
+            # 1,000 parts of CPU. 52 W and 129 W: measured when idle and at 10 % load, see measured-server.json.
+            'hosts': [{'count': 180, 'pes': 1000, 'mips_per_pe': 1, 'ram_mib': 262144, 'bw_mbps': 40000, 'storage_mib': 4000000,
+                       'idle_w': 52, 'max_w': 129, 'migration_mib_per_s': 1000, 'boot_ms': 180000, 'boot_w': 129}],
+            'trace': {'file': RECORDED_PATH.name}}
 PRESETS = {'day-hosts-off': DAY, 'day-planners': PLANNERS, 'day-hosts-idle': {**DAY, 'unused_hosts': 'idle', 'hosts': [SERVER]},
-           'slow-moves': SLOW_MOVES}
+           'slow-moves': SLOW_MOVES, 'recorded-cloud': RECORDED}
 
 
 def preset_config(name):
     """A private copy of one bundled configuration."""
     return deepcopy(PRESETS[name])
+
+
+def copied_config(name):
+    """The configuration of an example for a file of the user, which may lie in any folder."""
+    document = preset_config(name)
+    if 'trace' in document:
+        document['trace'] = {'file': str(RECORDED_PATH)}
+    return document
+
+
+def bundled_trace(preset, document):
+    """The folder of the list of VMs that belongs to this preset, or None if the document names another one or draws its VMs."""
+    own, named = PRESETS[preset].get('trace') if preset else None, document.get('trace')
+    return RECORDED_PATH.parent if own and named == own else None
 
 
 def check_traces(resolved, folder):
@@ -125,7 +148,7 @@ def parse_args(argv=None, given=None):
             args.source, args.config_path = str(args.config), args.config.absolute()
             args.request = scenario.read_request(args.config_path)
             args.resolved = model.resolve_request(args.request)
-        folder = Path() if args.config_path is None else args.config_path.parent      # A trace of --set or stdin is relative to the current folder.
+        folder = bundled_trace(args.preset, args.resolved) or (Path() if args.config_path is None else args.config_path.parent)      # A trace of --set or stdin is relative to the current folder.
         args.vms, args.trace = check_traces(args.resolved, folder)
     except (OSError, scenario.UnreadableConfig) as error:
         scenario.unreadable(error)
