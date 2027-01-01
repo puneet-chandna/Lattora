@@ -151,7 +151,7 @@ lattora run --profile dynamic --preset day-hosts-off
 | `day-planners` | Does a search find better moves than the simple rule? | Not clearly: over the same three days `RuleStartHO` saves 2.84 % and `Drain` 2.78 %, which is about equal. In total the others save less: `RandomSearch` 2.48 %, `GA` 1.85 % and `HO` 1.56 % |
 | `day-hosts-idle` | And if empty hosts stay on? | No difference: with equal hosts there is nothing to save, so `Drain` plans no move |
 | `slow-moves` | Can moving cost more than it saves? | Yes: with short VMs and a slow link, `Drain` uses 3.2 to 6.1 % more energy |
-| `recorded-cloud` | How many servers do real VMs from a cloud need in two weeks, and what saves power? | At most 164 servers at the same time. `Drain` uses 2.2 % less energy than `None`, with 611 moves. See [below](#real-vms-from-a-cloud) |
+| `recorded-cloud` | How many servers do real VMs from a cloud need in two weeks, and what saves power? | At least 164 servers. Switching off empty ones saves 5.5 %, and `Drain` another 2.2 %, with 611 moves. See [below](#real-vms-from-a-cloud) |
 
 The three day presets have the same 12 servers and the same 160 VMs per replication. Each preset takes a few seconds
 (`day-planners` about half a minute), plus the build in a source checkout. Add `--dry-run` to see the cases, VMs, hosts and planning rounds without running.
@@ -163,7 +163,7 @@ lattora run --profile dynamic --preset recorded-cloud
 ```
 
 This example replays 8,853 VMs that really ran in a zone of Azure, for 14 days, on 180 servers that are all alike. It takes about half a minute.
-The VMs come from a trace that Microsoft has published, and the power of a server from one measured server. But **nobody knows how much CPU these VMs used, so 10 % is assumed.**
+The VMs come from a trace that Microsoft has published, and the power of a server from one measured server. But **the data does not say how much CPU these VMs used, so 10 % is assumed.**
 
 - For another CPU use, give the power that the server needs then, from [this table](docs/recorded-cloud.md#where-the-power-comes-from). For 30 %: `--set hosts.0.max_w=170`.
 - To change more, make your own file: `lattora config new dynamic --preset recorded-cloud --output cloud.json`. The list of VMs is put next to it.

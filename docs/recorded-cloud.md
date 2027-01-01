@@ -65,8 +65,23 @@ not under the MIT license; [their file](../scripts/measured-server.json) has the
 lattora run --profile dynamic --preset recorded-cloud --set hosts.0.max_w=170
 ```
 
+With a power that is not in the table, the answer does not name a CPU use.
+
 **Left out:** all other rules of a cloud for where a VM may run, room that is kept free for failures, groups of VMs that start together (a sample of single VMs breaks them up), VMs that are stopped
 to make room, CPU use that changes, network and cooling.
+
+## How the answer is made
+
+The terminal, the app, `lattora report`, `compare`, `results show` and JSON (the field `recorded_cloud`) give the same answer:
+
+- **Servers needed:** the most servers that were in use at the same time without moves.
+- **Saved by moving:** the run without moves against the one with moves. Both are simulated.
+- **Saved by switching off:** the run without moves against the same run with all servers on. That second run is not simulated. Lattora calculates its energy from the first one, and every place says so ("calculated from this run").
+  The servers are all alike, so the same work needs the same energy on each of them. Only the idle power of the servers that were off comes in, and the boots go out.
+- **How full:** the part of the CPU that is reserved on the servers in use, without moves, as a mean of each day. The report shows all days.
+
+We compared the calculated energy with real second runs, ten times. With the VMs of this example it was at most 0.011 % off. With many short VMs that wait for a server to boot it was up to 0.19 % off.
+There is no number if VMs found no server, if waiting for a boot kept a VM from ending in time, or if a record is missing. The answer then says why.
 
 ## Is the small part good enough?
 

@@ -3,6 +3,21 @@
 The middle number goes up for new features, the last one for fixes and small changes.
 Frozen Research results are the same as in 2.1.0.
 
+## 2.16.0 (2027-01-01)
+
+**New: two weeks with real VMs from a cloud**
+
+- `lattora run --profile dynamic --preset recorded-cloud` replays 8,853 VMs that ran in a cloud of Microsoft, for 14 days. It says how many servers they need, what switching off empty servers saves, and what moving VMs saves on top.
+  The VMs are real. The servers are assumed: all alike, with the power that was measured on one server. It takes less than a minute.
+- The answer: at least 164 servers. Switching off empty servers saved 5.5 %, moving VMs saved another 2.2 %. The search `HO` saved nothing here. This is one sample of VMs, and no promise for your data center.
+- The data does not say how much CPU the VMs used. 10 % is assumed, every answer says so, and one setting changes it. With more CPU use, less can be saved.
+- The terminal, the app and `lattora report` draw the servers in use over the days, without and with moves. `compare`, `results show` and JSON have the same answer in the same words.
+  The saving by switching off is calculated from the run and not simulated a second time. Every place marks it.
+- **Known:** we tested if this small part of the data stands for all of it, with limits that we did not change. Three checks passed, one failed: the servers are fuller than real ones, 95 to 99 % on the first five days.
+  So the number of servers is a lower limit, and a real data center needs more. [The guide](docs/recorded-cloud.md) has all checks, and a program repeats them.
+- The VMs are from the [Azure Trace for Packing 2020](https://github.com/Azure/AzurePublicDataset/blob/master/AzureTracesForPacking2020.md) (CC-BY 4.0), the power is from a SPECpower_ssj®2008 result. Results of Lattora are no SPEC results.
+- All other examples and profiles and their results are the same as before.
+
 ## 2.15.1 (2027-01-01)
 
 **Fixed: a full disk no longer hides why a run ended**
