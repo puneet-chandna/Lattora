@@ -483,20 +483,20 @@ def disk_is_full(folder):
     except OSError: return False
 
 
-def record_room(metadata):
-    """How much room the last status of a run can need: twice its record, so the fields that come while it runs fit too."""
-    return max(RESERVE_BYTES, 2*len(json.dumps(metadata,indent=2)))
+def record_room(length):
+    """How much room the last status of a run can need: twice the length of its record, so the fields that come while it runs fit too."""
+    return max(RESERVE_BYTES, 2*length)
 
 
 def reserve(outer,metadata):
     """Keep room in the folder of a run, whose `finish` frees directly before the last status is saved."""
-    (outer/RESERVE).write_bytes(os.urandom(record_room(metadata)))
+    (outer/RESERVE).write_bytes(os.urandom(record_room(len(json.dumps(metadata,indent=2)))))
 
 
-def widen_reserve(outer,metadata):
+def widen_reserve(outer,length):
     """Keep more room if the record has grown, for example by the parts of a tuning run. Only for a reserve that is still there: `finish` frees it for ever.
     More room is never worth a run. So this takes nothing from a disk with little room left, and a reserve that cannot grow stays as large as it was."""
-    path,room = outer/RESERVE,record_room(metadata)
+    path,room = outer/RESERVE,record_room(length)
     try: kept = path.stat().st_size
     except OSError: return
     if 4*kept >= 3*room: return      # Still one and a half times the record.
@@ -524,15 +524,15 @@ def save_metadata(outer,metadata):
     if metadata.get('profile')=='tuning' and metadata.get('exit_code') is not None:
         import tuning_record        # It needs this module.
         tuning_record.seal(metadata)
-    temporary = outer/'runner.json.tmp'
+    temporary,text = outer/'runner.json.tmp',json.dumps(metadata,indent=2)+'\n'
     try:
-        temporary.write_text(json.dumps(metadata,indent=2)+'\n')
+        temporary.write_text(text)
         temporary.replace(outer/'runner.json')
     except BaseException:
         try: temporary.unlink(missing_ok=True)
         except OSError: pass
         raise
-    widen_reserve(outer,metadata)       # Not before: the record of now is worth more than room for the last one.
+    widen_reserve(outer,len(text))       # Not before: the record of now is worth more than room for the last one.
 
 
 def sha256(path):

@@ -299,7 +299,7 @@ class RunnerChecks(unittest.TestCase):
     def test_the_reserve_grows_with_the_record_but_never_ends_a_run(self):
         outer = self.base/'growing'; outer.mkdir()
         small, large = {'status': 'preflight'}, {'status': 'tuning', 'settings': self.configuration()}
-        room = runner.record_room(large)
+        room = runner.record_room(len(json.dumps(large, indent=2)) + 1)
         size = lambda: (outer/runner.RESERVE).stat().st_size
         runner.reserve(outer, small)
         with patch.object(runner.shutil, 'disk_usage') as usage:
@@ -318,8 +318,11 @@ class RunnerChecks(unittest.TestCase):
             runner.save_metadata(outer, large)
             self.assertEqual(room, size())
             with patch.object(Path, 'open', side_effect=AssertionError('it was large enough')) as again:
-                runner.widen_reserve(outer, {**large, 'settings': self.configuration(3900)})
+                runner.widen_reserve(outer, len(json.dumps({**large, 'settings': self.configuration(3900)}, indent=2)))
             again.assert_not_called()
+            with patch.object(runner.json, 'dumps', wraps=json.dumps) as written:
+                runner.save_metadata(outer, large)
+            self.assertEqual(1, written.call_count)             # A large record is not made a second time to measure it.
             self.assertEqual(0, runner.finish(runner.ProcessControl(RecordingDashboard(), outer), large, 0, outer))
             runner.save_metadata(outer, {**large, 'more': self.configuration()})
         self.assertFalse((outer/runner.RESERVE).exists())       # It does not come back after the end.
