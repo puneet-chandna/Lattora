@@ -73,11 +73,11 @@
    "servers_always_on": 180,
    "refused": 0,
    "kwh": {
-    "always on": 6977.995,
+    "always on": 6978.472,
     "None": 6597.666,
     "Drain": 6452.042
    },
-   "saving_off_percent": 5.45,
+   "saving_off_percent": 5.457,
    "saving_percent": {
     "Drain": 2.207
    },
@@ -98,11 +98,11 @@
    "servers_always_on": 183,
    "refused": 0,
    "kwh": {
-    "always on": 7030.409,
+    "always on": 7030.888,
     "None": 6605.108,
     "Drain": 6469.414
    },
-   "saving_off_percent": 6.049,
+   "saving_off_percent": 6.056,
    "saving_percent": {
     "Drain": 2.054
    },
@@ -123,11 +123,11 @@
    "servers_always_on": 176,
    "refused": 0,
    "kwh": {
-    "always on": 6821.522,
+    "always on": 6821.987,
     "None": 6445.64,
     "Drain": 6308.862
    },
-   "saving_off_percent": 5.51,
+   "saving_off_percent": 5.517,
    "saving_percent": {
     "Drain": 2.122
    },
@@ -148,11 +148,11 @@
    "servers_always_on": 177,
    "refused": 0,
    "kwh": {
-    "always on": 6838.988,
+    "always on": 6839.459,
     "None": 6465.749,
     "Drain": 6326.336
    },
-   "saving_off_percent": 5.458,
+   "saving_off_percent": 5.464,
    "saving_percent": {
     "Drain": 2.156
    },
@@ -173,11 +173,11 @@
    "servers_always_on": 189,
    "refused": 0,
    "kwh": {
-    "always on": 7322.385,
+    "always on": 7322.887,
     "None": 6911.296,
     "Drain": 6780.82
    },
-   "saving_off_percent": 5.614,
+   "saving_off_percent": 5.621,
    "saving_percent": {
     "Drain": 1.888
    },
@@ -198,11 +198,11 @@
    "servers_always_on": 189,
    "refused": 0,
    "kwh": {
-    "always on": 7322.381,
+    "always on": 7322.887,
     "None": 6876.195,
     "Drain": 6821.654
    },
-   "saving_off_percent": 6.093,
+   "saving_off_percent": 6.1,
    "saving_percent": {
     "Drain": 0.793
    },
@@ -223,11 +223,11 @@
    "servers_always_on": 183,
    "refused": 0,
    "kwh": {
-    "always on": 7034.487,
+    "always on": 7034.969,
     "None": 6617.126,
     "Drain": 6462.567
    },
-   "saving_off_percent": 5.933,
+   "saving_off_percent": 5.94,
    "saving_percent": {
     "Drain": 2.336
    },
@@ -248,11 +248,11 @@
    "servers_always_on": 184,
    "refused": 0,
    "kwh": {
-    "always on": 7051.956,
+    "always on": 7052.441,
     "None": 6608.113,
     "Drain": 6478.11
    },
-   "saving_off_percent": 6.294,
+   "saving_off_percent": 6.3,
    "saving_percent": {
     "Drain": 1.967
    },
@@ -273,11 +273,11 @@
    "servers_always_on": 178,
    "refused": 0,
    "kwh": {
-    "always on": 6813.581,
+    "always on": 6814.032,
     "None": 6386.455,
     "Drain": 6251.533
    },
-   "saving_off_percent": 6.269,
+   "saving_off_percent": 6.275,
    "saving_percent": {
     "Drain": 2.113
    },
@@ -298,11 +298,11 @@
    "servers_always_on": 178,
    "refused": 0,
    "kwh": {
-    "always on": 6813.579,
+    "always on": 6814.032,
     "None": 6386.171,
     "Drain": 6285.464
    },
-   "saving_off_percent": 6.273,
+   "saving_off_percent": 6.279,
    "saving_percent": {
     "Drain": 1.577
    },
@@ -323,11 +323,11 @@
    "servers_always_on": 180,
    "refused": 0,
    "kwh": {
-    "always on": 6996.424,
+    "always on": 6996.9,
     "None": 6645.233,
     "Drain": 6492.723
    },
-   "saving_off_percent": 5.02,
+   "saving_off_percent": 5.026,
    "saving_percent": {
     "Drain": 2.295
    },
@@ -348,11 +348,11 @@
    "servers_always_on": 182,
    "refused": 0,
    "kwh": {
-    "always on": 7031.368,
+    "always on": 7031.844,
     "None": 6641.871,
     "Drain": 6514.689
    },
-   "saving_off_percent": 5.539,
+   "saving_off_percent": 5.546,
    "saving_percent": {
     "Drain": 1.915
    },
@@ -373,11 +373,11 @@
    "servers_always_on": 178,
    "refused": 0,
    "kwh": {
-    "always on": 6918.266,
+    "always on": 6918.735,
     "None": 6494.445,
     "Drain": 6422.764
    },
-   "saving_off_percent": 6.126,
+   "saving_off_percent": 6.132,
    "saving_percent": {
     "Drain": 1.104
    },
@@ -398,11 +398,11 @@
    "servers_always_on": 179,
    "refused": 0,
    "kwh": {
-    "always on": 6935.734,
+    "always on": 6936.207,
     "None": 6564.368,
     "Drain": 6434.806
    },
-   "saving_off_percent": 5.354,
+   "saving_off_percent": 5.361,
    "saving_percent": {
     "Drain": 1.974
    },
@@ -423,11 +423,11 @@
    "servers_always_on": 186,
    "refused": 0,
    "kwh": {
-    "always on": 7296.246,
+    "always on": 7296.75,
     "None": 6913.422,
     "Drain": 6819.199
    },
-   "saving_off_percent": 5.247,
+   "saving_off_percent": 5.253,
    "saving_percent": {
     "Drain": 1.363
    },
@@ -448,11 +448,11 @@
    "servers_always_on": 186,
    "refused": 0,
    "kwh": {
-    "always on": 7296.243,
+    "always on": 7296.75,
     "None": 6926.399,
     "Drain": 6838.054
    },
-   "saving_off_percent": 5.069,
+   "saving_off_percent": 5.076,
    "saving_percent": {
     "Drain": 1.275
    },
@@ -473,11 +473,11 @@
    "servers_always_on": 185,
    "refused": 0,
    "kwh": {
-    "always on": 7169.437,
+    "always on": 7169.926,
     "None": 6786.02,
     "Drain": 6632.029
    },
-   "saving_off_percent": 5.348,
+   "saving_off_percent": 5.354,
    "saving_percent": {
     "Drain": 2.269
    },
@@ -498,11 +498,11 @@
    "servers_always_on": 187,
    "refused": 0,
    "kwh": {
-    "always on": 7204.379,
+    "always on": 7204.87,
     "None": 6801.238,
     "Drain": 6662.817
    },
-   "saving_off_percent": 5.596,
+   "saving_off_percent": 5.602,
    "saving_percent": {
     "Drain": 2.035
    },
@@ -523,11 +523,11 @@
    "servers_always_on": 183,
    "refused": 0,
    "kwh": {
-    "always on": 7051.03,
+    "always on": 7051.507,
     "None": 6631.439,
     "Drain": 6509.356
    },
-   "saving_off_percent": 5.951,
+   "saving_off_percent": 5.957,
    "saving_percent": {
     "Drain": 1.841
    },
@@ -548,11 +548,11 @@
    "servers_always_on": 184,
    "refused": 0,
    "kwh": {
-    "always on": 7068.498,
+    "always on": 7068.979,
     "None": 6652.007,
     "Drain": 6513.606
    },
-   "saving_off_percent": 5.892,
+   "saving_off_percent": 5.899,
    "saving_percent": {
     "Drain": 2.081
    },
@@ -573,11 +573,11 @@
    "servers_always_on": 177,
    "refused": 0,
    "kwh": {
-    "always on": 6837.484,
+    "always on": 6837.939,
     "None": 6475.268,
     "Drain": 6317.576
    },
-   "saving_off_percent": 5.298,
+   "saving_off_percent": 5.304,
    "saving_percent": {
     "Drain": 2.435
    },
@@ -598,11 +598,11 @@
    "servers_always_on": 178,
    "refused": 0,
    "kwh": {
-    "always on": 6854.953,
+    "always on": 6855.411,
     "None": 6471.814,
     "Drain": 6355.566
    },
-   "saving_off_percent": 5.589,
+   "saving_off_percent": 5.596,
    "saving_percent": {
     "Drain": 1.796
    },
@@ -623,11 +623,11 @@
    "servers_always_on": 180,
    "refused": 0,
    "kwh": {
-    "always on": 9018.962,
+    "always on": 9019.693,
     "None": 8638.633,
     "Drain": 8493.004
    },
-   "saving_off_percent": 4.217,
+   "saving_off_percent": 4.225,
    "saving_percent": {
     "Drain": 1.686
    },
@@ -648,11 +648,11 @@
    "servers_always_on": 180,
    "refused": 0,
    "kwh": {
-    "always on": 11707.064,
+    "always on": 11708.13,
     "None": 11326.735,
     "Drain": 11181.1
    },
-   "saving_off_percent": 3.249,
+   "saving_off_percent": 3.258,
    "saving_percent": {
     "Drain": 1.286
    },
@@ -673,11 +673,11 @@
    "servers_always_on": 180,
    "refused": 0,
    "kwh": {
-    "always on": 23305.729,
+    "always on": 23308.238,
     "None": 22925.399,
     "Drain": 22779.736
    },
-   "saving_off_percent": 1.632,
+   "saving_off_percent": 1.643,
    "saving_percent": {
     "Drain": 0.635
    },
@@ -698,13 +698,13 @@
    "servers_always_on": 180,
    "refused": 0,
    "kwh": {
-    "always on": 3557.261,
+    "always on": 3557.758,
     "None": 3385.123,
     "Drain": 3338.512,
     "HO": 3382.803,
     "RuleStartHO": 3338.567
    },
-   "saving_off_percent": 4.839,
+   "saving_off_percent": 4.852,
    "saving_percent": {
     "Drain": 1.377,
     "HO": 0.069,
@@ -729,13 +729,13 @@
    "servers_always_on": 166,
    "refused": 0,
    "kwh": {
-    "always on": 3298.011,
+    "always on": 3298.527,
     "None": 3126.977,
     "Drain": 3106.995,
     "HO": 3132.601,
     "RuleStartHO": 3107.224
    },
-   "saving_off_percent": 5.186,
+   "saving_off_percent": 5.201,
    "saving_percent": {
     "Drain": 0.639,
     "HO": -0.18,
@@ -760,13 +760,13 @@
    "servers_always_on": 176,
    "refused": 0,
    "kwh": {
-    "always on": 3475.738,
+    "always on": 3476.221,
     "None": 3309.942,
     "Drain": 3261.898,
     "HO": 3313.595,
     "RuleStartHO": 3261.447
    },
-   "saving_off_percent": 4.77,
+   "saving_off_percent": 4.783,
    "saving_percent": {
     "Drain": 1.452,
     "HO": -0.11,
@@ -791,13 +791,13 @@
    "servers_always_on": 162,
    "refused": 0,
    "kwh": {
-    "always on": 3223.054,
+    "always on": 3223.549,
     "None": 3054.436,
     "Drain": 3040.939,
     "HO": 3057.842,
     "RuleStartHO": 3040.944
    },
-   "saving_off_percent": 5.232,
+   "saving_off_percent": 5.246,
    "saving_percent": {
     "Drain": 0.442,
     "HO": -0.111,
@@ -822,13 +822,13 @@
    "servers_always_on": 189,
    "refused": 0,
    "kwh": {
-    "always on": 3711.131,
+    "always on": 3711.645,
     "None": 3514.951,
     "Drain": 3465.12,
     "HO": 3511.579,
     "RuleStartHO": 3465.386
    },
-   "saving_off_percent": 5.286,
+   "saving_off_percent": 5.299,
    "saving_percent": {
     "Drain": 1.418,
     "HO": 0.096,
@@ -853,13 +853,13 @@
    "servers_always_on": 175,
    "refused": 0,
    "kwh": {
-    "always on": 3488.525,
+    "always on": 3489.073,
     "None": 3316.079,
     "Drain": 3295.405,
     "HO": 3313.217,
     "RuleStartHO": 3295.549
    },
-   "saving_off_percent": 4.943,
+   "saving_off_percent": 4.958,
    "saving_percent": {
     "Drain": 0.623,
     "HO": 0.086,
@@ -884,13 +884,13 @@
    "servers_always_on": 183,
    "refused": 0,
    "kwh": {
-    "always on": 3578.922,
+    "always on": 3579.423,
     "None": 3382.707,
     "Drain": 3333.643,
     "HO": 3381.012,
     "RuleStartHO": 3333.533
    },
-   "saving_off_percent": 5.483,
+   "saving_off_percent": 5.496,
    "saving_percent": {
     "Drain": 1.45,
     "HO": 0.05,
@@ -915,13 +915,13 @@
    "servers_always_on": 165,
    "refused": 0,
    "kwh": {
-    "always on": 3297.844,
+    "always on": 3298.358,
     "None": 3140.274,
     "Drain": 3123.886,
     "HO": 3140.348,
     "RuleStartHO": 3124.162
    },
-   "saving_off_percent": 4.778,
+   "saving_off_percent": 4.793,
    "saving_percent": {
     "Drain": 0.522,
     "HO": -0.002,
@@ -943,9 +943,9 @@
   }
  },
  "always on, counted against a second run": {
-  "counted_kwh": 7851.595,
+  "counted_kwh": 7852.072,
   "second_run_kwh": 7852.072,
-  "difference_percent": -0.006
+  "difference_percent": -0.0
  },
  "samples where BestFit needs less energy than FirstFit": "6 of 11",
  "passed": {
