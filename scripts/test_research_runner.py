@@ -14,6 +14,7 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import lattora
@@ -65,7 +66,6 @@ class RunnerChecks(unittest.TestCase):
         self.base = Path(self.temp.name)
 
     def test_retained_campaign_copy_must_match_verified_receipt(self):
-        from types import SimpleNamespace
         source = self.base/'cached.jar'; source.write_bytes(b'original verified artifact')
         receipt = {'artifact': {'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}}
         outer = self.base/'campaign'; outer.mkdir()
@@ -413,6 +413,13 @@ class RunnerChecks(unittest.TestCase):
         for write in (lambda: None, lambda: (block/'java.log').write_text(''), lambda: (block/'java.log').write_text('\n \n')):
             write()
             self.assertIn('exit 1: RUN_ERROR: unknown failure; retained', str(runner.child_failure(parent, 1, block)))
+            with patch.object(runner.shutil, 'disk_usage', return_value=SimpleNamespace(free=0)):       # No room for a single word.
+                failure = runner.child_failure(parent, 1, block)
+                self.assertEqual('DISK_LOW', failure.error_code)
+                self.assertIn('The disk is full now, so that is probably the reason', str(failure))
+        (block/'java.log').write_text('the model wrote no row')
+        with patch.object(runner.shutil, 'disk_usage', return_value=SimpleNamespace(free=0)):           # It has said why, so nobody guesses.
+            self.assertEqual('ENGINE_FAILED', runner.child_failure(parent, 1, block).error_code)
 
     def test_an_engine_that_notices_the_full_disk_is_recorded_as_disk_low(self):
         root, env = self.fixture()

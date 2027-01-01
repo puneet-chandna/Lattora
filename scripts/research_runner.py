@@ -454,7 +454,8 @@ def failed(metadata,error):
 
 def child_failure(parent, code, block, name='production', log=None):
     """The error the engine recorded; without a run directory, the last line it printed."""
-    reason, message, last = 'RUN_ERROR', 'unknown failure', ''
+    unknown = 'unknown failure'
+    reason, message, last = 'RUN_ERROR', unknown, ''
     try:        # The last line is the one that the engine ended on, so a warning further up cannot hide the reason.
         last = next((line for line in reversed((log or block/'java.log').read_text(encoding='utf-8', errors='replace').split('\n')) if line.strip()), '')
         message = last[:1000] or message
@@ -472,7 +473,14 @@ def child_failure(parent, code, block, name='production', log=None):
     # Only what the engine recorded and what it ended on: not the retained path, which can be named after anything.
     if reason != 'SCENARIO_INFEASIBLE' and any(lattora_context.DISK_FULL_TEXT.search(part) for part in (message, last)):
         return CodedError('DISK_LOW', f'The disk was full: {said}; retained: {block}')
+    if message == unknown and disk_is_full(block):       # Then not even its last line fits into the log.
+        return CodedError('DISK_LOW', f'{said}. The disk is full now, so that is probably the reason; retained: {block}')
     return CodedError('INFEASIBLE' if reason == 'SCENARIO_INFEASIBLE' else 'ENGINE_FAILED', f'{said}; retained: {block}')
+
+
+def disk_is_full(folder):
+    try: return shutil.disk_usage(folder).free < MIB
+    except OSError: return False
 
 
 def record_room(metadata):

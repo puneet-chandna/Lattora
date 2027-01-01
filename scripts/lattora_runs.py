@@ -17,7 +17,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import shutil
 import signal
 import time
 
@@ -632,7 +631,7 @@ def reason(data):
                        fix=None if state in WORKING else 'Look on the computer that made it, or start the experiment again with the command of "lattora results show RUN".',
                        run=name)
     if state == 'lost':
-        full = shutil.disk_usage(folder).free < shared.MIB
+        full = shared.disk_is_full(folder)
         return Failure('RUN_LOST', f'The runner ended during "{data.get("status")}" and could not record why. '
                        + ('The disk is full now, so that is probably the reason.' if full else 'It was killed, or the disk was full.'), run=name,
                        fix='Free some space first. ' + CODES['RUN_LOST'].fix if full else None)
