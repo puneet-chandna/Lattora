@@ -19,6 +19,7 @@ import subprocess
 import sys
 
 import dynamic_runner as dynamic
+import recorded_cloud
 import recorded_cloud_sample as sample
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,36 +85,9 @@ def energy(cases, name):
     return int(cases[name]['energy_mj'])
 
 
-def always_on(path, cases, document):
-    """What the case without moves would have used if no server had been switched off: the same placement, and idle power instead of off and boot."""
-    host = document['hosts'][0]
-    with (path/'raw/hosts.csv').open(newline='') as file:
-        rows = [row for row in csv.DictReader(file) if row['replanner'] == 'None']
-    return energy(cases, 'None') + sum(host['idle_w'] * (document['horizon_ms'] - int(row['on_ms'])) - int(row['energy_boot_mj']) for row in rows)
-
-
-def fullness(path, entries, document):
-    """The part of the CPU that is reserved on servers that are in use, for each day of the case without moves."""
-    size, day = {str(entry[0]): entry[3] for entry in entries}, sample.DAY_MS
-    days = document['horizon_ms'] // day
-    reserved, events = [0] * days, {}
-    spread = lambda since, until: ((number, min(until, (number + 1) * day) - max(since, number * day)) for number in range(since // day, min(days, -(-until // day))))
-    with (path/'raw/vms.csv').open(newline='') as file:
-        for row in csv.DictReader(file):
-            if row['replanner'] == 'None' and row['placed_ms']:
-                since, until = int(row['placed_ms']), int(row['end_ms'] or document['horizon_ms'])
-                for number, length in spread(since, until):
-                    reserved[number] += size[row['vm_id']] * length
-                events.setdefault(row['first_host'], []).append((since, until))
-    used = [0] * days
-    for spans in events.values():
-        end = 0
-        for since, until in sorted(spans):
-            if until > end:
-                for number, length in spread(max(since, end), until):
-                    used[number] += length
-                end = until
-    return [100 * part / (time * document['hosts'][0]['pes']) for part, time in zip(reserved, used)]
+def always_on(path, document):
+    """What the case without moves would have used if no server had been switched off."""
+    return sum(recorded_cloud.always_on(document, [row for row in recorded_cloud.rows(path/'raw/hosts.csv') if row['replanner'] == 'None'], 0)[0])
 
 
 def order(cases, without):
@@ -164,9 +138,9 @@ def checks(archive, folder, jobs):
         runs = dict(zip(plans, pool.map(lambda name: run(folder, name, *plans[name]), plans)))
 
     def facts(name):
-        entries, document = plans[name]
+        document = plans[name][1]
         cases, path, overall, data = runs[name]
-        without = always_on(path, cases, document)
+        without = always_on(path, document)
         # As many servers as the preset has for its sample: a tenth more than were needed.
         peak = next(row['most_hosts_in_use'] for row in data['algorithms'] if row['name'] == 'None')
         spare = round(1.1 * peak)
@@ -174,10 +148,10 @@ def checks(archive, folder, jobs):
         return {'servers': peak, 'servers_always_on': spare, 'refused': int(cases['None']['rejected']), 'kwh': {'always on': without / 3.6e9, **{planner: energy(cases, planner) / 3.6e9 for planner in cases}},
                 'saving_off_percent': 100 * (1 - energy(cases, 'None') / without),
                 'saving_percent': {planner: row['saving_percent'] for planner, row in overall.items()}, 'moves': {planner: int(row['moves_done']) for planner, row in cases.items()},
-                'fullness_percent': fullness(path, entries, document), 'order': order(cases, without), 'replay': data['claims']['replay']}
+                'fullness_percent': recorded_cloud.fullness(recorded_cloud.stays(path, document['horizon_ms'])['None'], document['horizon_ms'], document['hosts'][0]['pes']), 'order': order(cases, without), 'replay': data['claims']['replay']}
     found['runs'] = {name: facts(name) for name in plans if name != 'sample-0-always-on'}
     cases, path = runs['sample-0-BestFit'][:2]
-    counted, really = always_on(path, cases, plans['sample-0-BestFit'][1]), energy(runs['sample-0-always-on'][0], 'None')
+    counted, really = always_on(path, plans['sample-0-BestFit'][1]), energy(runs['sample-0-always-on'][0], 'None')
     found['always on, counted against a second run'] = {'counted_kwh': counted / 3.6e9, 'second_run_kwh': really / 3.6e9, 'difference_percent': 100 * (counted / really - 1)}
 
     best, first = ({number: found['runs'][f'sample-{number}-{rule}'] for number in samples} for rule in ('BestFit', 'FirstFit'))

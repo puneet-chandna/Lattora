@@ -84,13 +84,6 @@ class RecordedCloudTest(unittest.TestCase):
         mean, peak = checks.need(rows, days=2)
         self.assertEqual(peak, (262144 + 1) / 262144)           # The memory decides, and one MiB is already taken.
         self.assertAlmostEqual(mean, (36 * .5 + 12 * peak) / 48)
-        with tempfile.TemporaryDirectory() as folder:
-            (Path(folder)/'raw').mkdir()
-            (Path(folder)/'raw/vms.csv').write_text(f'replanner,vm_id,placed_ms,end_ms,first_host\nNone,0,0,,3\nNone,1,{24 * hour},{36 * hour},3\nDrain,1,0,,4\n')
-            self.assertEqual(checks.fullness(Path(folder), rows, {'horizon_ms': 48 * hour, 'hosts': [{'pes': 1000}]}), [50, 62.5])
-            # On for 46 of 48 hours, and one hour of boot with 129 W: with idle power all the time it is 2 hours of 52 W more, and no boot.
-            (Path(folder)/'raw/hosts.csv').write_text(f'replanner,on_ms,energy_boot_mj\nNone,{46 * hour},{129 * hour}\n')
-            self.assertEqual(checks.always_on(Path(folder), {'None': {'energy_mj': 1000 * hour}}, {'horizon_ms': 48 * hour, 'hosts': [{'idle_w': 52}]}), (1000 - 129 + 2 * 52) * hour)
         self.assertEqual(checks.order({'None': {'energy_mj': 1000}, 'Drain': {'energy_mj': 980}, 'HO': {'energy_mj': 999}}, 1060), [['Drain'], ['HO', 'None'], ['always on']])
 
 

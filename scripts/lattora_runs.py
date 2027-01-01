@@ -28,6 +28,7 @@ import dynamic_runner as dynamic
 import lattora_context as context
 from lattora_json import CODES, Failure, code_of, command, memory
 import placement_file
+import recorded_cloud
 import report_stats
 import research_runner as shared
 import scenario_runner as scenario
@@ -582,7 +583,16 @@ def dynamic_result(data, shown):
     total, shown = ([{key: number(value) for key, value in pair.items()} for pair in pairs] for pairs in (total, each[:shown]))
     named = {name for pair in (*total, *each) for name in pair['cautions']}
     return {'algorithms': rows, 'totals_are_over_replications': data['resolved_config']['replications'], 'overall': total, 'comparisons': shown,
-            'comparisons_total': len(each), 'cautions': {name: text for name, text in CAUTIONS.items() if name in named}, 'claims': claims(data, each, total)}
+            'comparisons_total': len(each), 'cautions': {name: text for name, text in CAUTIONS.items() if name in named}, **real_vms(data, total, most), 'claims': claims(data, each, total)}
+
+
+def real_vms(data, total, most):
+    """The answer of a run with the VMs of `recorded-cloud`. Every other run has none."""
+    if data['resolved_config']['replications'] != 1 or 'trace' not in data['resolved_config']:
+        return {}
+    unchanged(data, 'raw/cases.csv', 'raw/hosts.csv', 'traces/replication-0.csv')
+    found = recorded_cloud.facts(data['run_directory'], data['resolved_config'], total, most)
+    return {'recorded_cloud': recorded_cloud.told(found)} if found else {}
 
 
 def tuning_result(data, summary):

@@ -28,6 +28,7 @@ import lattora_placement
 import lattora_runs as runs
 import placement_comparison
 import placement_file
+import recorded_cloud
 import research_runner as shared
 import run_report
 import scenario_runner as scenario
@@ -297,6 +298,11 @@ def hosts_range(used):
     return '-' if used is None else f'{used["min"]:,}' if used['min'] == used['max'] else f'{used["min"]:,}-{used["max"]:,}'
 
 
+def real_vms(found):
+    """The answer of a run with the VMs of `recorded-cloud`, as lines."""
+    return [line for heading, texts in recorded_cloud.blocks(found['recorded_cloud']) for line in ('', *([heading] if heading else []), *(('  ' if heading else '') + text for text in texts))] if 'recorded_cloud' in found else []
+
+
 def show_text(data, found):
     run = found['run']
     lines = [f'{run["id"]}: {run["state"]}, check: {run["validation"]}', 'Name: ' + (run['name'] or '-'),
@@ -305,7 +311,7 @@ def show_text(data, found):
         if 'error' in found:
             lines += [f'{found["error"]["code"]}: {found["error"]["message"]}', found['error']['fix']]
     elif data['profile'] == 'dynamic':
-        lines += ['', dynamic.table(data['results']).rstrip()]
+        lines += ['', dynamic.table(data['results']).rstrip(), *real_vms(found)]
     elif data['profile'] == 'tuning':
         lines += ['', *tuning_text.lines(found['answer']), '', *found['notes']]
     else:
@@ -701,7 +707,7 @@ def compare_planners(data, arguments):
         raise Failure('USAGE', '--state-limit is only for scenario runs: a dynamic run has no proven optimum.')
     found = runs.result(data, COMPARED)
     return Answer('compare', {'run': data['output_directory'], 'validation': 'PASS', **{key: found[key] for key in (
-        'overall', 'comparisons', 'comparisons_total', 'cautions', 'claims')}, 'directory': None}, dynamic.table(data['results']).rstrip(),
+        'overall', 'comparisons', 'comparisons_total', 'cautions', 'recorded_cloud', 'claims') if key in found}, 'directory': None}, '\n'.join([dynamic.table(data['results']).rstrip(), *real_vms(found)]),
         runs.diagnostic_warnings(data), [command('report', data['output_directory'], '--json')])
 
 
