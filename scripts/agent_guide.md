@@ -25,6 +25,8 @@ RUN is a folder name, its last part, `latest` or a path. Prefer `run.directory`:
 | `smoke`, `explore` | Quick fixed tests of the installation |
 | `research` | The fixed study with 450 cases. Ask first. |
 
+`--profile dynamic --preset recorded-cloud`: 14 days with real VMs. Quote `recorded_cloud.text`. Always say: 180 equal servers and 10 % CPU use are assumed, it is one sample, and a saving against all servers on is calculated, much of it from `never_used_servers`. `most_in_use` is not proven to be needed.
+
 ## Your own hosts and VMs
 
 ```sh
