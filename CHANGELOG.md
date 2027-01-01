@@ -18,6 +18,10 @@ Frozen Research results are the same as in 2.1.0.
 - The VMs are from the [Azure Trace for Packing 2020](https://github.com/Azure/AzurePublicDataset/blob/master/AzureTracesForPacking2020.md) (CC-BY 4.0), the power is from a SPECpower_ssj®2008 result. Results of Lattora are no SPEC results.
 - All other examples and profiles and their results are the same as before.
 
+**Fixed**
+
+- If the disk is full during `lattora validate`, the command now says `DISK_LOW` and that the result is not checked. Before, it said `VALIDATION_FAILED`, as if the result was wrong.
+
 ## 2.15.1 (2027-01-01)
 
 **Fixed: a full disk no longer hides why a run ended**

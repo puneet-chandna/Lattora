@@ -245,7 +245,7 @@ def validate_existing(directory: Path, control: shared.ProcessControl, log_root:
             command=[sys.executable,'-B',str(ROOT/'scripts'/f'{kind}_validator.py'),str(run),*(['--without-parts'] if kind=='tuning' else ['--replay'] if replay else [])]
             log=logs/f'validation-{index}.log'
             code=control.run(command,log,'validation',cwd=ROOT)
-            require(code==0, f'Independent validation failed with exit {code}; see {log}')
+            if code: raise shared.check_failure(f'Independent validation failed with exit {code}', code, log)
             if jar: require(shared.sha256(jar)==digest, 'Retained JAR changed during validation')
             if kind=='scenario': limitations=scenario.replay_status(log); parts.append({'replay':limitations})
             if kind=='tuning': limitations=tuning_runner.replay_status(parts)+'; '+scenario.replay_status(log,(tuning_validator.VALID_PREFIX,))
