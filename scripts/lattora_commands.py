@@ -4,6 +4,7 @@ Reading commands write nothing, so they work in a read-only sandbox.
 """
 import argparse
 from contextlib import redirect_stdout, suppress
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -435,20 +436,24 @@ def start(arguments, _):
         shared.require_memory(options.heap_mib)
     except context.CodedError as error:
         raise wait_for_others(failure(error), others) from error
-    folder, known = launch(inputs(options), [argument for argument in given if argument != '--yes'], options.stdin or b'')
-    data = runs.read(folder)
-    if data['state'] not in (*runs.WORKING, 'complete', 'unknown'):
-        ended(data, data['output_directory'])
-    row = {key: value for key, value in runs.row(data).items() if key in ('id', 'profile', 'name', 'state', 'directory')}
-    warnings = [f'Other runs that work now: {len(others)}. Each run needs about 3 GiB of memory.'] if others else []
-    if data['state'] == 'unknown':
-        warnings.append('This file system has no locks, so nobody can see if the run still works. Use "lattora run" here.')
-    following = command('wait', row['directory'], '--json')
-    needs = f'\n{tuning_text.plan_line(options.tuning_options.planned_work)}.' if options.profile == 'tuning' else ''
-    warnings += plan['warnings'] if options.profile == 'tuning' else []
-    return Answer('run.started', {'run': row, 'other_runs': len(others), **({'plan': plan['data']} if options.profile == 'tuning' else {})},
-                  f'Started {row["id"]}. It goes on without this terminal.{needs}\nFolder: {row["directory"]}', warnings, [following], shown=known,
-                  more=['Wait for it: ' + following.removesuffix(' --json')])
+    folder, pipe = launch(inputs(options), [argument for argument in given if argument != '--yes'], options.stdin or b'')
+    try:
+        data = runs.read(folder)
+        if data['state'] not in (*runs.WORKING, 'complete', 'unknown'):
+            ended(data, data['output_directory'])
+        row = {key: value for key, value in runs.row(data).items() if key in ('id', 'profile', 'name', 'state', 'directory')}
+        warnings = [f'Other runs that work now: {len(others)}. Each run needs about 3 GiB of memory.'] if others else []
+        if data['state'] == 'unknown':
+            warnings.append('This file system has no locks, so nobody can see if the run still works. Use "lattora run" here.')
+        following = command('wait', row['directory'], '--json')
+        needs = f'\n{tuning_text.plan_line(options.tuning_options.planned_work)}.' if options.profile == 'tuning' else ''
+        warnings += plan['warnings'] if options.profile == 'tuning' else []
+        return Answer('run.started', {'run': row, 'other_runs': len(others), **({'plan': plan['data']} if options.profile == 'tuning' else {})},
+                      f'Started {row["id"]}. It goes on without this terminal.{needs}\nFolder: {row["directory"]}', warnings, [following], shown=partial(known, folder, pipe),
+                      more=['Wait for it: ' + following.removesuffix(' --json')])
+    except BaseException:       # Nobody hears of this run, so it stops.
+        pipe.close()
+        raise
 
 
 def inputs(options):
@@ -459,35 +464,42 @@ def inputs(options):
 
 
 def launch(checked, arguments, stdin=b'', begin=lambda start: start()):
-    """Start a runner in its own session, so that it outlives this command, its terminal and the agent. Return the folder of the run
-    and a function that tells the runner that its run is known. If this command ends without that, the run stops: see `Started`.
-    `stdin` is the configuration that this command has read, because the runner cannot read it again. `begin` calls what starts the process, or refuses."""
+    """Start a runner in its own session, so that it outlives this command, its terminal and the agent. Return the folder of the run and the
+    pipe to its runner: see `known`. `stdin` is the configuration that this command has read, because the runner cannot read it again.
+    `begin` calls what starts the process, or refuses."""
     process = begin(lambda: subprocess.Popen([sys.executable, '-B', str(PROGRAM), '_start', checked, *arguments],
                                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True))
-    with suppress(BrokenPipeError):     # A runner that ends at once says why.
-        while stdin:
-            stdin = stdin[os.write(process.stdin.fileno(), stdin):]
-
-    def known():
-        shared.last_run = folder            # It goes on now, so nothing that is still to be said can make this command fail.
-        with suppress(BrokenPipeError):     # The run may have ended already.
-            os.write(process.stdin.fileno(), b'1')
-    said = []
-    with process.stdout as output:
-        for line in output:
+    try:
+        with suppress(BrokenPipeError):     # A runner that ends at once says why.
+            while stdin:
+                stdin = stdin[os.write(process.stdin.fileno(), stdin):]
+        said = []
+        for line in process.stdout:
             try:
                 found = json.loads(line)
             except ValueError:
                 said.append(line.decode(errors='replace'))
                 continue
             if 'directory' in found:
-                folder = Path(found['directory'])
-                return folder, known
+                return Path(found['directory']), process.stdin
             process.wait()
             raise Failure(**found)
-    if process.wait() == -signal.SIGTERM:       # It came before the runner could write that down.
-        raise Failure('CANCELLED', 'The run was stopped before it had a folder.', exit=128 + signal.SIGTERM)
-    raise Failure('FAILED', f'The runner ended with exit code {process.returncode} before the run had a folder: ' + ' '.join(said[-3:]))
+        if process.wait() == -signal.SIGTERM:       # It came before the runner could write that down.
+            raise Failure('CANCELLED', 'The run was stopped before it had a folder.', exit=128 + signal.SIGTERM)
+        raise Failure('FAILED', f'The runner ended with exit code {process.returncode} before the run had a folder: ' + ' '.join(said[-3:]))
+    except BaseException:
+        process.stdin.close()
+        raise
+    finally:
+        process.stdout.close()
+
+
+def known(folder, pipe, told):
+    """Tell the runner that somebody was told of its run, so that it goes on. If the pipe ends without that, the run stops: see `Started`."""
+    with suppress(BrokenPipeError), pipe:       # The run may have ended already.
+        if told:
+            shared.last_run = folder            # It goes on now, so nothing that is still to be said can make this command fail.
+            os.write(pipe.fileno(), b'1')
 
 
 def background(checked, *arguments):

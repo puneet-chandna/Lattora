@@ -81,7 +81,10 @@ class Order:
 def launch(options, arguments, order):
     """The folder of a run that has started. It goes on without this process, and that from the first moment: the user has asked for it here, so nobody
     has to hear its name first. The byte that says so follows the configuration at once, see `Started`."""
-    return commands.launch(commands.inputs(options), [argument for argument in arguments if argument != '--plain'], (options.stdin or b'') + b'1', order.begin)[0]
+    folder, pipe = commands.launch(commands.inputs(options), [argument for argument in arguments if argument != '--plain'], (options.stdin or b'') + b'1', order.begin)
+    pipe.close()
+    threading.Thread(target=order.process.wait, daemon=True).start()        # So that no ended process stays in the list of the system while the app is open.
+    return folder
 
 
 def ask_to_stop(data):
