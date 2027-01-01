@@ -402,6 +402,9 @@ def _maintenance(options, dashboard, on_complete, invocation):
             try: from run_validation import validate_existing
             except ImportError as error: raise ValueError('Standalone validation backend is not yet available') from error
             metadata['status'] = 'validation'; shared.save_metadata(outer, metadata)
+            control.reserved = outer
+            try: shared.reserve(outer, metadata)            # Without room for the last status, a full disk would hide why the check ended.
+            except OSError: shared.release_reserve(outer)   # Little room is left. The check needs less than that.
             lattora_context.get_context(ROOT).verify()
             result = validate_existing(options.validate, control, outer, options.replay)
             metadata['validation_result'] = result

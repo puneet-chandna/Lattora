@@ -407,6 +407,30 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(completed[0]['validation'], 'NOT_RUN')
         self.assertIn('incomplete pilot', completed[0]['error'])
 
+    def test_a_disk_that_fills_during_a_check_does_not_hide_that_nothing_was_checked(self):
+        args = self.cli.parse_args(['--validate', str(self.base/'evidence'), '--output-dir', str(self.base/'logs')])
+        shared, save, kept = self.cli.shared, self.cli.shared.save_metadata, []
+        def check(directory, control, outer, replay):
+            kept.append((outer/shared.RESERVE).stat().st_size if (outer/shared.RESERVE).exists() else 0)
+            def full(folder, record):           # Only the room that was kept is there.
+                if not kept[-1] or (folder/shared.RESERVE).exists(): raise OSError(28, 'No space left on device')
+                save(folder, record)
+            shared.save_metadata = full
+            raise shared.check_failure('Independent validation failed with exit 120', 120, outer/'validation-1.log')
+        completed = []
+        with patch.dict(sys.modules, {'run_validation': SimpleNamespace(validate_existing=check)}), patch.object(shared, 'save_metadata', save), redirect_stdout(io.StringIO()):
+            self.assertEqual(self.cli.execute(args, on_complete=completed.append), 1)
+        self.assertGreaterEqual(kept[0], shared.RESERVE_BYTES)
+        folder = Path(completed[0]['output_directory']); record = json.loads((folder/'runner.json').read_text())
+        for data in (completed[0], record): self.assertEqual((data['status'], data['error_code'], 'not checked' in data['error']), ('failed', 'DISK_LOW', True))
+        self.assertFalse((folder/shared.RESERVE).exists())
+        # A disk with too little room for that can still be enough for the check.
+        result = {'scope': 'campaign', 'validation': 'PASS', 'artifact_binding': 'verified', 'limitations': 'recorded evidence only'}
+        def little(folder, record): (folder/shared.RESERVE).write_bytes(b'x'); raise OSError(28, 'No space left on device')
+        def enough(directory, control, outer, replay): self.assertFalse((outer/shared.RESERVE).exists()); return result
+        with patch.dict(sys.modules, {'run_validation': SimpleNamespace(validate_existing=enough)}), patch.object(shared, 'reserve', little), redirect_stdout(io.StringIO()):
+            self.assertEqual(self.cli.execute(args), 0)
+
     def test_tui_startup_is_lazy_and_missing_module_is_explicit(self):
         with patch.object(self.cli.sys.stdin, 'isatty', return_value=True), \
              patch.object(self.cli.sys.stdout, 'isatty', return_value=True), \
