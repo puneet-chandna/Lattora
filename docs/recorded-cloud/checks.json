@@ -1,0 +1,958 @@
+{
+ "limits": {
+  "need_percent": 10,
+  "saving_points": 2,
+  "fullness_percent": 95,
+  "equal_points": 0.25
+ },
+ "whole trace": {
+  "vms": 5321338,
+  "servers_mean": 87919.404,
+  "servers_peak": 95870.265
+ },
+ "need": {
+  "0": {
+   "vms": 8853,
+   "mean_percent": 1.117,
+   "peak_percent": 1.904
+  },
+  "101": {
+   "vms": 8835,
+   "mean_percent": -1.168,
+   "peak_percent": -1.659
+  },
+  "102": {
+   "vms": 8941,
+   "mean_percent": 6.054,
+   "peak_percent": 5.853
+  },
+  "103": {
+   "vms": 8826,
+   "mean_percent": 1.226,
+   "peak_percent": 2.237
+  },
+  "104": {
+   "vms": 8900,
+   "mean_percent": -2.299,
+   "peak_percent": -0.439
+  },
+  "105": {
+   "vms": 8853,
+   "mean_percent": 1.602,
+   "peak_percent": 1.729
+  },
+  "106": {
+   "vms": 8880,
+   "mean_percent": 0.462,
+   "peak_percent": 0.133
+  },
+  "107": {
+   "vms": 8844,
+   "mean_percent": 6.746,
+   "peak_percent": 5.105
+  },
+  "108": {
+   "vms": 8896,
+   "mean_percent": 3.862,
+   "peak_percent": 4.474
+  },
+  "109": {
+   "vms": 8869,
+   "mean_percent": 1.66,
+   "peak_percent": 2.54
+  },
+  "110": {
+   "vms": 8884,
+   "mean_percent": -1.207,
+   "peak_percent": -0.312
+  }
+ },
+ "runs": {
+  "sample-0-BestFit": {
+   "servers": 164,
+   "servers_always_on": 180,
+   "refused": 0,
+   "kwh": {
+    "always on": 6977.995,
+    "None": 6597.666,
+    "Drain": 6452.042
+   },
+   "saving_off_percent": 5.45,
+   "saving_percent": {
+    "Drain": 2.207
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 611
+   },
+   "fullness_percent": [ 98.006, 97.861, 96.855, 96.75, 96.84, 92.409, 91.644, 91.792, 92.347, 91.059, 89.989, 91.585, 91.403, 92.284 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-0-FirstFit": {
+   "servers": 166,
+   "servers_always_on": 183,
+   "refused": 0,
+   "kwh": {
+    "always on": 7030.409,
+    "None": 6605.108,
+    "Drain": 6469.414
+   },
+   "saving_off_percent": 6.049,
+   "saving_percent": {
+    "Drain": 2.054
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 658
+   },
+   "fullness_percent": [ 97.007, 96.652, 96.63, 96.722, 96.078, 92.128, 91.684, 91.792, 92.347, 91.059, 89.989, 91.585, 91.403, 92.229 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-101-BestFit": {
+   "servers": 160,
+   "servers_always_on": 176,
+   "refused": 0,
+   "kwh": {
+    "always on": 6821.522,
+    "None": 6445.64,
+    "Drain": 6308.862
+   },
+   "saving_off_percent": 5.51,
+   "saving_percent": {
+    "Drain": 2.122
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 599
+   },
+   "fullness_percent": [ 98.14, 98.049, 96.764, 96.373, 96.2, 92.049, 90.772, 91.309, 92.613, 91.253, 91.241, 92.481, 92.089, 92.997 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-101-FirstFit": {
+   "servers": 161,
+   "servers_always_on": 177,
+   "refused": 0,
+   "kwh": {
+    "always on": 6838.988,
+    "None": 6465.749,
+    "Drain": 6326.336
+   },
+   "saving_off_percent": 5.458,
+   "saving_percent": {
+    "Drain": 2.156
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 774
+   },
+   "fullness_percent": [ 97.616, 97.332, 96.159, 96.515, 96.431, 92.773, 90.315, 90.123, 91.38, 90.068, 90.056, 91.251, 91.219, 91.441 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-102-BestFit": {
+   "servers": 172,
+   "servers_always_on": 189,
+   "refused": 0,
+   "kwh": {
+    "always on": 7322.385,
+    "None": 6911.296,
+    "Drain": 6780.82
+   },
+   "saving_off_percent": 5.614,
+   "saving_percent": {
+    "Drain": 1.888
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 490
+   },
+   "fullness_percent": [ 98.285, 98.05, 96.981, 97.457, 96.903, 91.568, 90.705, 91.681, 92.81, 91.163, 90.661, 92.289, 92.879, 93.765 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-102-FirstFit": {
+   "servers": 172,
+   "servers_always_on": 189,
+   "refused": 0,
+   "kwh": {
+    "always on": 7322.381,
+    "None": 6876.195,
+    "Drain": 6821.654
+   },
+   "saving_off_percent": 6.093,
+   "saving_percent": {
+    "Drain": 0.793
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 769
+   },
+   "fullness_percent": [ 97.402, 97.818, 96.944, 97.224, 97.003, 94.133, 93.353, 93.958, 94.758, 92.86, 92.34, 93.554, 94.4, 95.367 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-103-BestFit": {
+   "servers": 166,
+   "servers_always_on": 183,
+   "refused": 0,
+   "kwh": {
+    "always on": 7034.487,
+    "None": 6617.126,
+    "Drain": 6462.567
+   },
+   "saving_off_percent": 5.933,
+   "saving_percent": {
+    "Drain": 2.336
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 635
+   },
+   "fullness_percent": [ 98.181, 97.307, 95.067, 96.823, 96.909, 92.263, 91.42, 91.42, 91.646, 90.386, 89.734, 90.982, 90.74, 92.348 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-103-FirstFit": {
+   "servers": 167,
+   "servers_always_on": 184,
+   "refused": 0,
+   "kwh": {
+    "always on": 7051.956,
+    "None": 6608.113,
+    "Drain": 6478.11
+   },
+   "saving_off_percent": 6.294,
+   "saving_percent": {
+    "Drain": 1.967
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 684
+   },
+   "fullness_percent": [ 97.337, 96.592, 95.459, 96.887, 95.987, 92.168, 91.63, 92.229, 92.709, 91.533, 90.884, 91.939, 91.782, 92.239 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-104-BestFit": {
+   "servers": 162,
+   "servers_always_on": 178,
+   "refused": 0,
+   "kwh": {
+    "always on": 6813.581,
+    "None": 6386.455,
+    "Drain": 6251.533
+   },
+   "saving_off_percent": 6.269,
+   "saving_percent": {
+    "Drain": 2.113
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 420
+   },
+   "fullness_percent": [ 98.317, 97.905, 97.664, 97.259, 96.676, 90.417, 89.492, 91.441, 91.148, 90.058, 89.22, 91.73, 91.538, 92.42 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-104-FirstFit": {
+   "servers": 162,
+   "servers_always_on": 178,
+   "refused": 0,
+   "kwh": {
+    "always on": 6813.579,
+    "None": 6386.171,
+    "Drain": 6285.464
+   },
+   "saving_off_percent": 6.273,
+   "saving_percent": {
+    "Drain": 1.577
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 685
+   },
+   "fullness_percent": [ 97.895, 97.609, 96.949, 96.404, 96.361, 91.39, 90.818, 92.2, 91.417, 90.058, 89.22, 91.5, 91.365, 92.089 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-105-BestFit": {
+   "servers": 164,
+   "servers_always_on": 180,
+   "refused": 0,
+   "kwh": {
+    "always on": 6996.424,
+    "None": 6645.233,
+    "Drain": 6492.723
+   },
+   "saving_off_percent": 5.02,
+   "saving_percent": {
+    "Drain": 2.295
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 529
+   },
+   "fullness_percent": [ 98.548, 98.153, 96.196, 96.618, 96.377, 92.906, 90.0, 90.219, 90.486, 89.607, 90.161, 90.899, 91.316, 92.438 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-105-FirstFit": {
+   "servers": 165,
+   "servers_always_on": 182,
+   "refused": 0,
+   "kwh": {
+    "always on": 7031.368,
+    "None": 6641.871,
+    "Drain": 6514.689
+   },
+   "saving_off_percent": 5.539,
+   "saving_percent": {
+    "Drain": 1.915
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 727
+   },
+   "fullness_percent": [ 97.739, 97.188, 96.799, 97.083, 96.022, 92.44, 90.563, 90.783, 91.478, 90.283, 89.68, 90.487, 91.634, 93.218 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-106-BestFit": {
+   "servers": 162,
+   "servers_always_on": 178,
+   "refused": 0,
+   "kwh": {
+    "always on": 6918.266,
+    "None": 6494.445,
+    "Drain": 6422.764
+   },
+   "saving_off_percent": 6.126,
+   "saving_percent": {
+    "Drain": 1.104
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 606
+   },
+   "fullness_percent": [ 97.8, 97.444, 97.788, 96.581, 97.148, 93.432, 93.846, 94.298, 94.941, 94.127, 93.986, 95.546, 96.27, 97.445 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-106-FirstFit": {
+   "servers": 163,
+   "servers_always_on": 179,
+   "refused": 0,
+   "kwh": {
+    "always on": 6935.734,
+    "None": 6564.368,
+    "Drain": 6434.806
+   },
+   "saving_off_percent": 5.354,
+   "saving_percent": {
+    "Drain": 1.974
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 723
+   },
+   "fullness_percent": [ 97.734, 97.334, 97.212, 95.747, 96.026, 91.637, 90.502, 91.222, 91.88, 90.515, 90.371, 91.78, 92.36, 92.403 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-107-BestFit": {
+   "servers": 169,
+   "servers_always_on": 186,
+   "refused": 0,
+   "kwh": {
+    "always on": 7296.246,
+    "None": 6913.422,
+    "Drain": 6819.199
+   },
+   "saving_off_percent": 5.247,
+   "saving_percent": {
+    "Drain": 1.363
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 459
+   },
+   "fullness_percent": [ 98.609, 98.29, 97.741, 97.901, 97.58, 96.016, 94.054, 92.905, 93.131, 92.963, 92.965, 93.99, 94.015, 94.747 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-107-FirstFit": {
+   "servers": 169,
+   "servers_always_on": 186,
+   "refused": 0,
+   "kwh": {
+    "always on": 7296.243,
+    "None": 6926.399,
+    "Drain": 6838.054
+   },
+   "saving_off_percent": 5.069,
+   "saving_percent": {
+    "Drain": 1.275
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 682
+   },
+   "fullness_percent": [ 98.181, 97.653, 97.097, 97.26, 97.377, 95.545, 94.552, 93.471, 93.651, 92.98, 91.832, 92.844, 92.868, 93.579 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-108-BestFit": {
+   "servers": 168,
+   "servers_always_on": 185,
+   "refused": 0,
+   "kwh": {
+    "always on": 7169.437,
+    "None": 6786.02,
+    "Drain": 6632.029
+   },
+   "saving_off_percent": 5.348,
+   "saving_percent": {
+    "Drain": 2.269
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 512
+   },
+   "fullness_percent": [ 98.251, 98.234, 96.101, 96.515, 96.669, 91.494, 90.674, 91.25, 91.868, 90.299, 89.988, 91.05, 91.715, 92.522 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-108-FirstFit": {
+   "servers": 170,
+   "servers_always_on": 187,
+   "refused": 0,
+   "kwh": {
+    "always on": 7204.379,
+    "None": 6801.238,
+    "Drain": 6662.817
+   },
+   "saving_off_percent": 5.596,
+   "saving_percent": {
+    "Drain": 2.035
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 837
+   },
+   "fullness_percent": [ 96.754, 97.503, 96.221, 96.938, 96.337, 90.871, 90.14, 90.279, 91.133, 90.221, 89.8, 90.579, 91.149, 91.813 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-109-BestFit": {
+   "servers": 166,
+   "servers_always_on": 183,
+   "refused": 0,
+   "kwh": {
+    "always on": 7051.03,
+    "None": 6631.439,
+    "Drain": 6509.356
+   },
+   "saving_off_percent": 5.951,
+   "saving_percent": {
+    "Drain": 1.841
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 524
+   },
+   "fullness_percent": [ 98.368, 97.664, 97.318, 96.815, 97.05, 93.336, 90.76, 91.291, 92.243, 91.042, 90.827, 91.898, 91.429, 91.497 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-109-FirstFit": {
+   "servers": 167,
+   "servers_always_on": 184,
+   "refused": 0,
+   "kwh": {
+    "always on": 7068.498,
+    "None": 6652.007,
+    "Drain": 6513.606
+   },
+   "saving_off_percent": 5.892,
+   "saving_percent": {
+    "Drain": 2.081
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 796
+   },
+   "fullness_percent": [ 97.693, 97.152, 96.364, 96.078, 96.086, 91.864, 90.405, 90.278, 91.487, 89.889, 90.099, 91.312, 91.415, 91.855 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-110-BestFit": {
+   "servers": 161,
+   "servers_always_on": 177,
+   "refused": 0,
+   "kwh": {
+    "always on": 6837.484,
+    "None": 6475.268,
+    "Drain": 6317.576
+   },
+   "saving_off_percent": 5.298,
+   "saving_percent": {
+    "Drain": 2.435
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 505
+   },
+   "fullness_percent": [ 98.039, 97.971, 97.016, 97.467, 96.286, 91.957, 90.235, 90.723, 90.297, 88.928, 88.636, 89.666, 89.825, 90.125 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-110-FirstFit": {
+   "servers": 162,
+   "servers_always_on": 178,
+   "refused": 0,
+   "kwh": {
+    "always on": 6854.953,
+    "None": 6471.814,
+    "Drain": 6355.566
+   },
+   "saving_off_percent": 5.589,
+   "saving_percent": {
+    "Drain": 1.796
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 863
+   },
+   "fullness_percent": [ 97.376, 97.734, 96.743, 97.265, 96.124, 92.304, 91.211, 91.603, 90.852, 89.027, 88.264, 89.471, 90.206, 90.561 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-0-cpu-30": {
+   "servers": 164,
+   "servers_always_on": 180,
+   "refused": 0,
+   "kwh": {
+    "always on": 9018.962,
+    "None": 8638.633,
+    "Drain": 8493.004
+   },
+   "saving_off_percent": 4.217,
+   "saving_percent": {
+    "Drain": 1.686
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 611
+   },
+   "fullness_percent": [ 98.006, 97.861, 96.855, 96.75, 96.84, 92.409, 91.644, 91.792, 92.347, 91.059, 89.989, 91.585, 91.403, 92.284 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-0-cpu-50": {
+   "servers": 164,
+   "servers_always_on": 180,
+   "refused": 0,
+   "kwh": {
+    "always on": 11707.064,
+    "None": 11326.735,
+    "Drain": 11181.1
+   },
+   "saving_off_percent": 3.249,
+   "saving_percent": {
+    "Drain": 1.286
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 611
+   },
+   "fullness_percent": [ 98.006, 97.861, 96.855, 96.75, 96.84, 92.409, 91.644, 91.792, 92.347, 91.059, 89.989, 91.585, 91.403, 92.284 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-0-cpu-100": {
+   "servers": 164,
+   "servers_always_on": 180,
+   "refused": 0,
+   "kwh": {
+    "always on": 23305.729,
+    "None": 22925.399,
+    "Drain": 22779.736
+   },
+   "saving_off_percent": 1.632,
+   "saving_percent": {
+    "Drain": 0.635
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 611
+   },
+   "fullness_percent": [ 98.006, 97.861, 96.855, 96.75, 96.84, 92.409, 91.644, 91.792, 92.347, 91.059, 89.989, 91.585, 91.403, 92.284 ],
+   "order": [
+    [ "Drain" ],
+    [ "None" ],
+    [ "always on" ]
+   ],
+   "replay": "full"
+  },
+  "sample-0-week-1": {
+   "servers": 164,
+   "servers_always_on": 180,
+   "refused": 0,
+   "kwh": {
+    "always on": 3557.261,
+    "None": 3385.123,
+    "Drain": 3338.512,
+    "HO": 3382.803,
+    "RuleStartHO": 3338.567
+   },
+   "saving_off_percent": 4.839,
+   "saving_percent": {
+    "Drain": 1.377,
+    "HO": 0.069,
+    "RuleStartHO": 1.375
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 1048,
+    "HO": 73,
+    "RuleStartHO": 1005
+   },
+   "fullness_percent": [ 98.006, 97.861, 96.855, 96.75, 96.84, 92.409, 91.684 ],
+   "order": [
+    [ "Drain", "RuleStartHO" ],
+    [ "HO", "None" ],
+    [ "always on" ]
+   ],
+   "replay": "partial"
+  },
+  "sample-0-week-2": {
+   "servers": 151,
+   "servers_always_on": 166,
+   "refused": 0,
+   "kwh": {
+    "always on": 3298.011,
+    "None": 3126.977,
+    "Drain": 3106.995,
+    "HO": 3132.601,
+    "RuleStartHO": 3107.224
+   },
+   "saving_off_percent": 5.186,
+   "saving_percent": {
+    "Drain": 0.639,
+    "HO": -0.18,
+    "RuleStartHO": 0.632
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 676,
+    "HO": 28,
+    "RuleStartHO": 703
+   },
+   "fullness_percent": [ 98.464, 98.087, 97.197, 96.153, 97.843, 97.664, 98.023 ],
+   "order": [
+    [ "Drain", "RuleStartHO" ],
+    [ "HO", "None" ],
+    [ "always on" ]
+   ],
+   "replay": "partial"
+  },
+  "sample-101-week-1": {
+   "servers": 160,
+   "servers_always_on": 176,
+   "refused": 0,
+   "kwh": {
+    "always on": 3475.738,
+    "None": 3309.942,
+    "Drain": 3261.898,
+    "HO": 3313.595,
+    "RuleStartHO": 3261.447
+   },
+   "saving_off_percent": 4.77,
+   "saving_percent": {
+    "Drain": 1.452,
+    "HO": -0.11,
+    "RuleStartHO": 1.465
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 939,
+    "HO": 134,
+    "RuleStartHO": 863
+   },
+   "fullness_percent": [ 98.14, 98.049, 96.764, 96.373, 96.2, 92.049, 90.803 ],
+   "order": [
+    [ "Drain", "RuleStartHO" ],
+    [ "HO", "None" ],
+    [ "always on" ]
+   ],
+   "replay": "partial"
+  },
+  "sample-101-week-2": {
+   "servers": 147,
+   "servers_always_on": 162,
+   "refused": 0,
+   "kwh": {
+    "always on": 3223.054,
+    "None": 3054.436,
+    "Drain": 3040.939,
+    "HO": 3057.842,
+    "RuleStartHO": 3040.944
+   },
+   "saving_off_percent": 5.232,
+   "saving_percent": {
+    "Drain": 0.442,
+    "HO": -0.111,
+    "RuleStartHO": 0.442
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 605,
+    "HO": 28,
+    "RuleStartHO": 617
+   },
+   "fullness_percent": [ 98.371, 98.36, 97.38, 97.666, 98.329, 97.971, 98.029 ],
+   "order": [
+    [ "Drain", "RuleStartHO" ],
+    [ "HO", "None" ],
+    [ "always on" ]
+   ],
+   "replay": "partial"
+  },
+  "sample-102-week-1": {
+   "servers": 172,
+   "servers_always_on": 189,
+   "refused": 0,
+   "kwh": {
+    "always on": 3711.131,
+    "None": 3514.951,
+    "Drain": 3465.12,
+    "HO": 3511.579,
+    "RuleStartHO": 3465.386
+   },
+   "saving_off_percent": 5.286,
+   "saving_percent": {
+    "Drain": 1.418,
+    "HO": 0.096,
+    "RuleStartHO": 1.41
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 1059,
+    "HO": 113,
+    "RuleStartHO": 941
+   },
+   "fullness_percent": [ 98.285, 98.05, 96.981, 97.457, 96.903, 91.568, 90.749 ],
+   "order": [
+    [ "Drain", "RuleStartHO" ],
+    [ "HO", "None" ],
+    [ "always on" ]
+   ],
+   "replay": "partial"
+  },
+  "sample-102-week-2": {
+   "servers": 159,
+   "servers_always_on": 175,
+   "refused": 0,
+   "kwh": {
+    "always on": 3488.525,
+    "None": 3316.079,
+    "Drain": 3295.405,
+    "HO": 3313.217,
+    "RuleStartHO": 3295.549
+   },
+   "saving_off_percent": 4.943,
+   "saving_percent": {
+    "Drain": 0.623,
+    "HO": 0.086,
+    "RuleStartHO": 0.619
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 642,
+    "HO": 22,
+    "RuleStartHO": 742
+   },
+   "fullness_percent": [ 98.558, 98.227, 96.808, 96.511, 97.779, 97.67, 97.996 ],
+   "order": [
+    [ "Drain", "RuleStartHO" ],
+    [ "HO", "None" ],
+    [ "always on" ]
+   ],
+   "replay": "partial"
+  },
+  "sample-103-week-1": {
+   "servers": 166,
+   "servers_always_on": 183,
+   "refused": 0,
+   "kwh": {
+    "always on": 3578.922,
+    "None": 3382.707,
+    "Drain": 3333.643,
+    "HO": 3381.012,
+    "RuleStartHO": 3333.533
+   },
+   "saving_off_percent": 5.483,
+   "saving_percent": {
+    "Drain": 1.45,
+    "HO": 0.05,
+    "RuleStartHO": 1.454
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 940,
+    "HO": 56,
+    "RuleStartHO": 884
+   },
+   "fullness_percent": [ 98.181, 97.307, 95.067, 96.823, 96.909, 92.263, 91.44 ],
+   "order": [
+    [ "Drain", "RuleStartHO" ],
+    [ "HO", "None" ],
+    [ "always on" ]
+   ],
+   "replay": "partial"
+  },
+  "sample-103-week-2": {
+   "servers": 150,
+   "servers_always_on": 165,
+   "refused": 0,
+   "kwh": {
+    "always on": 3297.844,
+    "None": 3140.274,
+    "Drain": 3123.886,
+    "HO": 3140.348,
+    "RuleStartHO": 3124.162
+   },
+   "saving_off_percent": 4.778,
+   "saving_percent": {
+    "Drain": 0.522,
+    "HO": -0.002,
+    "RuleStartHO": 0.513
+   },
+   "moves": {
+    "None": 0,
+    "Drain": 590,
+    "HO": 71,
+    "RuleStartHO": 589
+   },
+   "fullness_percent": [ 98.698, 98.258, 97.15, 96.449, 97.918, 97.815, 97.805 ],
+   "order": [
+    [ "Drain", "RuleStartHO" ],
+    [ "HO", "None" ],
+    [ "always on" ]
+   ],
+   "replay": "partial"
+  }
+ },
+ "always on, counted against a second run": {
+  "counted_kwh": 7851.595,
+  "second_run_kwh": 7852.072,
+  "difference_percent": -0.006
+ },
+ "samples where BestFit needs less energy than FirstFit": "6 of 11",
+ "passed": {
+  "need": true,
+  "saving by moving": true,
+  "week 2 has the order of week 1": true,
+  "fullness on every day": false,
+  "fullness from day 7 on": false
+ }
+}
