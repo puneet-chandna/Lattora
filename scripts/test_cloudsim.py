@@ -183,6 +183,11 @@ class LauncherTests(unittest.TestCase):
         self.rejected(['--profile', 'research', '--config', str(path)])
         self.rejected(['--profile', 'research', '--config', str(self.base/'missing')])
 
+    def test_a_results_folder_that_java_cannot_open_is_refused_before_the_start(self):
+        for profile in (['smoke'], ['scenario', '--preset', 'known-answer-tight'], ['stress']):
+            self.rejected(['--profile', *profile, '--output-dir', os.fsdecode(os.fsencode(self.base) + b'/odd \xff')])
+        self.assertEqual(self.cli.parse_args(['--profile', 'smoke', '--output-dir', str(self.base/'größer')]).output_dir.name, 'größer')
+
     def test_empty_continuation_restarts_comment_and_blank_line_detection(self):
         for content, seed in [('\\\n# comment\nmaster.seed=3', '3'),
                               ('\\\n! comment\nmaster.seed=4', '4'),

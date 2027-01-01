@@ -116,7 +116,7 @@ def supported(data):
                       next=[command('results', 'show', data['output_directory'], '--json')])
     if data['profile'] != 'scenario':
         raise Failure('NOT_SUPPORTED', f'This command needs a scenario run. The VMs of a {data["profile"]} run are drawn, so they have no names.',
-                      fix='Use a scenario for your own VMs. In this run, raw/placements.csv has the host of each drawn VM.', run=Path(data['output_directory']).name)
+                      fix=f'Use a scenario for your own VMs. In {"each part of this run" if data["profile"] == "tuning" else "this run"}, raw/placements.csv has the host of each drawn VM.', run=Path(data['output_directory']).name)
 
 
 # Which case

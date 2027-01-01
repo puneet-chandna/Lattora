@@ -13,8 +13,11 @@ from algorithm_table import GIVEN
 import cpu_sharing
 import dynamic_runner
 import placement_file
+import tuning_record
+import tuning_runner
+import tuning_text
 
-PROFILES=('smoke','explore','research','stress','scenario','dynamic')
+PROFILES=('smoke','explore','research','stress','scenario','dynamic','tuning')
 # Configured scenarios separate predicted from observed columns; the display uses the shared names.
 SCENARIO_CASE_FIELDS={'observed_energy_j':'energy_j','observed_sla_rate':'sla_rate',
                       'observed_failed_cloudlets':'failed_cloudlets','observed_censored_cloudlets':'censored_cloudlets'}
@@ -101,6 +104,31 @@ def _dynamic(result,metadata,root,run,manifest):
                            'sla':None,'sla_text':dynamic_runner.sla_range(row).removesuffix(' %'),'runtime_ms':None} for row in totals]
 
 
+def _tuning(result,metadata,root):
+    """The plan, the choice and the test of a tuning run, with the answer in words. The checker has made all of it again from the parts."""
+    tuning_record.check(root)
+    recorded=metadata['files']
+    found=[]
+    for name in tuning_runner.FILES:
+        data=_read(root,root/name,8*1024**2)
+        _require(hashlib.sha256(data).hexdigest()==recorded.get(name),'Result evidence changed: '+name)
+        found.append(json.loads(data,object_pairs_hook=_unique))
+    plan,selection,tested=found
+    _require(all(part.get('tuning_version')==tuning_runner.VERSION for part in found),'Unsupported result schema')
+    work=metadata['planned_work'];parts=metadata['parts']
+    _require(len(parts)==work['expected_runs'] and all(part['validation']=='PASS' for part in parts),'A part of the tuning run is missing or not checked')
+    answer=tuning_text.answer(plan,selection,tested,metadata)
+    _require(all(isinstance(row['algorithm'],str) for row in answer['settings']),'Unsupported result schema')
+    result['tuning']={'plan':plan,'selection':selection,'result':tested,'answer':answer}
+    result['overview']+=[('Experiment',f'{work["workloads_for_the_choice"]} workloads for the choice / {work["workloads_for_the_test"]} for the test · {",".join(plan["algorithms"])}'),
+                         ('Settings','; '.join(work['settings'])),('Master seed',str(plan['config']['master_seed'])),
+                         ('Completed',f'{len(parts)} runs · {work["expected_cases"]:,} cases · {work["expected_evaluations"]:,} evaluations')]
+    _runtime(result,metadata,{'wall_seconds':sum(part['wall_seconds'] for part in parts),'validation_wall_seconds':sum(part['validation_wall_seconds'] for part in parts)},metadata['execution'])
+    result['checks'].append({'label':'Result summary','status':'PASS','detail':'The stored hashes of the plan, the choice and the test agree.'})
+    result['algorithms']=[{'algorithm':tuning_text.named(row),'scenario':plan['sets']['evaluation']['name'],'cases':tested['workloads']-row['without_placement'],'energy_j':None,'sla':None,'runtime_ms':None}
+                          for row in tested['methods']]
+
+
 def _unique(pairs):
     result={}
     for key,value in pairs:
@@ -139,6 +167,8 @@ def build_result_summary(metadata):
         result['checks'].append({'label':'Hypothesis tests','status':'NOT_APPLICABLE',
                                  'detail':f'This {kind} campaign is descriptive; BCa, wild-bootstrap and Holm run in frozen Research.'})
         result['notes'].append(f'Descriptive results for this {kind} workload; no statistical superiority claim.')
+    elif profile=='tuning':
+        result['checks'].append({'label':'Hypothesis tests','status':'RECORDED_PASS','detail':'The rules were fixed before the start, and the workloads of the test were not used for the choice.'})
     elif profile in ('smoke','explore'):
         result['checks'].append({'label':'Hypothesis tests','status':'NOT_APPLICABLE',
                                  'detail':'Frozen protocol check; inferential tests belong to Research.'})
@@ -149,7 +179,13 @@ def build_result_summary(metadata):
         _require(isinstance(production,dict) and isinstance(execution,dict),'Invalid execution metadata')
         root=Path(metadata['output_directory'])
         _require(root.is_dir() and not root.is_symlink(),'Campaign directory is unavailable')
-        root=root.resolve();run=Path(metadata['run_directory'])
+        root=root.resolve()
+        if profile=='tuning':
+            result['checks'][0]['detail']+=' '+str(production['replay'])+'.'
+            _tuning(result,metadata,root)
+            if metadata.get('diagnostic'): result['notes'].append('Diagnostic provenance: this is not clean-source research evidence.')
+            return result
+        run=Path(metadata['run_directory'])
         try: manifest=json.loads(_read(root,run/'run.json',8*1024**2),object_pairs_hook=_unique,
                                  parse_constant=lambda value:_require(False,'Nonfinite result manifest'))
         except json.JSONDecodeError as error: raise ValueError(f'run.json is damaged: {error}') from error
@@ -308,7 +344,7 @@ def build_result_summary(metadata):
         if metadata.get('diagnostic'): result['notes'].append('Diagnostic provenance: this is not clean-source research evidence.')
         result['algorithms']=algorithms
     except (OSError,ValueError,KeyError,TypeError,IndexError,OverflowError,csv.Error) as error:
-        result['overview']=[];result['algorithms']=[]
+        result['overview']=[];result['algorithms']=[];result.pop('tuning',None)
         result['checks']=[c for c in result['checks'] if c['label'] in ('Independent validation','Build verification','Release verification')
                           or c['label']=='Hypothesis tests' and c['status']=='NOT_APPLICABLE']
         result['error']='Result summary unavailable: '+str(error)

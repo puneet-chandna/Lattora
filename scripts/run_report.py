@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn one finished run into tables, charts and a report.
 
-Supported are `scenario` and `dynamic` runs, given as an experiment directory or as the run directory in it. The run
+Supported are `scenario`, `dynamic` and `tuning` runs, given as an experiment directory or as the run directory in it. The run
 is validated first and never changed. The report goes to a new folder next to the experiment. The same run and
 settings always give the same files. Nothing is sent anywhere.
 """
@@ -24,15 +24,20 @@ import report_static
 import report_stats
 import report_text_dynamic
 import report_text_static
+import report_text_tuning
+import report_tuning
 from research_runner import sanitize
+from tuning_runner import SETS
 import run_validation
 import scenario_validator
 from stress_validator import digest
+import tuning_validator
 
 REPORT_VERSION = 1
 ANALYSIS_VERSION = 1
 KINDS = {'scenario': (scenario_validator, report_static, report_text_static),
-         'dynamic': (dynamic_validator, report_dynamic, report_text_dynamic)}
+         'dynamic': (dynamic_validator, report_dynamic, report_text_dynamic),
+         'tuning': (tuning_validator, report_tuning, report_text_tuning)}
 UNSUPPORTED = {
     'statistics': 'Smoke, Explore and Research runs have a frozen analysis that must not get a second set of tests. Read analysis/ in '
                   'the run directory, and check it with lattora validate.',
@@ -166,7 +171,7 @@ def write(files, output):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog='lattora report', description=__doc__, allow_abbrev=False,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('directory', type=lattora_context.given_run, help='finished scenario or dynamic run: folder name, its last part, "latest" or a path')
+    parser.add_argument('directory', type=lattora_context.given_run, help='finished scenario, dynamic or tuning run: folder name, its last part, "latest" or a path')
     parser.add_argument('--output', type=Path, metavar='DIR', help='folder of the report (default: <experiment>-report next to it)')
     parser.add_argument('--overwrite', action='store_true', help='replace an older report in that folder')
     parser.add_argument('--baseline', metavar='NAME', help='scenario runs: the algorithm to compare with (default: the first of '
@@ -176,10 +181,16 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
+def part_of(run, root):
+    """The name of a part of a tuning run, so that its report does not take the place of that of the whole run."""
+    found = run.relative_to(root).parts
+    return '-' + '-'.join(found[:2]) if found and found[0] in SETS else ''
+
+
 def make(args, say):
     """Check the run and write its report. Return the folder of the report."""
     run, kind, root = locate(args.directory)
-    output = args.output.absolute() if args.output else root.with_name(root.name + '-report')
+    output = args.output.absolute() if args.output else root.with_name(root.name + part_of(run, root) + '-report')
     output = output.parent.resolve()/output.name
     check_target(output, root, args.overwrite)
     if not lattora_context.writable(output.parent):

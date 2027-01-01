@@ -70,6 +70,7 @@ class Following:
         self.cases, self.series, self.at, self.now, self.stage, self.tables = {}, {}, {}, {}, '', {}
         self.told, self.tried, self.evaluations, self.done, self.total, self.expected = 0, 0, 0, 0, None, None
         self.config, self.power, self.current, self.group, self.active = None, {}, None, None, None
+        self.ended, self.whole, self.most = (0, 0, set()), None, (0, 0)        # Of a tuning run: (cases, tries, folders) of the parts that have ended, (cases, tries) of all, and the most counted so far.
 
     def look(self):
         """A record that is damaged, or that is written at this moment, changes nothing."""
@@ -81,14 +82,15 @@ class Following:
     def read(self):
         data = json.loads((self.folder/'runner.json').read_text(encoding='utf-8'))
         self.stage, self.config = str(data.get('status')), data.get('resolved_config')
-        parts = sorted(self.folder.glob('*/artifacts/*/progress.json') if self.profile in ('stress', 'scenario', 'dynamic') else self.folder.glob('*/run-*/raw'), key=lambda path: path.stat().st_ctime)
+        self.before(data)
+        parts = sorted(self.folder.glob('*/*/artifacts/*/progress.json') if self.profile == 'tuning' else self.folder.glob('*/artifacts/*/progress.json') if self.profile in ('stress', 'scenario', 'dynamic') else self.folder.glob('*/run-*/raw'), key=lambda path: path.stat().st_ctime)
         if not parts:
             return
         if parts[-1].parent != self.part:
             self.part = parts[-1].parent
             self.group = self.part.relative_to(self.folder).parts[0]
             self.cases, self.series, self.at, self.power, self.told, self.evaluations, self.done, self.active = {}, {}, {}, {}, 0, 0, 0, None
-            names = ('evaluations', 'placements', 'cases') if self.profile in ('stress', 'scenario') else ('optimizer_trace', 'placements', 'main_results')
+            names = ('evaluations', 'placements', 'cases') if self.profile in ('stress', 'scenario', 'tuning') else ('optimizer_trace', 'placements', 'main_results')
             self.tables = {kind: Table(self.part/f'raw/{name}.csv') for kind, name in zip(('evaluations', 'placements', 'cases'), names)}
         try:
             self.now = told(self.part/'progress.json')
@@ -122,6 +124,23 @@ class Following:
                 self.power[row['scenario'], int(row['replication']), row['algorithm']] = power(row.get('predicted_power_w') or row.get('objective_w'))
             elif row.get('status') == 'OVERLOADED':
                 self.power[row['scenario'], int(row['replication']), row['algorithm']] = None         # A placement without watts.
+
+    def before(self, data):
+        """How much of a tuning run is in the parts that have ended."""
+        if self.profile == 'tuning':
+            work, ended = data.get('planned_work') or {}, [part for part in data.get('parts') or () if part.get('validation') == 'PASS']
+            self.ended = sum(part['cases'] for part in ended), sum(part['evaluations'] for part in ended), {part['directory'] for part in ended}
+            self.whole = work.get('expected_cases'), work.get('expected_evaluations')
+
+    def counts(self):
+        """(cases, all cases, tries, all tries) of the whole run."""
+        if not self.whole:
+            return self.done, self.total, self.evaluations, self.expected
+        cases, tries, ended = self.ended
+        if self.part and self.part.relative_to(self.folder).parent.parent.as_posix() not in ended:
+            cases, tries = cases + self.done, tries + self.evaluations
+        self.most = max(self.most[0], cases), max(self.most[1], tries)         # A new part can be there before its predecessor is recorded.
+        return self.most[0], self.whole[0], self.most[1], self.whole[1]
 
     def case(self, key):
         """A finished case that can be drawn, or None."""

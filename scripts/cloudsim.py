@@ -18,6 +18,9 @@ import research_runner as shared
 import stress_runner as stress
 import scenario_runner as scenario
 import dynamic_runner as dynamic
+import tuning_earlier
+import tuning_runner as tuning
+import tuning_text
 import lattora_config
 import statistics_validator
 
@@ -29,6 +32,8 @@ STRESS_FLAGS = ('preset', *stress.FIELDS, 'seed', 'time_limit')
 # Flags the scenario and dynamic profiles also accept: bundled configurations and the shared deadline.
 SCENARIO_SHARED_FLAGS = ('preset', 'time_limit')
 CONFIGURED = lattora_config.CONFIGURED
+# A tuning run reads a scenario, so it has no presets and no schema of its own.
+RUNNERS = {**CONFIGURED, tuning.PHASE: tuning}
 SPACE = ' \t\f'
 
 
@@ -125,7 +130,7 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
     parser = argparse.ArgumentParser(prog='lattora run' if Path(sys.argv[0]).name == 'lattora.py' else None, description=__doc__, allow_abbrev=False,
         epilog=('No arguments opens Lattora. Python, Java and the terminal UI are bundled; experiments work offline.' if lattora_context.get_context().bundled else 'No arguments opens Lattora. Linux or macOS (Apple Silicon), Python 3.11+ and full JDK 21 are required to run. Help and dry-run require no JDK.'))
     actions = parser.add_mutually_exclusive_group()
-    actions.add_argument('--profile', choices=(*shared.FROZEN_PROFILES, 'stress', 'scenario', 'dynamic'))
+    actions.add_argument('--profile', choices=(*shared.FROZEN_PROFILES, 'stress', 'scenario', 'dynamic', 'tuning'))
     for action in ('check', 'build', 'test', 'setup'): actions.add_argument('--'+action, action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled and action in ('build','test','setup') else None)
     actions.add_argument('--validate', type=stress.output_path, metavar='DIRECTORY')
     parser.add_argument('--replay', action='store_true', help='with --validate: repeat every search of a scenario or dynamic run, whatever its size')
@@ -135,10 +140,12 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
     parser.add_argument('--yes', action='store_true', help='with --json: start a big run (research, 10,000 or more VMs, or much disk) that the user agreed to')
     parser.add_argument('--heap-mib', type=shared.heap_value, default=1024)
     parser.add_argument('--output-dir', type=stress.output_path, help='parent for unique retained outputs')
-    parser.add_argument('--config', type=_config_path, help='scenario and dynamic: JSON configuration, or - for stdin; frozen profiles: properties file with master.seed and log.level')
+    parser.add_argument('--config', type=_config_path, help='scenario, dynamic and tuning: JSON configuration, or - for stdin; frozen profiles: properties file with master.seed and log.level')
     parser.add_argument('--set', action='append', type=lattora_config.setting, default=[], dest='changes', metavar='PATH=VALUE',
-                        help='scenario and dynamic: change one value of --preset or --config, such as hosts.0.count=8; repeat for more; "lattora config schema PROFILE" lists the keys')
+                        help='scenario, dynamic and tuning: change one value of --preset or --config, such as hosts.0.count=8; repeat for more; "lattora config schema PROFILE" lists the keys')
     parser.add_argument('--placement', type=Path, metavar='FILE.csv', help='scenario: read the placement (Given) from this file, not from placement.file of the configuration')
+    parser.add_argument('--populations', type=tuning.population_list, metavar='N,N,N',
+                        help='tuning: the populations to try, such as 4,10,20 (default: about five around optimizer.population). Each gets as many iterations as fit into the tries of the default')
     parser.add_argument('--skip-build', action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled else 'diagnostic profile run using the existing JAR')
     parser.add_argument('--force-build', action='store_true', help=argparse.SUPPRESS if lattora_context.get_context().bundled else 'force full build/tests instead of reusing a matching verified artifact')
     parser.add_argument('--workers', type=shared.worker_value, default='auto', help='independent case workers: auto or 1..32; bounded by CPU and shared heap')
@@ -159,22 +166,24 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
     if options.json and options.action != 'profile': parser.error('--json requires --profile')
     if options.replay and options.action != 'validate': parser.error('--replay requires --validate')
     if options.action != 'profile':
-        incompatible = {'--config', '--set', '--placement', '--skip-build', '--force-build', '--workers', '--dry-run', *('--'+field.replace('_', '-') for field in STRESS_FLAGS)}
+        incompatible = {'--config', '--set', '--placement', '--populations', '--skip-build', '--force-build', '--workers', '--dry-run', *('--'+field.replace('_', '-') for field in STRESS_FLAGS)}
         if options.action == 'validate': incompatible.add('--heap-mib')
         if set(flags) & incompatible: parser.error('profile settings require an applicable --profile action')
-    elif options.changes and options.profile not in CONFIGURED:
-        parser.error('--set requires --profile scenario or dynamic; '+('stress has its own options, such as --vms' if options.profile == 'stress' else 'the frozen profiles cannot be changed'))
+    elif options.changes and options.profile not in RUNNERS:
+        parser.error('--set requires --profile scenario, dynamic or tuning; '+('stress has its own options, such as --vms' if options.profile == 'stress' else 'the frozen profiles cannot be changed'))
     elif options.placement is not None and options.profile != 'scenario':
         parser.error('--placement requires --profile scenario')
+    elif options.populations is not None and options.profile != 'tuning':
+        parser.error('--populations requires --profile tuning')
     elif options.config == Path('-') and options.profile in shared.FROZEN_PROFILES:
-        parser.error('--config - requires --profile scenario or dynamic')
-    elif options.profile in CONFIGURED:
+        parser.error('--config - requires --profile scenario, dynamic or tuning')
+    elif options.profile in RUNNERS:
         if any('--'+field.replace('_', '-') in flags for field in STRESS_FLAGS
                if field not in SCENARIO_SHARED_FLAGS):
             parser.error('stress settings require --profile stress; configured runs declare their dimensions in the configuration file')
         if options.profile == 'dynamic' and '--workers' in flags:
             parser.error('--workers has no effect on dynamic runs: their cases run one after another')
-        if options.preset is not None and options.preset not in CONFIGURED[options.profile].PRESETS:
+        if options.preset is not None and options.preset not in RUNNERS[options.profile].PRESETS:
             _wrong_preset(parser, options.preset)
         if options.config is not None and options.preset is not None:
             parser.error('--config and --preset are mutually exclusive')
@@ -198,12 +207,14 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
         parser.error('Build/test/setup controls require a source checkout; use lattora doctor or lattora update.')
     default_output = context.results/'stress' if options.profile == 'stress' and not context.bundled else context.results
     options.output_dir = (options.output_dir or default_output).resolve()
+    if options.profile and re.search('[\udc80-\udcff]', str(options.output_dir)):         # So Python writes the bytes that are not UTF-8.
+        parser.error('The results folder has a name that is not valid UTF-8, and Java cannot open files there. Choose another folder with --output-dir.')
     if options.validate is not None: options.validate = options.validate.resolve()
     options.stdin = given = None
-    if options.profile in CONFIGURED and options.config == Path('-'):
+    if options.profile in RUNNERS and options.config == Path('-'):
         options.stdin = lattora_config.read_stdin(parser.error) if stdin is None else stdin
     if options.changes or options.stdin is not None:
-        given = lambda: lattora_config.given(options.profile, options.config, options.preset, options.changes, options.stdin)
+        given = lambda: lattora_config.given('scenario' if options.profile == 'tuning' else options.profile, options.config, options.preset, options.changes, options.stdin)
     if options.profile == 'stress':
         # The existing parser owns defaults, integer bounds, matrix and heap guards.
         options.stress_options = stress.parse_args(runner_args(options))
@@ -214,6 +225,9 @@ def parse_args(argv: list[str], stdin: bytes | None = None) -> argparse.Namespac
     if options.profile == 'dynamic':
         # Reads the configuration and its trace, and checks both before any output exists.
         options.dynamic_options = dynamic.parse_args(runner_args(options), given)
+    if options.profile == 'tuning':
+        # Makes the plan before any output exists. The run draws the workloads if they are many.
+        options.tuning_options = tuning.parse_args(runner_args(options), given)
     return options
 
 
@@ -235,9 +249,10 @@ def runner_args(options: argparse.Namespace) -> list[str]:
     if options.profile != 'dynamic': arguments += ['--workers', str(options.workers)]
     if options.config is not None: arguments += ['--config', str(options.config)]
     if options.placement is not None: arguments += ['--placement', str(options.placement.absolute())]     # Never starts with --.
-    if options.profile in CONFIGURED and options.preset is not None:
+    if options.populations is not None: arguments += ['--populations', ','.join(map(str, options.populations))]
+    if options.profile in RUNNERS and options.preset is not None:
         arguments += ['--preset', options.preset]
-    if options.profile in CONFIGURED and getattr(options, 'time_limit', None) is not None:
+    if options.profile in RUNNERS and getattr(options, 'time_limit', None) is not None:
         arguments += ['--time-limit', 'none' if options.time_limit is None else str(int(options.time_limit))]
     if options.profile == 'stress':
         for field in STRESS_FLAGS:
@@ -251,8 +266,9 @@ def runner_args(options: argparse.Namespace) -> list[str]:
 
 
 def _effective(options):
-    if options.profile == 'scenario':
-        result = scenario.effective(options.scenario_options.resolved, options.scenario_options.config_sha256)
+    if options.profile in ('scenario', 'tuning'):
+        details = getattr(options, options.profile+'_options')
+        result = scenario.effective(details.resolved, details.config_sha256)
     elif options.profile == 'dynamic':
         result = dynamic.effective(options.dynamic_options.resolved, options.dynamic_options.config_sha256)
     elif options.profile == 'stress':
@@ -275,7 +291,7 @@ def preview(options: argparse.Namespace) -> dict:
     effective = _effective(options)
     execution = shared.execution_settings(1 if options.profile == 'dynamic' else options.workers, options.heap_mib)
     memory = (stress.memory_preview(options.stress_options) if options.profile == 'stress'
-              else scenario.memory_preview() if options.profile in CONFIGURED
+              else scenario.memory_preview() if options.profile in RUNNERS
               else stress.memory_preview(argparse.Namespace(preset='small', vms=100, hosts=20)))
     java = Path(os.environ['JAVA_HOME'])/'bin/java' if os.environ.get('JAVA_HOME') else Path('java')
     retained = Path('<RETAINED>')
@@ -291,6 +307,13 @@ def preview(options: argparse.Namespace) -> dict:
         commands = [dynamic.java_command(java, not options.changes and options.dynamic_options.config_path or Path('<CONFIG>'), retained/'dynamic.jar',
                                          retained/'production'/'artifacts', heap_mib=options.heap_mib)]
         effective['config'] = options.dynamic_options.source
+    elif options.profile == 'tuning':
+        plan = options.tuning_options.planned_work
+        commands = tuning.commands(options.tuning_options.plan, java, retained, options.heap_mib, execution['workers'])
+        effective['config'] = options.tuning_options.source
+        for name in ('expected.cases', 'expected.evaluations'):         # Of one run with these values. The plan has those of all.
+            effective.pop(name, None)
+        effective['profile'] = 'tuning'
     elif options.profile == 'stress':
         plan = stress.planned_work(options.stress_options)
         blocks = [(p, 'stress_calibration', f'calibration-{p.vms}') for p in stress.calibrations(options.stress_options)]
@@ -312,6 +335,7 @@ def preview(options: argparse.Namespace) -> dict:
     if memory['usable_memory_bytes'] is None: warnings.append('Usable memory is unknown; launch requires independent verified headroom.')
     if options.skip_build: warnings.append('Diagnostic --skip-build: existing packaged JAR may differ from current source protocol values.')
     if options.profile == 'scenario': warnings += [*scenario.cpu_warnings(options.scenario_options.resolved), *scenario.overload_note(options.scenario_options)]
+    if options.profile == 'tuning': warnings += [*scenario.cpu_warnings(options.tuning_options.resolved), *tuning_earlier.warnings(options.tuning_options)]
     if not lattora_context.writable(options.output_dir):
         warnings.append(f'Results cannot be written to {options.output_dir} from here; choose another folder, such as --output-dir ./lattora-results.')
     payload = {'action': options.action, 'profile': options.profile, 'effective_config': effective,
@@ -320,10 +344,13 @@ def preview(options: argparse.Namespace) -> dict:
                          'java_shell': [shlex.join(command) for command in commands],
                          'java_scope': 'Templates: unique retained output directory is assigned at execution.'},
             'time_limit_scope': 'calibration + production + all validation; excludes build/tests' if options.profile == 'stress'
+                                else tuning.TIME_LIMIT_SCOPE if options.profile == 'tuning'
                                 else 'production + validation; excludes build/tests' if options.profile in CONFIGURED else None}
     if options.profile == 'scenario':
         payload['resolved_config'] = options.scenario_options.resolved
         payload['feasibility'] = scenario.feasibilities(options.scenario_options.resolved)
+    if options.profile == 'tuning': payload.update(resolved_config=options.tuning_options.resolved, feasibility=options.tuning_options.seen['proof'] and [options.tuning_options.seen['proof']] or [],
+                                                     summary=tuning_text.plan_line(plan) + '.')
     if options.profile == 'dynamic': payload['resolved_config'] = options.dynamic_options.resolved
     return payload
 
@@ -336,7 +363,7 @@ def execute(options: argparse.Namespace, *, dashboard=None, on_complete=None, in
         if options.dry_run:
             print(json.dumps(preview(options), indent=2)); return 0
         if not lattora_context.writable(options.output_dir): raise lattora_context.ReadOnlyFolder(options.output_dir)
-        runner = stress if options.profile == 'stress' else CONFIGURED.get(options.profile, shared)
+        runner = stress if options.profile == 'stress' else RUNNERS.get(options.profile, shared)
         keywords = {'dashboard': dashboard, 'on_complete': on_complete, 'invocation': original}
         # What was checked is handed over, so that no input is read a second time.
         if runner is shared: keywords.update(profile=options.profile, frozen=options.frozen)
@@ -433,7 +460,7 @@ def main(argv=None, options=None) -> int:
     options = options or parse_args(list(argv if argv is not None else sys.argv[1:]))
     if options.action is None:
         if not sys.stdin.isatty() or not sys.stdout.isatty():
-            print('ERROR: terminal stdin/stdout required; select --profile smoke|explore|research|stress|scenario|dynamic, --check, --build, --test or --validate DIRECTORY.', file=sys.stderr)
+            print('ERROR: terminal stdin/stdout required; select --profile smoke|explore|research|stress|scenario|dynamic|tuning, --check, --build, --test or --validate DIRECTORY.', file=sys.stderr)
             return 2
         if not cloudsim_runtime.ensure_ui(): return 2
         import lattora_splash as splash

@@ -45,6 +45,7 @@ def unique(pairs):
 
 
 def load(path):
+    require(path.is_file() or not path.exists(),f'Not a regular file: {path}')      # A pipe would wait for ever.
     with path.open(encoding='utf-8') as file:
         result=json.load(file,object_pairs_hook=unique,parse_constant=lambda value:require(False,f'Nonfinite JSON: {value}'))
     require(isinstance(result,dict),f'Expected JSON object: {path}')

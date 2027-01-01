@@ -457,6 +457,11 @@ def child_failure(parent, code, block, name='production'):
                       f'{name} child failed with exit {code}: {reason}: {message}; retained: {block}')
 
 
+def disk_mib(evaluations,cases,vms):
+    """Roughly how much disk the rows of a run need. Measured: under 200 bytes for each evaluation or move and under 100 for each VM of a case."""
+    return 10+(200*evaluations+100*cases*vms)//MIB
+
+
 def save_metadata(outer,metadata):
     temporary = outer/'runner.json.tmp'
     temporary.write_text(json.dumps(metadata,indent=2)+'\n')
@@ -464,7 +469,7 @@ def save_metadata(outer,metadata):
 
 
 def sha256(path):
-    with path.open('rb') as source: return hashlib.file_digest(source,'sha256').hexdigest()
+    with lattora_context.regular(path).open('rb') as source: return hashlib.file_digest(source,'sha256').hexdigest()
 
 
 def heap_value(value):
@@ -542,14 +547,20 @@ def check_environment(control, heap_mib: int) -> tuple[Path, int]:
     return java,require_memory(heap_mib)
 
 
-def finish(control, metadata, code, outer=None, console=None, on_complete=None):
-    """Restore presentation/signals and publish a detached copy of the retained outcome."""
+def moved(made):
+    """The error for a run that is no longer in the folder where it was made. `made` is that folder, never a part of it."""
+    return CodedError('RUN_MOVED', f'This run was made in {sanitize(made)} and then moved or copied.')
+
+
+def finish(control, metadata, code, outer=None, console=None, on_complete=None, seal=None):
+    """Restore presentation/signals and publish a detached copy of the retained outcome. `seal` adds a last entry about all others."""
     try: control.restore()
     except PresentationError as error:
         code = code or 1
         metadata.update(status='failed',error=sanitize(error))
     metadata.update(exit_code=code,finished_at=stamp(),
                     ui_warning=control.warning or getattr(control.dashboard,'warning',None))
+    if seal: seal(metadata)
     try:
         if outer: save_metadata(outer,metadata)
         try:

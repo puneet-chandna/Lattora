@@ -50,6 +50,17 @@ def numbers(algorithms, c, planners, crowded=''):
     return table
 
 
+def methods(rows, c):
+    """What each method of a tuning run reached in the test."""
+    table = Table(box=None, padding=(0, 2, 0, 0), pad_edge=False, show_edge=False, header_style=c['muted'])
+    for name in ('Method', 'Population', 'Iterations', 'Not placed', 'Mean score'):
+        table.add_column(name, justify='left' if name == 'Method' else 'right', no_wrap=True)
+    for row in rows:
+        table.add_row(Text(row['algorithm'], c['text']), *(Text('–' if value is None else str(value), c['text']) for value in (row['population'], row['iterations'], row['without_placement'])),
+                      Text('–' if row['mean_score'] is None else f'{row["mean_score"]:.4f}', c['warm']))
+    return table
+
+
 def hosts_table(crowd, c):
     """What the VMs of each host need of its CPU, and what they get."""
     table = Table(box=None, padding=(0, 2, 0, 0), pad_edge=False, show_edge=False, header_style=c['muted'])
@@ -112,12 +123,12 @@ class Details(Reading):
                                  *[('v', 'check again', 'validate')] if data['state'] == 'complete' else (), ('esc', 'back', 'back'))
         if self.whole:
             exact = [f'{name}: {value}' for name, value in summary['overview']] + [f'{check["label"]} [{check["status"]}]: {check.get("detail", "")}' for check in summary['checks']] + [str(note) for note in summary['notes']]
-            record = json.dumps({key: value for key, value in data.items() if key not in ('damaged', 'abandoned')}, indent=2, ensure_ascii=False)
+            record = json.dumps({key: value for key, value in data.items() if key not in ('damaged', 'abandoned', 'made_in')}, indent=2, ensure_ascii=False)
             self.query_one('#w-words').update(Group(*([Text('In exact terms', f'bold {c["text"]}'), Text(clean('\n'.join(exact)) + '\n', c['text'])] if exact else []),
                                                     Text('The record of the run', f'bold {c["text"]}'), Text(clean(record), c['text'])))
             return
         heading = lambda text: Text('\n' + text, f'bold {c["text"]}')
-        problem, parts = runs.problem(data), []
+        problem, parts = runs.moved(data) if data['state'] == 'complete' and not data['damaged'] else runs.problem(data), []
         if problem:
             failed = trouble(problem, data)
             parts += [Text(failed.title, f'bold {c["text" if failed.calm else "error"]}'), Text(clean(problem.message), c['text']), Text(clean(problem.fix), c['muted'])]
@@ -128,7 +139,9 @@ class Details(Reading):
                             *([] if any(name == 'Took' for name, _ in told) else [('Took', lasted(runs.seconds(data)) or 'unknown')]), *told], c))
         crowd = placement_file.recorded_overload(Path(data['run_directory'])) if 'overloaded_hosts' in summary.get('your_placement', {}) and not summary['error'] else None
         unplaced = any('found no feasible placement' in str(note) for note in summary['notes'])
-        if summary['algorithms'] and not summary['error']:
+        if 'tuning' in summary:
+            parts += [heading('Every method in the test'), methods(summary['tuning']['result']['methods'], c), Text('The score is what the searches make small. These workloads were not used for the choice.', c['muted'])]
+        elif summary['algorithms'] and not summary['error']:
             parts += [heading('Averages of all cases'), numbers(summary['algorithms'], c, data['profile'] == 'dynamic', placement_file.called(summary['your_placement']) if crowd else ''), Text('Energy is simulated. ' + ('"Late" are the VMs that needed more than 1.1 times their time since they came. It is a range, because some VMs still ran at the end.' if data['profile'] == 'dynamic'
                                                          else '"Late" are the VMs that failed, or needed more than 1.1 times as long as alone.'), c['muted'])]
             if unplaced:
@@ -141,7 +154,7 @@ class Details(Reading):
                 parts += [Text.assemble(('✓ ' if passed else '  ', c['high']), (clean(title), c['text'])), Padding(Text(clean(text), c['muted']), (0, 0, 0, 2))]
         if summary['notes'] and not summary['error']:
             parts += [heading('What it means'), *(Text(clean(words.note(note, unplaced)), c['text']) for note in summary['notes']),
-                      *(Text(text, c['text']) for text in cpu_sharing.warnings(scenario.cpu_of(data['resolved_config']) if data['profile'] == 'scenario' and data.get('resolved_config') else None))]
+                      *(Text(text, c['text']) for text in cpu_sharing.warnings(scenario.cpu_of(data['resolved_config']) if data['profile'] in ('scenario', 'tuning') and data.get('resolved_config') else None))]
         parts += [heading('Files'), facts([('Folder', at_home(data['output_directory'])), ('Log', at_home(files['log'])), *([('Tables', f'{at_home(files["run_directory"])}:\n' + '\n'.join(files['tables']))] if files['tables'] else [])], c),
                   heading('Again in a shell'), Text(clean(again.removesuffix(' --json') if again else why), c['text']), Text('')]
         self.query_one('#w-words').update(Group(*parts))

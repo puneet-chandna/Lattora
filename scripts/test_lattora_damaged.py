@@ -33,6 +33,8 @@ from lattora_settings import Settings
 from lattora_widgets import Lattice, Progress, Words
 from lattora_workbench import Workbench
 import test_lattora_app
+import test_tuning_runner
+import tuning_record
 
 DAMAGES, SEED = (int(os.environ.get(name, usual)) for name, usual in (('LATTORA_TEST_DAMAGES', 16), ('LATTORA_TEST_SEED', 1)))       # Others for a longer search.
 OTHERS = ([], {}, ['x'], [[1], {}], {'a': 1}, 17, 0, -1, 2.5, 1e300, 10 ** 30, True, None, '', 'x', '\x1b[31m\x07', '\x00', '9' * 5000, 'long ' * 40000, list(range(3000)))
@@ -83,6 +85,14 @@ def spoiled(path, chance):
     return '\n'.join(map(','.join, rows)) + '\n', f'{path.name} line {row + 1}, {rows[0][column]} = {other!r}'
 
 
+def text_of(record):
+    """runner.json with this content. That of a tuning run gets a hash that fits, else every damage would only be found by its hash."""
+    record = dict(record)
+    if tuning_record.SEAL in record:
+        tuning_record.seal(record)
+    return json.dumps(record)
+
+
 class DamagedTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp, until_page_of = test_lattora_app.ScreenTests.asyncSetUp, test_lattora_app.ScreenTests.until_page_of
 
@@ -90,6 +100,8 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         """(the folder of a real finished run, its record)."""
         if kind == 'dynamic':
             folder = test_lattora_app.ScreenTests.dynamic_run(self)[0]
+        elif kind == 'tuning':
+            folder = test_tuning_runner.make(self.root/'made', score=test_tuning_runner.level(HO4=.8, FirstFit=2.))[1]
         elif kind.startswith('overloaded'):
             folder = test_lattora_app.ScreenTests.scenario_run(self, {(0, 'FirstFit'): [0, 1], (0, 'Given'): [0, 0]}, [{'label': name, 'pes': 8, 'mips_per_pe': 2000} for name in ('db', 'web')],
                                                                algorithms=['FirstFit', 'Given'], placement={'file': 'now.csv', 'cpu_overload': 2}, overcommit={'cpu': 2}, workload={'utilization': .8, 'release_seconds': 0.0})
@@ -101,9 +113,9 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         old, folder = folder, Path(shutil.move(folder, output/folder.name))
         text = (folder/'runner.json').read_text().replace(str(old), str(folder))
         record = json.loads(text)
-        run = next(path.parent for path in folder.rglob('run.json'))
-        record['run_directory'] = str(run)
-        (folder/'runner.json').write_text(json.dumps(record))
+        run = next(path.parent for path in sorted(folder.rglob('run.json')))
+        record['run_directory'] = str(run)          # In a tuning run, that of the first part.
+        (folder/'runner.json').write_text(text_of(record))
         self.assertIsNone(Scene(runs.read(folder)).problem, 'the run itself is healthy')
         self.whole = record
         return folder, self.impossible(folder, record) if 'cannot' in kind else record
@@ -128,7 +140,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         healthy = folder.parent/('healthy-' + folder.name)
         shutil.copytree(folder, healthy)
         record = self.whole
-        (healthy/'runner.json').write_text(json.dumps({**record, 'output_directory': str(healthy), 'run_directory': record['run_directory'].replace(str(folder), str(healthy)), 'started_at': '2020-01-01T00:00:00+00:00'}))
+        (healthy/'runner.json').write_text(text_of(json.loads(json.dumps({**record, 'started_at': '2020-01-01T00:00:00+00:00'}).replace(str(folder), str(healthy)))))
         self.app = app = Workbench(folder.parent)
         app.motion = False
         async with app.run_test(size=(100, 30)) as pilot:
@@ -148,7 +160,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         home.load()
         await self.rest(pilot)
         self.assertIn(str(healthy), [value for *_, value in home.query_one('#w-recent').items])
-        self.assertEqual(bool(home.scene), 'dynamic' not in folder.name, 'the healthy run is not shown')           # A day has no picture there.
+        self.assertEqual(bool(home.scene), not folder.name.startswith(('dynamic', 'tuning')), 'the healthy run is not shown')           # These have no picture there.
         if runs.read(folder):
             app.open_page(Runs())
             page = await self.until_page_of(app, pilot, Runs)
@@ -192,7 +204,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
                 yield (lambda: (folder/'runner.json').write_text(json.dumps({**record, **change}))), str(change)
             for _ in range(DAMAGES):
                 found, said = damage(record, chance)
-                yield (lambda: (folder/'runner.json').write_text(json.dumps(found))), f'{kind}: {said}'
+                yield (lambda: (folder/'runner.json').write_text(text_of(found))), f'{kind}: {said}'
         await self.visit(folder, records())
 
     async def test_any_value_of_a_scenario(self):
@@ -213,24 +225,33 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
     async def test_any_value_of_a_day(self):
         await self.any_value('dynamic')
 
+    async def test_any_value_of_a_tuning_run(self):
+        await self.any_value('tuning')
+
+    def own_files(self, folder, kind):
+        """The answer of a tuning run comes from its own files, so they are damaged as often as those of a part."""
+        return [folder/name for name in test_tuning_runner.runner.FILES] * 4 if kind == 'tuning' else []
+
     async def any_file(self, kind):
         """The other files of a run, also with a hash that fits, as if somebody had made the whole folder; and the same for a run that failed."""
         folder, record = self.made(kind)
         run = Path(record['run_directory'])
         if not (run/'progress.json').exists():
             (run/'progress.json').write_text(json.dumps({'expected_cases': 2, 'successful_cases': 2, 'expected_evaluations': 4, 'completed_evaluations': 4, 'current_case': None}))
-        files = [path for path in sorted(run.rglob('*')) if path.suffix in ('.csv', '.json')]
+        files = [*self.own_files(folder, kind), *(path for path in sorted(run.rglob('*')) if path.suffix in ('.csv', '.json'))]
         usual, chance = {path: path.read_text() for path in (*files, folder/'runner.json')}, random.Random(f'{kind} files {SEED}')
         failed = {**record, 'status': 'failed', 'exit_code': 1, 'validation': 'NOT_RUN', 'error': 'x'}
 
         def write(record, path, text, fits):
             for other, whole in usual.items():
                 other.write_text(whole)
-            (folder/'runner.json').write_text(json.dumps(record))
+            (folder/'runner.json').write_text(text_of(record))
             path.write_text(text)
             name, manifest = str(path.relative_to(folder)), json.loads(usual[run/'run.json'])
             name = str(path.relative_to(run)) if path.is_relative_to(run) else name
-            if fits and name in manifest['files']:
+            if fits and name in record.get('files', ()):
+                (folder/'runner.json').write_text(text_of({**record, 'files': {**record['files'], name: hashlib.sha256(path.read_bytes()).hexdigest()}}))
+            elif fits and name in manifest['files']:
                 manifest['files'][name] = hashlib.sha256(path.read_bytes()).hexdigest()
                 (run/'run.json').write_text(json.dumps(manifest))
 
@@ -255,10 +276,13 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
     async def test_any_value_in_the_other_files_of_a_day(self):
         await self.any_file('dynamic')
 
+    async def test_any_value_in_the_other_files_of_a_tuning_run(self):
+        await self.any_file('tuning')
+
     async def test_every_page_in_any_size_of_the_window(self):
         """Also in one that is too small for a word: nothing is wrong with the run then, and the same page is there again when the window is large again."""
         chance = random.Random(f'windows {SEED}')
-        for kind in ('shared', 'dynamic', 'overloaded'):
+        for kind in ('shared', 'dynamic', 'overloaded', 'tuning'):
             folder = self.made(kind)[0]
             self.app = app = Workbench(folder.parent)
             app.motion = False
@@ -286,7 +310,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
                             if isinstance(page, Run):
                                 self.assertIsNone(page.problem)
                     if isinstance(page, Run):
-                        self.assertTrue(page.query_one('#w-body').display and page.query_one(Lattice).display)
+                        self.assertTrue(page.query_one('#w-body').display and page.query_one('#w-over' if kind == 'tuning' else Lattice).display)
                 self.assertIsNone(app._exception)
 
     async def test_what_cannot_be_drawn_is_no_damage_and_is_tried_again(self):
@@ -438,7 +462,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         whole, manifest, chance = json.loads(path.read_text()), json.loads((path.parents[1]/'run.json').read_text()), random.Random(f'sizes {SEED}')
 
         def change(found):
-            path.write_text(json.dumps(found))
+            path.write_text(text_of(found))
             manifest['files']['scenarios/replication-0.json'] = hashlib.sha256(path.read_bytes()).hexdigest()
             (path.parents[1]/'run.json').write_text(json.dumps(manifest))
         await self.visit(folder, [((lambda found=found: change(found)), said) for found, said in (damage(whole, chance) for _ in range(DAMAGES))])
@@ -448,7 +472,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         def late(*_):
             raise TimeoutError
         self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, late))
-        for kind in ('scenario', 'shared', 'dynamic', 'scenario that cannot fit', 'shared that cannot fit', 'overloaded'):
+        for kind in ('scenario', 'shared', 'dynamic', 'scenario that cannot fit', 'shared that cannot fit', 'overloaded', 'tuning'):
             folder, record = self.made(kind)
             for way in places(record):
                 found = json.loads(json.dumps(record))
@@ -458,7 +482,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
                 if type(inside[way[-1]]) is not int:
                     continue
                 inside[way[-1]] = 10 ** 30
-                (folder/'runner.json').write_text(json.dumps(found))
+                (folder/'runner.json').write_text(text_of(found))
                 with self.subTest(kind=kind, way=way):
                     signal.setitimer(signal.ITIMER_REAL, 20)
                     try:
@@ -480,22 +504,24 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         """In text and in JSON: an answer, or an error that a person and an agent can read. Never a traceback, and never a bug of Lattora."""
         self.addCleanup(signal.signal, signal.SIGHUP, signal.getsignal(signal.SIGHUP))
         usual = {number: signal.getsignal(number) for number in lattora_json.SIGNALS}
-        for kind in ('shared', 'dynamic', 'shared that cannot fit', 'overloaded'):
+        for kind in ('shared', 'dynamic', 'shared that cannot fit', 'overloaded', 'tuning'):
             folder, record = self.made(kind)
             run, chance = Path(record['run_directory']), random.Random(f'{kind} commands {SEED}')
-            files = [path for path in sorted(run.rglob('*')) if path.suffix in ('.csv', '.json')]
+            files = [*self.own_files(folder, kind), *(path for path in sorted(run.rglob('*')) if path.suffix in ('.csv', '.json'))]
             whole = {path: path.read_text() for path in (*files, folder/'runner.json')}
             config = record['resolved_config']
-            changes = [(folder/'runner.json', json.dumps({**record, 'resolved_config': {**config, name: 7}}), f'{name} is 7') for name in ('hosts', 'algorithms', 'replanners', 'vms') if name in config]
+            changes = [(folder/'runner.json', text_of({**record, 'resolved_config': {**config, name: 7}}), f'{name} is 7') for name in ('hosts', 'algorithms', 'replanners', 'vms') if name in config]
             for number in range(DAMAGES):
                 path = chance.choice(files)
                 found, said = damage(record, chance)
-                changes.append((folder/'runner.json', json.dumps(found), said) if number % 2 else (path, *spoiled(path, chance)))
+                changes.append((folder/'runner.json', text_of(found), said) if number % 2 else (path, *spoiled(path, chance)))
             for number, (path, text, said) in enumerate(changes):
                 for other, before in whole.items():
                     other.write_text(before)
                 path.write_text(text)
-                if path in files and number % 4:
+                if path.name in record.get('files', ()) and number % 4:
+                    (folder/'runner.json').write_text(text_of({**record, 'files': {**record['files'], path.name: hashlib.sha256(path.read_bytes()).hexdigest()}}))
+                elif path in files and number % 4:
                     manifest = json.loads(whole[run/'run.json'])
                     if (name := str(path.relative_to(run))) in manifest['files']:
                         manifest['files'][name] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -523,7 +549,7 @@ class DamagedTests(unittest.IsolatedAsyncioTestCase):
         folder, record = self.made('scenario')
         chance = random.Random(f'list {SEED}')
         for found, said in (({**record, 'status': []}, 'status'), ({**record, 'resolved_config': 17}, 'resolved_config'), *(damage(record, chance) for _ in range(4 * DAMAGES))):
-            (folder/'runner.json').write_text(json.dumps(found))
+            (folder/'runner.json').write_text(text_of(found))
             with self.subTest(said):
                 every = runs.every(folder.parent)
                 self.assertTrue(all('\x1b' not in line and '\x07' not in line for line in results_table(every, 100)))

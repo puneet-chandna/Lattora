@@ -23,6 +23,7 @@ NOTES = tuple((re.compile(exact), words) for exact, words in (
 REPLAY = tuple((re.compile(exact), words) for exact, words in (
     (r'REPLAYED: all (\d+) searches \(([\d,]+) evaluations\) and their final placements match an independent replay from the recorded seeds\.?',
      r'It also repeated every search from the recorded seeds (\1, with \2 tries), and got the same placements.'),
+    (r'REPLAYED: all searches of all (\d+) runs match an independent replay from the recorded seeds\.?', r'It also repeated every search of all \1 runs from the recorded seeds, and got the same placements.'),
     (r'CHECKED: this run contains no search to replay\.?', 'There was no search that it could repeat.'),
     (r'CHECKED, NOT REPLAYED: .*', 'It did not repeat the searches, because that takes long for a run of this size. "lattora validate RUN --replay" does it.'),
     (r'CHECKED, NOT FULLY REPLAYED: (\d+) of (\d+) searches replayed exactly; left open: (.*)', r'It repeated \1 of \2 searches exactly. The others are open: \3'),
@@ -52,7 +53,7 @@ def check(entry):
         replay = detail.removeprefix('The per-run Python validator passed; recorded outcome.').strip()
         return 'A second program calculated the result again', ('It read the files of the run when the run ended, and found the same. ' + (said(REPLAY, replay.removesuffix('.')) if replay else '')).strip(), True
     if label == 'Result summary':
-        return 'The files are the ones that the run wrote', 'They have not changed since then, and the averages on this page fit every single case.', True
+        return 'The files are the ones that the run wrote', 'They have not changed since then' + ('.' if detail.startswith('The stored hashes of the plan') else ', and the averages on this page fit every single case.'), True
     if label == 'Descriptive analysis':
         return 'The averages', f'The averages{" and how far the cases are apart" if "standard deviations" in detail else ""} that the run wrote down are right.', True
     if label == 'Release verification':
@@ -66,6 +67,8 @@ def check(entry):
     if label == 'Hypothesis tests':
         if found := re.search(r'(\d+) CLAIM / (\d+) NO_CLAIM', detail):
             return 'The statistical tests', f'In {found[1]} of {int(found[1]) + int(found[2])} comparisons the difference is large and sure enough to claim it. In {found[2]} it is not.', True
+        if status == 'RECORDED_PASS' and detail.startswith('The rules were fixed'):
+            return 'The test of the choice', detail, True
         return 'No statistical test', 'This run says what happened with these VMs. Only the profile "research" tests if a difference can be claimed.', None
     return label, detail, status.endswith('PASS') or None
 

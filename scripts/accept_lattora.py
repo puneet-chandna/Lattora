@@ -108,6 +108,7 @@ def agent_session(command, env, cwd, logs):
     ask(command,['results','show','no-such-run'],env,cwd,logs,error='RUN_NOT_FOUND')
     configured_session(command,env,cwd,logs,place)
     overcommit_session(command,env,cwd,logs,place)
+    tuning_session(command,env,cwd,logs,place)
     background_session(command,env,cwd,logs,place)
     killed_runner(command,env,cwd,logs,place)
 
@@ -150,6 +151,24 @@ def overcommit_session(command, env, cwd, logs, place):
 
 
 LONG=['--profile','stress','--vms','500','--hosts','100','--population','30','--iterations','40','--replications','2']
+
+
+def tuning_session(command, env, cwd, logs, place):
+    """A small tuning run: the plan first, then the answer in words, checked and repeated by the second program, and a report. A changed answer is refused."""
+    example=['run','--profile','tuning','--preset','heterogeneous-hosts','--populations','4,18',*place]
+    for change in ('replications=10','algorithms=["HO","GA"]','optimizer.population=10','optimizer.iterations=4'): example+=['--set',change]
+    require(ask(command,[*example,'--dry-run'],env,cwd,logs)['data']['work']['runs']==6,'Wrong plan of a tuning run')
+    done=ask(command,example,env,cwd,logs)['data']; directory=Path(done['run']['directory']); answer=done['answer']
+    require(done['run']['validation']=='PASS' and done['claims']['replay']=='full' and answer['title'].startswith('Use ') and answer['command'],'No answer of a tuning run')
+    require(answer['title'] in subprocess.run([str(command),'results','show',str(directory)],env=env,cwd=cwd,capture_output=True,text=True,timeout=60).stdout,'The answer is not shown')
+    require(ask(command,['validate',directory,*place],env,cwd,logs)['data']['validation']=='PASS','Validation of a tuning run failed')
+    require(Path(ask(command,['report',directory],env,cwd,logs)['data']['files']['html']).is_file(),'No report of a tuning run')
+    copy=cwd/'copied tuning run'; shutil.copytree(directory,copy)
+    ask(command,['validate',copy,*place],env,cwd,logs,error='RUN_MOVED'); shutil.rmtree(copy)
+    result=directory/'result.json'; before=result.read_text()
+    changed=before.replace('"NOTHING_BETTER"','"BETTER_SETTING"').replace('"default": true','"default": false'); require(changed!=before,'Nothing to change in the result')
+    result.write_text(changed); ask(command,['validate',directory,*place],env,cwd,logs,error='VALIDATION_FAILED')
+    result.write_text(before); require(ask(command,['validate',directory,*place],env,cwd,logs)['data']['validation']=='PASS','The run as it was is refused')
 
 
 def background_session(command, env, cwd, logs, place):
@@ -404,6 +423,7 @@ def accept(archive, report):
                 evidence['checks'].append(profile+' offline execution and independent validation')
             agent_session(command,env,cwd,logs)
             evidence['checks'].append('JSON output of a whole agent session, a run in the background, and a killed runner')
+            evidence['checks'].append('small tuning run: plan, answer in words, validation, repeated searches, report, and a changed answer refused')
             evidence['checks'].append('CPU overcommit: known energy, repeated searches and a proven optimum; an overloaded host in the placement of the user')
             # A small dynamic run on a supplied trace; its path is relative to the configuration, not to the caller.
             workload=cwd/'dynamic workload'; workload.mkdir()

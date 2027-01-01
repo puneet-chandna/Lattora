@@ -15,6 +15,7 @@ from lattora_picture import missing_sign
 import lattora_runs as runs
 from placement_file import ROUNDED, ROUNDS
 import scenario_runner as scenario
+from tuning_runner import EVALUATION, TUNED, TUNING
 
 BEYOND = 'The line beside a host: what is above its real cores.'
 OVER = 'is CPU that a host does not have.'
@@ -30,7 +31,7 @@ def assumed(cpu, short=False):
 
 def plan(options, resolved):
     """What a run is going to do, in the order in which it does it."""
-    cpu = scenario.cpu_of(resolved) if options.profile == 'scenario' else None
+    cpu = scenario.cpu_of(resolved) if options.profile in ('scenario', 'tuning') else None
     if options.profile == 'scenario':
         sets, names = resolved['replications'], resolved['algorithms']
         vms = resolved['vms']
@@ -38,6 +39,10 @@ def plan(options, resolved):
     elif options.profile == 'dynamic':
         sets, names = resolved['replications'], resolved['replanners']
         first, second = f'{resolved["horizon_ms"] / 3600000:g} hours of arriving VMs', f'on the same {len(waiting(resolved).capacity):,} hosts'
+    elif options.profile == 'tuning':
+        tuned = [name for name in resolved['algorithms'] if name in TUNED]
+        return (f'{resolved["replications"]:,} different sets of VMs', '  to try every setting.', '', f'{resolved["replications"]:,} new sets', '  to test what was best.', '',
+                *textwrap.wrap(', '.join(tuned), 34), *([f'  {cpu_sharing.label(cpu)}.'] if cpu else []), '', 'Then a second program', '  checks every result.')
     elif options.profile == 'stress':
         sets, names, first, second = options.replications, ('HO', 'GA', 'FirstFit', 'BestFit'), f'{options.vms:,} VMs are waiting', f'on the same {options.hosts:,} hosts'
     else:
@@ -71,7 +76,10 @@ def method(scene, key, short=False):
     return text
 
 
-STAGES = {'preflight': 'Checking this computer', 'build': 'Checking the engine', 'configuration': 'Reading the experiment', 'validation': 'Checking the result a second time'}
+STAGES = {'preflight': 'Checking this computer', 'build': 'Checking the engine', 'workloads': 'Drawing the VMs of every workload', 'configuration': 'Reading the experiment', 'validation': 'Checking the result a second time'}
+
+
+PARTS = {TUNING: 'Trying every setting', EVALUATION: 'Testing the choice on new sets of VMs'}      # Of a tuning run.
 
 
 def working(now, elapsed):
@@ -86,13 +94,17 @@ def working(now, elapsed):
             title = f'{active.get("replanner", "The planner")} runs through the day' if active else 'Running through the day'
         elif name.startswith('calibration'):
             title = f'A small trial first, with {name.partition("-")[2]} VMs'
+        elif name in PARTS:
+            title = PARTS[name]
         if active.get('horizon_ms'):
             facts.insert(0, f'{active.get("time_ms", 0) / 3600000:.1f} of {active["horizon_ms"] / 3600000:g} simulated hours')
-        if now.expected and now.evaluations:
-            facts.insert(0, f'{now.evaluations:,} of {now.expected:,} placements tried')
-        if now.total:
-            facts.insert(0, f'{now.done:,} of {now.total:,} cases')
-        share = min(1, now.evaluations / now.expected) if now.expected else now.done / now.total if now.total else None
+    if busy or name in PARTS:
+        done, total, tried, expected = now.counts()
+        if expected and tried:
+            facts.insert(0, f'{tried:,} of {expected:,} placements tried')
+        if total:
+            facts.insert(0, f'{done:,} of {total:,} cases')
+        share = min(1, tried / expected) if expected else done / total if total else None
     return title, facts, share, 'check' if checks else 'search' if busy else 'start'
 
 
@@ -159,7 +171,7 @@ def change(percent):
 def checked(scene, key=None):
     """What the second program did, and what the result is not."""
     replay = scene.result['claims'].get('replay')
-    again = 'Every plan was made again.' if scene.day else 'Every search was repeated.' if any(algorithm in SEARCHES for *_, algorithm in scene.cases) else 'Every placement was checked again.'
+    again = 'Every plan was made again.' if scene.day else 'Every search was repeated.' if scene.words or any(algorithm in SEARCHES for *_, algorithm in scene.cases) else 'Every placement was checked again.'
     return ('Checked by a second program', again if replay == 'full' else
             'The recorded rows were checked.' if replay == 'partial' else 'The recorded numbers agree.', 'Your placement is not simulated.' if scene.cases and key and scene.cases[key].load else 'A simulation of these VMs only.')
 
@@ -296,6 +308,8 @@ def headline(scene, key=None, short=False):
     if scene.problem:
         found = trouble(scene.problem, scene.data)
         return found.title, found.said
+    if scene.words:
+        return scene.words['title'], scene.words['why'] + ('' if short else ' ' + scene.words['how_sure'])
     if scene.day:
         replication, planner = key or (0, scene.day.names[-1])
         lit, day = scene.day.lit((replication, planner)), f'on day {replication + 1}' if scene.day.replications > 1 else 'on average'

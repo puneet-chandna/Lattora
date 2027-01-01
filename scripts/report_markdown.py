@@ -69,7 +69,7 @@ def evidence(report, version):
              for number, (title, value) in enumerate(reversed(unique.values()), 1)]
     limits = next(section for section in report.sections if section.title == 'Limits')
     comparisons = report.tables.get('comparisons')
-    decisions = [{'id': '/'.join(('comparison', *(row[key] for key in comparisons.keys))), **row} for row in comparisons.rows] if comparisons else []
+    decisions = [{'id': '/'.join(('comparison', *(str(row[key]) for key in comparisons.keys if row[key] is not None))), **row} for row in comparisons.rows] if comparisons else []
     results = report.tables['algorithms' if 'algorithms' in report.tables else 'replanners']
     return {'evidence_version': 1, 'analysis_version': version, 'kind': report.kind, 'run_id': report.run_id,
             'use': 'Facts for a person or a language model. A text made from them is interpretation, not evidence: every number and '

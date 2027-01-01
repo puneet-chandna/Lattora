@@ -105,6 +105,12 @@ def target_platform():
     raise ValueError(f'Unsupported platform: {sys.platform}/{machine}. Use Linux x86-64/ARM64 or Apple Silicon macOS.')
 
 
+def regular(path):
+    """The path of a file that will be opened. A pipe in its place would wait for ever, so it is an OSError. A missing file fails when it is opened."""
+    if os.path.exists(path) and not os.path.isfile(path): raise OSError(f'Not a regular file: {path}')
+    return path
+
+
 def sha256(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()

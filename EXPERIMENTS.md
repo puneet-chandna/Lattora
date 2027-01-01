@@ -5,6 +5,7 @@ Pick the part that fits your question. You need only one of them to start:
 | You want to | Read |
 | --- | --- |
 | Compare placement rules on your own servers and VMs, without writing a file | [Experiments without a JSON file](#experiments-without-a-json-file) |
+| Find out which algorithm and which setting is best for VMs like yours | [Find the best method and setting](SCENARIOS.md#find-the-best-method-and-setting) |
 | See if moving VMs during the day saves energy | [Dynamic workloads](#dynamic-workloads) |
 | Turn a finished run into charts, tables and data | [Turn a run into a report](#turn-a-run-into-a-report) |
 | Leave a long run in the background | [Long runs](#long-runs-in-the-background) |
@@ -297,7 +298,7 @@ lattora report latest
 lattora report RUN --baseline BestFit --output "./my report"
 ```
 
-`RUN` is a finished `scenario` or `dynamic` experiment: its folder, its name or `latest`. In a source checkout, `python3 scripts/run_report.py` does
+`RUN` is a finished `scenario`, `tuning` or `dynamic` experiment: its folder, its name or `latest`. In a source checkout, `python3 scripts/run_report.py` does
 the same with the folder of a run. The command checks the run with its independent validator, reads it, and writes a new
 folder next to it, `<experiment>-report`:
 
@@ -313,7 +314,7 @@ Stress runs are refused, because they already have their own fixed analysis.
 
 **How to read the comparisons.** Scenario runs compare each algorithm with a baseline: the first of `FirstFit`,
 `BestFit`, `Greedy` and `GreedyDecreasing` in the run, unless you choose one with `--baseline`. Dynamic runs compare each
-re-planner with `None`. The result is `LOWER`, `HIGHER` or `NO_CLAIM`. A claim needs at least 10 independent workloads,
+re-planner with `None`. Tuning runs compare what can be recommended with each other, by rules that were fixed before the start. The result is `LOWER`, `HIGHER` or `NO_CLAIM`. A claim needs at least 10 independent workloads,
 an interval that does not include zero, a sign test that agrees, and a mean difference of at least 1 %. Each generated
 workload counts. If all replications have the same workload, as with your own fixed list of VMs, they count as one.
 `NO_CLAIM` does not mean that two methods are equal.

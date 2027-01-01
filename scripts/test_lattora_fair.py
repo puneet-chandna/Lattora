@@ -86,7 +86,7 @@ class DayTests(unittest.TestCase):
         outcomes = {(str(number), name): day[name][2] for number, day in enumerate(days) for name in names}
         scene = Scene.__new__(Scene)
         scene.day = SimpleNamespace(fair=compared_days(cases, outcomes, names, len(days)), names=list(names), hosts=[0] * 8, replications=len(days), lit=lambda key: 4)
-        scene.data, scene.problem, scene.cases = {'state': 'complete'}, None, {}
+        scene.data, scene.problem, scene.cases, scene.words = {'state': 'complete'}, None, {}, None
         return scene
 
     def said(self, scene, key=(0, 'Drain')):

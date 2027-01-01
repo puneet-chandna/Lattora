@@ -633,6 +633,8 @@ Measured on synthetic workloads only; method, seeds, every change tried and all 
   GA was better on tight RAM at N20/T20, by 0.5%, and it needed 29% to 84% of the time.
 * **`HO` against `GA`:** HO was 14% better at N10/T4 and 9% at N20/T20. With the power objective most of this is repair, not learning: the
   defence step sends most genes to the first or last host, those fill up, and the repair packs the rest.
+* **The default split of the tries is not good for GA.** With 1,220 tries on three kinds of mixed hosts, GA needed 2.0% to 18.5% less power with population 4 than
+  with 20. HO's lead over GA in the six families was 9.4% with the defaults and 7.3% with the best setting of both. You can [test this for your own hosts](#find-the-best-method-and-setting).
 
 ### Cases without a placement
 
@@ -643,6 +645,110 @@ and `no_placement` in `analysis/summary.csv` count them, and means cover placed 
 The validator re-derives each constructive rule, so a recorded failure of `FirstFit`,
 `BestFit`, `Greedy` or `GreedyDecreasing` is checked and not merely believed. The frozen
 profiles still stop on such a case.
+
+## Find the best method and setting
+
+Which of `HO`, `GA` and `RuleStartHO` is best for VMs and hosts like yours, does another population help, or is a simple rule enough? A `tuning` run answers that:
+
+```sh
+lattora run --profile tuning --preset heterogeneous-hosts --set replications=30 \
+  --set 'algorithms=["HO","GA","RuleStartHO"]' --set optimizer.population=20 --set optimizer.iterations=20
+```
+
+It takes about a minute and ends with an answer in words:
+
+```text
+Use HO with population 20 and 20 iterations, the default.
+On 30 workloads that the choice had not seen, neither HO with population 38 and 10 iterations nor RuleStartHO
+with population 10 and 40 iterations nor the best simple rule FirstFit was reliably better.
+
+How sure is that?
+  A small gain can stay hidden with 30 workloads, but nothing that was compared is a reason to change.
+
+To use it
+  lattora run --profile scenario --preset heterogeneous-hosts --set replications=30 --set 'algorithms=["HO"]' --set optimizer.population=20 --set optimizer.iterations=20
+
+Settings, chosen on the first workloads and tested on the others
+  HO           population 38 with 10 iterations looked best of its populations in the choice, but in the test
+      it is not reliably better or worse than its default
+  GA           population 4 with 101 iterations needs 9.2 % less power than its default (3.2 to 14.8 %)
+  RuleStartHO  population 10 with 40 iterations looked best of its populations in the choice, but in the test
+      it is not reliably better or worse than its default
+
+Methods
+  Of the tuned algorithms HO, GA and RuleStartHO, RuleStartHO with population 10 and 40 iterations was the
+  best in the choice. On the other workloads it is not reliably better or worse than HO with its default; it
+  needs 8.5 % less power than the best simple rule FirstFit (8.4 to 8.6 %). HO with its default needs 8.3 %
+  less power than the best simple rule FirstFit (7.3 to 8.5 %).
+
+What it cost
+  762,120 tries in 87 s: 544,080 for the choice and 218,040 for the test.
+  The numbers in brackets say where the real difference most likely is. This holds for workloads like these. A
+  setting that was not tried can be better.
+```
+
+**What it does.** A setting that looks best on some workloads is often only lucky there. So Lattora works with two separate sets of workloads. It
+chooses on the first set, writes the choice down, and tests only that choice on the second set. The second number is the one to believe.
+
+* The configuration is an ordinary scenario, from `--preset` or `--config`. `optimizer` is the *default*: the setting that you would use without tuning.
+  Lattora recommends something else only if it was reliably better in the test than what it replaces, or if it placed more workloads. Then the answer also says how much
+  power that costs or saves.
+* `replications` is the number of workloads for the choice, and again for the test. At least 10 are needed. 30 is a good number: a real gain of 12% was found in
+  all of 200 samples of 30 workloads, but only in 72 of 200 samples of 10.
+* `HO`, `GA` and `RuleStartHO` are tuned, if they are in `algorithms`. The simple rules always take part. `RandomSearch` and `RandomRepair` take part if you name them, but have
+  nothing to tune. The first algorithm in the [order of Lattora](#algorithms-and-controls), usually `HO`, is the one that the others have to beat.
+* Every population gets the same number of tries as the default, so a smaller one gets more iterations. Lattora tries about five populations around the default.
+  `--populations 4,10,20` chooses them. One that cannot use at least 90% of the tries is refused, with the nearest that can.
+* The VMs must be [ranges](#configuration-document), not a list of your own VMs: from one list there is only one workload, and no second one to test on. `Given`
+  is refused for the same reason.
+
+**Before the start**, `--dry-run` shows the number of runs, cases and tries, the minutes and the disk, also in one sentence (`summary`). The time is only a rough guess. A big one needs
+`--yes` with `lattora start`. This takes a second or two for every size, because only a small part of the workloads is drawn for it. If there are many, the run draws them all first. That can take minutes,
+and it can be stopped. All this is fixed before the first run and kept in `plan.json`: the two sets, the settings and the rules of the choice, the test and the recommendation.
+
+**What is compared.** The default, the tuned algorithm that was best in the choice, the chosen setting of the first algorithm and the best simple rule are each compared with each other. The chosen
+settings of the other algorithms are only compared with their own defaults, and `RandomSearch` and `RandomRepair` with nothing. If one of these two had
+a better mean in the test, the answer says so. If no other population looked better in the choice, none is tested, and the answer says that too.
+
+**Every test needs new workloads.** If a tuning run in the same results folder has tested on the same workloads before, for example with other `--populations`, the answer and the report
+say that the test is not new. Use another `--set master_seed=NUMBER` for a new test.
+
+**Runs that cannot be checked.** Lattora believes only runs that `lattora results show` accepts. An earlier run cannot be checked if it was changed or moved, if it comes from another version, if it was
+lost during its test, or if it was deleted but an earlier run of the same experiment names it. Nobody knows what such a run has tested. So the answer names it, says that it is not known if the test is new,
+and is no longer called very sure. A run that was moved, lost or made by another version is only named if its workloads are the same, as far as its record can still be read.
+
+If such a run has ended and you know that it has not tested on these workloads, move its folder out of the results folder. Otherwise use a new seed. A damaged run is named by every later run in this folder,
+with every seed, because nobody can read which one it used. With a seed that you have never used before, you know that it has not tested on these workloads. If you do not know that and move it away all
+the same, the next answer can say "Very sure" although it is not known if its test is new.
+
+**Two runs at the same time.** A run looks for others twice: at its start and directly before its test. A run that still works on the same workloads with another plan or engine is named as not checked, because
+it has tested on them or will do so soon. If two such runs work at the same time, the one that starts later always names the other. The first one names the later one only if that has started
+before the test of the first one. A run of the same experiment is not named while it works.
+
+`--dry-run` looks for one second, and a run for ten seconds each time. A run for which there was no time counts as not checked. So with about a hundred earlier runs on the same workloads, `--dry-run` can name
+more of them than the run itself.
+
+**The same experiment twice**, with the same plan and the same engine, is no second test: it makes the same choice and the same test. The numbers stay as good as they were, but two such runs prove no more
+than one. So the answer names the earlier run and says that this one adds no new evidence. Every warning that can still be checked stays. If the engine has changed since then, for example because you have
+changed an algorithm, it is another experiment on the same workloads, and its test is not new. From a source checkout, the engine is only known after the build, so `--dry-run` says both.
+
+**Afterwards** `lattora report RUN` has every setting and every comparison, with the [rules of all reports](EXPERIMENTS.md#turn-a-run-into-a-report). They are corrected together, because more
+comparisons find more by chance. `lattora validate RUN --replay` repeats every search. The checker makes the plan, the choice, the test with its intervals and the recommendation again with its own code.
+Each part, such as `tuning/N10T40` for population 10 and 40 iterations, is an ordinary scenario run that `validate`, `compare` and `report` take too.
+
+**What it cannot say**
+
+* That nothing better exists. It has tried a few populations with one number of tries. More tries often help more than another population.
+* That the test was new. Lattora looks only in the results folder of the run, and only until the test starts, and writes what it finds as `tested_before`, `same_experiment_as` and `not_checked` into `runner.json`.
+  The checker demands that these entries are there, but cannot prove them: somebody can have moved other runs away, or tested somewhere else.
+* That the times are right. Everything else in `runner.json` that a command shows is compared with the other files of the run. The times stand only there. A hash of the whole
+  record (`record_sha256`) shows if a value was changed later, but whoever makes a new hash can change them.
+* Anything about other hosts or VMs. The answer holds for workloads that are drawn like these.
+* That two methods are equal. "Not reliably better" means that the test found no proof.
+* That nobody has tried other seeds before. Lattora warns if another tuning run in the same folder has tested on the same workloads. Then take a new
+  seed, such as `--set master_seed=2`. Do not repeat a run with new seeds until something wins.
+
+A run that ends early, for example by a time limit, has no answer.
 
 ## Which VM goes on which host
 

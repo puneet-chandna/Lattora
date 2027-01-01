@@ -12,7 +12,7 @@
 
 <h3 align="center">Which server should each virtual machine run on?</h3>
 <p align="center">
-  2.14.1 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon · Windows with WSL
+  2.15.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon · Windows with WSL
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
@@ -163,6 +163,7 @@ work and at full load: the result is only as good as these two numbers.
 | [See if your placement of today is a good one](SCENARIOS.md#compare-where-your-vms-run-now) | `lattora inventory --vms vms.csv --hosts hosts.csv --placement now.csv --output mine.json` |
 | [Plan servers that promised more cores than they have](SCENARIOS.md#cpu-overcommit-hosts-that-promised-more-cores-than-they-have) | the line above, with `--set overcommit.cpu=1.5 --set workload.utilization=0.4` |
 | [See which VM goes on which server](SCENARIOS.md#which-vm-goes-on-which-host) | `lattora placement latest` |
+| [Find out which algorithm and setting is best for VMs like yours](SCENARIOS.md#find-the-best-method-and-setting) | `lattora run --profile tuning --preset heterogeneous-hosts --set replications=30` |
 | [Let VMs come, go and move during a day](EXPERIMENTS.md#dynamic-workloads) | `lattora run --profile dynamic --preset day-hosts-off` |
 | [Get a report with charts, tables and data](EXPERIMENTS.md#turn-a-run-into-a-report) | `lattora report latest` |
 | [Leave a long run in the background](EXPERIMENTS.md#long-runs-in-the-background) | `lattora start --profile stress --preset medium` |
@@ -259,8 +260,9 @@ so they are rough. [All measurements and their limits](docs/measured-limits.md) 
 | Command | What it does |
 | --- | --- |
 | `lattora` | Open the terminal app |
-| `lattora run --profile PROFILE` | Run Smoke, Explore, Research, Stress, Scenario or Dynamic |
+| `lattora run --profile PROFILE` | Run Smoke, Explore, Research, Stress, Scenario, Tuning or Dynamic |
 | `lattora run --profile scenario --config FILE` | Run a configured static scenario from a versioned document |
+| `lattora run --profile tuning --config FILE` | Try several populations with the same number of tries, and test the best one on new sets of VMs ([guide](SCENARIOS.md#find-the-best-method-and-setting)) |
 | `lattora run --profile dynamic --preset day-hosts-off` | Run a ready example with arriving and moving VMs |
 | `lattora run --profile dynamic --config FILE` | Run your own VM trace, or let Lattora draw one |
 | `lattora inventory --vms CSV --hosts CSV --output FILE` | Turn your own VM and host lists into a scenario document. `--placement CSV` adds where your VMs run now, to see if a better placement exists ([guide](SCENARIOS.md#compare-where-your-vms-run-now)) |
@@ -268,7 +270,7 @@ so they are rough. [All measurements and their limits](docs/measured-limits.md) 
 | `lattora placement RUN` | Show which VM goes on which host in a finished scenario run ([guide](SCENARIOS.md#which-vm-goes-on-which-host)) |
 | `lattora config new` | Make a configuration from options; `lattora config schema scenario` (or `dynamic`) lists every key |
 | `lattora compare RUN` | Compare a scenario run with simple rules and proven optimums, or a dynamic run with one that moves nothing |
-| `lattora report RUN` | Turn a finished scenario or dynamic run into tables, charts and a readable report ([guide](EXPERIMENTS.md#turn-a-run-into-a-report)) |
+| `lattora report RUN` | Turn a finished scenario, tuning or dynamic run into tables, charts and a readable report ([guide](EXPERIMENTS.md#turn-a-run-into-a-report)) |
 | `lattora start --profile PROFILE` | Run in the background, also after the terminal has closed ([guide](EXPERIMENTS.md#long-runs-in-the-background)) |
 | `lattora wait RUN` | Wait for the result of a run |
 | `lattora logs RUN` | Show the last lines of the log of a run |
@@ -300,7 +302,7 @@ rollback never touch your results and settings. Lattora looks for a new version 
 <a name="profiles"></a>
 
 <details>
-<summary><strong>The six kinds of runs</strong></summary>
+<summary><strong>The seven kinds of runs</strong></summary>
 
 <br>
 
@@ -311,6 +313,7 @@ rollback never touch your results and settings. Lattora looks for a new version 
 | `research` | Run the frozen protocol and sensitivity analysis | 10, 50, 100 | 450 |
 | `stress` | Measure a configurable static campaign | User selected | Depends on settings |
 | `scenario` | Run a versioned configured static campaign | User configured | User selected |
+| `tuning` | Choose a method and its population on some sets of VMs, and test the choice on others | As in a scenario | User selected |
 | `dynamic` | Compare energy and delay with and without moving running VMs | User configured, or a preset | User selected |
 
 The settings of `research` and its limit of 100 VMs are fixed. `stress` and `scenario` describe what happened and do not
