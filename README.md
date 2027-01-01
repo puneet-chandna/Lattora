@@ -165,6 +165,7 @@ work and at full load: the result is only as good as these two numbers.
 | [See which VM goes on which server](SCENARIOS.md#which-vm-goes-on-which-host) | `lattora placement latest` |
 | [Find out which algorithm and setting is best for VMs like yours](SCENARIOS.md#find-the-best-method-and-setting) | `lattora run --profile tuning --preset heterogeneous-hosts --set replications=30` |
 | [Let VMs come, go and move during a day](EXPERIMENTS.md#dynamic-workloads) | `lattora run --profile dynamic --preset day-hosts-off` |
+| [See what saves power with real VMs from a cloud](EXPERIMENTS.md#real-vms-from-a-cloud) | `lattora run --profile dynamic --preset recorded-cloud` |
 | [Get a report with charts, tables and data](EXPERIMENTS.md#turn-a-run-into-a-report) | `lattora report latest` |
 | [Leave a long run in the background](EXPERIMENTS.md#long-runs-in-the-background) | `lattora start --profile stress --preset medium` |
 | [Let your AI agent do the work](EXPERIMENTS.md#use-an-ai-agent) | Ask it: "Use lattora: does moving VMs save energy?" |

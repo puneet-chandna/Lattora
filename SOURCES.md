@@ -14,6 +14,23 @@ uses the Sleepycat license. The standalone archive carries these texts in
 `licenses/engine`, `licenses/python`, Python package metadata and Java's
 `legal` directory. These terms also apply when redistributing the binaries.
 
+## Data
+
+Two files in `scripts` are not under the MIT license of Lattora:
+
+- `recorded-cloud.csv`, the VMs of the example `recorded-cloud`, is a changed part of the
+  [Azure Trace for Packing 2020](https://github.com/Azure/AzurePublicDataset/blob/master/AzureTracesForPacking2020.md)
+  by Microsoft, licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/). It belongs to
+  Ori Hadary et al., "Protean: VM Allocation Service at Scale", OSDI 2020.
+  [What we changed](docs/recorded-cloud.md#where-the-vms-come-from): one VM of 600, for one kind of server, with whole numbers.
+  The SHA-256 of the download `azurevmallocation_dataset2020_AzurePackingTraceV1.zip` is
+  `af967499c4f2c38bb37f8fbb202768115cff6c2e522272a498a414762d85fe16`.
+- `measured-server.json` has the power of one server from the
+  [SPECpower_ssj®2008 result of a Dell Inc. PowerEdge R740](https://www.spec.org/power_ssj2008/results/res2017q3/power_ssj2008-20170829-00780.html)
+  (11,790 overall ssj_ops/watt, published on 13 September 2017, read on 1 January 2027), copied by permission of the
+  Standard Performance Evaluation Corporation (SPEC). Copyright © 2007-2017 SPEC. SPEC® and the benchmark name SPECpower_ssj®
+  are registered trademarks of SPEC. For more information see www.spec.org/power_ssj2008/. What Lattora calculates from these numbers is no SPEC result.
+
 ## Source and build materials
 
 - Lattora: [v2.15.1](https://github.com/puneet-chandna/Lattora/tree/v2.15.1).
