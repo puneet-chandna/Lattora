@@ -360,7 +360,8 @@ class RunTest(unittest.TestCase):
         def full(command): raise OSError(28, 'No space left on device')
         for name, before, expected in (('stopped', stop('evaluation', interrupted), (130, 'interrupted')), ('late', stop('tuning', late), (124, 'timeout')),
                                        ('disk', stop('evaluation', full), (1, 'failed')), ('check', stop('tuning-validation', lambda command: 1), (1, 'failed')),
-                                       ('last check', stop('evaluation-validation', lambda command: 1), (1, 'failed'))):
+                                       ('last check', stop('evaluation-validation', lambda command: 1), (1, 'failed')),
+                                       ('heap', stop('tuning', lambda command: 3), (3, 'failed')), ('heap in the test', stop('evaluation', lambda command: 3), (3, 'failed'))):
             with self.subTest(name):
                 code, folder, data, printed = make(self.base/name, before=before)
                 self.assertEqual((code, data['status'], data['validation'], data['exit_code']), (*expected, 'NOT_RUN', code))

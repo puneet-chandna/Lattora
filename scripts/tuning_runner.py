@@ -522,6 +522,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
 
         def run_part(planned):
             """Run and check one scenario; return its scores."""
+            nonlocal code           # A run that fails ends with the code of its engine.
             part = planned['directory'].partition('/')[0]
             document = part_document(plan, planned)
             shared.require_memory(args.heap_mib)

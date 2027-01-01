@@ -99,7 +99,7 @@ and their files and logs stay for a look at the cause.
 | A result file could not be written | 1 | `ENGINE_FAILED`, with the error of the system |
 
 These are the exit codes of `lattora run`. `lattora wait` returns 1 if Java needed more than its heap, because its own 3
-means that the run still works. A tuning run ends with 1, too.
+means that the run still works.
 
 ## Not measured
 
