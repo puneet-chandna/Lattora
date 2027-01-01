@@ -176,8 +176,9 @@ class ErrorTest(Call):
                            ('production child failed with exit 1: SCENARIO_INFEASIBLE: total ram', 'INFEASIBLE'), ('Production child failed with exit 1', 'ENGINE_FAILED'),
                            ('Distribution integrity failed: payload', 'INSTALL_DAMAGED'), ('something new', 'FAILED'),
                            ('[Errno 69] Disc quota exceeded', 'DISK_LOW'),        # The spelling of macOS.
-                           ('production child failed with exit 1: OUTPUT_ERROR: disk is full', 'DISK_LOW'),
                            ('The disk was full: [Errno 28] No space left on device', 'DISK_LOW'),
+                           # Only the words of the system count: a folder or a warning can say anything.
+                           ('production child failed with exit 1: OUTPUT_ERROR: the disk is full; retained: /mnt/disk full/run', 'ENGINE_FAILED'),
                            ("[Errno 13] Permission denied: '/home/me/Maven/Distribution/manifest/reinstall Lattora'", 'FAILED')):
             self.assertEqual(code, lattora_json.code_of(text), text)
         for number in (errno.ENOSPC, errno.EDQUOT):

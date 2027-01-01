@@ -17,6 +17,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import lattora
+from test_apart import setUpModule        # `explain` is called in this process, so it must not see the runs of the developer.
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -280,6 +281,58 @@ class RunnerChecks(unittest.TestCase):
         self.assertEqual('{"status": "complete"}', (outer/'runner.json').read_text())
         self.assertFalse((outer/'runner.json.tmp').exists())
 
+    def configuration(self, vms=3000):
+        """A record like the one of a run with many named VMs, which is much larger than the least room of a reserve."""
+        return {'vms': [{'name': f'vm{index:05d}', 'cores': 4, 'memory_mib': 2048,
+                         'utilization_percent': 40, 'overcommit_percent': 200} for index in range(vms)]}
+
+    def test_the_reserve_follows_the_size_of_the_record(self):
+        outer = self.base/'reserve'; outer.mkdir()
+        runner.reserve(outer, {'status': 'preflight'})
+        self.assertEqual(runner.RESERVE_BYTES, (outer/runner.RESERVE).stat().st_size)     # The least room, for a small record.
+        metadata = {'status': 'preflight', 'settings': self.configuration()}
+        record = len(json.dumps(metadata, indent=2))
+        self.assertGreater(record, runner.RESERVE_BYTES)        # Larger than the least room, so the size has to follow the record.
+        runner.reserve(outer, metadata)
+        self.assertGreaterEqual((outer/runner.RESERVE).stat().st_size, 2*record)   # And twice it, for the fields that come while it runs.
+
+    def full_disk(self):
+        """A disk that stays full: nothing fits until the reserve is freed, and then only the room that it held.
+        `state['on']` says when it fills, so a run can start on a disk that still has room."""
+        state, save = {'free': 0, 'on': True}, runner.save_metadata
+        real_release = runner.release_reserve
+        def limited(outer, metadata):
+            if state['on'] and state['free'] < len(json.dumps(metadata, indent=2))+1:
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            return save(outer, metadata)
+        def releasing(outer):
+            state['free'] = (outer/runner.RESERVE).stat().st_size if (outer/runner.RESERVE).exists() else 0
+            return real_release(outer)
+        return state, limited, releasing
+
+    def test_a_larger_record_is_saved_with_a_reserve_that_follows_it(self):
+        outer = self.base/'large record'; outer.mkdir()
+        metadata = {'status': 'failed', 'error_code': 'DISK_LOW', 'exit_code': 1, 'settings': self.configuration()}
+        self.assertGreater(len(json.dumps(metadata, indent=2)), 64*1024)     # More than the room that was kept before.
+        runner.reserve(outer, metadata)
+        disk_state, limited, releasing = self.full_disk()
+        self.assertGreaterEqual((outer/runner.RESERVE).stat().st_size, len(json.dumps(metadata, indent=2)))
+        with patch.object(runner, 'save_metadata', limited), patch.object(runner, 'release_reserve', releasing):
+            self.assertEqual(1, runner.finish(runner.ProcessControl(RecordingDashboard(), outer), metadata, 1, outer))
+        self.assertEqual('DISK_LOW', json.loads((outer/'runner.json').read_text())['error_code'])
+        self.assertGreaterEqual(disk_state['free'], len(json.dumps(metadata, indent=2)))   # The room that was freed holds the record.
+        self.assertFalse((outer/runner.RESERVE).exists())
+        self.assertFalse((outer/'runner.json.tmp').exists())
+
+    def test_a_run_that_ends_without_a_folder_keeps_no_room(self):
+        outer = self.base/'run'; outer.mkdir()
+        control = runner.ProcessControl(RecordingDashboard(), outer)
+        control.own(outer, {'status': 'preflight'})
+        self.assertTrue((outer/runner.RESERVE).exists())
+        control.release()
+        self.assertEqual(0, runner.finish(control, {'status': 'complete'}, 0))     # No folder: only the room of the reserve is freed.
+        self.assertFalse((outer/runner.RESERVE).exists())
+
     def explain(self, folder):
         output = io.StringIO()
         with redirect_stdout(output):
@@ -289,18 +342,15 @@ class RunnerChecks(unittest.TestCase):
     def test_a_full_disk_still_records_the_last_status(self):
         root, env = self.fixture()
         output = self.base/'full disk'
-        save, full = runner.save_metadata, {'on': False}
-        def limited(outer, metadata):
-            if full['on'] and (outer/runner.RESERVE).exists():      # Nothing fits until the reserve is freed.
-                raise OSError(errno.ENOSPC, 'No space left on device')
-            return save(outer, metadata)
+        state, limited, releasing = self.full_disk()
+        state['on'] = False        # The run starts on a disk that still has room, and it fills while the engine works.
         run = runner.ProcessControl.run
         def running(control, command, log, stage, **keywords):
-            if stage == 'research': full['on'] = True
+            if stage == 'research': state['on'] = True
             return run(control, command, log, stage, **keywords)
         with patch.dict(os.environ, env, clear=True), patch.object(runner, 'ROOT', root), \
              patch.object(runner, 'require_memory', return_value=4*1024**3), \
-             patch.object(runner, 'save_metadata', side_effect=limited), \
+             patch.object(runner, 'save_metadata', limited), patch.object(runner, 'release_reserve', releasing), \
              patch.object(runner.ProcessControl, 'run', running), redirect_stdout(io.StringIO()):
             code = runner.main(['--skip-build', '--plain', '--output-dir', str(output)])
         folder, = output.iterdir()
@@ -312,6 +362,23 @@ class RunnerChecks(unittest.TestCase):
         status, found = self.explain(folder)
         self.assertEqual((0, 'DISK_LOW'), (status, found['error']['code']))
         self.assertIn('disk was full', found['error']['message'].lower())
+
+    def test_a_disk_message_in_another_place_does_not_make_a_run_a_disk_failure(self):
+        """Only the recorded error and the last line of the log count: a folder is named after anything, and a warning explains nothing."""
+        folder = self.base/'disk full'                      # A folder whose name says "disk full".
+        block = self.base/'block'; block.mkdir()
+        run = folder/'run-one'; run.mkdir(parents=True)
+        log = block/'research.log'
+        (run/'run.json').write_text(json.dumps({'error': {'code': 'OUTPUT_ERROR', 'message': 'the model wrote no row'}}))
+        log.write_text('WARNING: the disk is full check is disabled\nOUTPUT_ERROR: the model wrote no row\n')
+        self.assertEqual('ENGINE_FAILED', runner.child_failure(folder, 1, block, 'research', log).error_code)
+        log.write_text('OUTPUT_ERROR: the model wrote no row\njava.io.IOException: No space left on device\n')
+        self.assertEqual('DISK_LOW', runner.child_failure(folder, 1, block, 'research', log).error_code)
+        (run/'run.json').write_text(json.dumps({'error': {'code': 'OUTPUT_ERROR', 'message': 'No space left on device'}}))
+        log.write_text('OUTPUT_ERROR: the model wrote no row\n')
+        self.assertEqual('DISK_LOW', runner.child_failure(folder, 1, block, 'research', log).error_code)
+        (run/'run.json').write_text(json.dumps({'error': {'code': 'SCENARIO_INFEASIBLE', 'message': 'No space left on device'}}))
+        self.assertEqual('INFEASIBLE', runner.child_failure(folder, 1, block, 'research', log).error_code)
 
     def test_an_engine_that_notices_the_full_disk_is_recorded_as_disk_low(self):
         root, env = self.fixture()
