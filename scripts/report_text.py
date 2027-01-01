@@ -88,7 +88,9 @@ def closing(report, kind, data, limits, options, command=None):
                    'To repeat the experiment itself, use the recorded request and the engine version from the table "The run":',
                    Block('code', command or f'lattora run --profile {kind} --config RUN_DIRECTORY/config/requested.json'
                          + (' --placement RUN_DIRECTORY/config/placement.csv' if 'placement' in data['resolved'] else '')),
-                   *(['This run used your own trace, which is not part of the request. Copy `config/requested.json` and '
+                   *(['The VMs are the ones of the example `recorded-cloud`, and the request does not have them. To repeat the experiment, copy `config/requested.json` and '
+                      '`traces/replication-0.csv` to a new folder, set `trace.file` in the copied request to `replication-0.csv`, and run that request. If no setting was changed, this is the same: `lattora run --profile dynamic --preset recorded-cloud`.'] if data.get('cloud') else
+                     ['This run used your own trace, which is not part of the request. Copy `config/requested.json` and '
                       '`traces/replication-0.csv` to a new folder, set `trace.file` in the copied request to `replication-0.csv`, and run that request.']
                      if 'trace' in data['resolved'] else []),
                    'A repeated experiment has another run ID and other measured times. All other results must be equal.')
