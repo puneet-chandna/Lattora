@@ -411,18 +411,61 @@ class RunnerChecks(unittest.TestCase):
         (run/'run.json').write_text(json.dumps({'error': {'code': 'SCENARIO_INFEASIBLE', 'message': 'No space left on device'}}))
         self.assertEqual('INFEASIBLE', runner.child_failure(folder, 1, block, 'research', log).error_code)
 
-    def test_an_engine_that_says_nothing_has_an_unknown_failure(self):
+    def test_an_engine_that_says_nothing_could_not_write_or_was_killed(self):
+        """It always says why it ends with 1. So the end tells what happened, and not how much room there is when somebody looks."""
         parent, block = self.base/'nothing', self.base/'silent'; parent.mkdir(); block.mkdir()
         for write in (lambda: None, lambda: (block/'java.log').write_text(''), lambda: (block/'java.log').write_text('\n \n')):
             write()
-            self.assertIn('exit 1: RUN_ERROR: unknown failure; retained', str(runner.child_failure(parent, 1, block)))
-            with patch.object(runner.shutil, 'disk_usage', return_value=SimpleNamespace(free=0)):       # No room for a single word.
-                failure = runner.child_failure(parent, 1, block)
-                self.assertEqual('DISK_LOW', failure.error_code)
-                self.assertIn('The disk is full now, so that is probably the reason', str(failure))
+            for free in (0, 1 << 40):
+                with patch.object(runner.shutil, 'disk_usage', return_value=SimpleNamespace(free=free)):
+                    for code, expected, said in ((1, 'DISK_LOW', 'exit 1: RUN_ERROR: unknown failure. It could not write a word, so the disk was probably full; retained'),
+                                                 (3, 'ENGINE_FAILED', 'exit 3: RUN_ERROR: unknown failure; retained'), (137, 'ENGINE_FAILED', 'exit 137: RUN_ERROR: unknown failure; retained')):
+                        failure = runner.child_failure(parent, code, block)
+                        self.assertEqual(expected, failure.error_code)
+                        self.assertIn(said, str(failure))
         (block/'java.log').write_text('the model wrote no row')
         with patch.object(runner.shutil, 'disk_usage', return_value=SimpleNamespace(free=0)):           # It has said why, so nobody guesses.
             self.assertEqual('ENGINE_FAILED', runner.child_failure(parent, 1, block).error_code)
+
+    def test_only_a_check_without_a_word_has_judged_nothing(self):
+        log = self.base/'validation.log'
+        for text, code, expected in ((None, 1, 'DISK_LOW'), ('', 1, 'DISK_LOW'), ('', 120, 'DISK_LOW'), (' \n', 120, 'DISK_LOW'), ('INVALID: Hash mismatch', 1, 'VALIDATION_FAILED'),
+                                     ('I', 1, 'VALIDATION_FAILED'), ('VALID', 120, 'VALIDATION_FAILED'), ('', 9, 'VALIDATION_FAILED'), ('', 137, 'VALIDATION_FAILED')):
+            with self.subTest(text=text, code=code):
+                if text is not None: log.write_text(text)
+                failure = runner.check_failure(f'The check failed with exit {code}', code, log)
+                self.assertEqual((expected, 1 if expected == 'DISK_LOW' else None), (failure.error_code, getattr(failure, 'exit_code', None)))
+                self.assertIn(str(log), str(failure))
+
+    def test_every_check_says_what_it_found(self):
+        """What check_failure relies on: a wrong run is never refused without a word."""
+        for name in ('statistics', 'scenario', 'dynamic', 'stress', 'tuning'):
+            for content in (None, 'broken', '{}', '[]'):
+                with self.subTest(name=name, content=content):
+                    run = self.base/f'{name} {content}'; run.mkdir()
+                    if content: (run/'run.json').write_text(content); (run/'runner.json').write_text(content)
+                    found = subprocess.run([sys.executable, '-B', str(ROOT/f'scripts/{name}_validator.py'), str(run)], capture_output=True, text=True, timeout=30)
+                    self.assertEqual(1, found.returncode)
+                    self.assertTrue((found.stdout + found.stderr).strip())
+
+    def test_a_disk_that_fills_during_the_check_does_not_call_the_result_wrong(self):
+        root, env = self.fixture()
+        for mode, code, expected in (('silent', 1, 'DISK_LOW'), ('wrong', 1, 'VALIDATION_FAILED')):
+            with self.subTest(mode):
+                (root/'scripts/statistics_validator.py').write_text('import sys\n' + ('sys.exit(120)' if mode == 'silent' else 'print("INVALID: Hash mismatch", file=sys.stderr); sys.exit(1)') + '\n')
+                result = subprocess.run([str(root/'run-research.sh'), '--skip-build', '--plain', '--output-dir', str(self.base/mode)], cwd=self.base, env=env, capture_output=True, text=True, timeout=15)
+                retained = next((self.base/mode).iterdir())
+                record = json.loads((retained/'runner.json').read_text())
+                self.assertEqual((code, code, 'failed', expected, 'NOT_RUN'), (result.returncode, record['exit_code'], record['status'], record['error_code'], record['validation']), record['error'])
+
+    def test_a_log_that_does_not_fit_is_a_full_disk(self):
+        """console.log can be the first file without room. Then the error comes through the picture of the run."""
+        class Full(RecordingDashboard):
+            def render(self, *_, **__): raise OSError(errno.ENOSPC, 'No space left on device')
+        metadata = {}
+        with self.assertRaises(ValueError) as caught: runner.ProcessControl(Full(), self.base).render('research')
+        runner.failed(metadata, caught.exception)
+        self.assertEqual(('failed', 'DISK_LOW', 'The disk was full: [Errno 28] No space left on device'), tuple(metadata[name] for name in ('status', 'error_code', 'error')))
 
     def test_an_engine_that_notices_the_full_disk_is_recorded_as_disk_low(self):
         root, env = self.fixture()

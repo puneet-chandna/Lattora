@@ -373,6 +373,21 @@ class DynamicRunnerTest(unittest.TestCase):
                 self.assertFalse((campaign/'summary.txt').exists())
                 self.assertNotIn('Re-planner', printed)
 
+    def test_a_disk_that_fills_during_the_check_does_not_call_the_result_wrong(self):
+        path, real = self.write(), shared.ProcessControl.run
+        for said, exit_code, expected in (('', 120, 'DISK_LOW'), ('INVALID: another energy', 1, 'VALIDATION_FAILED')):
+            def run(control, command, log, stage, **others):
+                if stage != 'production-validation':
+                    return real(control, command, log, stage, **others)
+                Path(log).write_text(said)
+                return exit_code
+            with self.subTest(expected), patch.object(shared.ProcessControl, 'run', run):
+                self.output = self.base/expected
+                code, printed, campaign, metadata = self.run_with('complete', '--config', str(path))
+                self.assertEqual((1, 1, 'failed', expected, 'NOT_RUN'), (code, metadata['exit_code'], metadata['status'], metadata['error_code'], metadata['validation']), metadata['error'])
+                self.assertFalse((campaign/'summary.txt').exists())
+                self.assertNotIn('Re-planner', printed)
+
     def test_cancelling_and_the_deadline_never_look_like_success(self):
         path = self.write()
         for stage, mode in [('production', 'hang'), ('production-validation', 'complete')]:

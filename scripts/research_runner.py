@@ -444,9 +444,10 @@ def stamp(): return datetime.now(timezone.utc).isoformat()
 
 def failed(metadata,error):
     """Record why a run failed, with the code of the error if it has one."""
-    if getattr(error,'errno',None) in lattora_context.DISK_FULL:
-        metadata.update(status='failed',error='The disk was full: '+sanitize(error),error_code='DISK_LOW')
-        return
+    for found in (error,error.__cause__):       # The picture of a run wraps the error of its log.
+        if getattr(found,'errno',None) in lattora_context.DISK_FULL:
+            metadata.update(status='failed',error='The disk was full: '+sanitize(found),error_code='DISK_LOW')
+            return
     metadata.update(status='failed',error=sanitize(error))
     code = getattr(error,'error_code',None)
     if code: metadata['error_code'] = code
@@ -473,9 +474,20 @@ def child_failure(parent, code, block, name='production', log=None):
     # Only what the engine recorded and what it ended on: not the retained path, which can be named after anything.
     if reason != 'SCENARIO_INFEASIBLE' and any(lattora_context.DISK_FULL_TEXT.search(part) for part in (message, last)):
         return CodedError('DISK_LOW', f'The disk was full: {said}; retained: {block}')
-    if message == unknown and disk_is_full(block):       # Then not even its last line fits into the log.
-        return CodedError('DISK_LOW', f'{said}. The disk is full now, so that is probably the reason; retained: {block}')
+    if message == unknown and code == 1:       # The engine always says why it ends with 1, so its log could not be written. Another code without a word is that of a kill.
+        return CodedError('DISK_LOW', f'{said}. It could not write a word, so the disk was probably full; retained: {block}')
     return CodedError('INFEASIBLE' if reason == 'SCENARIO_INFEASIBLE' else 'ENGINE_FAILED', f'{said}; retained: {block}')
+
+
+def check_failure(message, code, log):
+    """The error of a check that did not pass. A check always says what it found, so one that ends by itself without a word has judged nothing:
+    its log could not be written. Python ends with 120 if it notices that only at the end."""
+    try: silent = not log.read_bytes().strip()
+    except OSError: silent = True
+    if not silent or code not in (1, 120): return CodedError('VALIDATION_FAILED', f'{message}; see {log}')
+    error = CodedError('DISK_LOW', f'{message}. It could not write a word, so the disk was probably full, and the result is not checked; see {log}')
+    error.exit_code = 1
+    return error
 
 
 def disk_is_full(folder):
@@ -799,7 +811,7 @@ def run_profile(args,profile,total,java,metadata,control):
     save_metadata(outer,metadata)
     require_memory(512); control.check()
     code = control.run([sys.executable,'-B',str(ROOT/'scripts/statistics_validator.py'),str(run)],outer/'validation.log','validation',cwd=ROOT)
-    if code: raise CodedError('VALIDATION_FAILED',f'Independent validation failed with exit {code}; see {outer/"validation.log"}')
+    if code: raise check_failure(f'Independent validation failed with exit {code}',code,outer/'validation.log')
     completed_run(outer/profile,digest,profile=profile,settings=metadata['settings'])
     if sha256(retained)!=digest: raise CodedError('VALIDATION_FAILED','Retained JAR changed during validation')
     diagnostic = bool(status) or artifact.get('git_dirty') is not False or artifact.get('git_revision')!=revision or args.skip_build

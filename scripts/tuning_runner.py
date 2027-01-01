@@ -551,7 +551,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
             code = control.run([sys.executable, '-B', str(ROOT/'scripts/scenario_validator.py'), str(run)], block/'validation.log', part + '-validation', cwd=ROOT,
                                timeout=None, deadline=deadline, progress_reader=reader)
             if code:
-                raise CodedError('VALIDATION_FAILED', f'Independent validation of {planned["directory"]} failed with exit {code}; see {block/"validation.log"}')
+                raise shared.check_failure(f'Independent validation of {planned["directory"]} failed with exit {code}', code, block/'validation.log')
             if shared.sha256(retained) != digest:
                 raise CodedError('VALIDATION_FAILED', 'Retained JAR changed during the run')
             scenario.completed_run(*recorded)
@@ -578,7 +578,7 @@ def main(argv=None, *, options=None, dashboard=None, on_complete=None, invocatio
         code = control.run([sys.executable, '-B', str(ROOT/'scripts/tuning_validator.py'), str(outer), '--without-parts'], outer/'validation.log', EVALUATION + '-validation', cwd=ROOT,
                            timeout=None, deadline=deadline, progress_reader=lambda: {**progress(outer, metadata, deadline), 'detail': 'Making the choice and the test again with the independent checker'})
         if code:
-            raise CodedError('VALIDATION_FAILED', f'Independent validation of the choice failed with exit {code}; see {outer/"validation.log"}')
+            raise shared.check_failure(f'Independent validation of the choice failed with exit {code}', code, outer/'validation.log')
         control.check(deadline)
         artifact = json.loads((Path(metadata['parts'][-1]['run_directory'])/'run.json').read_text())
         diagnostic = metadata['source_dirty'] or args.skip_build or artifact.get('git_dirty') is not False or artifact.get('git_revision') != metadata['source_revision']

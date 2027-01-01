@@ -119,15 +119,18 @@ def write_run(parent, document, score, jar, command):
     return run
 
 
-def make(output, document=None, score=level(), options=(), before=lambda stage, command: None, engine=ENGINE, on_complete=None):
-    """(exit code, folder, runner.json) of one run. `before` is called instead of every program and can break something or return an exit code."""
+def make(output, document=None, score=level(), options=(), before=lambda stage, command: None, engine=ENGINE, on_complete=None, module=runner):
+    """(exit code, folder, runner.json) of one run. `before` is called instead of every program and can break something or return an exit code, also with what the program said."""
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder)/'mine.json'
-        path.write_text(json.dumps(document or request()))
+        path.write_bytes(scenario.request_bytes(document or request()))
 
         def run(self, command, log, stage, **others):
             self.last_measurement = {'wall_seconds': 1.0, 'sampled_peak_rss_bytes': 1024}
             if code := before(stage, command):
+                code, said = code if isinstance(code, tuple) else (code, None)
+                if said is not None:
+                    Path(log).write_text(said)
                 return code
             if 'tuning_validator.py' in ' '.join(map(str, command)):
                 Path(log).write_text(validator.VALID_PREFIX + validator.validate(Path(command[3]), parts=False) + '\n')
@@ -136,7 +139,7 @@ def make(output, document=None, score=level(), options=(), before=lambda stage, 
             else:
                 block = Path(others['cwd'])
                 Path(log).write_text('')
-                write_run(block/'artifacts', json.loads((block/'scenario-request.json').read_text()), score, hashlib.sha256(engine).hexdigest(), command)
+                write_run(block/'artifacts', json.loads(Path(command[command.index('--config') + 1]).read_text()), score, hashlib.sha256(engine).hexdigest(), command)
             return 0
 
         def artifact(args, metadata, control, outer, profile, root):
@@ -147,7 +150,7 @@ def make(output, document=None, score=level(), options=(), before=lambda stage, 
              patch.object(shared, 'capture_provenance', side_effect=lambda control, metadata, outer, root: metadata.update(source_dirty=False, source_revision='a' * 40)), \
              patch.object(shared, 'prepare_artifact', side_effect=artifact), redirect_stdout(io.StringIO()) as printed:
             there = set(Path(output).iterdir()) if Path(output).is_dir() else set()
-            code = runner.main(['--config', str(path), '--plain', '--output-dir', str(output), *options], on_complete=on_complete)
+            code = module.main(['--config', str(path), '--plain', '--output-dir', str(output), *options], on_complete=on_complete)
         found = min(set(Path(output).iterdir()) - there, key=lambda folder: json.loads((folder/'runner.json').read_text())['started_at'])        # `before` can have made others.
         return code, found, json.loads((found/'runner.json').read_text()), printed.getvalue()
 
@@ -374,6 +377,20 @@ class RunTest(unittest.TestCase):
                 self.assertFalse((folder/runner.RESULT).exists() and name != 'last check')
                 with self.assertRaises(ValueError):
                     run_validation._inspect(folder)
+
+    def test_a_disk_that_fills_during_a_check_does_not_call_the_result_wrong(self):
+        """Also for a scenario run, whose checker is that of the parts."""
+        for stage in ('tuning-validation', 'evaluation-validation', 'production-validation'):
+            for said, exit_code, expected in (('', 120, 'DISK_LOW'), ('INVALID: another score', 1, 'VALIDATION_FAILED')):
+                def before(now, command):
+                    if now != stage:
+                        return None
+                    return exit_code, said
+                with self.subTest(stage=stage, expected=expected):
+                    code, folder, data, printed = make(self.base/f'{stage} {expected}', before=before, module=scenario if stage.startswith('production') else runner)
+                    self.assertEqual((1, 1, 'failed', expected, 'NOT_RUN'), (code, data['exit_code'], data['status'], data['error_code'], data['validation']), data['error'])
+                    self.assertNotIn('To use it', printed)
+                    self.assertEqual(expected, runs.problem(runs.read(folder)).code)
 
     def test_the_test_starts_after_the_choice_is_written(self):
         seen = []
