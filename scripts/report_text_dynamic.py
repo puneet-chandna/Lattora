@@ -1,4 +1,5 @@
 """The report of a `dynamic` run."""
+import recorded_cloud
 import report_charts as charts
 import report_stats as stats
 from report_dynamic import MEASURES
@@ -10,12 +11,19 @@ def build(data):
     tables = data['tables']
     report, run, planners = text.start('dynamic', data), tables['run'], tables['replanners']
     at = lambda fact: run.at(fact, 'value')
-    report.section('Short answer', say(f'This run gives the same VMs to {text.names(data["names"])}; None never moves a VM. '
-                                       'Independent traces: {traces}, each with {vms} VMs on {hosts} hosts over {hours} hours.', traces=at('independent_workloads'),
-                                       vms=at('vms_per_replication'), hosts=at('hosts'), hours=at('horizon_h')),
-                   unequal(data), text.answer(data, MEASURES),
-                   'These results hold for these traces, hosts and settings only.')
-    report.section('The run', say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), run)
+    cloud = data['cloud']
+    about = (say(f'This run gives the same VMs to {text.names(data["names"])}; None never moves a VM. '
+                 'Independent traces: {traces}, each with {vms} VMs on {hosts} hosts over {hours} hours.', traces=at('independent_workloads'),
+                 vms=at('vms_per_replication'), hosts=at('hosts'), hours=at('horizon_h')),)
+    if cloud:
+        report.section('Short answer', *cloud_answer(data), unequal(data), charts.servers_in_use(data))
+    else:
+        report.section('Short answer', *about, unequal(data), text.answer(data, MEASURES), 'These results hold for these traces, hosts and settings only.')
+    if cloud:
+        report.section('What saves power', say(f'Switching off is compared with all servers on. That number is {recorded_cloud.CALCULATED}: nobody simulated it. Moving is compared with the same servers without moves.')
+                       if cloud['switching_off']['saving_percent'] is not None else recorded_cloud.missing(cloud), charts.ways(data), tables['ways'])
+        report.section('How full the servers were', f'{recorded_cloud.REAL} The servers of this run know none of the other rules of a cloud, so they are fuller. That is why the number of servers is a lower limit.', charts.fullness(data))
+    report.section('The run', *(about if cloud else ()), say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), run)
     report.section('Energy and work', 'Energy covers the whole time from the start to the horizon. Values are means over the replications. '
                    'Energy alone does not say which re-planner is better: one that finishes less work also uses less energy.', charts.energy_split(data),
                    Block('columns', (planners, ('replanner', 'replications', 'energy_idle_kj_mean', 'energy_cpu_kj_mean', 'energy_boot_kj_mean',
@@ -25,7 +33,7 @@ def build(data):
                        'unfinished) under both re-planners in that replication. Otherwise both energies and the work done stand side by side, because refusing or not finishing '
                        'work also saves energy. A negative difference is less energy. VMs that still run at the horizon may have got further under one of '
                        'the two; the difference in work done shows this. The means here are means of the percentages. `lattora run` divides the '
-                       'summed energies instead, so its total can differ a little.', *charts.dynamic_differences(data),
+                       'summed energies instead, so its total can differ a little.', text.answer(data, MEASURES) if cloud else None, *charts.dynamic_differences(data),
                        tables['pairs'], text.decisions(data, MEASURES) if len(tables['comparisons'].rows) > text.SHORT_LIST else None,
                        tables['comparisons'], text.REASON_CODES)
     report.section('Waiting, slowdown and SLA', *delay_text(data, planners),
@@ -39,9 +47,23 @@ def build(data):
     if 'decision_times' in tables:
         report.section('Decision time', 'In the simulation a decision takes no time. This table shows the real time on the machine of the run.',
                        *slow(tables['decision_times']), tables['decision_times'])
+    if cloud:
+        report.section('Where the data comes from', Block('list', recorded_cloud.sources()))
     text.rules_section(report, data, stats.WORK_RULE)
     text.closing(report, 'dynamic', data, limits(data), text.replay(data))
     return report
+
+
+def cloud_answer(data):
+    """The answer of a run with the VMs of `recorded-cloud`, before everything else."""
+    found, tables = data['cloud'], data['tables']
+    if not found:
+        return
+    at = lambda fact: tables['servers'].at(fact, 'value')
+    yield (say('**{given} servers are not enough: {lost} VMs found none.**', given=at('servers_in_the_run'), lost=at('vms_without_a_server')) if found['servers']['vms_without_a_server'] else
+           say('**These VMs need at least {servers} servers.** ' + recorded_cloud.EXPECT, servers=at('needed_at_least')))
+    yield from recorded_cloud.answer(found)[1:]
+    yield f'**{recorded_cloud.use(found)}**'
 
 
 def unequal(data):
@@ -79,7 +101,7 @@ def slow(table):
 def limits(data):
     resolved = data['resolved']
     result = ['Energy is simulated with a linear power curve. It is not a measured saving in a real datacenter.',
-              'VMs use all of their reserved CPU while they run. There is no overcommit, no changing demand, no network topology and no failure.',
+              ('How much CPU the VMs use is assumed, and it never changes. There is' if data['cloud'] else 'VMs use all of their reserved CPU while they run. There is') + ' no overcommit, no changing demand, no network topology and no failure.',
               'The extra CPU of a move is an assumption of the model.',
               'A planner sees only the VMs that run now, never later arrivals.']
     if resolved['unused_hosts'] == 'off':

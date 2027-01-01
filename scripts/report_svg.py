@@ -252,3 +252,48 @@ def panels(title, axis, groups, rows, digits=1):
             parts.append(text(x + length + 5, row + thick - 1, f'{value:.{digits}f}', kind='small'))
     total = 6 + math.ceil(len(rows) / columns) * height
     return svg(total + 22, title, [*parts, text(WIDTH / 2, total + 10, axis, 'middle')])
+
+
+def frame(bottom, left, right, top, marks, digits, place, x_axis, y_axis):
+    """The vertical axis of a chart over time, and the names of both axes."""
+    parts = [part for value in marks for part in (line(left, place(value), right, place(value), 'axis' if value == marks[0] else 'grid'), text(left - 8, place(value) + 4, label(value, digits), 'end'))]
+    return [*parts, text((left + right) / 2, bottom + 38, x_axis, 'middle'), text(16, (top + bottom) / 2, y_axis, 'middle', transform=f'rotate(-90 16 {number((top + bottom) / 2)})')]
+
+
+def curves(title, x_axis, y_axis, series, each):
+    """(the chart, where its scale starts): step lines from left to right, [(name, [value of each hour])], `each` of them a day. Between two lines the area is filled."""
+    longest = max(len(name) for name, _ in series)
+    left, right, top, bottom = 58, WIDTH - 24 - CHAR * longest, 14, 250
+    marks, digits = ticks(min(min(values) for _, values in series), max(max(values) for _, values in series))
+    place_x = lambda hour: left + hour / len(series[0][1]) * (right - left)
+    place_y = lambda value: bottom - (value - marks[0]) / (marks[-1] - marks[0]) * (bottom - top)
+    parts = frame(bottom, left, right, top, marks, digits, place_y, x_axis, y_axis)
+    days = len(series[0][1]) / each
+    every = max(1, math.ceil(days / 14))
+    parts += [text(place_x(day * each), bottom + 18, day, 'middle') for day in range(0, int(days) + 1, every)]
+    path = lambda values: f'{number(place_x(0))} {number(place_y(values[0]))}' + ''.join(f'V{number(place_y(value))}H{number(place_x(hour + 1))}' for hour, value in enumerate(values))
+    back = lambda values: ''.join(f'L{number(place_x(hour + 1))} {number(place_y(value))}H{number(place_x(hour))}' for hour, value in reversed(list(enumerate(values))))
+    if len(series) == 2:
+        parts.append(f'<path d="M{path(series[0][1])}{back(series[1][1])}Z" class="between"/>')
+    ends = spread_labels([place_y(values[-1]) for _, values in series], 16, top, bottom)
+    for colour, ((name, values), end) in enumerate(zip(series, ends), 1):
+        parts += [f'<path d="M{path(values)}" class="curve l{colour}{" thin" if colour == 1 else ""}"/>',
+                  f'<path d="M{number(right + 3)} {number(place_y(values[-1]))}L{number(right + 10)} {number(end)}" class="leader l{colour}"/>', text(right + 13, end + 4, name, kind='ink')]
+    for day in range(math.ceil(days)):           # One area for each day that says what the lines are worth there.
+        tip = ', '.join(f'{name.lower()} {sum(part) / len(part):.1f}' for name, values in series for part in [values[day * each:(day + 1) * each]])
+        parts.append(f'<rect x="{number(place_x(day * each))}" y="{top}" width="{number(place_x(min(len(series[0][1]), (day + 1) * each)) - place_x(day * each))}" height="{bottom - top}" class="hit"><title>{escape(f"Day {day + 1}: {tip}")}</title></rect>')
+    return svg(bottom + 48, title, parts), marks[0]
+
+
+def columns(title, x_axis, y_axis, rows, band):
+    """One column for each (name, percent) from left to right, on a scale from 0 to 100. `band`: (name, low, high) of values to compare with."""
+    left, right, top, bottom = 58, WIDTH - RIGHT, 40, 250
+    place = lambda value: bottom - value / 100 * (bottom - top)
+    pitch = (right - left) / len(rows)
+    thick, (name, low, high) = min(34, pitch * .7), band
+    parts = [f'<rect x="8" y="8" width="18" height="11" class="band"/>', text(32, 18, name), *frame(bottom, left, right, top, range(0, 101, 20), 0, place, x_axis, y_axis)]
+    for index, (group, value) in enumerate(rows):
+        x = left + pitch * (index + .5)
+        parts += [bar(x - thick / 2, place(value), thick, bottom - place(value), 1, f'Day {group}: {value:.1f} %'), text(x, place(value) - 5, f'{value:.0f}', 'middle', 'small'), text(x, bottom + 18, group, 'middle')]
+    parts.append(f'<rect x="{left}" y="{number(place(high))}" width="{right - left}" height="{number(place(low) - place(high))}" class="band"/>')
+    return svg(bottom + 48, title, parts)
