@@ -87,7 +87,8 @@ def energy(cases, name):
 
 def always_on(path, document):
     """What the case without moves would have used if no server had been switched off."""
-    return sum(recorded_cloud.always_on(document, [row for row in recorded_cloud.rows(path/'raw/hosts.csv') if row['replanner'] == 'None'], 0)[0])
+    own = lambda name: [row for row in recorded_cloud.rows(path/'raw'/name) if row['replanner'] == 'None']
+    return sum(recorded_cloud.always_on(document, own('hosts.csv'), own('vms.csv'), {row['vm_id']: row for row in recorded_cloud.rows(path/'traces/replication-0.csv')})[0])
 
 
 def order(cases, without):

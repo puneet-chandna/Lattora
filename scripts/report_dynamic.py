@@ -116,7 +116,7 @@ def cloud_tables(found, stays, horizon):
     """The answer of a run with the VMs of `recorded-cloud`: the ways to run the servers, and how full they were."""
     servers, parts = found['servers'], {recorded_cloud.ALL_ON: found['switching_off']['all_servers_on_parts_kwh'], **{recorded_cloud.label(found, name): kwh for name, kwh in found['energy_parts_kwh'].items()}}
     yield Table('servers', 'Servers for these VMs', ('fact',), [Column('fact', 'Fact'), Column('value', 'Value')], [
-        {'fact': 'needed_at_least', 'value': servers['needed_at_least']}, {'fact': 'servers_in_the_run', 'value': servers['given']},
+        {'fact': 'most_in_use', 'value': servers['most_in_use']}, {'fact': 'servers_in_the_run', 'value': servers['given']},
         {'fact': 'vms_without_a_server', 'value': servers['vms_without_a_server']}, {'fact': 'assumed_cpu_use_percent', 'value': found['cpu_use_percent']}])
     yield Table('ways', 'Energy of the ways to run the servers', ('way',), [
         Column('way', 'Way'), Column('energy_kwh', 'Energy (kWh)', 0), Column('saving_percent', 'Saving (%)', 1), Column('against', 'Against'), *(Column(f'{part}_kwh', f'{name} (kWh)', 0) for part, name in zip(ENERGY, ('Idle', 'CPU', 'Boot'))), Column('origin', 'Where the number comes from')],

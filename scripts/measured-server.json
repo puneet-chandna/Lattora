@@ -1,5 +1,6 @@
 {
-  "notice": "Copied from a SPEC result by permission of the Standard Performance Evaluation Corporation (SPEC). Copyright (C) 2007-2017 Standard Performance Evaluation Corporation. SPEC(R) and the benchmark name SPECpower_ssj(R) are registered trademarks of the Standard Performance Evaluation Corporation. For more information about SPECpower, see www.spec.org/power_ssj2008/. These numbers are not under the MIT license of Lattora. Nothing that Lattora calculates from them is a SPEC result, and SPEC has not endorsed it.",
+  "notice": "Copied from a SPEC result by permission of the Standard Performance Evaluation Corporation (SPEC), under the conditions of https://www.spec.org/spec/copyright.html. Copyright (C) 2007-2017 Standard Performance Evaluation Corporation. SPEC(R) and the benchmark name SPECpower_ssj(R) are registered trademarks of the Standard Performance Evaluation Corporation. For more information about SPECpower, see www.spec.org/power_ssj2008/. These numbers are not under the MIT license of Lattora. Nothing that Lattora calculates from them is a SPEC result, and SPEC has not endorsed it.",
+  "copyright": "Copyright © 2007-2017 Standard Performance Evaluation Corporation (SPEC).",
   "benchmark": "SPECpower_ssj2008",
   "server": "Dell Inc. PowerEdge R740",
   "processors": "2 x Intel Xeon Platinum 8180 2.50 GHz, 56 cores",

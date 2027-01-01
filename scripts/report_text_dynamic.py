@@ -21,8 +21,8 @@ def build(data):
         report.section('Short answer', *about, unequal(data), text.answer(data, MEASURES), 'These results hold for these traces, hosts and settings only.')
     if cloud:
         report.section('What saves power', say(f'Switching off is compared with all servers on. That number is {recorded_cloud.CALCULATED}: nobody simulated it. Moving is compared with the same servers without moves.')
-                       if cloud['switching_off']['saving_percent'] is not None else recorded_cloud.missing(cloud), charts.ways(data), tables['ways'])
-        report.section('How full the servers were', f'{recorded_cloud.REAL} The servers of this run know none of the other rules of a cloud, so they are fuller. That is why the number of servers is a lower limit.', charts.fullness(data))
+                       if cloud['switching_off']['saving_percent'] is not None else recorded_cloud.missing(cloud), charts.ways(data), tables['ways'], recorded_cloud.credit(short=True))
+        report.section('How full the servers were', f'{recorded_cloud.REAL} The servers of this run know none of the other rules of a cloud, so they are fuller. That is why a real data center needs more servers.', charts.fullness(data))
     report.section('The run', *(about if cloud else ()), say('The independent validator checked the run before this analysis: {check}.', check=at('independent_check')), run)
     report.section('Energy and work', 'Energy covers the whole time from the start to the horizon. Values are means over the replications. '
                    'Energy alone does not say which re-planner is better: one that finishes less work also uses less energy.', charts.energy_split(data),
@@ -61,7 +61,7 @@ def cloud_answer(data):
         return
     at = lambda fact: tables['servers'].at(fact, 'value')
     yield (say('**{given} servers are not enough: {lost} VMs found none.**', given=at('servers_in_the_run'), lost=at('vms_without_a_server')) if found['servers']['vms_without_a_server'] else
-           say('**These VMs need at least {servers} servers.** ' + recorded_cloud.EXPECT, servers=at('needed_at_least')))
+           say('**These VMs used up to {servers} servers at the same time.** ' + recorded_cloud.EXPECT, servers=at('most_in_use')))
     yield from recorded_cloud.answer(found)[1:]
     yield f'**{recorded_cloud.use(found)}**'
 

@@ -4,6 +4,7 @@ It has the words and the pictures of the app. A pipe, a file, --plain and --json
 """
 from contextlib import suppress
 import os
+import re
 import shutil
 import signal
 import sys
@@ -34,6 +35,18 @@ WIDEST, STEP, MOST = 100, .12, 8      # `MOST`: so many overloaded hosts stand b
 # The same picture with its two colours exchanged, so that the ground of the terminal is never painted.
 BLOCKS = '█▀▄▌▐▘▝▖▗▛▜▙▟▚▞ '
 OTHER = str.maketrans(BLOCKS, ' ▄▀▐▌▟▙▜▛▗▖▝▘▞▚█')
+
+
+def in_lines(command, width):
+    """A command in as few lines as have room. Each but the last ends with a backslash, so that a copy of them is still one command."""
+    lines = ['']
+    for part in re.split(' (?=--|run )', command):
+        if lines[-1].strip() and len(lines[-1]) + len(part) + 3 > width:
+            lines[-1] += ' \\'
+            lines.append('  ' + part)
+        else:
+            lines[-1] += (' ' if lines[-1] else '') + part
+    return lines
 
 
 class Shell(shared.Dashboard):
@@ -234,7 +247,7 @@ class Shell(shared.Dashboard):
         """Another CPU use, and where the data comes from."""
         if found:
             (why, other), c = recorded_cloud.another(found), self.c
-            yield from ('', Text(why, c['muted']), Text('  ' + other, c['high']), '', Text(recorded_cloud.CREDIT, c['muted']))
+            yield from ('', Text(why, c['muted']), *(Text('  ' + line, c['high']) for line in in_lines(other, self.width - 2)), '', Text(recorded_cloud.credit(), c['muted']))
 
     def result(self, data):
         scene, c = Scene(data), self.c
@@ -268,11 +281,13 @@ class Shell(shared.Dashboard):
                 self.say(Text.assemble(f'{name_[:16]:<17}', load_bar(percent, hosts[0][1], room, c), (f'{percent:>10,} %', f'bold {c["error"]}' if percent > 100 else c['muted']), no_wrap=True, overflow='crop'))
             self.say(*([Text(f'and {len(hosts) - MOST:,} more', c['muted'])] if len(hosts) > MOST else []), '')
         wide = max(17, *(len(called(row[0])) + 2 for row in rows)) if rows else 17
-        room = max(10, room - wide + 17) if not scene.cloud or self.width >= 90 else max(6, self.width - wide - 48)
+        below = bool(scene.cloud) and self.width < wide + 54           # There a note has no room beside its bar, so it gets its own line.
+        room = max(10, room - wide + 17) if not scene.cloud or self.width >= 90 else max(0, self.width - wide - 21) if below else self.width - wide - 48
         self.say(Text(heading, c['muted']))
         for (name_, _, amount, more, note), size in zip(rows, lengths([row[1] for row in rows], room, 2)):
             mine = bool(key) and name_ == chosen(scene, key)
-            self.say(Text.assemble((f'{called(name_):<{wide}}', 'bold' if mine else ''), bar(size, room, c, mine, thin=True), (f'{amount:>12}', c['warm'] if mine else ''), f'{more:>8}', (f'   {note}' if self.width >= 90 or scene.cloud else '', c['muted']), no_wrap=True, overflow='crop'))
+            self.say(Text.assemble((f'{called(name_):<{wide}}', 'bold' if mine else ''), bar(size, room, c, mine, thin=True), (f'{amount:>12}', c['warm'] if mine else ''), f'{more:>8}', (f'   {note}' if self.width >= 90 or scene.cloud and not below else '', c['muted']), no_wrap=True, overflow='crop'),
+                     *([Text('  ' + note, c['muted'])] if below and note else []))
         self.say(*(Text(f'{called(name_):<17}{why}', c['muted']) for name_, why in lost), *warned, *self.cloud(scene.cloud), '')
         first, *others = checked(scene, key)
         self.say(*([method(scene, key)] if key else []), Text.assemble(('✓ ', c['high']), first + '. ', (' '.join(others), c['muted'])), '',

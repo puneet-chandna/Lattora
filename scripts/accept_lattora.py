@@ -159,7 +159,7 @@ def recorded_session(command, env, cwd, logs, guide):
     off,(moved,)=found['switching_off'],found['moving']
     line=next(line for line in guide.splitlines() if line.startswith('| `recorded-cloud`'))
     require(off['calculated_from_this_run'] and not off['simulated'] and found['cpu_use_percent']==10,'The answer does not say what is calculated and assumed')
-    for shown in (f"{found['servers']['needed_at_least']} servers",f"{moved['saving_percent']:.1f} %",f"{moved['moves']} moves"):
+    for shown in (f"{found['servers']['most_in_use']} servers",f"{moved['saving_percent']:.1f} %",f"{moved['moves']} moves"):
         require(shown in line,'The guide shows another result for recorded-cloud: '+shown)
     run([command,'config','new','dynamic','--preset','recorded-cloud','--output','all-on.json'],env,cwd,logs/'recorded-config.log')
     document=load_json(cwd/'all-on.json')
