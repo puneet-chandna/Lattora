@@ -168,7 +168,7 @@ class PackagingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             base=Path(temporary); root=builder.ROOT; jar=base/'tested.jar'
             with zipfile.ZipFile(jar,'w') as archive: archive.write(root/'src/main/resources/protocol.properties','protocol.properties')
-            files=[{'path':path.relative_to(root).as_posix(),'sha256':sha256(path)} for path in (root/'scripts').iterdir() if path.suffix in ('.py','.md')]
+            files=[{'path':path.relative_to(root).as_posix(),'sha256':sha256(path)} for path in (root/'scripts').iterdir() if path.suffix in ('.py','.md','.csv','.json')]
             receipt=base/'receipt.json'
             receipt.write_text(json.dumps({'artifact':{'sha256':sha256(jar)},'inputs':{'source_dirty':False,'files':files}}))
             def unpack(archive,destination,kind): destination.mkdir(parents=True)
@@ -181,6 +181,7 @@ class PackagingTests(unittest.TestCase):
             env={**os.environ,'LATTORA_BUNDLED':'1','HOME':str(base),'PYTHONPATH':''}
             for command,expected in ((['lattora.py','run','--profile','dynamic','--preset','slow-moves','--dry-run'],'"planning_rounds"'),
                                      (['lattora.py','agent'],'# Lattora for AI agents'),(['lattora.py','presets','--json'],'"day-hosts-off"'),
+                                     (['lattora.py','run','--profile','dynamic','--preset','recorded-cloud','--dry-run'],'"vms": 8853'),
                                      (['dynamic_validator.py','--help'],'RUN_DIRECTORY')):
                 result=subprocess.run([sys.executable,'-B',str(bundle/'scripts'/command[0]),*command[1:]],cwd=base,env=env,capture_output=True,text=True)
                 self.assertEqual(result.returncode,0,result.stderr)

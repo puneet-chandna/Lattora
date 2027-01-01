@@ -365,7 +365,7 @@ class InstalledSkillTest(unittest.TestCase):
         (root/'bin/lattora').chmod(0o755)
         (root/'scripts').mkdir()
         if skill:
-            for source in [*SCRIPTS.glob('*.py'), *SCRIPTS.glob('*.md')]:
+            for source in [path for kind in ('py', 'md', 'csv', 'json') for path in SCRIPTS.glob(f'*.{kind}')]:
                 if not source.name.startswith('test_'):
                     shutil.copyfile(source, root/'scripts'/source.name)
             with (root/'scripts/agent_skill.md').open('a') as text:
