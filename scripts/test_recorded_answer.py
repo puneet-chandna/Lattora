@@ -182,11 +182,11 @@ class WordsTest(unittest.TestCase):
 
     def test_how_much_of_the_saving_is_servers_that_nobody_needed(self):
         """16 of 180 servers were never used. With 400 servers the same run would seem to save 40 %."""
-        self.assertEqual(recorded_cloud.spare(found()), '16 of them were never used, and that alone makes 4.0 of the 7.5 %.')
+        self.assertEqual(recorded_cloud.spare(found()), 'Without moves, 16 of the 180 servers were never used, and that alone makes 4.0 of the 7.5 %.')
         self.assertIn(recorded_cloud.spare(found()), recorded_cloud.answer(found()))
         off = lambda **changes: {'switching_off': {**found()['switching_off'], **changes}}
-        self.assertEqual(recorded_cloud.spare(found(moving=[], **off(never_used_servers=1, never_used_servers_percent=.25))), '1 of them was never used, and that alone makes 0.2 of the 5.5 %.')
-        self.assertEqual(recorded_cloud.spare(found(moving=[], **off(saving_percent=3.9))), '16 of them were never used, and the saving comes only from that.')
+        self.assertEqual(recorded_cloud.spare(found(moving=[], **off(never_used_servers=1, never_used_servers_percent=.25))), 'Without moves, 1 of the 180 servers was never used, and that alone makes 0.2 of the 5.5 %.')
+        self.assertEqual(recorded_cloud.spare(found(moving=[], **off(saving_percent=3.9))), 'Without moves, 16 of the 180 servers were never used, and the saving comes only from that.')
         for changes in {'never_used_servers': 0}, {'saving_percent': None}, {'saving_percent': -.2}:
             self.assertEqual(recorded_cloud.spare(found(**off(**changes))), '')
 

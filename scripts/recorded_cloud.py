@@ -175,7 +175,7 @@ def spare(found):
     if off['saving_percent'] is None or off['saving_percent'] < .05 or not off['never_used_servers']:
         return ''
     alone, whole = off['never_used_servers_percent'], found['moving'][0]['together_percent'] if together(found) else off['saving_percent']
-    first = f'{off["never_used_servers"]:,} of them {"was" if off["never_used_servers"] == 1 else "were"} never used'
+    first = f'Without moves, {off["never_used_servers"]:,} of the {found["servers"]["given"]:,} servers {"was" if off["never_used_servers"] == 1 else "were"} never used'
     return f'{first}, and that alone makes {alone:.1f} of the {whole:.1f} %.' if round(alone, 1) < round(whole, 1) else f'{first}, and the saving comes only from that.'
 
 

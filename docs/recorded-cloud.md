@@ -77,7 +77,7 @@ to make room, CPU use that changes, network and cooling.
 The terminal, the app, `lattora report`, `compare`, `results show` and JSON (the field `recorded_cloud`) give the same answer:
 
 - **Servers used:** the most servers that were in use at the same time without moves, 164. This is not the smallest number that is possible. Other rules for the first place of a VM used 165 (`Greedy`) and 166 (`FirstFit`).
-  Nobody can do it with fewer than 163: at the peak, the VMs reserve the CPU of 162.9 servers.
+  Without letting VMs wait, nobody can do it with fewer than 163: at the peak, the VMs reserve the CPU of 162.9 servers.
 - **Saved by moving:** the run without moves against the one with moves. Both are simulated.
 - **Saved by switching off:** the run without moves against the same run with all servers on. That second run is not simulated. Lattora calculates its energy from the first one, and every place says so ("calculated from this run").
   The servers are all alike, so the same work needs the same energy on each of them. Only the idle power of the servers that were off comes in, and the boots go out.
@@ -90,7 +90,7 @@ There is no number if VMs found no server, if waiting for a boot kept a VM from 
 
 ### Most of the saving is servers that nobody needed
 
-The run has 180 servers, and 16 of them never got a VM. Leaving these off is no art, but it makes 4.0 of the 5.5 %. The more servers you start with, the more switching off "saves", with the same VMs on the same servers:
+The run has 180 servers, and without moves 16 of them never got a VM. Leaving these off is no art, but it makes 4.0 of the 5.5 %. The more servers you start with, the more switching off "saves", with the same VMs on the same servers:
 
 | Servers in the run | 164 | **180** | 200 | 400 |
 | --- | ---: | ---: | ---: | ---: |
@@ -130,7 +130,8 @@ This is with `BestFit`. With `FirstFit`, `Drain` saved 2.1 % on the list in Latt
 - **The placement rule hardly matters.** Without moves `FirstFit` and `BestFit` were at most 1.1 % apart, and each was better in some samples. With `Drain`, `BestFit` was better in all of them, by 0.1 to 0.6 %.
 - **Moving saves less in a single week:** 1.4 to 1.5 % in week 1, and 0.4 to 0.6 % in week 2, with a plan every hour.
 - **A search was not better than the simple rule.** In the eight runs of a single week `HO` saved between -0.2 and 0.1 %, so nothing. `RuleStartHO` starts from `Drain` and saved the same as `Drain`.
-  Over the two weeks of the example `HO` saved 0.5 % with 64 moves, or 0.8 % with 132 moves if a plan may have 100 of them. `Drain` saved 2.3 % in the same runs. The searches were small (population 10, 10 iterations, a plan every hour):
+  Over the two weeks of the example `HO` saved 0.5 % with 64 moves, or 0.8 % with 132 moves if a plan may have 100 of them. `Drain` saved 2.3 % in the same runs, and not 2.2 % as in the answer,
+  because there a plan is made every hour and not every 15 minutes. A plan counts what a move saves until the next plan, so then more moves are worth it (1,541 and not 611). The searches were small (population 10, 10 iterations, a plan every hour):
 
   ```sh
   lattora run --profile dynamic --preset recorded-cloud --set 'replanners=["None","Drain","HO"]' --set 'optimizer={"population":10,"iterations":10}' --set replan_every_ms=3600000

@@ -10,8 +10,8 @@ Frozen Research results are the same as in 2.1.0.
 - `lattora run --profile dynamic --preset recorded-cloud` replays 8,853 VMs that ran in a cloud of Microsoft, for 14 days. It says how many servers they use, what switching off empty servers saves, and what moving VMs saves on top.
   The VMs are real. The servers are assumed: all alike, with the power that was measured on one server. It takes less than a minute.
 - The answer: these VMs used up to 164 servers at the same time. Switching off empty servers saved 5.5 % against leaving all 180 servers on, and moving VMs saved another 2.2 %. This is one sample of VMs, and no promise for your data center.
-- **Most of the 5.5 % is servers that nobody needed:** 16 of the 180 were never used, and they make 4.0 of it. With 164 servers it is 1.5 %, with 400 servers 39 %. So every answer names the number of servers and how many were never used.
-- The search `HO` saved less than the simple rule `Drain`: 0.5 % on these two weeks (0.8 % if a plan may have 100 moves), where `Drain` saved 2.3 %. In our tests with single weeks it saved nothing.
+- **Most of the 5.5 % is servers that nobody needed:** without moves, 16 of the 180 were never used, and they make 4.0 of it. With 164 servers it is 1.5 %, with 400 servers 39 %. So every answer names the number of servers and how many were never used.
+- The search `HO` saved less than the simple rule `Drain`: 0.5 % on these two weeks (0.8 % if a plan may have 100 moves), where `Drain` saved 2.3 %. That is not the 2.2 % from above, because there a plan is made every hour and not every 15 minutes. In our tests with single weeks it saved nothing.
 - The data does not say how much CPU the VMs used. 10 % is assumed, every answer says so, and one setting changes it. With more CPU use, less can be saved.
 - The terminal, the app and `lattora report` draw the servers in use over the days, without and with moves. `compare`, `results show` and JSON have the same answer in the same words.
   `lattora run --plain`, a pipe and the file `summary.txt` have it too. The saving by switching off is calculated from the run and not simulated a second time, and every place says so.
