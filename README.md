@@ -12,7 +12,7 @@
 
 <h3 align="center">Which server should each virtual machine run on?</h3>
 <p align="center">
-  2.15.0 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon · Windows with WSL
+  2.15.1 · Linux x86-64 · Linux ARM64 · macOS Apple Silicon · Windows with WSL
 </p>
 <p align="center">
   <a href="#install">Install</a> ·
