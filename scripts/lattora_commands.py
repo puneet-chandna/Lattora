@@ -55,7 +55,7 @@ PURPOSES = {
     'day-hosts-off': 'One day, 12 hosts, empty hosts switch off: does moving VMs save energy?',
     'day-planners': 'The same day with every planner', 'day-hosts-idle': 'The same day, but empty hosts stay on',
     'slow-moves': 'Short VMs with much memory and a slow network for moves',
-    'recorded-cloud': 'Two weeks with real VMs from a cloud: how many servers do they need, and what saves power?'}
+    'recorded-cloud': 'Two weeks with real VMs from a cloud: how many servers do they use, and what saves power?'}
 
 
 class Progress:
@@ -301,7 +301,7 @@ def hosts_range(used):
 
 def real_vms(found):
     """The answer of a run with the VMs of `recorded-cloud`, as lines."""
-    return [line for heading, texts in recorded_cloud.blocks(found['recorded_cloud']) for line in ('', *([heading] if heading else []), *(('  ' if heading else '') + text for text in texts))] if 'recorded_cloud' in found else []
+    return recorded_cloud.lines(found['recorded_cloud']) if 'recorded_cloud' in found else []
 
 
 def show_text(data, found):

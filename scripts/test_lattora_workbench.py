@@ -162,7 +162,7 @@ class PipeTests(unittest.TestCase):
                          'day-planners    dynamic  160   12     18     The same day with every planner\n'
                          'day-hosts-idle  dynamic  160   12     6      The same day, but empty hosts stay on\n'
                          'slow-moves      dynamic  180   12     6      Short VMs with much memory and a slow network for moves\n'
-                         'recorded-cloud  dynamic  8853  180    2      Two weeks with real VMs from a cloud: how many servers do they need, and what saves power?\n')
+                         'recorded-cloud  dynamic  8853  180    2      Two weeks with real VMs from a cloud: how many servers do they use, and what saves power?\n')
         self.assertIn('A day with every planner', self.said('presets', [], True))
 
     def test_results(self):
